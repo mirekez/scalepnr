@@ -10505,8 +10505,24 @@ bool RouteDesign::driverMoving(
                                                           ingress_limit, true, wider_work_left, true);
                             backward_route.free_terminal_ingress |= free_ingress;
                         }
+                        // Check a one-JUMP relocation before deepening a known free placed Takeoff.
+                        if (!fixed_driver && direct_wider_takeoff && !backward_route.success &&
+                            backward_route.expansion_limit_reached && can_trace_free())
+                        {
+                            bool free_ingress = backward_route.free_terminal_ingress;
+                            backward_route = run_backward({}, nullptr, false, false,
+                                full_search_states_per_hop, false, 0, true, 1, full_search_states_per_hop);
+                            free_ingress |= backward_route.free_terminal_ingress;
+                            if (!backward_route.success && can_trace_free())
+                            {
+                                constexpr size_t wider_placed_work = 2 * initial_moving_placement_states;
+                                backward_route = run_backward({}, nullptr, false, false,
+                                    wider_placed_work, true, wider_placed_work, true, initial_moving_placement_hops);
+                            }
+                            backward_route.free_terminal_ingress |= free_ingress;
+                        }
                     }
-                    proved_placed_takeoff = backward_route.success;
+                    proved_placed_takeoff = backward_route.success && backward_route.used_fixed_takeoff;
                 }
                 if (!backward_route.success && can_trace_free() &&
                     (!fixed_driver || fixed_placement))

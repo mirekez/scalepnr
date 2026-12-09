@@ -42,6 +42,10 @@ to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
 the first check excluded an eligible landing. Share the Grounding allowance.
 Backward driver routing has its own search allowance. When Moving retraces
 a free placement proof, it tries free approaches before occupied Takeoffs.
+When the initial probe exhausts its work and the driver has a free first JUMP
+within seven Tiles, check for a one-JUMP relocation. If that check fails,
+retry the placed driver in that corridor with at most eight JUMPs and 8,000
+states from the placement scan allowance.
 If the fixed driver has a complete route longer than its placement proof,
 check the original heading within the proved hop count and one hop's state
 allowance. Keep the complete route when that check finds no improvement.
