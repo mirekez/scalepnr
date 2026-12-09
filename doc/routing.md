@@ -684,6 +684,8 @@ first check for one bounded replacement between the existing prefix and
 the shared downstream DST. This check uses part of the candidate's
 replacement allowance. Keep each downstream branch leased and verify
 every complete path before publishing the new transit.
+The first replacement edge claims the retained origin DST before the old
+compact departure releases its lease.
 After the one- and two-JUMP attempts, a bounded backward walk measures the
 minimum remaining JUMPs under the projected leases. The forward trace skips
 continuations that cannot fit its current depth. Earlier retained branch

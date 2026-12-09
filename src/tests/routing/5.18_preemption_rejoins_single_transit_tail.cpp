@@ -16,8 +16,10 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     constexpr int departure_dst = 72, contested_dst = 73, rejoin_dst = 74, requester_dst = 75;
     const auto request = connection(mesh, requester, contested);
     const auto incumbent = connection(mesh, source, sink);
-    const Route prefix{mesh.pin(source, output_local, true),
-        mesh.jump(source, departure, output_local, departure_dst, 0, true)};
+    auto prefix_jump = mesh.jump(source, departure, output_local, departure_dst, 0, true);
+    // The compact departure owns this DST in the original route.
+    prefix_jump.owns_landing = false;
+    const Route prefix{mesh.pin(source, output_local, true), prefix_jump};
     const auto paired_jump = mesh.jump(departure, contested, departure_dst, contested_dst);
     const auto old_return = mesh.jump(contested, rejoin, contested_dst, rejoin_dst);
     Route tail;
@@ -115,6 +117,10 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
         require(work(Engine::preemption_replacement) - before <= 32,
                 "replacement search rediscovered the intact downstream route");
         expectPath(mesh.route(incumbent), bypass);
+        auto &retained_arrival = mesh.tile(departure);
+        require(retained_arrival.cb.dst_busy.nodes.testBit(departure_dst) &&
+                    !findNetOwnersByNode(retained_arrival, CB_NODE_DST, departure_dst).empty(),
+                "the incumbent lost its retained arrival when the old compact departure was replaced");
         request.to->wires.push_back(std::move(requested));
         const size_t binding = attachNetRoute(*request.net, *request.to, 0, request.from, request.to,
                                               request.from_port, request.to_port, request.net_name);
@@ -125,7 +131,7 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     mesh.audit();
     active.finish(replaced);
 }
-// Validate a paired Grounding cut and its atomic return to a single incumbent's retained DST.
+// Validate a paired Grounding cut while preserving the incumbent's origin and downstream DSTs.
 // Called by case518() for both Grounding entry points, nested Trunks and a blocked departure.
 
 void case518()
