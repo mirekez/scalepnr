@@ -3931,6 +3931,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         grounding_budget_exhausted = false;
         const auto *source_crossbar = mapped_driver_crossbar();
         const bool single_remote_connection = mapped_driver_is_remote(source_crossbar);
+        const bool remote_moved_input = reconnecting_moved_input && !anchors.empty() &&
+                                        single_remote_connection;
         const bool nearby_held_takeoff = source_crossbar && targets.size() == 1 &&
             !single_remote_connection && (immediate_moved_input || (protected_endpoint && anchors.empty()));
         // Reaching a retained DST gives a branch a chance to route. A separate
@@ -3955,7 +3957,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::ordinary, short_trunk_hops);
 
         const int short_takeoff_hops = movingSourceSearchDepth();
-        if (!result.success && (nearby_held_takeoff || sink_held_by_parent || check_fanout_takeoff) &&
+        if (!result.success && (nearby_held_takeoff || sink_held_by_parent || check_fanout_takeoff ||
+                                remote_moved_input) &&
             !free_source_disconnected && (nearby_held_takeoff ||
              shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops)))
         {

@@ -1,5 +1,7 @@
 #include "Mesh.h"
 
+#include <algorithm>
+
 namespace routing_engines
 {
 
@@ -48,14 +50,61 @@ void checkWiderFixedInput(bool free_route)
 // Check that a moved input prefers free wider routing and can still use a proved occupied Takeoff.
 // Called by case781() with and without the free route.
 
+
+void checkWiderFixedTrunkWithRetainedPrefix()
+{
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver_tile{2, 9}, held_sink{2, 0}, prefix_tip{2, 2};
+    auto task = connection(mesh, driver_tile, held_sink);
+    const Route prefix{mesh.pin(driver_tile, output_local, true),
+                       mesh.jump(driver_tile, {2, 3}, output_local, landing_node, 0, true),
+                       mesh.jump({2, 3}, prefix_tip, landing_node)};
+    const auto expected = mesh.line({driver_tile, {3, 8}, {9, 8}, {9, 2}, {3, 1}, held_sink});
+    mesh.finalize();
+    mesh.store(task, prefix);
+    mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.audit();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.fanout_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(task.to);
+    require(!router.routeTaskIsComplete(task), "the fixture needs an unfinished retained input trunk");
+    pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
+    const bool connected = traceMovingConnection(router, task, true,
+                                                  MovingForwardProbe::before_endpoint_relocation);
+    require(connected, "the held trunk skipped its free wider Takeoff at the current driver");
+    const auto used_wider_takeoff = [](const auto &event)
+    {
+        return event.contains("phase=source_backward") &&
+               event.contains("wider_retry=true") && event.contains("success=true");
+    };
+    // Identify the placed Backward proof that widened after seeing a later JUMP.
+    // Called by any_of() over the held connection's search decisions.
+    require(std::ranges::any_of(router.failure_decisions, used_wider_takeoff),
+            "the free path did not use the placed driver's seven-Tile retry");
+    require(request.finish(connected) && router.route_stats.preempt_success == 0,
+            "the free placed proof displaced another route");
+    expectPath(mesh.route(task), expected);
+    require(task.from->coord == driver_tile && task.to->coord == held_sink,
+            "the placed check moved one of its endpoints");
+    require(router.pending_route_todo.empty(), "the held input was deferred");
+    mesh.audit();
+}
+// Reconnect an unfinished held input beyond the ordinary overshoot allowance.
+// Called by case781() using a retained prefix that cannot reach the new sink.
+
 } // namespace
 
 void case781()
 {
     checkWiderFixedInput(true);
     checkWiderFixedInput(false);
+    checkWiderFixedTrunkWithRetainedPrefix();
 }
-// Exercise both outcomes for a nested fixed input before preemption.
+// Exercise free and occupied nearby Takeoffs and a remote held trunk with a retained prefix.
 // Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
 
 } // namespace routing_engines

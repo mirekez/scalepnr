@@ -127,8 +127,8 @@ for the active connection.
   A held input with no retained branch checks its nearby mapped driver
   with a bounded Backward trace before tracing forward from that driver.
   If a moved Generic input's retained prefix fails to reach the new LOCAL,
-  give its nearby mapped driver the same free Backward check. Retry within
-  seven Tiles using the remaining work when an eligible JUMP needs it.
+  check its mapped driver with a free Backward trace even when it is remote.
+  Retry within seven Tiles using the remaining work when an eligible JUMP needs it.
   If a held connection fails within five Tiles of overshoot and the trace
   encountered a JUMP that fits within seven, try one free search with
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.
