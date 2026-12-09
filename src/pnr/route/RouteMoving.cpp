@@ -5552,13 +5552,21 @@ bool RouteDesign::sinkMoving(
         for (rtl::Inst *member : move_cluster)
             scan_start_positions.push_back(member->pos);
 
-        std::unordered_map<Tile *, CBState> forward_base_states;
+        std::unordered_map<Tile *, CBState> detailed_base_states;
+        const RouteDiagnostic::Saved *probe_base_states = nullptr;
         auto candidate_base = [&](Tile *tile) -> const CBState &
         {
-            auto found = forward_base_states.find(tile);
-            return found == forward_base_states.end() ? tile->cb
-                                                      : found->second;
+            if (probe_base_states)
+            {
+                const auto found = std::ranges::find(*probe_base_states, tile,
+                                                     &RouteDiagnostic::Saved::value_type::first);
+                return found == probe_base_states->end() ? tile->cb : found->second;
+            }
+            const auto found = detailed_base_states.find(tile);
+            return found == detailed_base_states.end() ? tile->cb : found->second;
         };
+        // Find the committed Crossbar state before the current trial path leased nodes.
+        // Called by candidate diagnostics, replay, and congestion audit in scan_move_candidate().
 
         // Candidate positions are discovered by the route, never by a geometric
         // placement scan. Retain the exact source-to-branch proof for
@@ -6446,16 +6454,27 @@ bool RouteDesign::sinkMoving(
                 ++route_stats.moving_observer_calls;
                 if (replaying)
                     ++replay_states;
-                forward_base_states.clear();
-                // This copy serves candidate diagnostics, not placement or
-                // routing. Recheck each probe so a later diagnostic replay gets
-                // fresh snapshots.
-                if (!replaying && !packing_audit && !packing_trace_enabled())
-                    return;
+                detailed_base_states.clear();
+                probe_base_states = nullptr;
+                // The ordinary report reads snapshots during the terminal probe.
+                // The detailed diagnostics also use the last copy in later probes.
+                if (!replaying && !packing_audit)
+                {
+                    if (!packing_trace_enabled())
+                        return;
+                    if (!detailed_packing_trace)
+                    {
+                        probe_base_states = &saved;
+                        return;
+                    }
+                }
                 route_stats.moving_observer_state_copies += saved.size();
                 for (const auto &[tile, cb] : saved)
-                    forward_base_states.emplace(tile, cb);
+                    detailed_base_states.emplace(tile, cb);
             };
+            // Supply the current path snapshots and retain copies for detailed diagnostics.
+            // Called by RouteDiagnostic::before_probe() during each Forward placement trace.
+            // A detailed snapshot requires copying each saved Tile's distinct Crossbar state.
 
             std::ostream *decisions =
                 replaying ? &replay_decisions
@@ -6533,6 +6552,7 @@ bool RouteDesign::sinkMoving(
                 const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = 0,
                                      size_t first_landing_work = full_search_states_per_hop)
                 {
+                    const on_return clear_probe_snapshots([&] { probe_base_states = nullptr; });
                     return routeForwardToPlacement(
                         starts, docking, expansion_limit, decisions, observe, trace_aim,
                         nullptr, replay_failed_candidates ? &replay_deadends : nullptr,

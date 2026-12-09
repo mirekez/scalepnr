@@ -290,6 +290,8 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   require(f.complete(*f.foreign,*f.foreign_sink),"protected foreign route lost its completion");
   const auto *owner=f.route(*f.signal,*f.owner);
   const auto *sibling=f.route(*f.signal,*f.stable);
+  // The per-connection scope restores the stage flag while the exception unwinds.
+  // The failure message and recorded decision identify where the request ended.
   const bool failed_in_moving=std::ranges::any_of(f.tech.route.failure_decisions, [](const auto &event) {
     return event.contains("FAILED stage=\"Moving Trunks\" net=\"request_sink_") &&
            event.contains("hard=true");
