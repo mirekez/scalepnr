@@ -12,6 +12,7 @@
 
 namespace fpga
 {
+struct CBState;
 struct Tile;
 struct TileJumpTarget;
 struct Wire;
@@ -411,6 +412,8 @@ NodeMask blockedTransitLocals(fpga::Tile &tile);
 // Keep all intermediate leases active through a physical hop.
 // Called by TraceRouteForward::next() and TraceRouteBackward::next().
 bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
+                       absl::FunctionRef<bool()> visit);
+bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit);
 
 // Borrow the three direct-connectivity masks for this arrival node.

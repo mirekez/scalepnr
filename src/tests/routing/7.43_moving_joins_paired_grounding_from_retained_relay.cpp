@@ -271,6 +271,66 @@ void checkRetainedGroundingWithOccupiedJoint(bool overshooting_corridor)
 // Called by case743() with a free terminal DST, with and without an overshooting approach.
 // Each lane in the disconnected corridor must resolve to a distinct JUMP at every Tile.
 
+void checkRetainedGroundingContinuesAfterRefusal()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, branch_point{2, 4}, sibling_at{2, 3}, sink{8, 4};
+    constexpr Coord shared_with_victim{5, 4}, first_last_hop{7, 4};
+    constexpr Coord other_relay{4, 2}, other_last_hop{6, 3};
+    constexpr Coord victim_source{8, 1}, victim_sink{8, 6};
+    constexpr int victim_entry = 90, victim_terminal = 92, terminal = 41, joint = 63;
+    auto &driver = mesh.cell(source, "resume_driver", {{"O", true}});
+    auto &sibling = mesh.cell(sibling_at, "resume_sibling", {{"I0", false}});
+    auto &load = mesh.cell(sink, "resume_sink", {{"I0", false}});
+    driver.outline.fixed = load.outline.fixed = true;
+    auto &net = mesh.net(driver, "O", sibling, "I0", "resume");
+    mesh.net(driver, "O", load, "I0", "resume");
+    const auto seed = mesh.task(net, driver, sibling);
+    auto branch = mesh.task(net, driver, load);
+    branch.fanout = true;
+    const auto seed_route = mesh.line({source, branch_point, sibling_at});
+    mesh.jump(branch_point, shared_with_victim, landing_node, 80);
+    mesh.jump(shared_with_victim, first_last_hop, 80, 81);
+    mesh.jump(first_last_hop, sink, 81, terminal);
+    Route expected{seed_route[0], seed_route[1],
+        mesh.jump(branch_point, other_relay, landing_node, 83),
+        mesh.jump(other_relay, other_last_hop, 83, 84),
+        mesh.jump(other_last_hop, sink, 84, terminal)};
+    mesh.ground(expected, sink, terminal, input_local, joint);
+
+    const auto victim = connection(mesh, victim_source, victim_sink);
+    Route original{mesh.pin(victim_source, output_local, true),
+        mesh.jump(victim_source, sink, output_local, victim_entry, 0, true),
+        mesh.jump(sink, victim_sink, victim_entry, victim_terminal, 0, false, joint)};
+    mesh.ground(original, victim_sink, victim_terminal);
+    Route bypass{original[0], original[1],
+        mesh.jump(sink, shared_with_victim, victim_entry, 80, 1),
+        mesh.jump(shared_with_victim, victim_sink, 80, victim_terminal, 1)};
+    mesh.ground(bypass, victim_sink, victim_terminal);
+    mesh.finalize();
+    mesh.store(seed, seed_route);
+    mesh.store(victim, original);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.fanout_preemption_enabled = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
+    const auto before = work(Engine::backward_join);
+    require(pnr::route_detail::traceMovingConnection(router, branch, true,
+        pnr::route_detail::MovingForwardProbe::protected_endpoint), "neither retained route passed replacement proof");
+    const auto expanded = work(Engine::backward_join) - before;
+    require(request.finish(true), "the retained route and its replacement did not finish together");
+    expectPath(mesh.route(branch), expected);
+    expectPath(mesh.route(seed), seed_route);
+    expectPath(mesh.route(victim), bypass);
+    mesh.audit();
+    require(expanded < 22, "retained candidate search expanded " + std::to_string(expanded) + " states");
+}
+// Choose the retained route that leaves the incumbent's only bypass available.
+// Called by case743() to detect restarting reverse search after the first complete route is refused.
+
 } // namespace
 
 void case743()
@@ -281,6 +341,7 @@ void case743()
     checkReservedGroundingAfterFreeTrace(true);
     checkRetainedGroundingWithOccupiedJoint(false);
     checkRetainedGroundingWithOccupiedJoint(true);
+    checkRetainedGroundingContinuesAfterRefusal();
 }
 // Exercise both outcomes of the occupied retained Grounding proof.
 // Called by runRoutingEngineRegression() for 7.43_moving_joins_paired_grounding_from_retained_relay.

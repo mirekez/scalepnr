@@ -1,6 +1,8 @@
 #include "Mesh.h"
 #include "TraceRouteBackward.h"
 
+#include <sstream>
+
 namespace routing_engines
 {
 void case784()
@@ -14,6 +16,13 @@ void case784()
     Route expected{mesh.jump(retained, relay, landing_node),
                    mesh.jump(relay, sink, landing_node)};
     mesh.ground(expected, sink, landing_node);
+    constexpr int first_decoy = 80, decoy_count = 24;
+    for (int i = 0; i < decoy_count; ++i)
+    {
+        const int node = first_decoy + i;
+        mesh.arc(relay, CB_NODE_DST, node, CB_NODE_JOINT, node);
+        mesh.arc(relay, CB_NODE_JOINT, node, CB_NODE_SRC, expected[1].jump);
+    }
     mesh.finalize();
     mesh.store(trunk, trunk_path);
 
@@ -26,11 +35,14 @@ void case784()
     trace.docking = &endpoints;
     trace.retained_anchors = &anchors;
     trace.engine = Engine::backward_join;
-    const auto single_jump = trace.run(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 1);
+    std::ostringstream decisions;
+    const auto single_jump = trace.run(sink_tile, {}, retained, index, &decisions, &ingress, {}, nullptr, 1);
     require(!single_jump.success && single_jump.fragments.empty(),
             "a single JUMP cannot reach the retained arrival through the relay");
     require(single_jump.expanded == 1,
             "the final reverse JUMP opened " + std::to_string(single_jump.expanded) + " states");
+    require(!decisions.str().contains("RETAINED_BACKWARD_PREDECESSOR"),
+            "the last hop traced Crossbar paths on a Tile without a retained arrival");
 
     const auto two_jumps = trace.run(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 2);
     require(two_jumps.success && two_jumps.completed_from_anchor && two_jumps.anchor_id == 0,
@@ -41,4 +53,5 @@ void case784()
 }
 // Reject unrelated final reverse arrivals and keep the same route eligible at a larger hop limit.
 // Called by runRoutingEngineRegression() for 7.84_retained_grounding_skips_unrelated_final_arrivals.
+// Each decoy DST needs its own JOINT chain to the relay's SRC.
 }

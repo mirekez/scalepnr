@@ -28,6 +28,7 @@ struct FixedDriverTakeoff
 struct TraceRouteBackward
 {
     using TerminalIngress = BackwardTerminalIngress;
+    using RetainedCandidate = absl::FunctionRef<bool(size_t, const std::vector<fpga::Wire> &)>;
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
@@ -35,6 +36,7 @@ struct TraceRouteBackward
     RouteOvershoot overshoot;
     const RouteLandingOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
+    const RetainedCandidate *accept_retained_candidate = nullptr;
     size_t *moving_work_left = nullptr;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;
     size_t max_expansions = 32768;
@@ -233,6 +235,7 @@ struct TraceRouteBackward
               const RetainedBounds *retained_bounds,
               const RoutePlacementBounds *placement_bounds,
               size_t nearby_takeoff_limit,
+              BackwardTakeoffStateView *path_states,
               BridgeTakeoffWork *bridge_work = nullptr);
 
     // Finish only at the driver on an occupied first jump.
@@ -258,6 +261,7 @@ struct TraceRouteBackward
         size_t *takeoff_work_left;
         size_t hop_limit;
         size_t nearby_takeoff_limit;
+        BackwardTakeoffStateView *path_states;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;

@@ -577,12 +577,20 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst)
 bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit)
 {
+    return withTransitLeases(tile.cb, path, visit);
+}
+// Keep the intermediate node marks on the live Crossbar through a physical hop.
+// Called by TraceRouteForward::next().
+
+bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
+                       absl::FunctionRef<bool()> visit)
+{
     if (!routeSearchHasStackRoom())
         return false;
     if (!path)
         return visit();
     auto &occupied = path->bridge.type == fpga::CB_NODE_LOCAL
-        ? tile.cb.local_busy.nodes : tile.cb.joint_busy.nodes;
+        ? state.local_busy.nodes : state.joint_busy.nodes;
     const int node = path->bridge.node;
     struct IntermediateLease
     {
@@ -600,8 +608,10 @@ bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
     };
     const IntermediateLease lease{occupied, node, occupied.testBit(node)};
     occupied.setBit(node);
-    return withTransitLeases(tile, path->previous, visit);
+    return withTransitLeases(state, path->previous, visit);
 }
+// Keep intermediate node marks in the selected Crossbar state until the hop returns.
+// Called by TraceRouteBackward::next(), the Tile overload and recursively for each intermediate node.
 
 
 #endif

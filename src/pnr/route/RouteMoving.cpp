@@ -2965,16 +2965,24 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         ? std::min(short_work_left, entry_work_limit) : grounding_work;
                     bool wider_landing_seen = false;
                     trace.overshoot.wider_landing_seen = &wider_landing_seen;
-                    const TakeoffPathAccept accept = [&](std::span<const Wire> path)
+                    const auto accept_candidate = [&](size_t anchor, const std::vector<Wire> &path)
                     {
-                        return std::ranges::none_of(entry_work.refused, [&](const auto &old)
+                        if (path.empty() || std::ranges::any_of(entry_work.refused, [&](const auto &old)
                         {
                             return std::ranges::equal(old, path, samePhysicalFragment);
-                        });
+                        }))
+                            return false;
+                        auto candidate = path;
+                        candidate.back() = endpoint(*target, pin);
+                        if (claim_grounding(anchor, std::move(candidate), {target->coord, CB_NODE_SRC, -1}, false))
+                            return true;
+                        entry_work.refused.push_back(path);
+                        return false;
                     };
-                    // Exclude the exact suffix whose owner could not be replaced.
-                    // Called by TraceRouteBackward::next() at an eligible retained DST.
-                    trace.accept_route = &accept;
+                    // Verify a candidate and leave the reverse search on its current stack after a refusal.
+                    // Called by TraceRouteBackward::next() before accepting a retained route.
+                    const TraceRouteBackward::RetainedCandidate accept{accept_candidate};
+                    trace.accept_retained_candidate = &accept;
                     while (search_work && grounding_work && !stop_trace())
                     {
                         search_work = std::min(search_work, grounding_work);
@@ -3024,13 +3032,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             }
                             break;
                         }
-                        const auto original_pin = suffix.fragments.back();
-                        suffix.fragments.back() = endpoint(*target, pin);
-                        if (claim_grounding(suffix.anchor_id, std::move(suffix.fragments),
-                                            {target->coord, CB_NODE_SRC, -1}, false))
-                            return true;
-                        suffix.fragments.back() = original_pin;
-                        entry_work.refused.push_back(std::move(suffix.fragments));
+                        return true;
                     }
                     return false;
                 };

@@ -494,8 +494,10 @@ brings the search closest to the retained origin. Leave part of the search
 allowance for other direct predecessors of the same SRC. Charge each attempt
 to its root. Try paths of up to eight JUMPs from the selected ingress before
 deepening, within the same ingress timer and search allowance.
-At the hop limit, skip free arrivals that cannot end the route at a retained
-DST. A deeper pass can still use those arrivals as transit.
+At the hop limit, skip a Crossbar without a retained DST before tracing
+its internal paths. If the Crossbar has a retained DST, skip arrivals
+that cannot end the route there. A deeper pass can still use those
+arrivals as transit.
 When a sink placement requires an occupied Takeoff, Moving proves the complete
 request and every affected owner's replacement before selecting that placement.
 It checks the Takeoff again at the fixed placement and tries the next candidate
@@ -1347,7 +1349,15 @@ each affected lease. Preserve surviving source-connected prefixes and
 any sibling route that needs them.
 During occupied Grounding, reuse a refused ownership preview for the same
 incoming SRC and terminal path across retained approaches to that input.
-An unsuccessful replacement proof still allows a different requester path.
+For a reverse approach, keep temporary path marks separate from the live
+leases so the replacement proof can run at the retained DST. A refused
+proof continues the same reverse search with its remaining work.
+When a proposed Grounding cuts the sole victim at its input Crossbar,
+check that its input can still reach a retained origin or a free DST
+through local predecessors. Include the leases released by the cut and
+exclude the contested nodes. A closed predecessor graph rules out the
+terminal before tracing the requester's approaches. An incomplete check
+leaves the terminal eligible for the complete replacement proof.
 
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other
