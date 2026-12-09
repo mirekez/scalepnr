@@ -3891,7 +3891,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Keep the complete route under its exact driver start and mapped input pin.
     // Called by try_mapped_takeoff() and try_held_partial_takeoff().
 
-    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe, nearby_wider_arrivals };
+    enum class MappedTakeoffProbe
+    {
+        ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe,
+        nearby_wider_arrivals, remote_wider_arrivals
+    };
     bool wider_takeoff_untried = false;
     bool full_wider_fanout_takeoff_tried = false;
     const auto try_mapped_takeoff = [&](size_t &search_work,
@@ -3903,8 +3907,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             return false;
         const bool remote_driver = mapped_driver_is_remote(source);
         const bool nearby_wider_arrivals = probe == MappedTakeoffProbe::nearby_wider_arrivals;
-        if ((nearby_wider_arrivals && (remote_driver || stop_trace())) ||
-            (!remote_driver && !nearby_wider_arrivals && probe != MappedTakeoffProbe::wide_only &&
+        const bool remote_wider_arrivals = probe == MappedTakeoffProbe::remote_wider_arrivals;
+        const bool wider_arrival_probe = nearby_wider_arrivals || remote_wider_arrivals;
+        if ((nearby_wider_arrivals && remote_driver) || (remote_wider_arrivals && !remote_driver) ||
+            (wider_arrival_probe && stop_trace()) ||
+            (!remote_driver && !wider_arrival_probe && probe != MappedTakeoffProbe::wide_only &&
              probe != MappedTakeoffProbe::allow_nearby))
             return false;
         auto &target = *targets.front();
@@ -3912,33 +3919,34 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         for (const auto &start : source_starts)
             output.setBit(std::get<1>(start));
         const std::array takeoffs{FixedDriverTakeoff{source, output}};
-        const bool wide_takeoff = probe == MappedTakeoffProbe::wider_after_probe ||
+        const bool wide_takeoff = remote_wider_arrivals || probe == MappedTakeoffProbe::wider_after_probe ||
             ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only ||
               nearby_wider_arrivals) &&
              placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord));
         if ((probe == MappedTakeoffProbe::wide_only || nearby_wider_arrivals) && !wide_takeoff)
             return false;
         const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
-        const bool wider_fanout_takeoff = moving_fanout && wide_takeoff && !short_trunk_probe && !nearby_wider_arrivals;
+        const bool wider_fanout_takeoff = moving_fanout && wide_takeoff && !short_trunk_probe && !wider_arrival_probe;
         if (wider_fanout_takeoff && full_wider_fanout_takeoff_tried)
             return false;
         const auto available_pins = placed_input_pins(target);
         auto index = router.backwardResolveIndex(target.coord, radius);
         const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
-        if (nearby_wider_arrivals)
+        if (wider_arrival_probe)
         {
             const size_t before = search_work;
             const bool shallow_suffix = hop_limit != std::numeric_limits<size_t>::max();
             const size_t suffix_hops = shallow_suffix ? hop_limit : initial_moving_placement_hops;
-            const size_t suffix_states = shallow_suffix
-                ? 3 * full_search_states_per_hop / 2 : full_search_states_per_hop / 2;
-            const size_t ingress_states = shallow_suffix
+            const size_t suffix_states = remote_wider_arrivals ? 2 * full_search_states_per_hop
+                : shallow_suffix ? 3 * full_search_states_per_hop / 2 : full_search_states_per_hop / 2;
+            const size_t ingress_states = shallow_suffix && !remote_wider_arrivals
                 ? full_search_states_per_hop / 2 : full_search_states_per_hop;
             auto route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
                 index, search_work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
                 suffix_hops, suffix_states, ingress_states);
             connection_event(std::format(
-                "CONNECTION_END phase=source_nearby_wider_arrivals net=\"{}\" states_used={} success={}",
+                "CONNECTION_END phase={} net=\"{}\" states_used={} success={}",
+                remote_wider_arrivals ? "source_remote_fanout_arrivals" : "source_nearby_wider_arrivals",
                 task.net_name, before - search_work, route.success));
             return finish_placed_takeoff(target, route);
         }
@@ -4287,8 +4295,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (!remote_before_reserve && !nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
+                constexpr size_t remote_fanout_suffix_hops = 3 * initial_moving_placement_hops / 2;
+                const bool check_remote_takeoff = relocating_fanout && free_top_level_probe &&
+                    grounding_component_spent && has_near_and_remote_anchors();
                 if (!joined && !placed_takeoff_tried &&
-                    try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::nearby_wider_arrivals))
+                    (try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::nearby_wider_arrivals) ||
+                     (check_remote_takeoff &&
+                      try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::remote_wider_arrivals,
+                                         remote_fanout_suffix_hops))))
                 {
                     result_starts = &source_starts;
                     result_prefixes = &source_prefixes;
