@@ -70,6 +70,7 @@ void case511();
 void case512();
 void case513();
 void case514();
+void case515();
 void case70();
 void case71();
 void case72();
@@ -207,6 +208,7 @@ void case860();
 void case861();
 void case862();
 void case863();
+void case864();
 void case91();
 void case92();
 void case101();
@@ -290,7 +292,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.11_held_fanout_limits_replacement_work", case511},
         Test{"5.12_placed_moving_reconnection_limits_replacement_work", case512},
         Test{"5.13_fanout_shares_compact_grounding_prefix", case513},
-        Test{"5.14_fanout_shares_grounding_work_between_branches", case514},
+        Test{"5.14_replacement_shares_earlier_retained_prefix", case514},
+        Test{"5.15_fanout_shares_grounding_work_between_branches", case515},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
@@ -428,6 +431,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.61_moving_input_checks_free_wider_takeoff", case861},
         Test{"8.62_placed_trunk_checks_occupied_grounding", case862},
         Test{"8.63_moving_input_checks_free_takeoff_after_forward_failure", case863},
+        Test{"8.64_moving_input_checks_long_direct_takeoff", case864},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

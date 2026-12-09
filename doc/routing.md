@@ -258,6 +258,9 @@ for the active connection.
   For a held Fanout input without a partial path, try short occupied Grounding
   from the retained tree. Then try a short proof from the placed driver with
   bounded approach and replacement work before searching the retained tree deeper.
+  When a free direct Takeoff leads to the mapped input of a moved cell,
+  try it during the immediate driver check, including when the JUMP crosses
+  the direction-switch distance.
   When a retained DST on the sink Crossbar needs a return through other
   Tiles, check short returns first. If the placed driver is remote, try
   its free route before spending the remaining work on longer returns.
@@ -1244,6 +1247,8 @@ A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical
 inputs when they share the same physical input, driver and preceding route.
+A victim with a different input can also branch from the proved replacement
+when its retained route shares the earlier prefix from the same driver.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that

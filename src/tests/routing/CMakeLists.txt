@@ -63,7 +63,8 @@ set(routing_engine_cases
     5.11_held_fanout_limits_replacement_work
     5.12_placed_moving_reconnection_limits_replacement_work
     5.13_fanout_shares_compact_grounding_prefix
-    5.14_fanout_shares_grounding_work_between_branches
+    5.14_replacement_shares_earlier_retained_prefix
+    5.15_fanout_shares_grounding_work_between_branches
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
@@ -201,6 +202,7 @@ set(routing_engine_cases
     8.61_moving_input_checks_free_wider_takeoff
     8.62_placed_trunk_checks_occupied_grounding
     8.63_moving_input_checks_free_takeoff_after_forward_failure
+    8.64_moving_input_checks_long_direct_takeoff
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
