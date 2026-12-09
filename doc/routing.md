@@ -1472,6 +1472,8 @@ call inside a destination move, first try a bounded detour to the exact DST
 where the affected routes rejoin their retained tails. This proof applies
 to a single route and to branches that share the affected segment. Reserve
 all nodes in the requester and the common prefix while proving the detour.
+For one affected route, use the ordinary JUMP depth bound within the
+reserved return allowance.
 Keep the downstream leases and publish the detour after every affected route
 passes the visit checks.
 The same shared-return proof can replace a transit segment when the requester

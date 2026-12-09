@@ -5125,8 +5125,9 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
                             3 * route_detail::full_search_states_per_hop / 2);
     const auto before = probe;
     const auto stopped = [&] { return probe == 0 || interrupted(); };
+    const size_t hop_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
     const bool found = proveReplacementSuffix(router, start, end, binding, released, reserved,
-                                               distances, path, probe, stopped, 8);
+                                               distances, path, probe, stopped, hop_limit);
     work_left -= before - probe;
     if (diagnose || found)
         PNR_LOG1("ROUT", "PREEMPTION_TRANSIT_RETURN owners={} from=({},{})/DST_{} to=({},{})/DST_{} "
@@ -5151,7 +5152,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
         publishVictimRoutes(proofs);
     return true;
 }
-// Prove a detour from a retained prefix to the exact arrival of one or more intact downstream routes.
+// Prove a detour to the exact retained arrival, using the ordinary path depth for a single affected route.
 // Called by replacePreemptionVictims() for paired JUMPs and shared transit JOINTs in Moving Trunks.
 
 static bool replacePreemptionVictims(RouteDesign &router,
