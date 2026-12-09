@@ -701,6 +701,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 crossesFixedSinkTooFar(tile.coord, arrival_tile.coord, route_origin, transit_overshoot))
                 continue;
             RetainedBounds predecessor_bounds{};
+            fpga::Coord predecessor_hint = source_hint;
             if (retained_bounds)
             {
                 predecessor_bounds = *retained_bounds;
@@ -723,6 +724,31 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                         *decisions << "RETAINED_BACKWARD_OVERSHOOT tile=(" << tile.coord.x << ','
                                    << tile.coord.y << ") src=" << source->src << '\n';
                     continue;
+                }
+
+                if (!predecessor_bounds.contains(source_hint))
+                {
+                    int closest = std::numeric_limits<int>::max();
+                    for (const auto &[anchor, route] : *retained_anchors)
+                    {
+                        const auto origin = anchor.first->coord;
+                        if (!predecessor_bounds.contains(origin))
+                            continue;
+                        const int distance = routeDistance(tile.coord, origin);
+                        if (std::tie(distance, origin.x, origin.y) <
+                            std::tie(closest, predecessor_hint.x, predecessor_hint.y))
+                        {
+                            closest = distance;
+                            predecessor_hint = origin;
+                        }
+                    }
+
+                    if (closest == std::numeric_limits<int>::max())
+                        continue;
+                    if (decisions)
+                        *decisions << "RETAINED_BACKWARD_HEADING tile=(" << tile.coord.x << ','
+                                   << tile.coord.y << ") aim=(" << predecessor_hint.x << ','
+                                   << predecessor_hint.y << ")\n";
                 }
             }
             if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
@@ -851,7 +877,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             BridgeTakeoffWork approach_work{0, 0};
             bool tried_continuation = false;
             const bool remote_retained = direct && retained_anchors &&
-                !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                !withinSearchWindow(ingress.tile->coord, predecessor_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
             const auto &direct_arrivals = masks->source_dsts.get(source->src).nodes;
             auto untried_direct_arrivals = remote_retained
                 ? direct_arrivals & ~tile.cb.dst_busy.nodes : NodeMask{};
@@ -951,7 +977,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress,
                                             probe_parent_budget,
                                             placement_bounds ? &predecessor_placement : nullptr)
-                        : next(tile, dst, source_hint, index, decisions, result,
+                        : next(tile, dst, predecessor_hint, index, decisions, result,
                                share_retained_work ? branch_stopped : stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
                                share_retained_work ? branch_work : remaining_expansions,
@@ -980,7 +1006,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             const int preferred = remote_retained && depth + 1 < limit
                 ? preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
-                    *retained_anchors, source_hint, ingress.tile->coord, overshoot.tiles, index, search_stopped)
+                    *retained_anchors, predecessor_hint, ingress.tile->coord, overshoot.tiles, index, search_stopped)
                 : -1;
             if (preferred >= 0 && !search_stopped())
             {
@@ -991,7 +1017,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     return true;
             }
             const bool joined = visitBackwardTransit(*tile.cb_type, *masks, backwardDirections(index, tile),
-                source_hint - tile.coord, source->src, blocked_locals, blocked_joints,
+                predecessor_hint - tile.coord, source->src, blocked_locals, blocked_joints,
                 [&](int dst, const CrossbarPath *path)
                 {
                     return dst != preferred && visit_predecessor(dst, path);
@@ -1018,7 +1044,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         return false;
     };
-    // Follow all compatible incoming JUMPs for this phase and its branch limit.
+    // Follow incoming JUMPs and aim at a compatible retained branch when a JUMP excludes the previous one.
     // Called by the direct pass and each bridged pass in next().
 
     if (follow(CrossbarTransit::direct, depth_limit, cutoff))

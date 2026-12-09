@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "TraceRouteBackward.h"
 
 #include <algorithm>
 
@@ -80,11 +81,59 @@ static void checkRemoteRetainedGrounding(bool wide, bool nested = false)
 // Check the free Grounding path to the remote retained DST after the nearby probe fails.
 // Called by case780() for ordinary and wider probes and for a nested Fanout.
 
+static void checkRetainedHeadingAfterLongJump()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{4, 9}, nearby{2, 2}, remote{8, 7};
+    constexpr Coord sink{1, 1}, departure{8, 1}, sibling{9, 9};
+    auto request = connection(mesh, driver, sink);
+    auto &other = mesh.cell(sibling, "retained_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto retained = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, nearby, remote, sibling});
+    Route expected{mesh.jump(remote, departure, landing_node),
+                   mesh.jump(departure, sink, landing_node)};
+    mesh.ground(expected, sink, landing_node);
+    for (int lane = 0; lane < 12; ++lane)
+    {
+        const int landing = 60 + lane;
+        mesh.jump({7, 2}, departure, 190, landing, lane, true);
+        mesh.arc(departure, CB_NODE_DST, landing, CB_NODE_SRC, expected[1].jump);
+    }
+
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    NodeMask input;
+    input.setBit(input_local);
+    const pnr::RouteLandingOffsets anchors{{{&mesh.tile(nearby), landing_node}, 0},
+                                         {{&mesh.tile(remote), landing_node}, 1}};
+    auto index = mesh.router.backwardResolveIndex(sink, 10);
+    const pnr::RouteEndpoints endpoints;
+    pnr::TraceRouteBackward trace;
+    trace.docking = &endpoints;
+    trace.retained_anchors = &anchors;
+    trace.max_expansions = 10;
+    size_t work_left = trace.max_expansions;
+    trace.moving_work_left = &work_left;
+    const auto result = trace.run(mesh.tile(sink), input, nearby, index, nullptr,
+                                  nullptr, {}, nullptr, 2);
+    require(result.success && result.completed_from_anchor && result.anchor_id == 1,
+            "the backward trace kept aiming at a retained DST outside the corridor");
+    expectPath(result.fragments, expected);
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+// Check that a long Grounding JUMP directs the remaining search toward a reachable retained DST.
+// Called by case780() after the placed and nested Fanout probes.
+// Each decoy JUMP has a separate live landing the old heading can try first.
+
 void case780()
 {
     checkRemoteRetainedGrounding(true);
     checkRemoteRetainedGrounding(false);
     checkRemoteRetainedGrounding(false, true);
+    checkRetainedHeadingAfterLongJump();
 }
 // Exercise early remote Grounding after a wider retry and after nearby state exhaustion.
 // Called by runRoutingEngineRegression() for 7.80_moving_checks_wider_remote_retained_grounding.

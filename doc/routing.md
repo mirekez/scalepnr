@@ -91,7 +91,9 @@ for the active connection.
   at a placed driver with a LOCAL detour outside the seven-Tile corridor gets
   one bounded probe at the same placement. Use the shorter route if the probe
   proves one. Follow resolved
-  predecessors toward the driver. Within five Tiles of a mapped driver,
+  predecessors toward the driver. If a JUMP rules out the current retained
+  branch, rank the next predecessors toward a branch still inside the compatible
+  corridor. Within five Tiles of a mapped driver,
   search forward from its output LOCAL to the exact DST reached by the backward trace.
   Check a resolved JUMP from the mapped driver's Crossbar directly when its
   arrival DST lies beyond the direction-switch distance.
