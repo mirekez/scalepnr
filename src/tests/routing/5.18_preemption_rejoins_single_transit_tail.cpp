@@ -1,0 +1,131 @@
+#include "Mesh.h"
+#include "RouteReplacementBudget.h"
+
+namespace routing_engines
+{
+
+static void checkTransitReturn(bool has_return, bool typed_grounding)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(26, 32);
+    constexpr Coord source{14, 12}, requester{13, 12}, relay{13, 13};
+    constexpr Coord departure{12, 12}, contested{12, 13}, rejoin{12, 14}, sink{12, 27};
+    constexpr int departure_dst = 72, contested_dst = 73, rejoin_dst = 74, requester_dst = 75;
+    const auto request = connection(mesh, requester, contested);
+    const auto incumbent = connection(mesh, source, sink);
+    const Route prefix{mesh.pin(source, output_local, true),
+        mesh.jump(source, departure, output_local, departure_dst, 0, true)};
+    const auto paired_jump = mesh.jump(departure, contested, departure_dst, contested_dst);
+    const auto old_return = mesh.jump(contested, rejoin, contested_dst, rejoin_dst);
+    Route tail;
+    for (int y = rejoin.y; y < sink.y; ++y)
+        tail.push_back(mesh.jump({rejoin.x, y}, {rejoin.x, y + 1}, y == rejoin.y ? rejoin_dst : landing_node));
+    mesh.ground(tail, sink, landing_node);
+    auto original = prefix;
+    original.insert(original.end(), {paired_jump, old_return});
+    original.insert(original.end(), tail.begin(), tail.end());
+
+    auto bypass = prefix;
+    bypass.push_back(mesh.jump(departure, {5, 12}, departure_dst));
+    bypass.push_back(mesh.jump({5, 12}, {5, 14}, landing_node));
+    bypass.push_back(mesh.jump({5, 14}, {5, 21}, landing_node));
+    bypass.push_back(mesh.jump({5, 21}, {5, 20}, landing_node));
+    bypass.push_back(mesh.jump({5, 20}, {5, 18}, landing_node));
+    constexpr int bypass_dst = 76;
+    bypass.push_back(mesh.jump({5, 18}, contested, landing_node, bypass_dst));
+    if (has_return)
+        mesh.arc(contested, CB_NODE_DST, bypass_dst, CB_NODE_SRC, old_return.jump);
+    auto final_jump = old_return;
+    final_jump.local = bypass_dst;
+    bypass.push_back(final_jump);
+    bypass.insert(bypass.end(), tail.begin(), tail.end());
+
+    const auto entry = mesh.jump(requester, relay, output_local, requester_dst, 0, true);
+    const auto approach = mesh.jump(relay, departure, requester_dst, requester_dst);
+    mesh.arc(departure, CB_NODE_DST, requester_dst, CB_NODE_SRC, paired_jump.jump);
+    auto last = paired_jump;
+    last.local = requester_dst;
+    Route requested{mesh.pin(requester, output_local, true), entry, approach};
+    if (typed_grounding)
+    {
+        Wire edge;
+        edge.type = Wire::WIRE_ROUTE_EDGE;
+        edge.from = edge.to = departure;
+        edge.from_node_type = CB_NODE_DST;
+        edge.from_node = requester_dst;
+        edge.to_node_type = CB_NODE_SRC;
+        edge.to_node = last.jump;
+        requested.push_back(edge);
+        edge.to = contested;
+        edge.from_node_type = CB_NODE_SRC;
+        edge.from_node = last.jump;
+        edge.to_node_type = CB_NODE_DST;
+        edge.to_node = last.dst;
+        requested.push_back(edge);
+    }
+    else
+        requested.push_back(last);
+    mesh.ground(requested, contested, contested_dst);
+    fillTilePinEndpoint(requested.front(), *request.from, request.from_port, TILE_PIN_OUTPUT);
+    fillTilePinEndpoint(requested.back(), *request.to, request.to_port, TILE_PIN_INPUT);
+    mesh.finalize();
+    mesh.store(incumbent, original);
+    mesh.audit();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    const std::vector<RouteCutNode> cuts{{departure, CB_NODE_SRC, paired_jump.jump},
+                                        {contested, CB_NODE_DST, paired_jump.dst}};
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+    auto &target = mesh.tile(contested);
+    NodeMask arrivals;
+    arrivals.setBit(contested_dst);
+    const auto ground = [&](std::vector<RouteCutNode> *preview)
+    {
+        return router.preemptGroundingTerminal(target, input_local, arrivals, {}, request,
+            {contested_dst, -1, -1}, preview, true, requested, &cuts.front()).dst == contested_dst;
+    };
+    // Validate the actual typed Grounding and its paired incoming SRC.
+    // Called for the read-only cut preview and the synchronous replacement.
+    auto released = previewNetRouteCut(*incumbent.net, 0, cuts);
+    if (typed_grounding)
+        require(ground(&released), "typed Grounding did not preview the paired cut");
+    const RouteReplacementBudget budget(240);
+    const auto before = work(Engine::preemption_replacement);
+    const bool replaced = pnr::commitPreparedRouteWithPreemption(requested, released, [&]
+    {
+        return typed_grounding ? ground(nullptr) : router.replacePreemptedRoutes(request, cuts, requested);
+    });
+    require(replaced == has_return, has_return ? "single transit did not rejoin its retained tail"
+                                             : "unproved return displaced a completed route");
+    if (replaced)
+    {
+        require(work(Engine::preemption_replacement) - before <= 32,
+                "replacement search rediscovered the intact downstream route");
+        expectPath(mesh.route(incumbent), bypass);
+        request.to->wires.push_back(std::move(requested));
+        const size_t binding = attachNetRoute(*request.net, *request.to, 0, request.from, request.to,
+                                              request.from_port, request.to_port, request.net_name);
+        registerNetRouteTiles(*request.net, request.to->wires.front(), binding);
+    }
+    else
+        expectPath(mesh.route(incumbent), original);
+    mesh.audit();
+    active.finish(replaced);
+}
+// Validate a paired Grounding cut and its atomic return to a single incumbent's retained DST.
+// Called by case518() for connected and disconnected return paths through both Grounding entry points.
+
+void case518()
+{
+    checkTransitReturn(true, false);
+    checkTransitReturn(false, false);
+    checkTransitReturn(true, true);
+    checkTransitReturn(false, true);
+}
+// Exercise the Moving Trunks replacement and preserve the incumbent when its return cannot be proved.
+// Called by runRoutingEngineRegression() for 5.18_preemption_rejoins_single_transit_tail.
+
+} // namespace routing_engines

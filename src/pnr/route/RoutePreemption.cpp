@@ -4961,32 +4961,39 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 // Install and lease new fragments, preserve each untouched tail, then release old unowned resources.
 // Called by replacePreemptionVictims() after every route has been proved.
 
-static bool proveSharedTransitReturn(RouteDesign &router, const std::vector<NetRouteRef> &victims,
+static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRef> &victims,
     const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester,
     size_t &work_left, absl::FunctionRef<bool()> interrupted, bool diagnose, bool publish)
 {
-    if (victims.size() < 2 || cuts.size() != 2)
+    if (victims.empty() || cuts.size() != 2 || requester.empty())
         return false;
 
-    const Wire *direct_jump = nullptr;
-    for (const auto &fragment : requester)
-    {
-        if (fragment.from == fragment.to)
-            continue;
-        if (direct_jump || fragment.type != Wire::WIRE_CROSSBAR || fragment.pos != route_detail::ROUTE_POS_SOURCE)
-            return false;
-        direct_jump = &fragment;
-    }
+    const auto last_jump = std::find_if(requester.rbegin(), requester.rend(),
+        [](const auto &fragment) { return fragment.from != fragment.to; });
+    if (last_jump == requester.rend())
+        return false;
     const auto has_cut = [&](Coord at, CBNodeNameType type, int node)
     {
         return std::ranges::any_of(cuts, [&](const auto &cut)
         { return cut.tile == at && cut.type == type && cut.node == node; });
     };
-    // Match each end of the direct JUMP to its cut.
-    // Called for the requesting SRC and DST in proveSharedTransitReturn().
+    // Match a physical JUMP end to its contested lease.
+    // Called for the requesting SRC and DST in proveTransitReturn().
     // The cuts may be listed in either order and refer to separate Tiles.
-    if (!direct_jump || !has_cut(direct_jump->from, CB_NODE_SRC, direct_jump->jump) ||
-        !has_cut(direct_jump->to, CB_NODE_DST, direct_jump->dst))
+    const bool compact_jump = last_jump->type == Wire::WIRE_CROSSBAR;
+    const bool typed_jump = last_jump->type == Wire::WIRE_ROUTE_EDGE &&
+        last_jump->from_node_type == CB_NODE_SRC && last_jump->to_node_type == CB_NODE_DST;
+    if ((!compact_jump && !typed_jump) ||
+        !has_cut(last_jump->from, CB_NODE_SRC, compact_jump ? last_jump->jump : last_jump->from_node) ||
+        !has_cut(last_jump->to, CB_NODE_DST, compact_jump ? last_jump->dst : last_jump->to_node))
+        return false;
+    const bool final_grounding = requester.back().type == Wire::WIRE_TILE_PIN &&
+        requester.back().from == last_jump->to;
+    const bool shared_direct_takeoff = victims.size() > 1 && compact_jump &&
+        last_jump->pos == route_detail::ROUTE_POS_SOURCE &&
+        std::ranges::none_of(std::next(last_jump), requester.rend(),
+                            [](const auto &fragment) { return fragment.from != fragment.to; });
+    if (!final_grounding && !shared_direct_takeoff)
         return false;
 
     struct Segment
@@ -5058,7 +5065,7 @@ static bool proveSharedTransitReturn(RouteDesign &router, const std::vector<NetR
                                                distances, path, probe, stopped, 8);
     work_left -= before - probe;
     if (diagnose || found)
-        PNR_LOG1("ROUT", "PREEMPTION_SHARED_TRANSIT owners={} from=({},{})/DST_{} to=({},{})/DST_{} "
+        PNR_LOG1("ROUT", "PREEMPTION_TRANSIT_RETURN owners={} from=({},{})/DST_{} to=({},{})/DST_{} "
                  "success={} states={}", victims.size(), start.tile.x, start.tile.y, start.node,
                  end.tile.x, end.tile.y, end.node, found, before - probe);
     if (!found || interrupted())
@@ -5080,13 +5087,13 @@ static bool proveSharedTransitReturn(RouteDesign &router, const std::vector<NetR
         publishVictimRoutes(proofs);
     return true;
 }
-// Prove one alternate between the shared transit's existing source prefix and all of its intact downstream routes.
-// Called by replacePreemptionVictims() for a paired Takeoff and Grounding cut in Moving Trunks.
+// Prove a detour from a retained prefix to the exact arrival of one or more intact downstream routes.
+// Called by replacePreemptionVictims() for a paired Grounding cut in Moving Trunks.
 
 static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
-    bool diagnose = false, bool publish_replacements = true, bool preserve_shared_transit = false)
+    bool diagnose = false, bool publish_replacements = true, bool preserve_transit_tail = false)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
@@ -5107,9 +5114,9 @@ static bool replacePreemptionVictims(RouteDesign &router,
     const auto stopped = [&] { return work_left == 0 || interrupted(); };
     // Charge reverse measurements and every victim prefix to the same replacement allowance.
     // Called while proving replacement routes and before starting the next victim.
-    if (preserve_shared_transit &&
-        proveSharedTransitReturn(router, victims, cuts, requester, work_left,
-                                 interrupted, diagnose, publish_replacements))
+    if (preserve_transit_tail &&
+        proveTransitReturn(router, victims, cuts, requester, work_left,
+                           interrupted, diagnose, publish_replacements))
         return true;
 
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, false);
@@ -5581,7 +5588,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
         2 * route_detail::full_search_states_per_hop);
     if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
-            /*preserve_shared_transit=*/route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX))
+            /*preserve_transit_tail=*/route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX))
         return false;
     for (const auto &victim : victims)
     {
@@ -6450,8 +6457,11 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 PNR_LOG1("ROUT", "PREEMPTION_GROUNDING_BEGIN route='{}' tile=({},{}) "
                          "dst={} local={} victims={} cuts={}", task.net_name, tile.coord.x,
                          tile.coord.y, path.dst, local, victims.size(), cuts.size());
+            const bool preserve_transit_tail = incoming_cut &&
+                route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX;
             if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
-                    [&] { return routeStageSearchCancelled(); }, debug_grounding))
+                    [&] { return routeStageSearchCancelled(); }, debug_grounding,
+                    /*publish_replacements=*/true, preserve_transit_tail))
                 return false;
             fanout_branch_indexes.clear();
             size_t victim_index = 0;

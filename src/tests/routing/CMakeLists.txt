@@ -70,6 +70,7 @@ set(routing_engine_cases
     5.15_fanout_shares_grounding_work_between_branches
     5.16_fanout_bounds_work_at_disconnected_sink
     5.17_preemption_preserves_shared_trunk_tail
+    5.18_preemption_rejoins_single_transit_tail
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
