@@ -1,15 +1,17 @@
 #include "Mesh.h"
+#include "RouteReplacementBudget.h"
 
 namespace routing_engines
 {
 
-void case514()
+static void checkRetainedAndSharedReplacement(bool independent_short_route)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(14, 12);
     constexpr Coord source{1, 6}, early{3, 6}, late{5, 6}, cut_arrival{6, 6};
-    constexpr Coord alternate{7, 4}, sink_a{10, 5}, sink_b{10, 7}, request_sink{7, 7};
+    constexpr Coord sink_a{10, 5}, sink_b{10, 7}, request_sink{7, 7};
+    const Coord alternate = independent_short_route ? sink_b : Coord{7, 4};
     constexpr int early_dst = 71, late_dst = 72, cut_dst = 73, alternate_dst = 74;
     constexpr int input_a = 75, input_b = 76;
     auto request = connection(mesh, late, request_sink);
@@ -37,9 +39,28 @@ void case514()
     Route first_replace = bypass;
     first_replace.push_back(mesh.jump(alternate, sink_a, alternate_dst, input_a));
     mesh.ground(first_replace, sink_a, input_a);
-    Route second_replace = bypass;
-    second_replace.push_back(mesh.jump(alternate, sink_b, alternate_dst, input_b));
-    mesh.ground(second_replace, sink_b, input_b);
+    Route second_replace;
+    if (!independent_short_route)
+    {
+        second_replace = bypass;
+        second_replace.push_back(mesh.jump(alternate, sink_b, alternate_dst, input_b));
+        mesh.ground(second_replace, sink_b, input_b);
+    }
+    else
+    {
+        // The first replacement crosses this input's Tile on a different DST.
+        // Give the second sink its own bypass and an unrelated reverse component.
+        constexpr Coord own_bypass{8, 8}, approach{9, 8};
+        constexpr int own_arrival = 77, isolated_arrival = 78;
+        second_replace.assign(shared_prefix.begin(), std::prev(shared_prefix.end()));
+        second_replace.push_back(mesh.jump(late, own_bypass, late_dst, own_arrival));
+        second_replace.push_back(mesh.jump(own_bypass, sink_b, own_arrival, input_b));
+        mesh.ground(second_replace, sink_b, input_b);
+        const auto isolated = mesh.jump(approach, sink_b, output_local, isolated_arrival, 0, true);
+        mesh.arc(sink_b, CB_NODE_DST, isolated_arrival, CB_NODE_LOCAL, input_local);
+        for (int joint = 400; joint < 720; ++joint)
+            mesh.arc(approach, CB_NODE_JOINT, joint, CB_NODE_SRC, isolated.jump);
+    }
     Route requester{mesh.pin(late, output_local, true),
                     mesh.jump(late, cut_arrival, output_local, cut_dst, 0, true),
                     mesh.jump(cut_arrival, request_sink, cut_dst)};
@@ -69,13 +90,27 @@ void case514()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    const RouteReplacementBudget budget(independent_short_route ? 120 : 0);
+    const auto before = work(Engine::preemption_replacement);
     require(router.replacePreemptedRoutes(request, cuts, requester),
-            "the second sink could not join the first proved route from their earlier prefix");
+            independent_short_route ? "searching the first replacement used the second sink's short-route work" :
+                "the second sink could not join the first proved route from their earlier prefix");
+    if (independent_short_route)
+        require(work(Engine::preemption_replacement) - before < 100,
+                "short replacements searched the unrelated approach to the second sink");
     mesh.store(request, requester);
     expectPath(mesh.route(first), first_replace);
     expectPath(mesh.route(second), second_replace);
     mesh.audit();
 }
-// Check that two victim sinks can share a replacement starting before the cut's last retained arrival.
+// Check exact shared and independent replacement paths for two victims of the same cut.
+// Called by case514() with and without the independent bypass.
+
+void case514()
+{
+    checkRetainedAndSharedReplacement(false);
+    checkRetainedAndSharedReplacement(true);
+}
+// Exercise shared replacement and the priority of a short route from the victim's own retained prefix.
 // Called by runRoutingEngineRegression() for 5.14_replacement_shares_earlier_retained_prefix.
 }

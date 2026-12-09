@@ -4475,6 +4475,8 @@ struct ReplacementProofWork
     size_t skipped_bridged_exits = 0;
 };
 
+constexpr size_t quick_replacement_hops = 2;
+
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
@@ -4751,7 +4753,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         if (stopped())
             return false;
         depth_progress.next_hops = 1;
-        if (!distances.measured)
+        if (max_hops > quick_replacement_hops && !distances.measured)
             distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
         if (distances.minimum(first) == std::numeric_limits<size_t>::max())
         {
@@ -4773,7 +4775,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         first_pass = false;
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
-            if ((wider || hops > 2) && !distances.measured)
+            if ((wider || hops > quick_replacement_hops) && !distances.measured)
                 distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
@@ -4791,8 +4793,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove a replacement suffix, deepening past any depths already searched under the same conditions.
-// Called by the short and normal retained-origin passes and by the shared-suffix search in replacePreemptionVictims().
+// Prove a suffix at unsearched depths and avoid building the reverse guide for a two-JUMP probe.
+// Called by the retained-origin, sibling-origin and shared-suffix searches in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
                           const fpga::NetRouteRef &right)
@@ -5132,7 +5134,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     return false;
                 };
                 // Try each retained origin at the given depth and keep its complete replacement.
-                // Called by the short and normal replacement passes in replacePreemptionVictims().
+                // Called by the quick, short and normal replacement passes in replacePreemptionVictims().
                 // Each retained origin must preserve its own exact prefix.
                 bool sibling_wider_landing_seen = false;
                 struct SiblingPrefixProof
@@ -5240,7 +5242,10 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 };
                 // Retry the retained or sibling route when its narrow proof excluded an eligible JUMP.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
-                if (!std::ranges::any_of(proved, try_shared_replacement) &&
+                const bool proved_short_retained_route =
+                    !proved.empty() && try_retained_origins(quick_replacement_hops);
+                if (!proved_short_retained_route &&
+                    !std::ranges::any_of(proved, try_shared_replacement) &&
                     !(keep > 1 && try_retained_origins(short_replacement_hops)) &&
                     !try_sibling_origins(short_replacement_hops) &&
                     !try_retained_origins(full_replacement_hops) &&
@@ -5310,7 +5315,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         publishVictimRoutes(proved);
     return true;
 }
-// Prove every victim's complete route under the same leases and share the ordinary Fanout allowance.
+// Prove each victim's complete replacement, checking its short retained paths before searching proved branches.
 // Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
