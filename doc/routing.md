@@ -1244,6 +1244,8 @@ A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical
 inputs when they share the same physical input, driver and preceding route.
+A victim with a different input can also branch from the proved replacement
+when its retained route shares the earlier prefix from the same driver.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
