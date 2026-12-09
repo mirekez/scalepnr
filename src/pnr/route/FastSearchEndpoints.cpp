@@ -3486,7 +3486,12 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
     const RouteOvershoot *overshoot, bool &excluded_local_predecessor)
 {
     using namespace fpga;
-    size_t work_left = std::min(route_detail::full_search_states_per_hop, search.remaining_expansions / 2);
+    // Use the allowance on distinct nodes before enumerating paths through them.
+    // Leave a short trace available when the component does have a physical ingress.
+    const size_t trace_reserve = std::min(route_detail::fixed_trace_budget / 2,
+                                         search.remaining_expansions / 2);
+    size_t work_left = std::min(route_detail::full_search_states_per_hop,
+                                search.remaining_expansions - trace_reserve);
     absl::flat_hash_set<BackwardLocalKey, BackwardLocalKeyHash> visited;
     const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming : index.local_incoming;
     const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node) -> bool
