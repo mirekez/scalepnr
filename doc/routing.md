@@ -167,6 +167,11 @@ for the active connection.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
+  For a held input more than five Tiles away, check the free first arrivals
+  from the existing mapped driver before searching alternative placements.
+  Reverse Grounding can join any of those arrivals in up to three JUMPs.
+  This probe uses the ordinary five-Tile corridor and up to 2,000 states
+  from the free placement scan's allowance.
   When searching for a driver placement, give each Grounding entry an initial
   2,000-state search before retrying with the normal root allowance. On a
   distant retry, start with up to eight JUMPs and 4,000 states so a short
