@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-static void checkRemoteRetainedGrounding(bool wide)
+static void checkRemoteRetainedGrounding(bool wide, bool nested = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -36,7 +36,11 @@ static void checkRemoteRetainedGrounding(bool wide)
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = nested;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    std::optional<pnr::RouteDesign::ActiveRouteRequest> enclosing;
+    if (nested)
+        enclosing.emplace(router, retained, true);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const bool complete = traceMovingConnection(router, request, true,
                                                 MovingForwardProbe::before_endpoint_relocation);
@@ -60,22 +64,27 @@ static void checkRemoteRetainedGrounding(bool wide)
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=retained_tree ");
-    }), "the placed probe traced the retained tree before trying remote Grounding");
+    }), nested ? "the nested Fanout traced the retained tree before remote Grounding"
+               : "the placed probe traced the retained tree before remote Grounding");
     // Detect a deep Forward trace entered before the short reverse proof.
     // Called by none_of() for the recorded Moving decisions.
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(retained), trunk);
     require(request.from->coord == driver && request.to->coord == sink,
             "the placed probe changed a Fanout endpoint");
+    require(router.route_stats.preempt_success == 0, "the free suffix displaced another route");
+    if (enclosing)
+        require(enclosing->finish(true), "the enclosing route did not complete");
     mesh.audit();
 }
 // Check the free Grounding path to the remote retained DST after the nearby probe fails.
-// Called by case780() with both ordinary and wider bounds.
+// Called by case780() for ordinary and wider probes and for a nested Fanout.
 
 void case780()
 {
     checkRemoteRetainedGrounding(true);
     checkRemoteRetainedGrounding(false);
+    checkRemoteRetainedGrounding(false, true);
 }
 // Exercise early remote Grounding after a wider retry and after nearby state exhaustion.
 // Called by runRoutingEngineRegression() for 7.80_moving_checks_wider_remote_retained_grounding.

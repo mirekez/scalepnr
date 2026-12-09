@@ -243,7 +243,8 @@ for the active connection.
   When the free placed Fanout probe has tried a wider nearby return or
   spent its nearby return allowance, check Grounding from remote retained
   DSTs before the deeper retained Forward search. Share the existing
-  Grounding allowance.
+  Grounding allowance. Apply the same order when a Fanout inside an
+  enclosing move exhausts its nearby return allowance.
   In Moving Fanouts, if the narrow probe found an eligible wider JUMP
   and the two-JUMP retry fails, trace forward from retained DSTs within
   five Tiles of the sink. Use at most six JUMPs and the remaining work

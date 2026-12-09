@@ -3786,10 +3786,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             {
                 // A retained DST outside the nearby radius can offer free Grounding
                 // after the nearby reverse search spends its work or needs wider bounds.
+                const bool nested_request = router.active_route_request &&
+                                            router.active_route_request->previous;
+                const bool free_top_level_probe = router.active_route_request &&
+                    !nested_request && !router.route_preemption_enabled;
                 const bool remote_grounding_first = relocating_fanout &&
-                    (nearby_grounding_retried_wider || nearby_grounding_exhausted) &&
-                    !router.route_preemption_enabled && router.active_route_request &&
-                    !router.active_route_request->previous;
+                    ((free_top_level_probe && (nearby_grounding_retried_wider || nearby_grounding_exhausted)) ||
+                     (nested_request && nearby_grounding_exhausted));
                 const bool nearby_first = probe_nearby_source && !remote_grounding_first &&
                     has_near_and_remote_anchors();
                 const bool single_remote_branch = probe_nearby_source && !source_starts.empty() &&
