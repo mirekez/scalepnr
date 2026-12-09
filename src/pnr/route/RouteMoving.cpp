@@ -2661,6 +2661,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 struct ReverseEntryWork
                 {
                     bool needs_deeper_search = true;
+                    bool owners_checked = false;
                     std::vector<std::vector<Wire>> refused;
                 };
                 const auto &entries = localSearchEntries(*target->cb_type, pin);
@@ -2868,6 +2869,26 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     if (short_jumps)
                         return approach(approach, *target, entry.dst, nullptr);
 
+                    if (!entry_work.owners_checked)
+                    {
+                        entry_work.owners_checked = true;
+                        const auto cuts = groundingTerminalCuts(*target, grounding);
+                        const auto owners = fpga::findNetRouteCutVictims(cuts);
+                        const bool needs_const_proof = allow_complete_victim &&
+                            std::ranges::any_of(owners, [](const auto &owner)
+                            { return owner.net && owner.net->distributed_source; });
+                        // The reverse suffix can reach this distinct arrival only through a free
+                        // incoming SRC. Its transit choices cannot change the terminal owners.
+                        std::vector<fpga::RouteCutNode> releases;
+                        if (!needs_const_proof && router.preemptGroundingTerminal(*target, pin,
+                                incoming_dsts, reserved, task, grounding, &releases,
+                                allow_complete_victim).dst < 0)
+                        {
+                            entry_work.needs_deeper_search = false;
+                            return false;
+                        }
+                    }
+
                     auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
                     RouteEndpoints endpoints;
                     endpoints.search_cancel = &stop_trace;
@@ -2951,7 +2972,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     }
                     return false;
                 };
-                // Prove one occupied terminal using the selected approach to its DST.
+                // Check terminal owner eligibility before proving a reverse path to the occupied entry.
                 // Called for each eligible entry in the occupied Grounding passes.
                 for (const auto approach_kind : {GroundingApproach::shared_arrival,
                                                 GroundingApproach::direct_jump,
@@ -3801,19 +3822,22 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                      (nested_request && nearby_grounding_exhausted));
                 const bool nearby_first = probe_nearby_source && !remote_grounding_first &&
                     has_near_and_remote_anchors();
-                const bool single_remote_branch = probe_nearby_source && !source_starts.empty() &&
-                    anchors.size() == 1 && std::get<2>(anchors.front()) == CB_NODE_DST &&
-                    std::ranges::none_of(targets, [&](const Tile *tile)
+                const bool remote_branches_only = probe_nearby_source && !source_starts.empty() &&
+                    !anchors.empty() && std::ranges::all_of(anchors, [&](const auto &start)
                     {
-                        return tile && withinSearchWindow(std::get<0>(anchors.front())->coord,
-                                                         tile->coord, retained_grounding_radius);
+                        const auto [anchor, node, kind] = start;
+                        return kind == CB_NODE_DST && std::ranges::none_of(targets, [&](const Tile *tile)
+                        {
+                            return tile && withinSearchWindow(anchor->coord, tile->coord,
+                                                              retained_grounding_radius);
+                        });
                     });
                 // Keep work for the Forward suffix when the initial reverse probes run first.
                 const size_t forward_grounding = std::min(docking_expansions, full_search_states_per_hop);
                 docking_expansions -= forward_grounding;
                 const bool joined = join_retained_grounding(result, resume_retained_prefix
                     ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed) ||
-                    (!nearby_first && !single_remote_branch &&
+                    (!nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
                 if (!joined)
@@ -3822,13 +3846,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
                         ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
                     const size_t free_allowance = docking_expansions - cut_allowance;
-                    const size_t remote_allowance = single_remote_branch
+                    const size_t remote_allowance = remote_branches_only
                         ? free_allowance - std::min(free_allowance, forward_grounding)
                         : nearby_first ? std::min(free_allowance, full_search_states_per_hop) : 0;
                     docking_expansions -= cut_allowance + remote_allowance;
                     result = trace("retained_tree", anchors, prefixes, false, std::move(result));
                     const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
-                    if (single_remote_branch)
+                    if (remote_branches_only)
                         remote_grounding_work = remote_allowance + std::exchange(docking_expansions, 0);
                     else
                         docking_expansions += remote_allowance;
@@ -4009,8 +4033,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
     }
 
-    // When only one distant branch survives, try the free driver Takeoff before
-    // looking for a long Grounding route back to that particular DST.
+    // When all retained branches are distant, try the free driver Takeoff before
+    // looking for a long Grounding route back to those DSTs.
     if (!result.success && remote_grounding_work && !result.timed_out && !stop_trace())
     {
         docking_expansions = remote_grounding_work;

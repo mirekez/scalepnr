@@ -433,6 +433,11 @@ void checkConnectionDeadlineInNestedSearch()
     }
     require(failed && router.route_stage_failed && router.active_route_request == nullptr,
             "a fresh nested search ran past its outer connection's deadline");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("ROUTE_CONNECTION_TIMEOUT_ROOT net=\"outer_deadline\"") &&
+               event.contains("elapsed_ms=") && event.contains("process_cpu_ms=");
+    }), "the timeout did not record the wall and CPU time of the outer connection");
     require(router.pending_route_todo.empty() && router.moving_deferred_todo.empty() &&
             router.moving_destination_todo.empty(), "a connection timeout scheduled another attempt");
     mesh.audit();

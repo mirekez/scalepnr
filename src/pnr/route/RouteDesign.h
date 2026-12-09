@@ -330,6 +330,8 @@ struct RouteDesign
         RouteDesign &router;
         const RouteTask &request;
         ActiveRouteRequest *previous;
+        std::chrono::steady_clock::time_point connection_started;
+        std::clock_t connection_cpu_started;
         RouteSearchBudget::Connection connection_deadline;
         RouteTileVisit::Attempt route_visit_attempt;
         bool hard_failure;

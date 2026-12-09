@@ -263,8 +263,8 @@ for the active connection.
   Both passes share up to 8,000 states from the existing Grounding allowance.
   If nearby branches fail, the bounded retry can trace to a retained DST
   outside the nearby Grounding radius before a deep Forward attempt.
-  With just one remote retained branch, try its Forward trace and the free
-  driver Takeoff before spending the reserved reverse Grounding work.
+  When every retained branch is remote, try a bounded Forward trace and
+  the free driver Takeoff before spending the reserved reverse Grounding work.
   The typed and remote reverse probes leave up to 2,000 states of the
   shared Grounding allowance for the subsequent retained Forward trace.
   Before the long Forward search, a held trunk without a retained branch
@@ -430,6 +430,9 @@ Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs before calling Moving destinations for the active connection.
+When several pairs are eligible, the first pass shares half of the
+Grounding allowance and caps each pair at one hop's work. The remaining
+work is available to the pairs that reached their first-pass limit.
 A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Each forward start receives an
 equal share of the work left for the untried branches. Hitting that share
