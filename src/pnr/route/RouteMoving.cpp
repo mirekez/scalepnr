@@ -1612,7 +1612,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
     const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
     const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
-    size_t full_suffix_hops = initial_moving_placement_hops - 1)
+    size_t full_suffix_hops = initial_moving_placement_hops - 1,
+    size_t full_suffix_states = full_search_states_per_hop / 2)
 {
     if (!remaining)
         return {};
@@ -1704,12 +1705,13 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     // Each physical JUMP has its own corridor bounds and can add a visit to the driver Tile.
     backward.accept_route = &accept_suffix;
     const bool short_in_corridor = pass == PlacedTakeoffArrivalPass::short_in_corridor;
-    const size_t phase_limit = short_in_corridor ? full_search_states_per_hop : full_search_states_per_hop / 2;
+    const size_t phase_limit = short_in_corridor ? full_search_states_per_hop : full_suffix_states;
     const size_t work_limit = std::min(remaining, phase_limit);
     const size_t suffix_hops = short_in_corridor ? 3 : full_suffix_hops;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
-    backward.max_expansions = full_corridor ? work_limit : std::min(work_limit, fixed_trace_budget / 4);
+    backward.max_expansions = std::min(work_limit,
+        full_corridor ? full_search_states_per_hop : fixed_trace_budget / 4);
     auto route = backward.run(target, available_pins, closest->first.first->coord, index,
         nullptr, nullptr, reserved, nullptr, suffix_hops);
     remaining -= work_limit - work_left;
@@ -1735,7 +1737,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     route.used_fixed_takeoff = true;
     return route;
 }
-// Prove a free placed path from Grounding to a first arrival inside the mapped driver's corridor.
+// Prove a placed path to a free first arrival within the caller's bounds and state allowance.
 // Called by the placed source probes in traceMovingConnectionImpl() and search_trunk() in driverMoving().
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
@@ -4200,6 +4202,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
+        if (distant_placed_trunk && !result.success && !result.timed_out &&
+            !free_source_disconnected && docking_expansions && !stop_trace())
+        {
+            auto &target = *targets.front();
+            auto index = router.backwardResolveIndex(target.coord, radius);
+            const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+            const size_t before = docking_expansions;
+            auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
+                index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
+                2 * initial_moving_placement_hops, 3 * full_search_states_per_hop / 2);
+            connection_event(std::format(
+                "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" states_used={} success={}",
+                task.net_name, before - docking_expansions, route.success));
+            finish_placed_takeoff(result, target, route);
+        }
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
         const bool free_grounding_spent = !docking_expansions && grounding_budget_exhausted;

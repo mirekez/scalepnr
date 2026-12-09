@@ -5004,35 +5004,46 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester,
     size_t &work_left, absl::FunctionRef<bool()> interrupted, bool diagnose, bool publish)
 {
-    if (victims.empty() || cuts.size() != 2 || requester.empty())
+    if (victims.empty() || requester.empty())
         return false;
 
-    const auto last_jump = std::find_if(requester.rbegin(), requester.rend(),
-        [](const auto &fragment) { return fragment.from != fragment.to; });
-    if (last_jump == requester.rend())
-        return false;
-    const auto has_cut = [&](Coord at, CBNodeNameType type, int node)
+    const bool shared_grounding_joint = victims.size() > 1 && cuts.size() == 1 &&
+        cuts.front().type == CB_NODE_JOINT && requester.back().type == Wire::WIRE_TILE_PIN &&
+        requester.back().from == cuts.front().tile && routeNodeCut(requester, cuts) < requester.size();
+    const auto matches_paired_jump = [&]
     {
-        return std::ranges::any_of(cuts, [&](const auto &cut)
-        { return cut.tile == at && cut.type == type && cut.node == node; });
+        if (cuts.size() != 2)
+            return false;
+        const auto last_jump = std::find_if(requester.rbegin(), requester.rend(),
+            [](const auto &fragment) { return fragment.from != fragment.to; });
+        if (last_jump == requester.rend())
+            return false;
+        const auto has_cut = [&](Coord at, CBNodeNameType type, int node)
+        {
+            return std::ranges::any_of(cuts, [&](const auto &cut)
+            { return cut.tile == at && cut.type == type && cut.node == node; });
+        };
+        // Match a physical JUMP end to its contested lease.
+        // Called for the requesting SRC and DST in matches_paired_jump().
+        // The cuts may be listed in either order and refer to separate Tiles.
+        const bool compact_jump = last_jump->type == Wire::WIRE_CROSSBAR;
+        const bool typed_jump = last_jump->type == Wire::WIRE_ROUTE_EDGE &&
+            last_jump->from_node_type == CB_NODE_SRC && last_jump->to_node_type == CB_NODE_DST;
+        if ((!compact_jump && !typed_jump) ||
+            !has_cut(last_jump->from, CB_NODE_SRC, compact_jump ? last_jump->jump : last_jump->from_node) ||
+            !has_cut(last_jump->to, CB_NODE_DST, compact_jump ? last_jump->dst : last_jump->to_node))
+            return false;
+        const bool final_grounding = requester.back().type == Wire::WIRE_TILE_PIN &&
+            requester.back().from == last_jump->to;
+        const bool shared_direct_takeoff = victims.size() > 1 && compact_jump &&
+            last_jump->pos == route_detail::ROUTE_POS_SOURCE &&
+            std::ranges::none_of(std::next(last_jump), requester.rend(),
+                                [](const auto &fragment) { return fragment.from != fragment.to; });
+        return final_grounding || shared_direct_takeoff;
     };
-    // Match a physical JUMP end to its contested lease.
-    // Called for the requesting SRC and DST in proveTransitReturn().
-    // The cuts may be listed in either order and refer to separate Tiles.
-    const bool compact_jump = last_jump->type == Wire::WIRE_CROSSBAR;
-    const bool typed_jump = last_jump->type == Wire::WIRE_ROUTE_EDGE &&
-        last_jump->from_node_type == CB_NODE_SRC && last_jump->to_node_type == CB_NODE_DST;
-    if ((!compact_jump && !typed_jump) ||
-        !has_cut(last_jump->from, CB_NODE_SRC, compact_jump ? last_jump->jump : last_jump->from_node) ||
-        !has_cut(last_jump->to, CB_NODE_DST, compact_jump ? last_jump->dst : last_jump->to_node))
-        return false;
-    const bool final_grounding = requester.back().type == Wire::WIRE_TILE_PIN &&
-        requester.back().from == last_jump->to;
-    const bool shared_direct_takeoff = victims.size() > 1 && compact_jump &&
-        last_jump->pos == route_detail::ROUTE_POS_SOURCE &&
-        std::ranges::none_of(std::next(last_jump), requester.rend(),
-                            [](const auto &fragment) { return fragment.from != fragment.to; });
-    if (!final_grounding && !shared_direct_takeoff)
+    // Check that the two requested cuts are the exact SRC and DST of an eligible JUMP.
+    // Called by proveTransitReturn() for SRC and DST cut pairs.
+    if (!shared_grounding_joint && !matches_paired_jump())
         return false;
 
     struct Segment
@@ -5127,7 +5138,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     return true;
 }
 // Prove a detour from a retained prefix to the exact arrival of one or more intact downstream routes.
-// Called by replacePreemptionVictims() for a paired Grounding cut in Moving Trunks.
+// Called by replacePreemptionVictims() for paired JUMPs and shared transit JOINTs in Moving Trunks.
 
 static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
@@ -6508,7 +6519,9 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 PNR_LOG1("ROUT", "PREEMPTION_GROUNDING_BEGIN route='{}' tile=({},{}) "
                          "dst={} local={} victims={} cuts={}", task.net_name, tile.coord.x,
                          tile.coord.y, path.dst, local, victims.size(), cuts.size());
-            const bool preserve_transit_tail = incoming_cut && moving_trunks_stage;
+            const bool preserve_transit_tail = moving_trunks_stage &&
+                (incoming_cut || (!replaces_grounding_here && !requester.empty() &&
+                                  victims.size() > 1 && cuts.size() == 1 && cuts.front().type == CB_NODE_JOINT));
             if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
                     [&] { return routeStageSearchCancelled(); }, debug_grounding,
                     /*publish_replacements=*/true, preserve_transit_tail))
