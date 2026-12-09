@@ -200,6 +200,7 @@ set(routing_engine_cases
     8.61_moving_input_checks_free_wider_takeoff
     8.62_placed_trunk_checks_occupied_grounding
     8.63_moving_input_checks_free_takeoff_after_forward_failure
+    8.64_moving_input_checks_long_direct_takeoff
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
