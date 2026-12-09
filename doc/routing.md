@@ -42,6 +42,9 @@ to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
 the first check excluded an eligible landing. Share the Grounding allowance.
 Backward driver routing has its own search allowance. When Moving retraces
 a free placement proof, it tries free approaches before occupied Takeoffs.
+If the fixed driver has a complete route longer than its placement proof,
+check the original heading within the proved hop count and one hop's state
+allowance. Keep the complete route when that check finds no improvement.
 When a tentative placement uses separate occupied resources at Takeoff
 and Grounding, its fixed retrace gives a bounded share to choices that
 can use a free Takeoff and reserves the rest for proofs covering both ends.
