@@ -447,6 +447,9 @@ from the mapped driver has one hop's expansion allowance during Moving
 Trunks and for Moving Fanouts, including inside a parent move. The same
 allowance applies to each first JUMP from a retained branch during a bounded
 Moving probe, including inputs whose sink is held by an enclosing move.
+When preemption is disabled and the nearby driver has a free seven-Tile exit,
+give its first arrivals up to 1,000 states from the reserved driver work
+before the deep retained scan. The shallow retained checks run first.
 For a placed Takeoff, a short Forward pass spends only part of each landing's
 allowance before the deeper trace. Both passes use the same root timer.
 When reconnecting a Fanout from a moved driver, its short and deep occupied

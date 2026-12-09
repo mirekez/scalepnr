@@ -3494,22 +3494,42 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Find live driver LOCALs for a legal in-place Takeoff once for this connection.
     // Called by the immediate Fanout probe and the later driver trace in traceMovingConnection().
 
+    const auto placed_input_pins = [&](Tile &target)
+    {
+        NodeMask available_pins;
+        pins_for(target).for_each_set_bit([&](int pin)
+        {
+            if (terminal_available(target, pin))
+                available_pins.setBit(pin);
+            return false;
+        });
+        return available_pins;
+    };
+    // Keep the mapped input pins that the placed sink can still lease.
+    // Called by both backward Takeoff probes in traceMovingConnectionImpl().
+    // Each mapped pin has its own lease and ownership check.
+
+    const auto finish_placed_takeoff = [&](TraceRouteForward &result, Tile &target, BackwardTakeoffRoute &route)
+    {
+        if (!route.success || route.fragments.empty())
+            return false;
+        route.fragments.back() = endpoint(target, route.fragments.back().local);
+        result = {};
+        result.fragments = std::move(route.fragments);
+        result.anchor = route.anchor_id;
+        result.success = true;
+        return true;
+    };
+    // Store the proved Takeoff under its exact driver start and mapped input pin.
+    // Called by both backward Takeoff probes in traceMovingConnectionImpl().
+
     const auto try_placed_takeoff_backward = [&](TraceRouteForward &result, Tile &source,
                                                  size_t hop_limit = std::numeric_limits<size_t>::max())
     {
         if (!docking_expansions)
             return false;
         auto &target = *targets.front();
-        const auto pins = pins_for(target);
-        NodeMask available_pins;
-        pins.for_each_set_bit([&](int pin)
-        {
-            if (terminal_available(target, pin))
-                available_pins.setBit(pin);
-            return false;
-        });
-        // Keep only the mapped input LOCALs the held sink can still lease.
-        // Called for each mapped pin in try_placed_takeoff_backward().
+        const auto available_pins = placed_input_pins(target);
         NodeMask output;
         for (const auto &start : source_starts)
             output.setBit(std::get<1>(start));
@@ -3574,18 +3594,43 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         connection_event(std::format(
             "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wider_retry={} success={}",
             task.net_name, allowance - remaining, retry_with_overshoot, route.success));
-        if (!route.success || route.fragments.empty())
-            return false;
-        route.fragments.back() = endpoint(target, route.fragments.back().local);
-        result = {};
-        result.fragments = std::move(route.fragments);
-        result.anchor = route.anchor_id;
-        result.success = true;
-        return true;
+        return finish_placed_takeoff(result, target, route);
     };
     // Join a placed connection from its input to the driver with a bounded wider arrival check.
     // Called before deep retained Grounding and by the placed Trunk and held-sink passes.
     // Check each mapped input lease because it affects which output LOCALs the reverse search can reach.
+
+    const auto try_nearby_wider_takeoff = [&](TraceRouteForward &result, size_t &work)
+    {
+        if (!work || targets.size() != 1 || source_starts.empty() || stop_trace())
+            return false;
+        auto &target = *targets.front();
+        auto *source = std::get<0>(source_starts.front());
+        if (!withinSearchWindow(source->coord, target.coord, ROUTE_DIRECTION_SWITCH_DISTANCE))
+            return false;
+        NodeMask outputs;
+        for (const auto &[tile, local, type] : source_starts)
+        {
+            if (tile != source)
+                return false;
+            outputs.setBit(local);
+        }
+        if (!placedTakeoffHasSevenTileExit({source, outputs}, target.coord))
+            return false;
+
+        auto index = router.backwardResolveIndex(target.coord, radius);
+        const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+        const size_t before = work;
+        auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
+            index, work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops);
+        connection_event(std::format(
+            "CONNECTION_END phase=source_nearby_wider_arrivals net=\"{}\" states_used={} success={}",
+            task.net_name, before - work, route.success));
+        return finish_placed_takeoff(result, target, route);
+    };
+    // Check a nearby driver's free seven-Tile exit before a deep retained Fanout trace.
+    // Called after the shallow retained Grounding passes for a Fanout that can relocate its sink.
+    // The mapped LOCALs must all belong to the same driver Crossbar.
 
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
@@ -3662,7 +3707,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // check and a trace for the driver.
     const bool share_placed_grounding = relocating_fanout && !router.moving_trunks_stage &&
         !router.route_preemption_enabled && !anchors.empty();
-    const size_t driver_grounding_reserve = share_placed_grounding ? 2 * full_search_states_per_hop : 0;
+    size_t driver_grounding_reserve = share_placed_grounding ? 2 * full_search_states_per_hop : 0;
     docking_expansions -= driver_grounding_reserve;
     TraceRouteForward result;
     bool placed_takeoff_tried = false;
@@ -3811,7 +3856,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (!nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
-                if (!joined)
+                if (!joined && try_nearby_wider_takeoff(result, driver_grounding_reserve))
+                {
+                    result_starts = &source_starts;
+                    result_prefixes = &source_prefixes;
+                }
+                if (!joined && !result.success)
                 {
                     const size_t cut_allowance = !anchors.empty() &&
                         router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
