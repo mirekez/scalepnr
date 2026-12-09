@@ -2088,7 +2088,7 @@ std::span<const Wire> registeredTileFragments(std::span<const Wire> route,
                          registration->past_last_fragment - registration->first_fragment);
 }
 // Select the published range for a Tile or use the whole route when its range is unavailable.
-// Called by findNetRoutesByNode(), visitNodeRoutes() and RouteOwnerQueries::allMatch().
+// Called by findNetRoutesByNode(), visitNodeRoutes(), RouteOwnerQueries::allMatch() and findNetRouteCutVictims().
 } // namespace
 
 // Return every route binding using a physical node so shared/stale ownership is handled atomically.
@@ -2592,7 +2592,7 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
     if (work)
         ++work->queries;
     std::vector<NetRouteRef> result;
-    auto inspect = [&](rtl::Net *net, size_t index)
+    auto inspect = [&](rtl::Net *net, size_t index, const Tile::RoutedBinding *registration)
     {
         if (!net || index >= net->routes.size())
             return;
@@ -2601,18 +2601,25 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
                 { return old.net == net && old.binding_index == index; }))
             return;
         const auto *route = routeBindingStorage(net->routes[index]);
-        if (route && routeNodeCut(*route, cuts, work) < route->size())
+        if (!route)
+            return;
+        // A single node belongs to this Tile. A group of cuts can span several Tiles.
+        const auto fragments = cuts.size() == 1 ? registeredTileFragments(*route, registration)
+                                                : std::span<const Wire>{*route};
+        if (routeNodeCut(fragments, cuts, work) < fragments.size())
             result.push_back({net, index});
     };
+    // Match one binding against the cut using the published fragment range when it applies.
+    // Called for each binding touching a contested Tile in findNetRouteCutVictims().
 
     firstRouteMatch(0, cuts.size(), [&](size_t index)
     {
         const auto &node = cuts[index];
         auto *tile = Device::current().getTile(node.tile.x, node.tile.y);
         if (tile && node.node >= 0)
-            visitTileBindings(*tile, work, [&](rtl::Net &net, size_t binding, const Tile::RoutedBinding *)
+            visitTileBindings(*tile, work, [&](rtl::Net &net, size_t binding, const Tile::RoutedBinding *registration)
             {
-                inspect(&net, binding);
+                inspect(&net, binding, registration);
                 return false;
             });
         return false;
@@ -2620,8 +2627,9 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
 
     return result;
 }
-// Collect bindings affected by cuts of the requested typed nodes.
+// Collect bindings affected by typed cuts, using the Tile's registered fragments for single nodes.
 // Called by preemptTakeoff(), preemptGroundingTerminal() and the preemption fixtures.
+// Each requested Tile has its own registrations and a distinct set of candidate bindings.
 
 // Select whole CB visits to remove while keeping a source prefix and any downstream island.
 // Called by previewNetRouteCuts() and unrouteNetRoutesFromNodes().

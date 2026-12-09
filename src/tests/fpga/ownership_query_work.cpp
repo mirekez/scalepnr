@@ -89,6 +89,35 @@ struct Fixture {
     }
   }
 };
+
+static void checkSingleCutVictimWork(Fixture &fixture)
+{
+    const std::array cuts{
+        std::pair{fpga::RouteCutNode{{32, 0}, fpga::CB_NODE_SRC, 2}, size_t{2}},
+        std::pair{fpga::RouteCutNode{{Fixture::hops, 0}, fpga::CB_NODE_DST, 5}, size_t{5}},
+    };
+    for (const auto &[cut, binding] : cuts)
+    {
+        auto &tile = fixture.device.tile_grid[cut.tile.x];
+        const bool was_authoritative = tile.routed_bindings_authoritative;
+        for (const bool authoritative : {true, false})
+        {
+            tile.routed_bindings_authoritative = authoritative;
+            fpga::OwnershipQueryWork work;
+            const auto victims = fpga::findNetRouteCutVictims({cut}, &work);
+            require(victims.size() == 1 && victims.front().net == &fixture.net &&
+                        victims.front().binding_index == binding,
+                    "single-node cut missed the registered departure or incoming landing");
+            require(!authoritative || work.fragment_visits <= 2 * Fixture::branches,
+                    "single-node cut scanned fragments outside the registered Tile range");
+        }
+
+        tile.routed_bindings_authoritative = was_authoritative;
+    }
+}
+// Check exact single-node victims and bound the work to their Crossbar's registered fragments.
+// Called by ownership_query_work_regression().
+// Indexed and fallback lookups must agree for both departure SRC and incoming DST ownership.
 }
 
 void ownership_query_work_regression() {
@@ -138,6 +167,7 @@ void ownership_query_work_regression() {
                     work.tile_builds == 1;
   }
   require(bounded_work, "per-node queries repeatedly resolved bindings and scanned route fragments");
+  checkSingleCutVictimWork(f);
   auto &sparse_tile = f.device.tile_grid[32];
   fpga::OwnershipQueryWork direct_work;
   const auto direct = fpga::findNetOwnersByNode(sparse_tile, fpga::CB_NODE_SRC, 2, true,

@@ -1,23 +1,22 @@
 # ownership_query_work
 
-Check the live owner index for numeric routing nodes on long Fanout paths.
-Compare every indexed result with exhaustive physical-owner enumeration.
+Compare indexed numeric owners on long Fanout paths with exhaustive enumeration.
 
 ## Fixture
 
 Thirty-two registered routes each cross 128 Tiles.
-The middle Tile also has typed edges and duplicate fragments.
+The middle Tile has typed edges and duplicate fragments within its registered range.
 An ordinary Tile is touched by only two fragments of each binding.
-Routes include shared landings, forks and owners on a second source.
-Run with authoritative binding registrations and with legacy net registrations.
+Both authoritative and legacy registrations cover shared landings, forks and foreign owners.
 
 ## Checks
 
 Keep owner order and stop the predicate at the first rejecting source.
 Each indexed Tile builds once while its routes remain unchanged.
-The middle Tile fits within its registered fragment ranges.
 The ordinary Tile examines at most 500 fragments across all its bindings.
 The direct SRC owner lookup reads at most two fragments per registered binding.
+Single SRC and incoming DST cuts find the same victim with either registration.
+The authoritative cut lookup reads at most two fragments per binding.
 Both index paths skip checks for non-owning replicas and merge repeated typed owners.
 The owner index checks transit eligibility once for each newly recorded owner.
 Unroute and republish a binding to check that the cache follows the live registry.
@@ -27,9 +26,5 @@ Check a working set greater than 64 Tiles without rebuilding the same Tile.
 
 ## History
 
-Added for repeated full scans of high-fanout source trees.
-Extended after Example 1 visited millions of fragments while preparing Moving anchors.
-The fragment limits also catch duplicate owner checks during index construction.
-The direct lookup bound covers repeated ownership checks during Moving.
-
-All fixture node and net names are synthetic.
+Added after Moving anchor preparation scanned millions of fragments on high-fanout trees.
+The direct lookup and cut bounds cover repeated ownership checks during Moving.
