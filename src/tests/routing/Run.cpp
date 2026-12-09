@@ -171,6 +171,8 @@ void case791();
 void case792();
 void case793();
 void case794();
+void case795();
+void case796();
 void case81();
 void case82();
 void case83();
@@ -435,6 +437,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.92_moving_skips_occupied_takeoff_without_replacement_work", case792},
         Test{"7.93_moving_reconnects_nested_output_in_wider_corridor", case793},
         Test{"7.94_moving_skips_register_positions_without_grounding", case794},
+        Test{"7.95_moving_joins_retained_paired_grounding_past_two_jumps", case795},
+        Test{"7.96_moving_checks_mapped_arrivals_before_deep_partial_fanout", case796},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

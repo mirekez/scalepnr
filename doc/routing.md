@@ -921,6 +921,10 @@ If the placed Basic search exhausts, try Moving Trunks from the same call.
 If the placed Fanout search exhausts or its trunk is missing, try Moving
 destinations from the same call. Both fallbacks retain the original
 connection deadline and keep the existing prefix available to the search.
+For a remote held Fanout with an incomplete prefix, check the placed
+driver's free first arrivals within the ordinary corridor before deepening
+the retained search. A complete path replaces the partial binding and
+keeps the driver's other branches connected.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
 A displaced binding also tries Moving within its owning request when its
@@ -1441,6 +1445,12 @@ check rules out its forward trace, the placed driver can still try the
 occupied final JUMP using its reserved Grounding work. This search keeps
 both resource positions and proves every incumbent replacement before
 the Fanout takes the paired leases.
+
+For a held Fanout input in Moving Trunks, the retained reverse search can
+start before an eligible occupied final JUMP after the short approaches
+fail. Keep that exact JUMP in the terminal suffix and bound the search for
+free preceding JUMPs. Validate the entire suffix against the sink corridor
+and prove the incumbent replacement before committing the paired cut.
 
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other
