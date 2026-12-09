@@ -926,6 +926,9 @@ For a remote held Fanout with an incomplete prefix, check the placed
 driver's free first arrivals within the ordinary corridor before deepening
 the retained search. A complete path replaces the partial binding and
 keeps the driver's other branches connected.
+Before moving a nearby input in a nested destination call, try the wider
+corridor from the existing driver when a free first JUMP fits that corridor.
+A bounded free proof keeps the input in its current position.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
 A displaced binding also tries Moving within its owning request when its
