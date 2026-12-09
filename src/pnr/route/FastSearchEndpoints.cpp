@@ -426,29 +426,49 @@ int findGroundingLocalRelay(const fpga::CBType &crossbar, int src, const NodeMas
     });
 }
 // Find one free LOCAL connecting this Grounding departure to the exact SRC.
-// Called by try_anchor(), mark_short_arrivals() and hasFreeDstDepartureSrc().
+// Called by try_anchor() when testing a resolved incoming arc.
+
+static NodeMask shortGroundingSources(const fpga::Tile &tile, const ForwardSearchMasks &links,
+                                      const NodeMask &local_relays)
+{
+    const auto &crossbar = *tile.cb_type;
+    const auto free_joints = ~tile.cb.joint_busy.nodes;
+    const NodeMask first_joints = links.joints & free_joints;
+    NodeMask last_joints = first_joints;
+    forEachSearchNode(crossbar, fpga::CB_NODE_JOINT, first_joints, [&](int joint)
+    {
+        last_joints |= crossbar.joint_joint.get(joint).nodes;
+        return false;
+    });
+    NodeMask sources = links.sources;
+    forEachSearchNode(crossbar, fpga::CB_NODE_JOINT, last_joints & free_joints, [&](int joint)
+    {
+        sources |= crossbar.joint_src.get(joint).nodes;
+        return false;
+    });
+    forEachSearchNode(crossbar, fpga::CB_NODE_LOCAL, local_relays, [&](int local)
+    {
+        sources |= crossbar.local_src.get(local).nodes;
+        return false;
+    });
+    return sources & ~tile.cb.src_busy.nodes;
+}
+// Collect direct SRCs and exits within the compact two-JOINT or one-LOCAL Grounding path.
+// Called by hasFreeDstDepartureSrc() and mark_short_arrivals().
+// Each connected LOCAL or JOINT supplies a separate adjacency mask.
 
 bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
 {
-    auto &crossbar = *tile.cb_type;
-    const auto &busy_sources = tile.cb.src_busy.nodes;
-    if ((crossbar.dst_src.get(dst).nodes & ~busy_sources) != NodeMask{})
-        return true;
+    const auto &crossbar = *tile.cb_type;
     const auto links = forwardSearchMasks(crossbar, fpga::CB_NODE_DST, dst);
-    const bool has_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+    if ((links.sources & ~tile.cb.src_busy.nodes) != NodeMask{})
+        return true;
     const auto available_locals = links.locals == NodeMask{}
         ? NodeMask{} : links.locals & ~blockedTransitLocals(tile);
-    if (!has_joint && available_locals == NodeMask{})
-        return false;
-    return std::ranges::any_of(crossbar.dst_by_src.values, [&](const auto &row)
+    const auto sources = shortGroundingSources(tile, links, available_locals);
+    return forEachSearchNode(crossbar, fpga::CB_NODE_SRC, sources, [&](int src)
     {
-        const auto &[src, landings] = row;
-        if (landings.empty() || busy_sources.testBit(src))
-            return false;
-        int first_joint = -1;
-        return (has_joint && selectGroundingJoint(tile, fpga::CB_NODE_DST, dst, src,
-                                                  first_joint, false) != -2) ||
-            findGroundingLocalRelay(crossbar, src, available_locals, [](int) { return false; }) >= 0;
+        return !crossbar.dst_by_src.get(src).empty();
     });
 }
 // Check whether a free direct, JOINT or LOCAL departure can reach a resolved SRC.
@@ -1055,10 +1075,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         }
 
         const auto links = forwardSearchMasks(*tile.cb_type, kind, node);
-        const bool has_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
         const bool anchored_dst = &tile == &anchor_tile && kind == fpga::CB_NODE_DST && node == anchor_node;
         const auto available_locals = anchored_dst && links.locals != NodeMask{}
             ? links.locals & ~blockedTransitLocals(tile) : NodeMask{};
+        const auto sources = shortGroundingSources(tile, links, available_locals);
         const auto owning_crossbar = [](const fpga::Tile &tile)
         {
             return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
@@ -1067,24 +1087,19 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         // Called by mark_short_arrivals() for both ends of a Crossbar-relative mapping.
         const auto tile_offset = target_tile.coord - tile.coord;
         const auto crossbar_offset = owning_crossbar(target_tile) - owning_crossbar(tile);
-        for (const auto &[src, mappings] : tile.cb_type->dst_by_src.values)
+        forEachSearchNode(*tile.cb_type, fpga::CB_NODE_SRC, sources, [&](int src)
         {
             if (options.stopped())
-                return;
-            if (mappings.empty() || tile.cb.src_busy.nodes.testBit(src))
-                continue;
+                return true;
+            const auto &mappings = tile.cb_type->dst_by_src.get(src);
+            if (mappings.empty())
+                return false;
             if (remaining == 1 && std::ranges::none_of(mappings, [&](const auto &mapping)
                 {
                     return mapping.delta ==
                            (mapping.target_tile_coord ? tile_offset : crossbar_offset);
                 }))
-                continue;
-            int joint2 = -1;
-            if (!links.sources.testBit(src) &&
-                (!has_joint || selectGroundingJoint(tile, kind, node, src, joint2, false) == -2) &&
-                findGroundingLocalRelay(*tile.cb_type, src, available_locals,
-                                        [](int) { return false; }) < 0)
-                continue;
+                return false;
             fpga::Device::JumpTargetCursor cursor;
             fpga::TileJumpTarget landing;
             while (fpga::Device::current().nextJumpTarget(tile, src, cursor, landing))
@@ -1102,9 +1117,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     self(self, *landing.tile, fpga::CB_NODE_DST, landing.dst_node,
                          remaining - 1, arrivals);
             }
-        }
+            return false;
+        });
     };
-    // Screen sink DSTs by the resolved JUMPs from the anchor, including single LOCAL relays.
+    // Screen sink DSTs by the resolved JUMPs from the anchor's reachable SRC mask.
     // Called before broad reverse Grounding and recursively for short continuations.
     // A single SRC can resolve to several physical landings with distinct leases.
 
