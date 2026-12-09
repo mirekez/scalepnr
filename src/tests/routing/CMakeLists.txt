@@ -49,7 +49,7 @@ set(routing_engine_cases
     4.9_fixed_takeoff_keeps_backward_hop_limit
     4.10_same_crossbar_takeoff_uses_distance_guide
     4.11_adjacent_takeoff_uses_distance_guide
-    4.12_exact_takeoff_skips_unrelated_final_landings
+    4.12_exact_takeoff_skips_unrelated_final_arrivals
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
@@ -134,6 +134,7 @@ set(routing_engine_cases
     7.72_moving_starts_placement_near_old_sink
     7.73_moving_tries_driver_before_single_remote_reverse
     7.74_retained_grounding_checks_later_predecessor
+    7.75_retained_grounding_checks_shallow_path_first
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

@@ -140,6 +140,7 @@ void case771();
 void case772();
 void case773();
 void case774();
+void case775();
 void case81();
 void case82();
 void case83();
@@ -271,7 +272,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.9_fixed_takeoff_keeps_backward_hop_limit", case49},
         Test{"4.10_same_crossbar_takeoff_uses_distance_guide", case410},
         Test{"4.11_adjacent_takeoff_uses_distance_guide", case411},
-        Test{"4.12_exact_takeoff_skips_unrelated_final_landings", case412},
+        Test{"4.12_exact_takeoff_skips_unrelated_final_arrivals", case412},
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},
@@ -356,6 +357,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.72_moving_starts_placement_near_old_sink", case772},
         Test{"7.73_moving_tries_driver_before_single_remote_reverse", case773},
         Test{"7.74_retained_grounding_checks_later_predecessor", case774},
+        Test{"7.75_retained_grounding_checks_shallow_path_first", case775},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
