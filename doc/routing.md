@@ -47,6 +47,9 @@ When the placed Forward trace of a nearby moved input fails, or a moved
 input reaches an occupied path, check for a free backward Takeoff. Try up
 to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
 the first check excluded an eligible landing. Share the Grounding allowance.
+When a nested trunk move reconnects a moved output to a nearby sink, try
+free Backward routing at that placement before Moving the sink. Check
+five Tiles first, then use the same allowance for an eligible wider JUMP.
 After the short backward check, a distant placed trunk can try free first
 Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
 JUMP may need the wider bounds even when the first arrival fits within five

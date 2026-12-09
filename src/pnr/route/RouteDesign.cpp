@@ -2577,7 +2577,14 @@ bool traceFixedConnection(
         const bool moved_input_takeoff = !start_from_dst && !branch_from_existing && &from != &to &&
             router->moving_input_cells.contains(movingPlacementTarget(&dst_inst)) &&
             (!blocked_paths.empty() || withinSearchWindow(from.coord, to.coord, ROUTE_DIRECTION_SWITCH_DISTANCE));
-        if (!retained_fanout_return && !moved_input_takeoff)
+        const bool moved_output_takeoff = !moved_input_takeoff && !allow_partial && !io_endpoint &&
+            !start_from_dst && !branch_from_existing && &from != &to &&
+            router->moving_stage && router->moving_trunks_stage &&
+            router->active_route_request && router->active_route_request->previous &&
+            withinSearchWindow(from.coord, to.coord, ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+            router->moving_input_cells.contains(movingSourcePlacementOwner(current_source));
+        const bool placed_takeoff = moved_input_takeoff || moved_output_takeoff;
+        if (!retained_fanout_return && !placed_takeoff)
             return;
         if (retained_fanout_return && freeTransitSources(from, from_pos) == NodeMask{} &&
             std::ranges::none_of(blocked_paths, [](const BlockedEndpoint &candidate) { return !candidate.takeoff; }))
@@ -2592,7 +2599,7 @@ bool traceFixedConnection(
         NodeMask outputs;
         outputs.setBit(from_pos);
         const std::array takeoffs{FixedDriverTakeoff{&from, outputs}};
-        if (moved_input_takeoff)
+        if (placed_takeoff)
         {
             backward.fixed_driver_tiles = takeoffs;
             backward.fixed_driver_position = from.coord;
@@ -2600,8 +2607,8 @@ bool traceFixedConnection(
         else
             backward.retained_anchors = &anchors;
         backward.engine = RouteSearchEngine::backward_join;
-        const size_t scan_limit = moved_input_takeoff ? full_search_states_per_hop
-                                                     : 2 * initial_moving_placement_states;
+        const size_t scan_limit = placed_takeoff ? full_search_states_per_hop
+                                                 : 2 * initial_moving_placement_states;
         const size_t ingress_limit = moved_input_takeoff ? full_search_states_per_hop / 8
                                                         : full_search_states_per_hop;
         const size_t hop_limit = moved_input_takeoff ? 4 : std::numeric_limits<size_t>::max();
@@ -2622,12 +2629,12 @@ bool traceFixedConnection(
         if (!suffix.success && wider_landing_seen && remaining && !stop_trace())
         {
             backward.overshoot = {.tiles = held_route_overshoot_tiles,
-                .held_sink = moved_input_takeoff ? std::optional{to.coord} : std::nullopt};
+                .held_sink = placed_takeoff ? std::optional{to.coord} : std::nullopt};
             backward.max_expansions = moved_input_takeoff ? std::min(remaining, ingress_limit) : remaining;
             suffix = run();
         }
         docking_expansions -= allowance - remaining;
-        const bool connected = moved_input_takeoff ? suffix.success : suffix.completed_from_anchor;
+        const bool connected = placed_takeoff ? suffix.success : suffix.completed_from_anchor;
         if (!connected || suffix.fragments.empty() || stop_trace())
             return;
         fillTilePinEndpoint(suffix.fragments.back(), dst_inst, to_port, fpga::TILE_PIN_INPUT);
@@ -2635,11 +2642,12 @@ bool traceFixedConnection(
         trace.success = true;
         if (debug_attempt || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", current_route_name))
             PNR_LOG1("ROUT", "{}: net='{}' Crossbar=({},{}) states={}",
+                     moved_output_takeoff ? "Moved output grounded through a free Takeoff" :
                      moved_input_takeoff ? "Moved input grounded through a free Takeoff" :
                                            "Fanout grounded through a free return",
                      current_route_name, from.coord.x, from.coord.y, allowance - remaining);
     };
-    // Try a free fixed Takeoff or a Fanout return before committing an occupied route.
+    // Try a free Takeoff for a moved input or output, or a free return for a retained Fanout.
     // Called under trace_with_prefix_visits() after the fixed Forward trace.
 
     const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
@@ -6717,17 +6725,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                               isIoBuffer(*target, Tech::current().buffers_ports));
         if (moving_focus_inst)
         {
-            rtl::Inst *source = pnr::movingSourcePlacementTarget(
-                task.from,
-                [](rtl::Inst *endpoint) -> rtl::Inst *
-                {
-                    rtl::Inst *owner = nullptr;
-                    std::string port;
-                    return endpoint && passthroughInputSourceEndpoint(
-                                           *endpoint, owner, port)
-                               ? owner
-                               : nullptr;
-                });
+            rtl::Inst *source = movingSourcePlacementOwner(task.from);
             driver_in_current_focus = moving_focus_inst == source;
             frozen_destination &= driver_in_current_focus;
             released_trunk &= driver_in_current_focus;

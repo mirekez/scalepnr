@@ -1591,19 +1591,6 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
 // Called by traceMovingConnection() and RouteDesign::driverMoving() before a placed Backward search.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
-static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
-{
-    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
-    {
-        rtl::Inst *owner = nullptr;
-        std::string owner_port;
-        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
-    });
-}
-// Resolve the placement owner of a physical driver, including a generated passthrough.
-// Called by traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(),
-// collectMovedConnections(), routeWithDriverMoving() and driverMoving().
-
 enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump, wider_corridor };
 
 static BackwardTakeoffRoute tracePlacedTakeoffArrivals(

@@ -45,6 +45,18 @@ NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
 
 }
 
+rtl::Inst *pnr::route_detail::movingSourcePlacementOwner(rtl::Inst *driver)
+{
+    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
+    {
+        rtl::Inst *owner = nullptr;
+        std::string owner_port;
+        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
+    });
+}
+// Resolve the moving placement owner of a driver, including a generated passthrough.
+// Called by traceFixedConnection(), traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(), collectMovedConnections(), routeTaskOrFail(), routeWithDriverMoving() and driverMoving().
+
 namespace pnr
 {
 

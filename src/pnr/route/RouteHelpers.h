@@ -639,6 +639,7 @@ incidentRouteNets(const std::unordered_set<rtl::Inst *> &endpoints,
 // The passthrough's input must be identified from its connected ports.
 bool passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Inst *&source_inst,
                                     std::string &source_port);
+rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver);
 // Test candidate routing Tiles for an available exit from the placed output.
 // Called by RouteDesign::sinkMoving() and RouteDesign::routePlacedConnection().
 // Each candidate Tile has its own endpoint mapping and exit connectivity.
