@@ -4069,14 +4069,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     if (retained_landing_only && !result.success)
         return false;
 
-    const auto try_held_partial_takeoff = [&]
+    const auto try_held_driver_arrivals = [&]
     {
-        if (!moving_fanout || targets.size() != 1 || anchors.empty() || !docking_expansions ||
+        const bool remote_trunk_input = bound_held_trunk_fanout && all_starts_remote(anchors);
+        if ((!moving_fanout && !remote_trunk_input) || targets.size() != 1 || anchors.empty() ||
+            !docking_expansions ||
             !router.moving_input_cells.contains(movingPlacementTarget(task.to)))
             return false;
-        const auto *partial = findBoundRoute(task.net, task.from, task.to, task.from_port,
-                                            task.to_port, task.net_name);
-        if (!partial || partial->empty() || routeIsComplete(*partial))
+        const auto *current_route = findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                                  task.to_port, task.net_name);
+        if (remote_trunk_input)
+        {
+            if (current_route && !current_route->empty())
+                return false;
+        }
+        else if (!current_route || current_route->empty() || routeIsComplete(*current_route))
             return false;
         if (!source_gathered)
         {
@@ -4095,16 +4102,22 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const auto pins = placed_input_pins(target);
         const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
         const size_t before = docking_expansions;
+        const auto pass = remote_trunk_input ? PlacedTakeoffArrivalPass::wider_corridor
+                                             : PlacedTakeoffArrivalPass::in_corridor;
+        const size_t hop_limit = remote_trunk_input ? 2 * initial_moving_placement_hops
+                                                    : initial_moving_placement_hops;
+        const size_t work_limit = remote_trunk_input ? initial_moving_placement_states
+                                                     : full_search_states_per_hop / 2;
         auto route = tracePlacedTakeoffArrivals(source_starts, target, pins, reserved, index,
-            docking_expansions, stop_trace, PlacedTakeoffArrivalPass::in_corridor, initial_moving_placement_hops);
+            docking_expansions, stop_trace, pass, hop_limit, work_limit);
         connection_event(std::format(
             "CONNECTION_END phase=source_held_arrivals net=\"{}\" states_used={} success={}",
             task.net_name, before - docking_expansions, route.success));
         return finish_placed_takeoff(target, route);
     };
-    // Try the remote placed driver's exact first arrivals before deepening an incomplete held Fanout.
+    // Try a remote held Fanout's mapped first arrivals before tracing the retained branches deeply.
     // Called after the shallow retained passes in traceMovingConnectionImpl().
-    if (!result.success && !result.cancelled && !result.timed_out && try_held_partial_takeoff())
+    if (!result.success && !result.cancelled && !result.timed_out && try_held_driver_arrivals())
     {
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;

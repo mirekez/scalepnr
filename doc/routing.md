@@ -989,6 +989,10 @@ For a remote held Fanout with an incomplete prefix, check the placed
 driver's free first arrivals within the ordinary corridor before deepening
 the retained search. A complete path replaces the partial binding and
 keeps the driver's other branches connected.
+During Moving Trunks, a held Fanout input with an empty binding and only
+distant retained branches checks the mapped driver's first arrivals within
+seven Tiles before tracing those branches deeply. This check uses the
+remaining connection allowance.
 Before moving a nearby input in a nested destination call, try the wider
 corridor from the existing driver when a free first JUMP fits that corridor.
 A bounded free proof keeps the input in its current position.
