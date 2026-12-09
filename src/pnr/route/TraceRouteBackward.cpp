@@ -888,10 +888,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     }
                 }
 
-                if (retained_anchors && fixed_driver_tiles.empty() && depth + 1 == limit &&
+                if ((placement_bounds || (retained_anchors && fixed_driver_tiles.empty())) &&
+                    depth + 1 == limit &&
                     !occupied_dst && !retained_dst)
                 {
-                    // This arrival can continue at a greater depth. Only a retained DST fits this pass.
+                    // A new Takeoff from this DST needs another JUMP. A retained arrival can join here.
+                    // Record the deeper option without charging a frame that would return at the hop limit.
                     pass_cutoff = true;
                     return false;
                 }
@@ -1037,7 +1039,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and share the root's work across eligible approaches to a retained branch.
+// Trace incoming JUMPs and charge the root only for eligible placement and retained-branch steps.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(

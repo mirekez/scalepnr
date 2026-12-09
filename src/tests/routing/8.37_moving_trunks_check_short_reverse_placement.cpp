@@ -82,6 +82,57 @@ void checkDeepPlacementRemainsAvailable()
 // Route a legal placement that needs more JUMPs than the first pass permits.
 // Called by case837() to verify the shared-budget fallback.
 
+void checkTakeoffBeforeChargingBeyondHopLimit()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord old_driver{1, 4}, new_driver{7, 5}, approach{7, 4}, sink{8, 4};
+    constexpr Coord decoy{6, 4};
+    constexpr int terminal_dst = 70, takeoff_dst = 71, decoy_dst = 32;
+    const auto task = connection(mesh, new_driver, sink);
+    const auto first = mesh.jump(new_driver, approach, output_local, takeoff_dst, 0, true);
+    const auto last = mesh.jump(approach, sink, takeoff_dst, terminal_dst);
+    Route expected{mesh.pin(new_driver, output_local, true), first, last};
+    mesh.ground(expected, sink, terminal_dst);
+
+    const auto decoy_jump = mesh.jump(decoy, approach, 80, decoy_dst);
+    mesh.arc(approach, CB_NODE_DST, decoy_dst, CB_NODE_SRC, last.jump);
+    for (int dst = 81; dst <= 128; ++dst)
+        mesh.arc(decoy, CB_NODE_DST, dst, CB_NODE_SRC, decoy_jump.jump);
+    mesh.finalize();
+
+    const pnr::BackwardTakeoffProbe probe = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+    {
+        choice.local = output_local;
+        return tile.coord == new_driver && src == first.jump;
+    };
+    // Accept the exact Takeoff at the only legal position.
+    // Called by TraceRouteBackward through RouteEndpoints.
+    pnr::RouteEndpoints endpoints;
+    endpoints.driver_probe = &probe;
+    endpoints.placement_allowed = [&](Tile &tile) { return tile.coord == new_driver; };
+    size_t remaining = 32;
+    pnr::TraceRouteBackward trace;
+    trace.docking = &endpoints;
+    trace.engine = Engine::moving_trunk;
+    trace.max_expansions = remaining;
+    trace.moving_work_left = &remaining;
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
+    auto &target = mesh.tile(sink);
+    const auto grounding = pnr::RouteEndpoints::compactIngress(target, input_local, {terminal_dst, -1, -1});
+    auto route = trace.run(target, NodeMask{0, 1} << input_local, old_driver, index, nullptr,
+                           &grounding, {}, nullptr, 2);
+    require(route.success, "two-JUMP placement exhausted " + std::to_string(route.expansions_used) + " states");
+    require(route.expansions_used == 3 && remaining == 29,
+            "a predecessor beyond the two-JUMP pass consumed a placement state");
+    expectPath(route.fragments, expected);
+    mesh.store(task, std::move(route.fragments));
+    mesh.audit();
+}
+// Keep the two-JUMP pass available for a later Takeoff after an early decoy.
+// Called by case837() to reproduce the occupied Grounding placement scan.
+// The decoy needs distinct DST-to-SRC arcs so they can exhaust the same budget independently.
+
 } // namespace
 
 void case837()
@@ -89,8 +140,9 @@ void case837()
     checkShortRelayBeforeDeepCorridor(false);
     checkShortRelayBeforeDeepCorridor(true);
     checkDeepPlacementRemainsAvailable();
+    checkTakeoffBeforeChargingBeyondHopLimit();
 }
-// Verify both the short reverse placement scan and its deeper fallback.
+// Verify the short reverse placement scan, its hop limit and its deeper fallback.
 // Called by runRoutingEngineRegression() for 8.37_moving_trunks_check_short_reverse_placement.
 
 } // namespace routing_engines
