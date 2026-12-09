@@ -394,6 +394,10 @@ branch and target pairs before calling Moving destinations for the active connec
 When several pairs are eligible, the first pass shares half of the
 Grounding allowance and caps each pair at one hop's work. The remaining
 work is available to the pairs that reached their first-pass limit.
+For a movable sink with one mapped Crossbar, first check whether any free
+predecessor reaches one of the Fanout starts. A complete disconnection proof
+leaves a smaller allowance for occupied Takeoff and Grounding before Moving.
+The component check and the branch attempts use the same allowance.
 A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Each forward start receives an
 equal share of the work left for the untried branches. Hitting that share

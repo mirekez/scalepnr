@@ -71,6 +71,7 @@ void case512();
 void case513();
 void case514();
 void case515();
+void case516();
 void case70();
 void case71();
 void case72();
@@ -299,6 +300,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.13_fanout_shares_compact_grounding_prefix", case513},
         Test{"5.14_replacement_shares_earlier_retained_prefix", case514},
         Test{"5.15_fanout_shares_grounding_work_between_branches", case515},
+        Test{"5.16_fanout_bounds_work_at_disconnected_sink", case516},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
