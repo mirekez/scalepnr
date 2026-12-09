@@ -10757,6 +10757,33 @@ bool RouteDesign::driverMoving(
                             "MOVING_TRUNK_PLACED_ARRIVALS net=\"{}\" states_used={} success={}\n",
                             task.net_name, before - free_scan_work, backward_route.success);
                 }
+                if (fixed_placement && !retracing_free_placement && !can_move_sink &&
+                    (driver_resource != old_tile || selected_pos != old_pos) &&
+                    !backward_route.success && placed_takeoffs.size() == 1 && placement_hops != 0 &&
+                    rejected_routes.empty() && can_trace_free() &&
+                    moving_input_cells.contains(movingPlacementTarget(task.to)))
+                {
+                    const auto &driver = placed_takeoffs.front();
+                    RouteStartNodes starts;
+                    driver.output_locals.for_each_set_bit([&](int local)
+                    {
+                        starts.emplace_back(driver.tile, local, CB_NODE_LOCAL);
+                        return false;
+                    });
+                    // Enumerate the actual mapped output LOCALs of the relocated driver.
+                    // Called by the held fixed retrace before following any occupied route.
+                    const size_t before = free_scan_work;
+                    // A free fixed retrace can use two more JUMPs than the placement proof.
+                    const size_t suffix_hops = std::min(initial_moving_placement_hops, placement_hops + 1);
+                    backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
+                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::wider_corridor,
+                        suffix_hops);
+                    trunk_scan_limit_reached |= free_scan_work == 0;
+                    rememberFailureDecision(std::format(
+                        "CONNECTION_END phase=held_fixed_wider_takeoff net=\"{}\" states_used={} "
+                        "placement_hops={} success={}",
+                        task.net_name, before - free_scan_work, placement_hops, backward_route.success));
+                }
                 const bool direct_wider_takeoff = can_probe_mapped_driver &&
                     !backward_route.success &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)

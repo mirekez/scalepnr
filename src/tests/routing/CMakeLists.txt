@@ -219,6 +219,7 @@ set(routing_engine_cases
     8.70_moving_checks_wider_first_arrival_for_placed_trunk
     8.71_moving_checks_placed_driver_before_deep_retained_trace
     8.72_moving_checks_wider_suffix_after_ordinary_takeoff
+    8.73_moving_retraces_relocated_driver_before_preemption
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

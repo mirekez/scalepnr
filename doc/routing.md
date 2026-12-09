@@ -150,6 +150,10 @@ for the active connection.
   seven-Tile corridor, reserve part of the placed Grounding allowance
   to trace back to its exact first arrival. Publish the complete path
   with the mapped Takeoff and Grounding leases.
+  For a held input after driver relocation, check the new mapped site for
+  a free Takeoff and Grounding before repeating an occupied placement route.
+  The bounded retrace can use up to two extra JUMPs within the existing
+  seven-Tile corridor.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
