@@ -377,7 +377,7 @@ that allowance. The Takeoff can use only the JUMPs left after counting the
 backward suffix. Endpoint checks and the active Tile visit limit also apply.
 Check short routes first for exact Takeoffs, including a Grounding DST on
 the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
-the exact DST. Leave other landings eligible when the search deepens.
+the exact DST. Leave other arrivals eligible when the search deepens.
 If the short attempt fails,
 the reverse distance guide rules out arrivals that cannot reach the exact
 DST within the remaining JUMPs. On a wider held route, apply this adjacent
