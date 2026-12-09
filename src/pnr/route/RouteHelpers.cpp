@@ -45,6 +45,46 @@ NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
 
 }
 
+bool pnr::route_detail::passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Inst *&source_inst,
+                                                      std::string &source_port)
+{
+    // A generated source passthrough is fed by the real source pin through a
+    // void net.
+    if (!inst.cell_ref.peer)
+    {
+        return false;
+    }
+
+    auto kind = inst.cell_ref->attributes.find("scalepnr_passthrough");
+    if (kind == inst.cell_ref->attributes.end() || kind->second != "source")
+    {
+        return false;
+    }
+
+    for (rtl::Conn &conn : inst.conns)
+    {
+        if (!conn.port_ref.peer || conn.port_ref->type != rtl::Port::PORT_IN)
+        {
+            continue;
+        }
+
+        rtl::Conn *driver = conn.follow();
+        if (!driver || !driver->inst_ref.peer || !driver->port_ref.peer)
+        {
+            continue;
+        }
+
+        source_inst = driver->inst_ref.peer;
+        source_port = driver->port_ref->makeName();
+        return true;
+    }
+
+    return false;
+}
+// Recover the original source endpoint feeding a generated passthrough.
+// Called by movingSourcePlacementOwner() and completeFanoutSeedBindings().
+// Each connected input port can have a different upstream driver.
+
 rtl::Inst *pnr::route_detail::movingSourcePlacementOwner(rtl::Inst *driver)
 {
     return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *

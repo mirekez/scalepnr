@@ -3036,46 +3036,6 @@ static std::optional<RouteDesign::RouteTask> firstIncompleteRouteBinding(rtl::De
     return std::nullopt;
 }
 
-// Recover the original source endpoint feeding a generated passthrough.
-// Called by RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(), RouteDesign::routeTaskOrFail() and completeFanoutSeedBindings().
-// The passthrough's input must be identified from its connected ports.
-bool passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Inst *&source_inst,
-                                    std::string &source_port)
-{
-    // A generated source passthrough is fed by the real source pin through a
-    // void net.
-    if (!inst.cell_ref.peer)
-    {
-        return false;
-    }
-
-    auto kind = inst.cell_ref->attributes.find("scalepnr_passthrough");
-    if (kind == inst.cell_ref->attributes.end() || kind->second != "source")
-    {
-        return false;
-    }
-
-    for (rtl::Conn &conn : inst.conns)
-    {
-        if (!conn.port_ref.peer || conn.port_ref->type != rtl::Port::PORT_IN)
-        {
-            continue;
-        }
-
-        rtl::Conn *driver = conn.follow();
-        if (!driver || !driver->inst_ref.peer || !driver->port_ref.peer)
-        {
-            continue;
-        }
-
-        source_inst = driver->inst_ref.peer;
-        source_port = driver->port_ref->makeName();
-        return true;
-    }
-
-    return false;
-}
-
 // Scale the iteration budget with the number of cells in this run.
 // Called by RouteDesign::routeDesign().
 int iterationLimitFromCells(int cells)
