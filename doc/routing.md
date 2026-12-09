@@ -390,6 +390,10 @@ guide reaches the mapped output. The forward trace uses the completed
 distance layers to check the path within the same allowance.
 When the wider pass finds a long route, its unused work can trace a
 shorter path through the placed driver's exact first arrival.
+An occupied Takeoff can share a bounded reverse component across its
+candidate first arrivals. Record a busy DST as a possible first arrival
+and require free transit after it. A complete component rules out
+unconnected first arrivals before their occupied leases are evaluated.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical

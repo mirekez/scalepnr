@@ -1116,6 +1116,7 @@ struct ForwardJoinSearch
     bool shared_anchor;
     RouteSearchBudget *net_budget;
     size_t max_hops;
+    absl::FunctionRef<bool(fpga::Tile &, int)> may_reach_anchor;
 
     // Check the time and state allowances shared with the backward trace.
     // Called by ForwardJoinSearch::blockedStart(), ForwardJoinSearch::next(),
@@ -1278,7 +1279,7 @@ struct ForwardJoinSearch
     // Follow typed arcs and physical JUMPs to the exact anchor after the occupied entry.
     // Called by ForwardJoinSearch::land() and recursively along typed Crossbar arcs.
 
-    // Prove the path from one occupied Takeoff through its exact physical landing to the anchor.
+    // Check an occupied Takeoff's first arrival before tracing its suffix to the anchor.
     // Called by ForwardJoinSearch::blockedStart() and ForwardJoinSearch::visitBlockedJumps().
     bool visitBlockedJumps(int local, int src, LocalPath joints,
                            const FixedTakeoffPreemptionProbe &eligible,
@@ -1300,7 +1301,8 @@ struct ForwardJoinSearch
             auto &busy_joints = driver.cb.joint_busy.nodes;
             if ((traced_landing || !driver.cb.src_deadend.nodes.testBit(src)) &&
                 (busy_landing || sources.testBit(src) || busy_joints.testBit(joints.joint) ||
-                 busy_joints.testBit(joints.joint2)))
+                 busy_joints.testBit(joints.joint2)) &&
+                (traced_landing || may_reach_anchor(target, landing.dst_node)))
             {
                 if (!InputRepairBudget::expand())
                     return false;
@@ -2208,6 +2210,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            BackwardResolveIndex *incoming, RouteOvershoot overshoot,
                            size_t max_hops)
 {
+    using namespace fpga;
     if (max_hops == 0)
         return false;
     if (!occupied_takeoff)
@@ -2228,9 +2231,66 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     RouteSearchBudget::enterSearch(&budget);
     const size_t occupied_hop_limit = std::min(max_hops,
         static_cast<size_t>(std::max(1, 15 * routeSquareDistance(driver_tile.coord, anchor_tile.coord))));
+    absl::flat_hash_map<const fpga::Tile *, std::array<NodeMask, CB_NODE_DST + 1>> reachable;
+    bool component_checked = false, component_closed = false;
+    const auto may_reach_anchor = [&](fpga::Tile &first, int dst)
+    {
+        if (!component_checked)
+        {
+            component_checked = true;
+            size_t measure_left = std::min(expansions_left / 4, route_detail::full_search_states_per_hop / 4);
+            if (incoming && measure_left &&
+                (incoming->shared_cache ? incoming->shared_cache->trace : incoming->trace).complete_local_topology)
+            {
+                const auto walk = [&](const auto &self, fpga::Tile &tile, fpga::CBNodeNameType type, int node) -> bool
+                {
+                    if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
+                        return false;
+                    auto &visited = reachable[&tile][type];
+                    if (visited.testBit(node))
+                        return false;
+                    visited.setBit(node);
+                    const bool terminal = &tile == &anchor_tile && type == CB_NODE_DST && node == anchor_dst;
+                    if (!terminal && (RouteEndpoints::terminalMask(tile, type).testBit(node) ||
+                                      (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node))))
+                        return false;
+                    if (!measure_left || !routeSearchHasStackRoom() || InputRepairBudget::stopped() ||
+                        RouteSearchBudget::expired(&budget) || (cancel && *cancel && (*cancel)()) ||
+                        !InputRepairBudget::expand())
+                        return true;
+                    --measure_left;
+                    --expansions_left;
+                    countRouteSearchExpansion(RouteSearchEngine::forward_join);
+                    if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+                        [&](fpga::CBNodeNameType before, int predecessor)
+                        { return self(self, tile, before, predecessor); }))
+                        return true;
+
+                    bool stopped = false;
+                    visitBackwardPhysicalSources(*incoming, tile.coord, type, node,
+                        [&](fpga::Coord at, fpga::CBNodeNameType before, int predecessor)
+                        {
+                            if (stopped || jumpOvershootsTarget(driver_tile.coord, at, anchor_tile.coord) ||
+                                (before == CB_NODE_SRC && jumpOvershootsTarget(at, tile.coord, anchor_tile.coord)))
+                                return;
+                            if (auto *source = fpga::Device::current().getTile(at.x, at.y))
+                                stopped = self(self, *source, before, predecessor);
+                        });
+                    return stopped;
+                };
+                // Record possible first arrivals, including an occupied DST that ends the free walk.
+                // Called for the exact anchor and recursively for each local or physical predecessor.
+                component_closed = !walk(walk, anchor_tile, CB_NODE_DST, anchor_dst);
+            }
+        }
+        const auto component = reachable.find(&first);
+        return !component_closed || (component != reachable.end() && component->second[CB_NODE_DST].testBit(dst));
+    };
+    // Skip first arrivals outside a closed component and leave an incomplete measurement eligible.
+    // Called by ForwardJoinSearch::visitBlockedJumps() before previewing an occupied Takeoff.
     ForwardJoinSearch search{driver_tile, anchor_tile, anchor_dst,
                              expansions_left, cancel, prefix, accept_prefix, shared_anchor, &budget,
-                             occupied_hop_limit};
+                             occupied_hop_limit, may_reach_anchor};
     bool joined = false;
     const size_t original_prefix_size = prefix.size();
     visitSearchNodes(*driver_tile.cb_type, fpga::CB_NODE_LOCAL, output_locals, [&](int local)
@@ -2247,7 +2307,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     }
     return joined;
 }
-// Join the mapped driver to the exact backward DST within the remaining hop allowance.
+// Join the driver to the exact reverse DST, checking the suffix before proposing the first occupied JUMP.
 // Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp and angle_priority.cpp.
 // Each mapped output has distinct physical exits that need independent lease checks.
 
