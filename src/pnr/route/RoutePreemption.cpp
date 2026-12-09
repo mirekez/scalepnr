@@ -2182,14 +2182,12 @@ bool fpga::RouteOwnerQueries::allMatch(
                 const bool to = sameCoord(w.to, tile.coord);
                 if (!from && !to)
                     continue;
-                // Keep the same lease and transit rules as an exhaustive query.
+                // The fragment dispatch below has already identified its owners.
                 auto remember = [&](CBNodeNameType kind, int id)
                 {
                     if (id < 0 || id >= CB_MAX_NODES || kind > CB_NODE_DST)
                         return;
                     const std::span<const Wire> one(&w, 1);
-                    if (!routeUsesNode(one, tile, kind, id, false, true, &counts))
-                        return;
                     auto &owners = indexed[kind * CB_MAX_NODES + id];
                     const bool same_binding = !owners.empty() &&
                         owners.back().ref.net == &net &&
@@ -2205,7 +2203,7 @@ bool fpga::RouteOwnerQueries::allMatch(
                     }
                     owners.push_back({{&net, index}, transit});
                 };
-                // Record each typed owner in registration order and merge transit eligibility across its fragments.
+                // Record an owned node in registration order and merge transit eligibility across its fragments.
                 // Called by RouteOwnerQueries::allMatch() while indexing the current Tile.
 
                 // A shared replica owns only an explicitly reserved compact landing.
@@ -2221,7 +2219,7 @@ bool fpga::RouteOwnerQueries::allMatch(
                     if (from && w.owns_from)
                         remember(static_cast<CBNodeNameType>(w.from_node_type),
                                  w.from_node);
-                    if (to && w.owns_dst && w.to_node_type >= 0 &&
+                    if (to && !w.landing_unrouted && w.owns_dst && w.to_node_type >= 0 &&
                         w.to_node_type <= CB_NODE_DST)
                         remember(static_cast<CBNodeNameType>(w.to_node_type),
                                  w.to_node);
