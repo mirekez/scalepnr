@@ -208,9 +208,11 @@ for the active connection.
   Limit candidate placements with those bounds and retrace the selected
   free route within the same corridor and the proved JUMP count.
   When searching for a driver placement, give each Grounding entry an initial
-  2,000-state search before retrying with the normal root allowance. On a
-  distant retry, start with up to eight JUMPs and 4,000 states so a short
-  LOCAL relay can be checked before expanding a long direct corridor.
+  2,000-state search before retrying with the normal root allowance.
+  For a distant movable driver, check one JUMP at a time up to eight
+  within the initial allowance. Each depth keeps the original angle order
+  so later departures can reach short placements before the trace deepens.
+  A distant retry starts with up to eight JUMPs and 4,000 states.
   For occupied Grounding with a movable driver, try up to two JUMPs and
   32 states at each eligible entry before the ordinary per-entry search.
   When rechecking a selected driver position, the same first pass checks

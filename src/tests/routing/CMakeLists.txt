@@ -240,6 +240,7 @@ set(routing_engine_cases
     8.75_moving_checks_wider_suffix_after_ordinary_takeoff
     8.76_moving_retraces_relocated_driver_before_preemption
     8.77_moving_relocates_driver_in_seven_tile_corridor
+    8.78_moving_checks_shallow_driver_placements_at_each_depth
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

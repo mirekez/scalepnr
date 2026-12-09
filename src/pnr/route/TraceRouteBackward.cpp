@@ -1159,13 +1159,37 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         ? std::min(route_detail::fixed_trace_budget, ingress_limit / 2)
         : nearby_driver ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
                         : route_detail::initial_moving_placement_states;
-    const bool check_short = (scan_placements || remote_retained) && short_states && ingress_limit > short_states;
+    const bool bounded_relocation = scan_placements && !nearby_driver && ingress_limit <= short_states;
+    const bool check_short = (scan_placements || remote_retained) && short_states &&
+        (bounded_relocation || ingress_limit > short_states);
     bool joined = false;
     if (check_short)
     {
-        size_t short_work_left = short_states;
-        joined = trace_ingress(short_hops, short_work_left, cutoff);
-        remaining_expansions -= short_states - short_work_left;
+        const size_t short_budget = std::min(ingress_limit, short_states);
+        size_t short_work_left = short_budget;
+        if (bounded_relocation)
+        {
+            const auto try_placement_depth = [&](size_t hops, bool &pass_cutoff)
+            {
+                const bool success = trace_ingress(hops, short_work_left, pass_cutoff);
+                cutoff = pass_cutoff;
+                return success;
+            };
+            // Try each depth without spending more than the current placement allowance.
+            // Called by iterativeFastSearch() while opening remote placement candidates.
+            const auto stop_placement_depths = [&]
+            {
+                return stopped || short_work_left == 0 || RouteSearchBudget::expired(&budget);
+            };
+            // Stop reopening the Grounding ingress when the same attempt has no work left.
+            // Called by iterativeFastSearch() between relocation depths.
+            // A movable driver has no fixed target distance. Start at one JUMP and keep the old heading.
+            joined = iterativeFastSearch(ingress.tile->coord, ingress.tile->coord, short_hops,
+                                         try_placement_depth, stop_placement_depths);
+        }
+        else
+            joined = trace_ingress(short_hops, short_work_left, cutoff);
+        remaining_expansions -= short_budget - short_work_left;
         if (result.expansion_limit_reached && !trace.docking->searchStopped())
         {
             result.expansion_limit_reached = false;
@@ -1211,7 +1235,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Check short retained and placement paths while sharing the ingress timer and work allowance.
+// Check alternate placement depths within the same ingress timer and state allowance.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.

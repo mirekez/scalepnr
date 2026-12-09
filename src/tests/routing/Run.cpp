@@ -246,6 +246,7 @@ void case874();
 void case875();
 void case876();
 void case877();
+void case878();
 void case91();
 void case92();
 void case101();
@@ -506,6 +507,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.75_moving_checks_wider_suffix_after_ordinary_takeoff", case875},
         Test{"8.76_moving_retraces_relocated_driver_before_preemption", case876},
         Test{"8.77_moving_relocates_driver_in_seven_tile_corridor", case877},
+        Test{"8.78_moving_checks_shallow_driver_placements_at_each_depth", case878},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
