@@ -5212,6 +5212,9 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL)))
                             continue;
                         previous_start = start;
+                        if (!narrow && first.tile == last.tile &&
+                            (start.type != CB_NODE_DST || start.tile == last.tile))
+                            continue;
                         auto *depth_progress = narrow ? &retained_depths[kept - 1]
                                                       : kept == keep ? &wider_first_depth : nullptr;
                         if (depth_progress && (depth_progress->exhausted || depth_progress->next_hops > max_hops))
@@ -5237,7 +5240,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     tried_prefixes = std::max(tried_prefixes, tried);
                     return false;
                 };
-                // Trace retained prefixes at the current depth, prioritizing a known wider JUMP at the cut.
+                // Trace retained prefixes, widening a sink-Tile cut only from an earlier DST on another Tile.
                 // Called by the quick, short, normal and wider replacement passes in replacePreemptionVictims().
                 // Each retained origin has its own exact node and remaining depths.
                 bool sibling_wider_landing_seen = false;
@@ -5342,7 +5345,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     return sibling_wider_landing_seen && !stopped() &&
                         try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
-                // Retry wider JUMPs from eligible prefixes, including earlier starts before a same-Crossbar arrival.
+                // Retry wider JUMPs from eligible prefixes, including earlier remote DSTs before a sink-Tile cut.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 const bool proved_short_retained_route =
                     !proved.empty() && try_retained_origins(quick_replacement_hops);
