@@ -233,6 +233,8 @@ for the active connection.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  After the driver is fixed, the two-JUMP occupied Grounding scan only checks
+  entries whose incoming SRC Tile is the driver Tile or one JUMP from it.
   For a distant placed Trunk with no retained branch, check a free backward
   route of at most four JUMPs before the long Forward pass. Limit the work on
   each ingress and charge it to the shared Grounding allowance.

@@ -9047,7 +9047,8 @@ static bool visitTrunkGrounding(
     RouteDesign &router, const RouteDesign::RouteTask &task, Tile &target,
     NodeMask pins, bool occupied_only,
     const std::function<bool(TrunkGrounding &)> &accept,
-    BackwardResolveIndex *incoming_index = nullptr)
+    BackwardResolveIndex *incoming_index = nullptr,
+    absl::FunctionRef<bool(int)> eligible_arrival = [](int) { return true; })
 {
     const NodeMask incoming = incomingDstMaskForRouteTile(target);
     const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port) |
@@ -9067,7 +9068,7 @@ static bool visitTrunkGrounding(
             GroundingTerminalPath path{entry.dst, entry.joint, entry.joint2};
             const bool free = canUseLocalInput(target.cb, entry.dst, pin,
                                                {entry.joint, entry.joint2});
-            if (free && occupied_only)
+            if ((free && occupied_only) || !eligible_arrival(entry.dst))
                 continue;
             TrunkGrounding grounding{RouteEndpoints::compactIngress(target, pin, entry), path, std::nullopt};
             std::vector<fpga::RouteCutNode> releases;
@@ -9102,7 +9103,7 @@ static bool visitTrunkGrounding(
         return false;
     });
 }
-// Visit compact Grounding cut footprints, including their incoming SRC for a transit retry.
+// Visit eligible compact Grounding cut footprints, including their incoming SRC for a transit retry.
 // Called by RouteDesign::driverMoving() and moveTrunkSink().
 // Entries with the same DST can use different JOINTs and owners.
 
@@ -10716,6 +10717,37 @@ bool RouteDesign::driverMoving(
                         // Check one occupied Grounding within the requested hop and state limits.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
+                        std::optional<absl::flat_hash_set<const Tile *>> short_takeoff_tiles;
+                        const auto short_takeoff_can_feed = [&](int dst)
+                        {
+                            if (fixed_takeoffs.empty() || !backward_index.shared_cache ||
+                                !backward_index.shared_cache->jumps_stay_on_indexed_tiles)
+                                return true;
+                            if (!short_takeoff_tiles)
+                            {
+                                short_takeoff_tiles.emplace();
+                                for (const auto &driver : fixed_takeoffs)
+                                {
+                                    short_takeoff_tiles->insert(driver.tile);
+                                    for (const auto &[src, mappings] : driver.tile->cb_type->dst_by_src.values)
+                                    {
+                                        Device::JumpTargetCursor cursor;
+                                        TileJumpTarget jump;
+                                        while (fpga->nextJumpTarget(*driver.tile, src, cursor, jump))
+                                            short_takeoff_tiles->insert(jump.tile);
+                                    }
+                                }
+                            }
+                            const auto *incoming = resolveBackwardSources(backward_index,
+                                {target_tile->coord.x, target_tile->coord.y, dst}, true);
+                            return incoming && std::ranges::any_of(*incoming, [&](const auto &edge)
+                            {
+                                return short_takeoff_tiles->contains(edge.tile);
+                            });
+                        };
+                        // Check whether the fixed driver can reach a Grounding predecessor in one JUMP.
+                        // Called by the two-JUMP occupied Grounding scan before checking incumbent owners.
+                        // The resolved SRC mappings can reach different Tiles for each driver Crossbar.
                         const auto search_grounding = [&](bool retry_rejected,
                                                           const BackwardBlockedTakeoffProbe &takeoff_probe,
                                                           bool single_replacement_only = false)
@@ -10744,10 +10776,17 @@ bool RouteDesign::driverMoving(
                                 };
                                 // Check one eligible Grounding using the current pass allowance.
                                 // Called by visitTrunkGrounding() for compact entries and paired incoming cuts.
-                                visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_grounding);
+                                const auto eligible_arrival = [&](int dst)
+                                {
+                                    return !short_placement || !fixed_placement || short_takeoff_can_feed(dst);
+                                };
+                                // Filter the fixed two-JUMP scan by physical predecessors before owner lookups.
+                                // Called by visitTrunkGrounding() for compact entries and paired incoming cuts.
+                                visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_grounding,
+                                                    nullptr, eligible_arrival);
                                 if (!backward_route.success && occupied_scan_work && !stop_backward())
                                     visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
-                                        try_grounding, &backward_index);
+                                        try_grounding, &backward_index, eligible_arrival);
                                 if (backward_route.success || (!short_placement && !needs_deeper_scan) ||
                                     !occupied_scan_work || stop_backward())
                                     break;

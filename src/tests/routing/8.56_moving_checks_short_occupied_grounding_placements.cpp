@@ -147,7 +147,7 @@ void case856()
     std::string reason;
     require(router.routeWithDriverMoving(task, nullptr, &reason), reason);
     const auto expanded = work(Engine::moving_trunk) - before;
-    require(expanded < 128,
+    require(expanded < 64,
             "Moving used " + std::to_string(expanded) + " reverse states to select and validate the driver");
     require(task.from->coord == new_driver && task.to->coord == sink,
             "Moving bypassed the expected driver placement or moved the sink");
