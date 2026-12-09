@@ -3984,7 +3984,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (try_driver_before_deep_retained && !result.success && !result.cancelled)
         {
             placed_takeoff_tried = true;
-            if (try_mapped_takeoff(docking_expansions))
+            // Finish the wider placed proof before the deep retained trace can spend more work.
+            if (try_mapped_takeoff(docking_expansions) ||
+                (wider_takeoff_untried &&
+                 try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wider_after_probe)))
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;

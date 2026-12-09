@@ -259,6 +259,9 @@ for the active connection.
   When the nearby retained Grounding pass exhausts its allowance on a
   held input with a remote mapped driver, try the wider Takeoff before
   the deep retained Forward trace.
+  A narrow placed-driver proof can also report an eligible wider JUMP it
+  did not try. Use the remaining Forward allowance for that Takeoff before
+  deepening the retained search for the held input.
   Use the same wider Backward check for a displaced Fanout of the moved
   driver's output. Charge it to the remaining driver trace allowance before
   proving replacements for occupied endpoints.

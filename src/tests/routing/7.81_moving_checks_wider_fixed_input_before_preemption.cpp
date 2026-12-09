@@ -124,7 +124,7 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
 // Reconnect an unfinished held input beyond the ordinary overshoot allowance.
 // Called by case781() with enough narrow work to widen and with an exhausted narrow pass.
 
-void checkRetainedGroundingExhaustsBeforePlacedTakeoff()
+void checkWiderTakeoffBeforeDeepRetainedGrounding()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -167,31 +167,36 @@ void checkRetainedGroundingExhaustsBeforePlacedTakeoff()
     mesh.audit();
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const bool connected = traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation);
-    require(connected, "the retained Grounding scan left no Takeoff work for the placed driver");
-    const auto exhausted_grounding = std::ranges::find_if(router.failure_decisions, [](const auto &event)
+    require(connected, "the held input missed the free wider Takeoff from its placed driver");
+    const auto left_wider_untried = [](const auto &event)
     {
-        return event.contains("CONNECTION_END phase=retained_tree ") && event.contains("docking_left=0");
-    });
-    // Identify a retained search that spent its Grounding allowance.
-    // Called by find_if() over the held input's search decisions.
-    require(exhausted_grounding != router.failure_decisions.end(),
-            "the retained search must exhaust Grounding before the wider Takeoff");
+        return event.contains("phase=source_backward") && event.contains("wider_untried=true");
+    };
+    // Verify that the narrow placed proof observed a wider JUMP and could not try it.
+    // Called by find_if() over the held connection's search decisions.
+    const auto narrow = std::ranges::find_if(router.failure_decisions, left_wider_untried);
+    require(narrow != router.failure_decisions.end(),
+            "the narrow Takeoff did not leave an observed wider JUMP untried");
     const auto wider_takeoff = [](const auto &event)
     {
         return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
                event.contains("success=true");
     };
     // Identify a successful wider Takeoff from the mapped driver.
-    // Called by any_of() on decisions after the exhausted retained search.
-    require(std::any_of(std::next(exhausted_grounding), router.failure_decisions.end(), wider_takeoff),
-            "the mapped driver did not use remaining Forward work for the wider Takeoff");
+    // Called by find_if() over decisions after the narrow Takeoff.
+    const auto wider = std::ranges::find_if(std::next(narrow), router.failure_decisions.end(), wider_takeoff);
+    require(wider != router.failure_decisions.end(), "the mapped driver did not complete its wider Takeoff");
+    require(std::none_of(std::next(narrow), wider, [](const auto &event)
+    {
+        return event.contains("CONNECTION_BEGIN phase=retained_tree ");
+    }), "the deep retained trace ran before the already observed wider Takeoff");
     require(request.finish(connected), "the placed search left work unfinished");
     expectPath(mesh.route(task), expected);
     require(router.route_stats.preempt_success == 0 && task.from->coord == driver && task.to->coord == sink,
             "the free route needed a cut or a move");
     mesh.audit();
 }
-// Reconnect a held trunk after dead-end branches consume its retained Grounding work.
+// Finish a held Trunk through the observed wider Takeoff before scanning deep retained branches.
 // Called by case781() while both mapped endpoints remain available.
 
 } // namespace
@@ -202,7 +207,7 @@ void case781()
     checkWiderFixedInput(false);
     checkWiderFixedTrunkWithRetainedPrefix(false);
     checkWiderFixedTrunkWithRetainedPrefix(true);
-    checkRetainedGroundingExhaustsBeforePlacedTakeoff();
+    checkWiderTakeoffBeforeDeepRetainedGrounding();
 }
 // Exercise nearby Takeoff and retained or narrow Grounding exhaustion for a held trunk.
 // Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
