@@ -1195,7 +1195,9 @@ starts.
    the JUMP corridor to resolved LOCAL links. If these searches fail, the
    deeper pass can still consider dedicated LOCAL links outside that corridor.
    A completed scan that excluded no LOCAL predecessors can establish that
-   the free Grounding component is disconnected.
+   the free Grounding component is disconnected. Give the distinct-node
+   check most of the Grounding allowance before enumerating paths, with a
+   short allowance left for tracing a usable ingress.
    When testing occupied Grounding after placing the driver, first check a
    resolved one-JUMP predecessor on its mapped Crossbar. This check uses the
    exact Takeoff and the existing owner proof rules. Continue with the other
