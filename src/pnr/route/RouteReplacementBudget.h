@@ -45,6 +45,13 @@ public:
     // Use the active scope's remaining work, with a fallback for unscoped proofs.
     // Called by replacePreemptionVictims().
 
+    static bool exhausted()
+    {
+        return current && *current == 0;
+    }
+    // Report when the active transit replacement allowance has no states left.
+    // Called by the occupied reverse Grounding probe in traceMovingConnectionImpl().
+
 private:
     inline static thread_local size_t *current = nullptr;
     size_t *parent;

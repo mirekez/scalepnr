@@ -47,19 +47,6 @@ using namespace pnr;
 using namespace pnr::route_detail;
 using technology::Tech;
 
-static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
-{
-    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
-    {
-        rtl::Inst *owner = nullptr;
-        std::string owner_port;
-        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
-    });
-}
-// Resolve the placement owner of a physical driver, including a generated passthrough.
-// Called by traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(),
-// collectMovedConnections(), routeWithDriverMoving() and driverMoving().
-
 namespace pnr::route_detail
 {
 
@@ -1614,8 +1601,8 @@ static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
     });
 }
 // Resolve the placement owner of a physical driver, including a generated passthrough.
-// Called by traceMovingConnection(), movingSourceNeedsRelocation(), collectMovedConnections(),
-// moveInputSources(), driverMoving() and routeMovingConnections().
+// Called by traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(),
+// collectMovedConnections(), routeWithDriverMoving() and driverMoving().
 
 enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump, wider_corridor };
 
@@ -2735,6 +2722,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 {
                     bool needs_deeper_search = true;
                     bool owners_checked = false;
+                    bool needs_const_proof = false;
                     std::vector<std::vector<Wire>> refused;
                 };
                 absl::flat_hash_set<std::tuple<int, int, int, int, int, int>> rejected_incoming_cuts;
@@ -2965,13 +2953,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         entry_work.owners_checked = true;
                         const auto cuts = groundingTerminalCuts(*target, grounding);
                         const auto owners = fpga::findNetRouteCutVictims(cuts);
-                        const bool needs_const_proof = allow_complete_victim &&
+                        entry_work.needs_const_proof = allow_complete_victim &&
                             std::ranges::any_of(owners, [](const auto &owner)
                             { return owner.net && owner.net->distributed_source; });
                         // The reverse suffix can reach this distinct arrival only through a free
                         // incoming SRC. Its transit choices cannot change the terminal owners.
                         std::vector<fpga::RouteCutNode> releases;
-                        if (!needs_const_proof && router.preemptGroundingTerminal(*target, pin,
+                        if (!entry_work.needs_const_proof && router.preemptGroundingTerminal(*target, pin,
                                 incoming_dsts, reserved, task, grounding, &releases,
                                 allow_complete_victim).dst < 0)
                         {
@@ -2980,9 +2968,24 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         }
                     }
 
+                    const auto transit_work_exhausted = [&]
+                    {
+                        return !entry_work.needs_const_proof && RouteReplacementBudget::exhausted();
+                    };
+                    // Stop trying suffixes that need a transit replacement after its work is spent.
+                    // Called before and during the reverse Grounding trace of this entry.
+                    const std::function<bool()> stop_entry = [&]
+                    {
+                        return transit_work_exhausted() || stop_trace();
+                    };
+                    // Stop this entry on exhaustion and propagate the connection's existing cancellation.
+                    // Called by TraceRouteBackward and its wider retry below.
+                    if (stop_entry())
+                        return false;
+
                     auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
                     RouteEndpoints endpoints;
-                    endpoints.search_cancel = &stop_trace;
+                    endpoints.search_cancel = &stop_entry;
                     endpoints.placement_allowed = [](Tile &) { return false; };
                     TraceRouteBackward trace;
                     trace.docking = &endpoints;
@@ -3005,14 +3008,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         candidate.back() = endpoint(*target, pin);
                         if (claim_grounding(anchor, std::move(candidate), {target->coord, CB_NODE_SRC, -1}, false))
                             return true;
-                        entry_work.refused.push_back(path);
+                        if (!transit_work_exhausted())
+                            entry_work.refused.push_back(path);
                         return false;
                     };
                     // Verify a candidate and leave the reverse search on its current stack after a refusal.
                     // Called by TraceRouteBackward::next() before accepting a retained route.
                     const TraceRouteBackward::RetainedCandidate accept{accept_candidate};
                     trace.accept_retained_candidate = &accept;
-                    while (search_work && grounding_work && !stop_trace())
+                    while (search_work && grounding_work && !stop_entry())
                     {
                         search_work = std::min(search_work, grounding_work);
                         const size_t allowance = search_work;
@@ -3042,10 +3046,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             short_work_left -= spent;
                         if (profile)
                             connection_event(std::format(
-                                "RETAINED_GROUNDING_REVERSE_END net=\"{}\" dst={} states_used={} joined={}",
-                                task.net_name, entry.dst, spent, suffix.completed_from_anchor));
+                                "RETAINED_GROUNDING_REVERSE_END net=\"{}\" dst={} states_used={} joined={} replacement_exhausted={}",
+                                task.net_name, entry.dst, spent, suffix.completed_from_anchor, transit_work_exhausted()));
                         if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty())
                         {
+                            if (transit_work_exhausted())
+                                break;
                             if (short_reverse)
                             {
                                 entry_work.needs_deeper_search = suffix.expansion_limit_reached || wider_landing_seen;
