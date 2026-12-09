@@ -245,11 +245,11 @@ struct TraceRouteForward
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
-    // Trace one physical hop through an available LOCAL or JOINT chain.
-    // Called by TraceRouteForward::next() and TraceRouteForward::run().
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
     struct TakeoffDistances;
     struct FirstJumpWork;
+    // Trace one physical hop through an available LOCAL or JOINT chain.
+    // Called by TraceRouteForward::next() and TraceRouteForward::run().
     bool next(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
               size_t &queued, ReentryCounts &reentries,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
@@ -258,7 +258,7 @@ struct TraceRouteForward
               bool &cutoff, bool terminal_only = false, FirstJumpWork *first_jump_work = nullptr,
               const RoutePlacementBounds *placement_bounds = nullptr,
               const TakeoffDistances *takeoff_distances = nullptr,
-              bool share_direct_work = false);
+              bool share_direct_work = false, bool *different_bridge_may_help = nullptr);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

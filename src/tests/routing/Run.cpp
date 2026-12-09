@@ -46,6 +46,7 @@ void case319();
 void case320();
 void case321();
 void case322();
+void case323();
 void case41();
 void case42();
 void case43();
@@ -321,6 +322,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.20_reverse_grounding_keeps_sink_window", case320},
         Test{"3.21_forward_checks_direct_grounding_after_reverse_probe", case321},
         Test{"3.22_reverse_grounding_checks_each_last_arrival_once", case322},
+        Test{"3.23_grounding_skips_equivalent_departure_bridges", case323},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},

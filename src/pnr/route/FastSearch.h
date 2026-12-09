@@ -175,6 +175,7 @@ struct TypedGroundingSearch
     bool check_joint_deadends = true;
     bool dst_callback_runs_nested_search = false;
     const NodeMask *physical_target_joints = nullptr;
+    bool *interrupted = nullptr;
 };
 
 // Numeric connectivity helpers used by transit, RouteEndpoints and Repair.

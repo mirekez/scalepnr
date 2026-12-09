@@ -604,6 +604,7 @@ struct RouteEndpoints
         continue_trace,
         connected,
         failed,
+        failed_without_departure,
         anchor_budget_exhausted,
         budget_exhausted,
     };
@@ -754,6 +755,15 @@ constexpr int searchHopLimit(int radius)
     return 2 * radius;
 }
 
+// Report whether a complete Grounding examined the previous Forward Crossbar.
+// Passed by the fixed Forward approach to fastSearchToGroundingAnchor().
+struct GroundingDepartureCheck
+{
+    fpga::Coord coord;
+    bool inspected = false;
+    bool interrupted = false;
+};
+
 // Find a free approach or a complete path with an occupied final entry.
 // Called by RouteDesign::routeDesign(), fastSearchToGroundingAnchor(), traceFixedConnection() and traceMovingConnection(), with
 // calls in 3.1_start_grounding_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
@@ -769,7 +779,8 @@ ReverseJoinResult fastSearchToGroundingAnchor(
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
     bool allow_takeoff_preemption = false,
     size_t *expansions_left = nullptr, bool compact_pass = false,
-    const fpga::Coord *forward_origin = nullptr);
+    const fpga::Coord *forward_origin = nullptr,
+    GroundingDepartureCheck *departure_check = nullptr);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp.

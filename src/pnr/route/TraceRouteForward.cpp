@@ -452,7 +452,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                              RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
                              bool &cutoff, bool terminal_only, FirstJumpWork *first_jump_work,
                              const RoutePlacementBounds *placement_bounds,
-                             const TakeoffDistances *takeoff_distances, bool share_direct_work)
+                             const TakeoffDistances *takeoff_distances, bool share_direct_work,
+                             bool *different_bridge_may_help)
 {
     if (!routeSearchHasStackRoom())
         return false;
@@ -542,6 +543,9 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         !docking->terminal_tiles.empty();
     if (approach != RouteEndpoints::ApproachResult::continue_trace && !only_mapped_landing)
     {
+        if (different_bridge_may_help &&
+            approach == RouteEndpoints::ApproachResult::failed_without_departure)
+            *different_bridge_may_help = false;
         rememberExhaustion(tile.coord, type, arrival, depth);
         budget_exhausted = approach == RouteEndpoints::ApproachResult::anchor_budget_exhausted;
         cancelled = budget_exhausted || approach == RouteEndpoints::ApproachResult::budget_exhausted;
@@ -599,7 +603,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
     auto *placement_budget = docking->sink_probe_runs_nested_work ? net_budget : nullptr;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
-                                 size_t branch_end, bool exact_join_only = false)
+                                 size_t branch_end, bool exact_join_only = false,
+                                 bool *retry_bridge = nullptr)
     {
         const bool marked = markedForTransit(tile, src);
         if (marked && !canFinishJump(tile, src, aim, placement_budget))
@@ -769,6 +774,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                                         branch_end - jump_start)
                 : branch_end;
             bool jump_cutoff = false;
+            bool retry_target = true;
+            const size_t before_target = queued;
             // Alternative JOINT chains to the same landing use the same Grounding allowance.
             if (grounding)
                 grounding->remaining = &landing_work->grounding_left;
@@ -780,8 +787,11 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                             net_budget, limit, jump_end, jump_cutoff,
                             terminal_only || marked || only_mapped_landing,
                             nullptr, placement_bounds ? &landing_bounds : nullptr, takeoff_distances,
-                            first_jump_work && first_jump_work->share_arrival_work);
+                            first_jump_work && first_jump_work->share_arrival_work,
+                            retry_bridge ? &retry_target : nullptr);
             });
+            if (retry_bridge && retry_target && queued != before_target)
+                *retry_bridge = true;
             if (grounding)
                 grounding->remaining = nullptr;
             if (landing_work)
@@ -802,7 +812,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             recordDeadend(tile, src, depth, cursor);
         return stopped();
     };
-    // Follow a physical exit and require the exact Takeoff anchor at the hop limit.
+    // Follow physical exits and record whether another bridge can change an arrival's result.
     // Called by the SRC, ordered direct, and bridged phases of next().
 
     if (type == fpga::CB_NODE_SRC)
@@ -870,13 +880,13 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             tile.cb.src_busy.nodes | (root ? root_exclusions : empty_mask),
             [&](int src, const CrossbarPath *path)
             {
-                const size_t states_before_jump = queued;
                 const size_t reentries_before_jump = join_tile ? reentries_here() : 0;
-                const bool finished = follow_jump(src, path, limit, pass_cutoff, expansion_end);
-                // The JOINT chain cannot change which physical landings a SRC reaches.
-                // A different chain only helps once a landing enters the search.
-                retry_bridge = queued != states_before_jump &&
-                    (!join_tile || reentries_here() != reentries_before_jump);
+                retry_bridge = false;
+                const bool finished = follow_jump(src, path, limit, pass_cutoff, expansion_end,
+                                                  false, &retry_bridge);
+                // A different bridge only changes LOCAL and JOINT leases in this Tile.
+                // Preserve alternate paths if the suffix could have observed those leases.
+                retry_bridge &= !join_tile || reentries_here() != reentries_before_jump;
                 return finished;
             }, stopped, CrossbarTransit::bridged, [&] { return retry_bridge; });
     };
@@ -901,7 +911,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace angle-ranked exits with separate Moving packing timing and exact Takeoff arrival checks.
+// Trace angle-ranked exits and avoid repeating a Grounding that cannot depend on this departure.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

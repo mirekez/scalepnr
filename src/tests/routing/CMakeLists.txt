@@ -40,6 +40,7 @@ set(routing_engine_cases
     3.20_reverse_grounding_keeps_sink_window
     3.21_forward_checks_direct_grounding_after_reverse_probe
     3.22_reverse_grounding_checks_each_last_arrival_once
+    3.23_grounding_skips_equivalent_departure_bridges
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
