@@ -1,6 +1,7 @@
 #include "Mesh.h"
 
 #include <array>
+#include <format>
 
 namespace routing_engines
 {
@@ -31,8 +32,25 @@ void checkPairedGrounding(bool protected_owner)
     mesh.ground(expected, target_at, target_dst, input_local, joint);
     const auto transit = occupyJump(mesh, final_jump);
     transit.task.net->route_protected = protected_owner;
+    std::optional<Task> second_seed;
+    Route second_seed_route;
+    if (protected_owner)
+    {
+        constexpr Coord second_sink{7, 5};
+        constexpr int other_relay_dst = 44;
+        auto &other_sibling = mesh.cell(second_sink, "second_stable_sink", {{"I0", false}});
+        mesh.net(driver, "O", other_sibling, "I0", "signal");
+        second_seed = mesh.task(net, driver, other_sibling);
+        second_seed_route = {mesh.pin(source, output_local, true),
+            mesh.jump(source, relay, output_local, other_relay_dst, 3, true),
+            mesh.jump(relay, second_sink, other_relay_dst)};
+        mesh.ground(second_seed_route, second_sink, landing_node);
+        mesh.arc(relay, CB_NODE_DST, other_relay_dst, CB_NODE_SRC, final_jump.jump);
+    }
     mesh.finalize();
     mesh.store(seed, seed_route);
+    if (second_seed)
+        mesh.store(*second_seed, second_seed_route);
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
@@ -47,6 +65,13 @@ void checkPairedGrounding(bool protected_owner)
     expectPath(mesh.route(seed), seed_route);
     if (protected_owner)
     {
+        const auto incoming = std::format("incoming=({},{})/{} ", relay.x, relay.y, final_jump.jump);
+        const auto refused = std::ranges::count_if(router.failure_decisions, [&](const auto &decision)
+        {
+            return decision.contains("RETAINED_GROUNDING_REJECT") && decision.contains(incoming);
+        });
+        require(refused == 1, "the protected incoming SRC was checked " + std::to_string(refused) + " times");
+        expectPath(mesh.route(*second_seed), second_seed_route);
         const auto binding = net.findRouteBinding(
             branch.from, branch.to, branch.from_port, branch.to_port, branch.net_name);
         require(binding.index >= net.routes.size(), "the protected owner was displaced");
@@ -58,7 +83,7 @@ void checkPairedGrounding(bool protected_owner)
             "the paired Grounding should cut only the eligible transit");
     mesh.audit();
 }
-// Prove a two-jump retained approach and check the last jump's owner policy.
+// Prove a two-JUMP retained approach and check a protected final SRC once across both approaches.
 // Called by case743() with an eligible transit and with a protected owner.
 
 void checkReservedGroundingAfterFreeTrace(bool crowded_terminal)
