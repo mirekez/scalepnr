@@ -12,7 +12,7 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(26, 32);
+    Mesh mesh(16, 28);
     constexpr Coord source{14, 12}, requester{13, 12}, relay{13, 13};
     constexpr Coord departure{12, 12}, contested{12, 13}, rejoin{12, 14}, sink{12, 27};
     constexpr int departure_dst = 72, contested_dst = 73, rejoin_dst = 74, requester_dst = 75, joint = 61;
