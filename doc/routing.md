@@ -287,8 +287,8 @@ for the active connection.
   terminates routing.
   Endpoint retargeting reconnects affected bindings in the requesting call.
   A moved endpoint's inputs and affected outputs finish in that same call.
-  Reconnect nearby outputs first so they can supply retained branches for
-  later outputs from the moved driver.
+  When reconnecting a single moved driver's outputs with no surviving route,
+  start at nearby sinks so they can supply branches for later outputs.
   The call can try another placement and finish those connections before
   returning. If it runs out of alternatives, report the connection that failed.
   At stage completion, an unfinished physical binding is a hard failure
