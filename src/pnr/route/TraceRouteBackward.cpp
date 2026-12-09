@@ -538,7 +538,7 @@ static int preferredRetainedPredecessor(
     fpga::Tile &tile, const NodeMask &direct_arrivals, const NodeMask &free_arrivals,
     const RouteLandingOffsets &retained, fpga::Coord source_hint, fpga::Coord sink,
     int overshoot_tiles, BackwardResolveIndex &index, absl::FunctionRef<bool()> stopped,
-    const BackwardTakeoffStateView *path_states)
+    const BackwardTakeoffStateView *path_states, const RoutePlacementBounds *placed_takeoff_corridor)
 {
     for (auto anchor = retained.lower_bound({&tile, 0});
          anchor != retained.end() && anchor->first.first == &tile; ++anchor)
@@ -556,7 +556,9 @@ static int preferredRetainedPredecessor(
             return false;
         for (const auto &source : *incoming)
         {
-            if (!source.tile || source.tile->cb.src_busy.nodes.testBit(source.src) ||
+            if (!source.tile ||
+                (placed_takeoff_corridor && !placed_takeoff_corridor->contains(source.tile->coord)) ||
+                source.tile->cb.src_busy.nodes.testBit(source.src) ||
                 !RouteTileVisit::available(source.tile) ||
                 jumpOvershootsTarget(source.tile->coord, tile.coord, sink, overshoot_tiles))
                 continue;
@@ -580,7 +582,7 @@ static int preferredRetainedPredecessor(
     // Each JUMP has a different physical origin, distance and lease.
     return preferred;
 }
-// Pick a direct retained DST or order a free approach using live occupancy and active path marks.
+// Pick a direct retained DST or rank free approaches within any placed Takeoff corridor.
 // Called by TraceRouteBackward::next() for remote retained Grounding with hops left.
 // A DST can have multiple resolved incoming JUMPs whose locations and leases vary independently.
 
@@ -598,7 +600,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffStateView *path_states,
                               BridgeTakeoffWork *bridge_work)
 {
-    if (!routeSearchHasStackRoom())
+    if (!routeSearchHasStackRoom() ||
+        (placed_takeoff_corridor && !placed_takeoff_corridor->contains(arrival_tile.coord)))
         return false;
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
@@ -719,7 +722,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (transit == CrossbarTransit::direct)
                 ++result.incoming_edges;
             auto &tile = *source->tile;
-            if (outsideNarrowHeldCorridor(overshoot, placement_bounds, source_hint, tile.coord))
+            if ((placed_takeoff_corridor && !placed_takeoff_corridor->contains(tile.coord)) ||
+                outsideNarrowHeldCorridor(overshoot, placement_bounds, source_hint, tile.coord))
                 continue;
             auto &state = path_states ? path_states->try_emplace(&tile, tile.cb).first->second : tile.cb;
             if (retained_anchors && decisions)
@@ -1055,7 +1059,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             const int preferred = remote_retained && depth + 1 < limit
                 ? preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
                     *retained_anchors, predecessor_hint, ingress.tile->coord, overshoot.tiles, index,
-                    search_stopped, path_states)
+                    search_stopped, path_states, placed_takeoff_corridor)
                 : -1;
             if (preferred >= 0 && !search_stopped())
             {

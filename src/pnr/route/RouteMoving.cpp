@@ -1618,6 +1618,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteOvershoot corridor{
         .tiles = wider_pass ? held_route_overshoot_tiles : route_overshoot_tiles,
         .bound_local_grounding = full_corridor};
+    RoutePlacementBounds takeoff_corridor{target.coord, target.coord};
     auto &device = Device::current();
     for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
     {
@@ -1643,12 +1644,19 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
                 const BackwardResolveSource edge{source, src, arrival.jump_node};
                 const TraceRouteBackward::EdgeBuilder builder{*arrival.tile, arrival.dst_node, edge};
                 takeoffs.push_back({source_index, builder(local, -1, -1, true)});
+                takeoff_corridor.minimum.x = std::min(takeoff_corridor.minimum.x, source->coord.x);
+                takeoff_corridor.minimum.y = std::min(takeoff_corridor.minimum.y, source->coord.y);
+                takeoff_corridor.maximum.x = std::max(takeoff_corridor.maximum.x, source->coord.x);
+                takeoff_corridor.maximum.y = std::max(takeoff_corridor.maximum.y, source->coord.y);
             }
             return stop();
         });
     }
     if (takeoffs.empty() || stop())
         return {};
+    const fpga::Coord margin{corridor.tiles, corridor.tiles};
+    takeoff_corridor.minimum = takeoff_corridor.minimum - margin;
+    takeoff_corridor.maximum = takeoff_corridor.maximum + margin;
     const auto closest = std::ranges::min_element(arrivals, {}, [&](const auto &entry)
     {
         return routeDistance(entry.first.first->coord, target.coord);
@@ -1658,6 +1666,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     TraceRouteBackward backward;
     backward.docking = &endpoints;
     backward.retained_anchors = &arrivals;
+    backward.placed_takeoff_corridor = &takeoff_corridor;
     backward.engine = wider_first_jump ? RouteSearchEngine::backward_join : RouteSearchEngine::moving_trunk;
     backward.overshoot = corridor;
     const TakeoffPathAccept accept_suffix = [&](std::span<const Wire> suffix)
@@ -1724,7 +1733,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     route.used_fixed_takeoff = true;
     return route;
 }
-// Prove a placed path to a free first arrival within the caller's bounds and state allowance.
+// Prove a placed route to a free first arrival within the original driver-to-sink corridor.
 // Called by try_mapped_takeoff(), try_held_partial_takeoff(), traceMovingConnectionImpl() and search_trunk().
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);

@@ -35,6 +35,8 @@ struct TraceRouteBackward
     std::optional<fpga::Coord> fixed_driver_position;
     RouteOvershoot overshoot;
     const RouteLandingOffsets *retained_anchors = nullptr;
+    // Bound first-arrival proofs by the original placed endpoints throughout the trace.
+    const RoutePlacementBounds *placed_takeoff_corridor = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
     const RetainedCandidate *accept_retained_candidate = nullptr;
     size_t *moving_work_left = nullptr;
