@@ -1089,6 +1089,9 @@ positions, sixteen allow eight, two allow one, and a singleton allows none.
 This is an occupancy quota, not a removal of position bits: any lane remains
 eligible if packing connectivity permits it. A full LUT also consumes its
 paired secondary LUT resource quota.
+Packing a tied mux input counts its required dedicated predecessor against
+the same sparse quota. Later placements must leave that capacity available.
+Placing the generated predecessor consumes the capacity already counted for it.
 
 The same limit applies to placement, exact-position packing, temporary packing
 previews, generated passthrough cells, and routing-time moves. Pre-smear,

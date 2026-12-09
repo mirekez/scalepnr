@@ -939,6 +939,82 @@ void groundedMuxPredecessorPacking()
 // Check the required LUT predecessor before packing a tied dedicated mux input.
 // Called by the grounded_predecessor test mode to replay a live-lease packing conflict.
 
+void sparseMuxPredecessorPacking(bool pack_other_lut_first)
+{
+    auto type = makePassthroughTileType();
+    for (const auto element : {fpga::ELEMENT_LUT5, fpga::ELEMENT_LUT1})
+    {
+        type.elements.push_back(makeElement("spare2", element, 2));
+        type.elements.push_back(makeElement("spare3", element, 3));
+    }
+    type.elements.push_back(makeElement("mux2", fpga::ELEMENT_MUXF7, 2));
+    type.pin_map.rememberResourcePinName(fpga::TILE_PIN_INPUT, 255, "B1");
+    type.pin_map.input_nodes[255].setBit(121);
+    type.pin_map.rememberEndpointRouteRef(fpga::TILE_PIN_INPUT, 255, 121, "sparse_predecessor");
+    resetOneTileDevice(type);
+    auto &device = fpga::Device::current();
+    device.grid_spec.size = {1, 1};
+    auto &tile = device.tile_grid.front();
+    tile.cb_coord = tile.coord;
+    tile.sparse = true;
+    auto cb = std::make_unique<fpga::CBType>("sparse_predecessor");
+    cb->constant_zero_nodes.setBit(79);
+    cb->local_local[79].nodes.setBit(121);
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, 79, "root79");
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, 121, "input121");
+    cb->rebuildOutgoingSrcs();
+    tile.cb_type = tile.cb.type = cb.get();
+
+    Fixture fixture;
+    fixture.parent_module.nets.reserve(8);
+    Referable<rtl::Port> supply_port;
+    supply_port.name = "zero";
+    supply_port.type = rtl::Port::PORT_OUT;
+    supply_port.is_global = true;
+    supply_port.designator = -1;
+    Referable<rtl::Conn> supply;
+    supply.port_ref.set(&supply_port);
+    supply.inst_ref.set(&fixture.top);
+    auto *mux = fixture.makeInst("tied_mux", "MUXF7",
+        {{"I0", rtl::Port::PORT_IN}, {"I1", rtl::Port::PORT_IN}, {"O", rtl::Port::PORT_OUT}});
+    auto *data = fixture.makeInst("paired_data", "LUT6", portsFor(fpga::ELEMENT_LUT5));
+    auto *other = fixture.makeInst("other_lut", "LUT6", portsFor(fpga::ELEMENT_LUT5));
+    fixture.connect(data, "O", mux, "I1");
+    fixture.conn(mux, "I0")->port_ref->designator = -1;
+    fixture.conn(mux, "I0")->set(&supply);
+    require(tile.tryAddAt(data, 3, false) == 3, "the existing data LUT did not fit");
+
+    if (pack_other_lut_first)
+    {
+        require(tile.tryAddAt(other, 11, false) == 11, "the unrelated LUT did not fit initially");
+        require(tile.tryAddAt(mux, 1, false) < 0,
+                "sparse packing accepted a tied mux with no quota for its predecessor");
+        require(tile.unassign(other), "could not remove the unrelated LUT");
+    }
+
+    require(tile.tryAddAt(mux, 1, false) == 1, "the mux did not fit with quota for its predecessor");
+    {
+        fpga::ElementPackingPreview preview(tile);
+        require(preview.reserveAt(other, 11, false) < 0,
+                "a sparse packing preview took the tied mux's last LUT allowance");
+    }
+
+    require(tile.tryAddAt(other, 11, false) < 0,
+            "an unrelated LUT consumed the tied mux's last LUT allowance");
+    rtl::Inst *source = fixture.makeInst("physical_zero", "SOURCE", {{"O", rtl::Port::PORT_OUT}});
+    rtl::Inst *sink = mux;
+    std::string from_port = "O", to_port = "I0";
+    rtl::Net *net = &fixture.parent_module.nets.emplace_back();
+    net->distributed_source = net->route_protected = true;
+    net->designators.push_back(fixture.next_designator++);
+    require(fpga::preparePassthroughRouteEndpoints(source, from_port, sink, to_port, net, false),
+            "the tied mux did not prepare its predecessor");
+    require(sink != mux && sink->tile.peer == &tile && sink->pos == 7,
+            "the generated LUT did not use the reserved sparse allowance");
+}
+// Verify that a tied mux and its generated predecessor share the sparse quota in either packing order.
+// Called by the grounded_predecessor test mode.
+
 
 void dedicatedTargetOutputAlias()
 {
@@ -1034,6 +1110,8 @@ int main(int argc, char** argv)
     if (argc == 2 && std::string(argv[1]) == "grounded_predecessor")
     {
         groundedMuxPredecessorPacking();
+        sparseMuxPredecessorPacking(true);
+        sparseMuxPredecessorPacking(false);
         return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "rehome_unused_mux_lane") {

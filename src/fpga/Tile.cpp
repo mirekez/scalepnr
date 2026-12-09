@@ -3007,11 +3007,13 @@ struct NeighborElement
 std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, int bit, bool right_side,
                                                  std::string_view current_input_port = {},
                                                  std::optional<ElementType> required_type = std::nullopt,
-                                                 bool require_free = true)
+                                                 bool require_free = true,
+                                                 const std::array<uint16_t, ELEMENT_TYPE_COUNT>* projected_free = nullptr)
 {
     // Use copied Tile element connectivity to find a free adjacent chain resource.
     ensureElementState(tile);
     const auto& links = right_side ? tile.elements_right[type] : tile.elements_left[type];
+    const auto& free = projected_free ? *projected_free : tile.elements_free;
     int current_column = elementColumn(type);
     for (int distance = 1; distance < ELEMENT_TYPE_COUNT; ++distance) {
         int target_column = right_side ? current_column + distance : current_column - distance;
@@ -3071,7 +3073,7 @@ std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, i
                     return NeighborElement{neighbor_type, neighbor_bit,
                                            std::move(sink_port)};
                 }
-                if ((tile.elements_free[neighbor_type] & bit16(neighbor_bit)) != 0) {
+                if ((free[neighbor_type] & bit16(neighbor_bit)) != 0) {
                     int pos = placedPosFromElementBit(neighbor_type, neighbor_bit);
                     auto [input_port, output_port] = passthroughPorts(neighbor_type);
                     NodeMask route_nodes = right_side
@@ -3087,6 +3089,8 @@ std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, i
     }
     return std::nullopt;
 }
+// Choose the first free linked predecessor or successor for the required port.
+// Called by constantPackingInputAvailable(), sparsePredecessorCapacityAvailable(), passthrough insertion and rehoming.
 
 bool hasNeighbor(Tile& tile, ElementType type, int bit, bool right_side)
 {
@@ -3100,15 +3104,24 @@ bool hasNeighbor(Tile& tile, ElementType type, int bit, bool right_side)
     return false;
 }
 
+bool constantPackingPredecessorRequired(Tile& tile, const Tile& route_tile, ElementType type,
+                                       int bit, const rtl::Port& port, const NodeMask& locals)
+{
+    const auto& cb = *route_tile.cb_type;
+    return locals == NodeMask{} &&
+        (cb.constant_one_nodes != NodeMask{} || cb.constant_zero_nodes != NodeMask{}) &&
+        (strictLocalChainInput(ELEMENT_LUT5, type, &port) ||
+         strictLocalChainInput(ELEMENT_MUXF7, type, &port)) &&
+        hasNeighbor(tile, type, bit, false);
+}
+// Identify a tied mux input that uses a linked predecessor instead of a fabric LOCAL.
+// Called by constantPackingInputAvailable() and sparsePredecessorCapacityAvailable().
+
 bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* element,
                                    const rtl::Port& port, const NodeMask& locals, rtl::Conn& driver)
 {
-    const auto& cb = *route_tile.cb_type;
-    if (locals != NodeMask{} || !element ||
-        (cb.constant_one_nodes == NodeMask{} && cb.constant_zero_nodes == NodeMask{}) ||
-        !(strictLocalChainInput(ELEMENT_LUT5, element->type, &port) ||
-          strictLocalChainInput(ELEMENT_MUXF7, element->type, &port)) ||
-        !hasNeighbor(tile, element->type, element->bitmap_pos, false)) {
+    if (!element || !constantPackingPredecessorRequired(tile, route_tile, element->type,
+                                                        element->bitmap_pos, port, locals)) {
         return constantInputPathAvailable(route_tile, locals, driver);
     }
 
@@ -3125,6 +3138,96 @@ bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* 
 }
 // Check a dedicated mux input through the same predecessor selected by endpoint preparation.
 // Called by inputEndpointCompatible() before packing a cell driven by a constant.
+
+bool sparsePredecessorCapacityAvailable(Tile& tile, rtl::Inst& candidate, ElementType type,
+                                        int bit, int pos)
+{
+    const bool candidate_is_mux = type == ELEMENT_MUXF7 || type == ELEMENT_MUXF8;
+    if (bit < 0 || bit >= ELEMENT_BITMAP_BITS || !(isLutElement(type) || candidate_is_mux))
+        return true;
+
+    const uint16_t packed_muxes = (tile.elements_pos[ELEMENT_MUXF7] & ~tile.elements_free[ELEMENT_MUXF7]) |
+                                  (tile.elements_pos[ELEMENT_MUXF8] & ~tile.elements_free[ELEMENT_MUXF8]);
+    if (!candidate_is_mux && !packed_muxes)
+        return true;
+
+    const auto* route_tile = Device::current().routeTile(tile);
+    if (!route_tile || !route_tile->cb_type ||
+        (route_tile->cb_type->constant_one_nodes == NodeMask{} &&
+         route_tile->cb_type->constant_zero_nodes == NodeMask{}))
+        return true;
+
+    auto free = tile.elements_free;
+    free[type] &= static_cast<uint16_t>(~bit16(bit));
+    if (type == ELEMENT_LUT5 && isFullLut6(candidate))
+        free[ELEMENT_LUT1] &= static_cast<uint16_t>(~bit16(bit));
+
+    const auto count_mux_predecessors = [&](rtl::Inst& mux, ElementType mux_type,
+                                           int mux_bit, int mux_pos)
+    {
+        if (mux_bit < 0 || mux_bit >= ELEMENT_BITMAP_BITS || generatedPassthroughKind(&mux) == "target")
+            return true;
+
+        for (auto& input : mux.conns)
+        {
+            if (!input.port_ref.peer || input.port_ref->type != rtl::Port::PORT_IN ||
+                (input.port_ref->name != "I0" && input.port_ref->name != "I1"))
+                continue;
+
+            auto* driver = input.follow();
+            auto* predecessor = driver ? driver->inst_ref.peer : nullptr;
+            std::optional<ElementType> required_type;
+            if (generatedPassthroughKind(predecessor) == "target")
+            {
+                if (predecessor == &candidate || predecessor->tile.peer)
+                    continue;
+                required_type = maybeInstElementType(*predecessor);
+                auto* predecessor_input = firstInputConn(*predecessor);
+                driver = predecessor_input ? predecessor_input->follow() : nullptr;
+            }
+
+            if (!driver || !driver->port_ref.peer || !driver->port_ref->is_global ||
+                (driver->port_ref->designator != -1 && driver->port_ref->designator != -2) ||
+                !constantPackingPredecessorRequired(tile, *route_tile, mux_type, mux_bit,
+                    *input.port_ref, inputNodesForRouteTileAt(tile, *route_tile, mux, input, mux_pos)))
+                continue;
+
+            const auto neighbor = firstFreeNeighbor(tile, mux_type, mux_bit, false,
+                input.port_ref->name, required_type, true, &free);
+            if (!neighbor)
+                return false;
+
+            free[neighbor->type] &= static_cast<uint16_t>(~bit16(neighbor->bit));
+            const uint16_t positions = tile.elements_pos[neighbor->type];
+            const unsigned used = std::popcount(static_cast<uint16_t>(positions & ~free[neighbor->type]));
+            if (used > tile.packingCapacity(std::popcount(positions)))
+                return false;
+        }
+
+        return true;
+    };
+    // Count the selected lanes of this mux's tied inputs against the candidate placement.
+    // Called for each packed mux and the candidate itself.
+    // Each tied port selects a separate lane and can require a different element type.
+
+    if (packed_muxes)
+        for (auto* peer : static_cast<Referable<Tile>&>(tile).getPeers())
+        {
+            auto* inst = peer ? instFromTileRef(peer) : nullptr;
+            if (!inst || inst == &candidate || inst->tile.peer != &tile || !inst->cell_ref.peer)
+                continue;
+            const auto inst_type = instElementType(*inst);
+            if (inst_type != ELEMENT_MUXF7 && inst_type != ELEMENT_MUXF8)
+                continue;
+            if (!count_mux_predecessors(*inst, inst_type,
+                    elementBitFromPlacedPos(inst_type, inst->pos), inst->pos))
+                return false;
+        }
+
+    return !candidate_is_mux || count_mux_predecessors(candidate, type, bit, pos);
+}
+// Check the sparse element quotas with the candidate and the tied mux predecessors counted together.
+// Called by canHost() for ordinary placements, exact placements, previews and generated helpers.
 
 void invalidateInputJointReservations(rtl::Conn& input)
 {
@@ -3566,6 +3669,7 @@ bool canHost(Tile& tile, rtl::Inst* inst, int pos)
             && bit >= 0 && bit < ELEMENT_BITMAP_BITS
             && (tile.elements_pos[ELEMENT_LUT1] & bit16(bit)) != 0
             && tile.freeElementCount(ELEMENT_LUT1) == 0) return false;
+        if (!sparsePredecessorCapacityAvailable(tile, *inst, type, bit, pos)) return false;
     }
 
     if (maybeInstElementType(*inst)) {
@@ -3575,6 +3679,8 @@ bool canHost(Tile& tile, rtl::Inst* inst, int pos)
     }
     return true;
 }
+// Check abstract Tile capacity, pending tied-input predecessors and legal packed resources.
+// Called by futureStrictInputDriversFit(), hasSharedFreeSinkLane(), tryElementPlacement(), elementPlacementAtLegal(), placeGeneratedAtElement() and Tile::tryAddAt().
 
 bool useResourcePinNameFallback(const std::string& type)
 {
