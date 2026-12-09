@@ -1267,7 +1267,15 @@ each affected lease. Preserve surviving source-connected prefixes and
 any sibling route that needs them.
 During occupied Grounding, reuse a refused ownership preview for the same
 incoming SRC and terminal path across retained approaches to that input.
-An unsuccessful replacement proof still allows a different requester path.
+For a reverse approach, keep temporary path marks separate from the live
+leases so the replacement proof can run at the retained DST. A refused
+proof continues the same reverse search with its remaining work.
+When a proposed Grounding cuts the sole victim at its input Crossbar,
+check that its input can still reach a retained origin or a free DST
+through local predecessors. Include the leases released by the cut and
+exclude the contested nodes. A closed predecessor graph rules out the
+terminal before tracing the requester's approaches. An incomplete check
+leaves the terminal eligible for the complete replacement proof.
 
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other

@@ -516,7 +516,8 @@ static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord
 static int preferredRetainedPredecessor(
     fpga::Tile &tile, const NodeMask &direct_arrivals, const NodeMask &free_arrivals,
     const RouteLandingOffsets &retained, fpga::Coord source_hint, fpga::Coord sink,
-    int overshoot_tiles, BackwardResolveIndex &index, absl::FunctionRef<bool()> stopped)
+    int overshoot_tiles, BackwardResolveIndex &index, absl::FunctionRef<bool()> stopped,
+    const BackwardTakeoffStateView *path_states)
 {
     for (auto anchor = retained.lower_bound({&tile, 0});
          anchor != retained.end() && anchor->first.first == &tile; ++anchor)
@@ -538,6 +539,12 @@ static int preferredRetainedPredecessor(
                 !RouteTileVisit::available(source.tile) ||
                 jumpOvershootsTarget(source.tile->coord, tile.coord, sink, overshoot_tiles))
                 continue;
+            if (path_states)
+            {
+                const auto state = path_states->find(source.tile);
+                if (state != path_states->end() && state->second.src_busy.nodes.testBit(source.src))
+                    continue;
+            }
             const auto distance = routeDistance(source.tile->coord, source_hint);
             if (distance < best_distance)
             {
@@ -552,7 +559,7 @@ static int preferredRetainedPredecessor(
     // Each JUMP has a different physical origin, distance and lease.
     return preferred;
 }
-// Pick a direct retained DST or order a free approach by the next JUMP's resolved origin.
+// Pick a direct retained DST or order a free approach using live occupancy and active path marks.
 // Called by TraceRouteBackward::next() for remote retained Grounding with hops left.
 // A DST can have multiple resolved incoming JUMPs whose locations and leases vary independently.
 
@@ -567,6 +574,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               const RetainedBounds *retained_bounds,
                               const RoutePlacementBounds *placement_bounds,
                               size_t nearby_takeoff_limit,
+                              BackwardTakeoffStateView *path_states,
                               BridgeTakeoffWork *bridge_work)
 {
     if (!routeSearchHasStackRoom())
@@ -613,6 +621,15 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             {
                 result.fragments.clear();
                 return false;
+            }
+            if (accept_retained_candidate)
+            {
+                const RouteSearchBudget::Pause pause{root_budget};
+                if (!(*accept_retained_candidate)(anchor->second, result.fragments))
+                {
+                    result.fragments.clear();
+                    return false;
+                }
             }
             result.anchor_id = anchor->second;
             result.source_tile = &arrival_tile;
@@ -681,10 +698,11 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (transit == CrossbarTransit::direct)
                 ++result.incoming_edges;
             auto &tile = *source->tile;
+            auto &state = path_states ? path_states->try_emplace(&tile, tile.cb).first->second : tile.cb;
             if (retained_anchors && decisions)
                 *decisions << "RETAINED_BACKWARD_SRC tile=(" << tile.coord.x << ',' << tile.coord.y
                            << ") src=" << source->src << " transit=" << static_cast<int>(transit)
-                           << " busy=" << tile.cb.src_busy.nodes.testBit(source->src)
+                           << " busy=" << state.src_busy.nodes.testBit(source->src)
                            << " tile_visits=" << static_cast<int>(RouteTileVisit::visits(tile)) << '\n';
             if ((!fixed_driver_tiles.empty() || fixed_driver_position) &&
                 transit_overshoot.rejects(route_origin, arrival_tile.coord, tile.coord, destination))
@@ -706,7 +724,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 if (!reaches_origin(predecessor_bounds, overshoot.tiles))
                 {
                     if (overshoot.wider_landing_seen && !*overshoot.wider_landing_seen &&
-                        !tile.cb.src_busy.nodes.testBit(source->src))
+                        !state.src_busy.nodes.testBit(source->src))
                     {
                         auto wider_bounds = *retained_bounds;
                         *overshoot.wider_landing_seen = reaches_origin(wider_bounds, held_route_overshoot_tiles);
@@ -732,7 +750,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             }
 
             const bool direct = transit == CrossbarTransit::direct;
-            const bool src_busy = tile.cb.src_busy.nodes.testBit(source->src);
+            const bool src_busy = state.src_busy.nodes.testBit(source->src);
             const bool marked = arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst);
             if (!direct && (src_busy || (marked && !retained_anchors)))
                 continue;
@@ -802,7 +820,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             }
 
             if (accepted && takeoff.local >= 0 &&
-                canUsePhysicalJump(tile.cb, takeoff.local, source->src,
+                canUsePhysicalJump(state, takeoff.local, source->src,
                                    takeoff.joint, takeoff.joint2, true))
             {
                 writeSuffix(result.fragments, reverse_edges, ingress);
@@ -832,9 +850,11 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             NodeMask blocked_locals, blocked_joints;
             if (transit == CrossbarTransit::bridged)
             {
-                blocked_joints = tile.cb.joint_busy.nodes | tile.cb.joint_dst_deadend.nodes |
+                blocked_joints = state.joint_busy.nodes | tile.cb.joint_dst_deadend.nodes |
                                  fpga::packedInputJointReservations(tile);
                 blocked_locals = blockedTransitLocals(tile);
+                if (path_states)
+                    blocked_locals |= state.local_busy.nodes;
             }
             // Alternate LOCAL/JOINT chains to one DST share the work for that Takeoff.
             const bool share_bridge_work = transit == CrossbarTransit::bridged &&
@@ -846,7 +866,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
             const auto &direct_arrivals = masks->source_dsts.get(source->src).nodes;
             auto untried_direct_arrivals = remote_retained
-                ? direct_arrivals & ~tile.cb.dst_busy.nodes : NodeMask{};
+                ? direct_arrivals & ~state.dst_busy.nodes : NodeMask{};
             const auto visit_predecessor = [&](int dst, const CrossbarPath *path)
             {
                 tried_continuation = false;
@@ -857,7 +877,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     approach_work = {per_approach, per_approach};
                 }
 
-                const bool occupied_dst = tile.cb.dst_busy.nodes.testBit(dst);
+                const bool occupied_dst = state.dst_busy.nodes.testBit(dst);
                 const bool retained_dst = retained_anchors && retained_anchors->contains({&tile, dst});
                 if (retained_anchors && decisions)
                     *decisions << "RETAINED_BACKWARD_PREDECESSOR dst=" << dst
@@ -894,8 +914,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 const size_t path_size = reverse_edges.size();
                 const on_return restore_reverse_path([&] { reverse_edges.resize(path_size); });
                 HopLeases leases;
-                leases.lease(tile.cb.src_busy.nodes, source->src);
-                leases.lease(tile.cb.dst_busy.nodes, dst);
+                leases.lease(state.src_busy.nodes, source->src);
+                leases.lease(state.dst_busy.nodes, dst);
                 const bool single_joint = path && !path->previous && path->bridge.type == fpga::CB_NODE_JOINT;
                 const bool double_joint = path && path->previous && !path->previous->previous &&
                     path->bridge.type == fpga::CB_NODE_JOINT && path->previous->bridge.type == fpga::CB_NODE_JOINT;
@@ -936,7 +956,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     ? std::max(hops_left, remaining_expansions / 2) : 0;
                 size_t branch_work = branch_allowance;
                 bool branch_stopped = false;
-                const bool joined_branch = withTransitLeases(tile, path, [&]
+                const bool joined_branch = withTransitLeases(state, path, [&]
                 {
                     return occupied_dst && !retained_dst
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress,
@@ -949,7 +969,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                limit, root_hop_limit, pass_cutoff, takeoff_work_left,
                                retained_bounds ? &predecessor_bounds : nullptr,
                                placement_bounds ? &predecessor_placement : nullptr,
-                               nearby_takeoff_limit,
+                               nearby_takeoff_limit, path_states,
                                share_bridge_work ? &approach_work : nullptr);
                 });
                 bool exhausted_share = false;
@@ -968,7 +988,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             const int preferred = remote_retained && depth + 1 < limit
                 ? preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
-                    *retained_anchors, source_hint, ingress.tile->coord, overshoot.tiles, index, search_stopped)
+                    *retained_anchors, source_hint, ingress.tile->coord, overshoot.tiles, index,
+                    search_stopped, path_states)
                 : -1;
             if (preferred >= 0 && !search_stopped())
             {
@@ -1027,7 +1048,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and share the root's work across eligible approaches to a retained branch.
+// Trace incoming JUMPs and continue from the active path after a retained candidate is refused.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -1071,7 +1092,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                           RouteTileVisit::visits(*ingress.tile) == 0, &budget,
                           work_remaining, hops, depth_limit, cutoff, takeoff_work_left,
                           trace.retained_anchors ? &retained_bounds : nullptr,
-                          scan_placements ? &all_placements : nullptr, nearby_takeoff_limit);
+                          scan_placements ? &all_placements : nullptr, nearby_takeoff_limit, path_states);
     };
     // Start a bounded pass from the same Grounding ingress with the same root timer.
     // Called by IngressVisitor::operator() for shallow and full Grounding and placement traces.
@@ -1153,8 +1174,11 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     };
     // Account for typed Grounding work within the same Moving scan as physical JUMPs.
     // Called before entering a physical ingress and at the end of run().
+    // A retained candidate can publish routes while the reverse search keeps its path marks private.
+    BackwardTakeoffStateView candidate_path_states;
+    auto *path_states = accept_retained_candidate ? &candidate_path_states : nullptr;
     const IngressVisitor visit_ingress{*this, source_hint, index, decisions, result, stopped,
-                                       takeoff_work_left, hop_limit, nearby_takeoff_limit};
+                                       takeoff_work_left, hop_limit, nearby_takeoff_limit, path_states};
     bool ingress_limit_reached = false;
     const auto visit = [&](const BackwardTerminalIngress &ingress)
     {
@@ -1173,7 +1197,10 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         // Keep incumbent leases in place and mark the rest of this compact ingress on the active path.
         HopLeases leases;
         for (const auto &node : grounding->nodes)
-            leases.lease(RouteEndpoints::terminalMask(*node.tile, node.type), node.node);
+        {
+            auto &state = path_states ? path_states->try_emplace(node.tile, node.tile->cb).first->second : node.tile->cb;
+            leases.lease(RouteEndpoints::terminalMask(state, node.type), node.node);
+        }
         visit(*grounding);
     }
     else if (grounding)
@@ -1194,7 +1221,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             (moving_work_left && *moving_work_left == 0);
     return result;
 }
-// Trace within the Takeoff allowance and report unfinished work across all Grounding ingresses.
+// Trace under one Takeoff allowance and keep path marks private during live retained-candidate acceptance.
 // Called by traceBackwardToTakeoff(), traceMovingConnection(), traceFixedConnection(), and the Backward engine fixtures.
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
