@@ -18,7 +18,8 @@ Keep the destination at its original position.
 Keep the source-connected sibling and its leases.
 Require the emitted report to name the reached coordinate and DST.
 Find the candidate Crossbar report and both blocked positions.
-Check the detail names each packing owner.
+Check the unreachable register position records why packing was skipped.
+Check the attempted position names its blocking packing owner.
 Check that the ordinary failure output prints the packing artifact.
 Verify the main report points to the packing report.
 Run the failure reporter in a child and check its exit status.

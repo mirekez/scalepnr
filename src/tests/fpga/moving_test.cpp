@@ -2543,7 +2543,7 @@ void moving_forward_paths_preserve_metadata()
     }
 }
 
-// Verify Destination Moving grounds the trigger and reports a blocked Reset to an enclosing move.
+// Verify Destination Moving Grounding, blocked Reset support, and candidate packing reports.
 // Called by moving_test's forward Grounding, packing diagnostics and replay cases.
 void moving_destination_commits_forward_grounding(
     bool blocked, bool retained = false, bool at_root = false,
@@ -3224,7 +3224,9 @@ void moving_destination_commits_forward_grounding(
                         trace.find("CANDIDATE_CB tile=(2,0)") !=
                             std::string::npos &&
                         trace.find("reason=busy owner=") != std::string::npos &&
-                        trace.find("pos=0 depth=0") != std::string::npos &&
+                        trace.find("pos=0 depth=0\n"
+                                   "PACK_POSITION_SKIP no reachable Grounding input") !=
+                            std::string::npos &&
                         trace.find("pos=4 depth=0") != std::string::npos &&
                         read("stdout.txt").find(trace) != std::string::npos &&
                         read("routing_failure.txt")

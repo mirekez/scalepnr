@@ -5587,16 +5587,6 @@ bool RouteDesign::sinkMoving(
                         if (move_search_cancelled())
                             return false;
                         ++attempted_positions;
-                        if (reachable_inputs && Device::current().routeTile(tile) == &crossbar)
-                        {
-                            const auto pins = routeTileEndpointNodesAt(crossbar, tile, *member, pos,
-                                                                      route_task.to_port, false);
-                            if (pins != NodeMask{} && (pins & *reachable_inputs) == NodeMask{})
-                            {
-                                ++unreachable_grounding_positions;
-                                continue;
-                            }
-                        }
                         packing_note(
                             [&]
                             {
@@ -5610,6 +5600,17 @@ bool RouteDesign::sinkMoving(
                                         : "<missing>",
                                     pos, index);
                             });
+                        if (reachable_inputs && Device::current().routeTile(tile) == &crossbar)
+                        {
+                            const auto pins = routeTileEndpointNodesAt(crossbar, tile, *member, pos,
+                                                                      route_task.to_port, false);
+                            if (pins != NodeMask{} && (pins & *reachable_inputs) == NodeMask{})
+                            {
+                                ++unreachable_grounding_positions;
+                                packing_note("PACK_POSITION_SKIP no reachable Grounding input");
+                                continue;
+                            }
+                        }
                         if (tile.tryAddAt(member, pos, true,
                                           audit_candidate ? stdout
                                           : packing_trace_enabled()
@@ -5674,7 +5675,7 @@ bool RouteDesign::sinkMoving(
                         });
                     return false;
                 };
-                // Try the legal positions for this member and complete the cluster at the next depth.
+                // Report each candidate position, then pack and recurse for positions with reachable Grounding.
                 // Called by try_order() and recursively for each eligible position.
 
                 bool ok = place_member(place_member, 0);
