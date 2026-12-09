@@ -846,6 +846,7 @@ A bounded free proof keeps the input in its current position.
 A remote placed trunk without retained branches can use the same
 first-arrival trace after its forward search fails. The seven-Tile
 retry uses the remaining Grounding allowance before occupied Takeoffs.
+Each terminal arrival receives at most one third of the full retry allowance.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
 A displaced binding also tries Moving within its owning request when its

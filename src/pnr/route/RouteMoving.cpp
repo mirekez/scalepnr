@@ -1613,7 +1613,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
     const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
     size_t full_suffix_hops = initial_moving_placement_hops - 1,
-    size_t full_suffix_states = full_search_states_per_hop / 2)
+    size_t full_suffix_states = full_search_states_per_hop / 2,
+    size_t ingress_states = full_search_states_per_hop)
 {
     if (!remaining)
         return {};
@@ -1711,7 +1712,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
     backward.max_expansions = std::min(work_limit,
-        full_corridor ? full_search_states_per_hop : fixed_trace_budget / 4);
+        full_corridor ? ingress_states : fixed_trace_budget / 4);
     auto route = backward.run(target, available_pins, closest->first.first->coord, index,
         nullptr, nullptr, reserved, nullptr, suffix_hops);
     remaining -= work_limit - work_left;
@@ -4247,9 +4248,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto index = router.backwardResolveIndex(target.coord, radius);
             const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
             const size_t before = docking_expansions;
+            // Give other terminal arrivals work when the first remote branch exhausts its trace.
             auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
                 index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
-                2 * initial_moving_placement_hops, 3 * full_search_states_per_hop / 2);
+                2 * initial_moving_placement_hops, 3 * full_search_states_per_hop / 2,
+                full_search_states_per_hop / 2);
             connection_event(std::format(
                 "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" states_used={} success={}",
                 task.net_name, before - docking_expansions, route.success));
