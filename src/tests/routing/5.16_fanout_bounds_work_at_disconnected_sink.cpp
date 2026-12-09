@@ -10,7 +10,7 @@ void case516()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(14, 11);
+    Mesh mesh(18, 18);
     constexpr Coord driver{1, 4}, sink{8, 4}, stable_sink{8, 6};
     constexpr Coord other_driver{9, 6}, other_sink{10, 5};
     constexpr int occupied_joint = 50, foreign_arrival = 150, decoy_arrival = 120;
@@ -54,6 +54,25 @@ void case516()
         mesh.arc(corridor.back(), CB_NODE_DST, lane_dst + input, CB_NODE_SRC, ingress.jump);
     mesh.arc(sink, CB_NODE_DST, decoy_arrival, CB_NODE_JOINT, occupied_joint);
     mesh.arc(sink, CB_NODE_JOINT, occupied_joint, CB_NODE_LOCAL, input_local);
+
+    // This free ingress leads into a long component outside every branch's overshoot bounds.
+    constexpr int free_arrival = 190, first_joint = 100, joints = 96;
+    const Coord relay{8, 9};
+    mesh.jump(relay, sink, free_arrival, free_arrival);
+    mesh.arc(sink, CB_NODE_DST, free_arrival, CB_NODE_LOCAL, input_local);
+    Coord next = relay;
+    for (int y = 13; y <= 17; ++y)
+        for (int column = 0; column < 12; ++column)
+        {
+            const Coord at{y % 2 ? 4 + column : 15 - column, y};
+            const auto exit = mesh.jump(at, next, free_arrival, free_arrival);
+            for (int joint = first_joint; joint < first_joint + joints; ++joint)
+            {
+                mesh.arc(at, CB_NODE_DST, free_arrival, CB_NODE_JOINT, joint);
+                mesh.arc(at, CB_NODE_JOINT, joint, CB_NODE_SRC, exit.jump);
+            }
+            next = at;
+        }
     mesh.finalize();
     mesh.store(stable, trunk);
     mesh.store(foreign, original);
