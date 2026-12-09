@@ -4142,7 +4142,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Called before a remote placed driver probes occupied Grounding.
         // Each available LOCAL has its own compact Grounding entries and packed reservations.
         const bool moved_output_without_free_ingress = task.fanout &&
-            router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            router.moving_trunks_stage &&
             router.fanout_preemption_enabled && free_forward_disconnected &&
             router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));
         const bool held_trunk = anchors.empty() && (protected_endpoint || distant_placed_trunk);
@@ -4225,7 +4225,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection, including occupied Grounding after a moved output loses free ingress.
+// Finish a placed Moving connection, including occupied Grounding after a moved output loses free ingress in nested Moving Trunks.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case875()
+static void checkMovedOutputGrounding(bool nested_in_destination_move)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -51,7 +51,8 @@ void case875()
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.fanout_stage = nested_in_destination_move;
+    router.route_progress_stage = nested_in_destination_move ? FANOUT_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(request.from);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
@@ -69,6 +70,14 @@ void case875()
     mesh.audit();
 }
 // Reconnect a moved output from its new mapped LOCAL and prove the return of the paired Grounding owner.
+// Called by case875() for Moving Trunks during Basic routing and Fanouts.
+
+void case875()
+{
+    checkMovedOutputGrounding(false);
+    checkMovedOutputGrounding(true);
+}
+// Verify the same placed driver can reconnect its output in both outer routing stages.
 // Called by runRoutingEngineRegression() for 8.75_moving_reconnects_moved_output_through_paired_grounding.
 
 } // namespace routing_engines
