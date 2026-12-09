@@ -255,25 +255,38 @@ int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga:
 
 // Read the next reverse physical source from the current angle bucket.
 // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
-// Empty angle buckets must be skipped before reading the next incoming link.
+// Multiple populated directions require following the angle order until a bucket is found.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle)
 {
+    constexpr uint16_t direction_count = 225;
     if (!cursor.choices)
         return nullptr;
-    if (cursor.next == cursor.end && cursor.angle_rank < 225)
+    if (cursor.next == cursor.end && cursor.angle_rank < direction_count)
     {
-        const auto &order = fpga::CBType::angleOrder(angle);
-        const bool zero_angle = angle.x == 0 && angle.y == 0;
-        do
+        const auto &ranges = cursor.choices->ranges;
+        if (ranges.empty())
+            return nullptr;
+        if (ranges.size() == 1)
         {
-            const auto direction = backwardDirection(order, zero_angle, cursor.angle_rank++);
-            if (const auto *range = cursor.choices->range(direction))
+            cursor.next = ranges.front().begin;
+            cursor.end = ranges.front().end;
+            cursor.angle_rank = direction_count;
+        }
+        else
+        {
+            const auto &order = fpga::CBType::angleOrder(angle);
+            const bool zero_angle = angle.x == 0 && angle.y == 0;
+            do
             {
-                cursor.next = range->begin;
-                cursor.end = range->end;
-            }
-        } while (cursor.next == cursor.end && cursor.angle_rank < 225);
+                const auto direction = backwardDirection(order, zero_angle, cursor.angle_rank++);
+                if (const auto *range = cursor.choices->range(direction))
+                {
+                    cursor.next = range->begin;
+                    cursor.end = range->end;
+                }
+            } while (cursor.next == cursor.end && cursor.angle_rank < direction_count);
+        }
     }
 
     return cursor.next == cursor.end ? nullptr :

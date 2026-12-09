@@ -717,6 +717,29 @@ static void testResolvedJumpOvershoot()
 // Verify the five-tile boundary, diagonal and reverse crossings, and physical jumps observed in Example 1.
 // Called by main().
 
+static void testSingleIncomingDirection()
+{
+    const std::array sources{
+        pnr::BackwardResolveSource{.src = 21},
+        pnr::BackwardResolveSource{.src = 20},
+    };
+    pnr::BackwardHopChoices choices;
+    choices.sources = sources;
+    choices.source_indices = {0, 1};
+    choices.ranges.push_back({0, 2});
+    constexpr uint16_t direction = 7 * 15 + 6;
+    choices.directions[direction / 16] = uint16_t(1) << (direction % 16);
+    pnr::BackwardIncomingCursor cursor{&choices};
+    require(pnr::fastSearch(cursor, {0, 1}) == &sources[0],
+            "reverse scan skipped the sole direction when it pointed away");
+    require(pnr::fastSearch(cursor, {0, 1}) == &sources[1],
+            "reverse scan skipped the second lane of the sole direction");
+    require(pnr::fastSearch(cursor, {0, 1}) == nullptr,
+            "reverse scan repeated a lane after exhausting the sole direction");
+}
+// Verify that a sole incoming direction returns each source in its stored order.
+// Called by main().
+
 } // namespace
 
 int main()
@@ -737,6 +760,7 @@ int main()
         testDenseColdPriority();
         testCompletePriorityOrderWithAndWithoutLoadedBuckets();
         testResolvedJumpOvershoot();
+        testSingleIncomingDirection();
     }
 
     catch (const TestFailure &failure)
