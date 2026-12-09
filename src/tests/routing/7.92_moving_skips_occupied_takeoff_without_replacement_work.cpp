@@ -6,7 +6,7 @@ namespace routing_engines
 namespace
 {
 
-void checkOccupiedTakeoffAfterGrounding(bool replacement_spent)
+void checkOccupiedTakeoffAfterGrounding(bool replacement_spent, bool nested_trunk_move = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -40,6 +40,7 @@ void checkOccupiedTakeoffAfterGrounding(bool replacement_spent)
 
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+    router.moving_trunks_stage = nested_trunk_move;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(request.from);
     const RouteReplacementBudget replacement_budget(2 * full_search_states_per_hop);
@@ -68,13 +69,14 @@ void checkOccupiedTakeoffAfterGrounding(bool replacement_spent)
     mesh.audit();
 }
 // Exercise the same occupied Takeoff with a spent and an available transit replacement allowance.
-// Called by case792() to check both moved and placed completion.
+// Called by case792() to check moved and placed completion and the nested trunk probe.
 
 } // namespace
 
 void case792()
 {
     checkOccupiedTakeoffAfterGrounding(true);
+    checkOccupiedTakeoffAfterGrounding(true, true);
     checkOccupiedTakeoffAfterGrounding(false);
 }
 // Check that a spent transit allowance leaves enough work for free destination placement.

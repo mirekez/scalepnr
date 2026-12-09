@@ -50,7 +50,7 @@ public:
         return current && *current == 0;
     }
     // Report when the active transit replacement allowance has no states left.
-    // Called by the occupied Grounding and Takeoff probes in traceMovingConnectionImpl().
+    // Called by the occupied Grounding and Takeoff probes in traceMovingConnectionImpl() and by preemptTakeoff().
 
 private:
     inline static thread_local size_t *current = nullptr;

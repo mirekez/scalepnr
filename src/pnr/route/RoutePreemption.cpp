@@ -5665,10 +5665,6 @@ static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span
     return -1;
 }
 
-// Validate and release the resources of one proven first jump.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::repairTaskGapsImpl(), installRetainedFork(), traceFixedConnection() and traceMovingConnection(),
-// with calls in 5.1_repair_after_cut.cpp and fanout_gap_replay.cpp.
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
@@ -5781,6 +5777,9 @@ bool RouteDesign::preemptTakeoff(
         router->preemptLocalConstBranch(*departure, cuts,
             requester.empty() ? std::span{&takeoff, 1} : requester, released_nodes, planned_cuts))
         return true;
+
+    if (route_detail::RouteReplacementBudget::exhausted())
+        return reject_takeoff("replacement_exhausted");
 
     std::vector<TakeoffVictim> victims;
     for (const fpga::RouteCutNode &cut : cuts)
@@ -6077,6 +6076,9 @@ bool RouteDesign::preemptTakeoff(
 
     return true;
 }
+
+// Check an occupied Takeoff and keep its Const or transit owner connected before accepting it.
+// Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving() and driverMoving().
 
 // Visit physical first jumps in angle order.
 // Called by RouteDesign::sinkMoving(), RouteDesign::repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
