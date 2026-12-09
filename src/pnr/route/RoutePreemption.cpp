@@ -5030,27 +5030,36 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 const auto terminal = reserved.find(last.tile);
                 if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
                     return false;
-                const auto shares_source = [&](const ProvedVictimRoute &earlier)
+                const auto matching_prefix_size = [&](const ProvedVictimRoute &earlier)
                 {
                     const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
-                    return earlier.first == first &&
-                           rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
+                    if (!rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port))
+                        return size_t{0};
+                    if (earlier.first == first)
+                        return keep;
+                    const size_t prefix = earlier.replacement_start;
+                    return prefix && prefix <= keep &&
+                        std::ranges::equal(std::span(original).first(prefix),
+                                           std::span(earlier.route).first(prefix),
+                                           pnr::samePhysicalFragment) ? prefix : size_t{0};
                 };
-                // Identify proved suffixes that can supply an additional retained origin.
+                // Find the retained prefix that can join a proved replacement for the same driver.
                 // Called when deriving the search corridor and trying to attach to a proved route.
                 ReplacementDistances distances(last.tile, use_origin_corridor);
                 for (const auto &edge : std::span(original).first(keep))
                     distances.includeOrigin(replacementStart(edge).tile);
                 for (const auto &earlier : proved)
-                    if (shares_source(earlier))
+                    if (matching_prefix_size(earlier))
                         for (const auto &edge : std::span(earlier.route).subspan(earlier.replacement_start))
                             if (edge.type == Wire::WIRE_ROUTE_EDGE && edge.to_node_type == CB_NODE_DST)
                                 distances.includeOrigin(edge.to);
 
-                const auto share = [&](const ProvedVictimRoute &earlier)
+                const auto try_shared_replacement = [&](const ProvedVictimRoute &earlier)
                 {
-                    if (!shares_source(earlier))
+                    const size_t prefix = matching_prefix_size(earlier);
+                    if (!prefix)
                         return false;
+                    proof.route.resize(prefix);
                     const auto suffix = std::span(earlier.route).subspan(earlier.replacement_start);
                     for (size_t i = suffix.size(); i > 0 && !stopped(); --i)
                     {
@@ -5060,13 +5069,20 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
                         if (proveReplacementSuffix(router, replacementStart(edge), last, binding,
                                                    released, reserved, distances, proof.route, work_left, stopped))
+                        {
+                            proof.first = replacementStart(original[prefix - 1]);
+                            proof.replacement_start = prefix;
                             return true;
-                        proof.route.resize(keep);
+                        }
+                        proof.route.resize(prefix);
                     }
+                    if (prefix != keep)
+                        proof.route.assign(original.begin(), original.begin() + keep);
                     return false;
                 };
-                // Try departures from a previously proved route driven by the same output.
+                // Try departures from a proved replacement using the victim's matching retained prefix.
                 // Called while proving another victim after a shared transit cut.
+                // The departure DSTs have different path lengths, leases and continuations.
                 size_t tried_prefixes = 0;
                 std::vector<ReplacementDepth> retained_depths(keep);
                 ReplacementDepth wider_first_depth;
@@ -5253,7 +5269,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 };
                 // Retry the retained or sibling route when its narrow proof excluded an eligible JUMP.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
-                if (!std::ranges::any_of(proved, share) &&
+                if (!std::ranges::any_of(proved, try_shared_replacement) &&
                     !(keep > 1 && try_retained_origins(short_replacement_hops)) &&
                     !try_sibling_origins(short_replacement_hops) &&
                     !try_retained_origins(full_replacement_hops) &&
