@@ -3560,7 +3560,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Reserve part of the shared Grounding allowance for the independent driver Takeoff.
     const bool share_placed_grounding = relocating_fanout && !router.moving_trunks_stage &&
         !router.route_preemption_enabled && !anchors.empty();
-    const size_t driver_grounding_reserve = share_placed_grounding
+    size_t driver_grounding_reserve = share_placed_grounding
         ? std::min(docking_expansions, 2 * full_search_states_per_hop) : 0;
     docking_expansions -= driver_grounding_reserve;
     size_t retained_cut_work = 0;
@@ -3788,21 +3788,32 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
                 placed_grounding = check_placed_grounding();
-            bool joined_held_takeoff = false;
+            bool joined_placed_takeoff = false;
             if (placed_grounding != PlacedGrounding::disconnected && task.fanout && held_moved_input())
             {
                 if (router.moving_trunks_stage)
-                    joined_held_takeoff = try_mapped_takeoff(docking_expansions);
+                    joined_placed_takeoff = try_mapped_takeoff(docking_expansions);
                 else if (moving_fanout && nearby_grounding_exhausted &&
                          mapped_driver_is_remote(mapped_driver_crossbar()) &&
                          docking_expansions >= full_search_states_per_hop)
                 {
                     // Use the existing wider Takeoff proof before the deep retained scan.
                     tried_held_remote_takeoff = true;
-                    joined_held_takeoff = try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
+                    joined_placed_takeoff = try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
                 }
             }
-            if (joined_held_takeoff)
+            auto *placed_driver = mapped_driver_crossbar();
+            const bool free_top_level_probe = router.active_route_request &&
+                !router.active_route_request->previous && !router.route_preemption_enabled;
+            if (!joined_placed_takeoff && free_top_level_probe && nearby_grounding_retried_wider &&
+                placed_grounding != PlacedGrounding::disconnected && !placed_takeoff_tried &&
+                driver_grounding_reserve && placed_driver && !mapped_driver_is_remote(placed_driver))
+            {
+                // Check the mapped driver with its reserved work before a deep scan of the retained branches.
+                placed_takeoff_tried = true;
+                joined_placed_takeoff = try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::allow_nearby);
+            }
+            if (joined_placed_takeoff)
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;
@@ -3849,8 +3860,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 // after the nearby reverse search spends its work or needs wider bounds.
                 const bool nested_request = router.active_route_request &&
                                             router.active_route_request->previous;
-                const bool free_top_level_probe = router.active_route_request &&
-                    !nested_request && !router.route_preemption_enabled;
                 const bool remote_grounding_first = relocating_fanout &&
                     ((free_top_level_probe && (nearby_grounding_retried_wider || nearby_grounding_exhausted)) ||
                      (nested_request && nearby_grounding_exhausted));

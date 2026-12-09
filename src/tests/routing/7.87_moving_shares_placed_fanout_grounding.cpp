@@ -6,6 +6,46 @@
 namespace routing_engines
 {
 
+static void checkNearbyDriverBeforeDeepRetainedTrace()
+{
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{8, 5}, sink{8, 4}, sibling_at{9, 8};
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &sibling = mesh.cell(sibling_at, "stable_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", sibling, "I0", "request");
+    const auto retained = mesh.task(*request.net, *request.from, sibling);
+    const auto trunk = mesh.line({driver, {8, 7}, sibling_at});
+    const auto expected = mesh.line({driver, {7, 6}, {1, 6}, {1, 4}, {7, 4}, sink});
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    const bool connected = router.routeFanoutTask(request, 0, MovingForwardProbe::before_endpoint_relocation);
+    require(connected, "the nearby mapped driver missed the free wider Takeoff");
+    require(active.finish(connected), "the in-place Fanout left work unfinished");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(retained), trunk);
+    require(request.to->coord == sink && router.route_stats.preempt_success == 0,
+            "the free wider path needed a lease cut or a different sink");
+    const auto widened_takeoff = [](const auto &event)
+    {
+        return event.contains("phase=source_backward") &&
+               event.contains("wider_retry=true") && event.contains("success=true");
+    };
+    // Identify a completed placed Takeoff after widening the Backward search.
+    // Called by any_of() over the Fanout's search decisions.
+    require(std::ranges::any_of(router.failure_decisions, widened_takeoff),
+            "the placed Takeoff did not widen after confirming the narrow route was blocked");
+    require(router.pending_route_todo.empty(), "the free Fanout was deferred");
+    mesh.audit();
+}
+// Reconnect a nearby Fanout by the free wider Takeoff after retained Grounding fails.
+// Called by case787() to verify a placed driver uses its reserved Grounding work.
+
 void case787()
 {
     using namespace fpga;
@@ -73,8 +113,9 @@ void case787()
     expectPath(mesh.route(retained), trunk);
     require(router.pending_route_todo.empty(), "the sink move left unfinished connections");
     mesh.audit();
+    checkNearbyDriverBeforeDeepRetainedTrace();
 }
-// Bound both placed Fanout phases before completing a sink move from the retained tree.
+// Bound the placed Fanout search and check its nearby driver before moving the sink.
 // Called by runRoutingEngineRegression() for 7.87_moving_shares_placed_fanout_grounding.
 
 } // namespace routing_engines

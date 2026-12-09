@@ -500,6 +500,8 @@ search allowance across the driver's first landings when relocation is available
 In Moving destinations, a free placed Fanout probe shares its Grounding
 allowance between the retained branches and the independent driver Takeoff.
 Reserve two hops' Grounding work for the driver component check and trace.
+After a wider nearby Grounding return fails, check a nearby mapped driver
+with its reserved work before tracing deeper from retained branches.
 When the retained search finishes, its unused share stays available to the
 driver. This leaves more of the connection deadline for the sink move and
 for routing its affected inputs and outputs in the same recursive call.
