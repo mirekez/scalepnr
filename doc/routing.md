@@ -1339,6 +1339,12 @@ occupied final JUMP using its reserved Grounding work. This search keeps
 both resource positions and proves every incumbent replacement before
 the Fanout takes the paired leases.
 
+For a held Fanout input in Moving Trunks, the retained reverse search can
+start before an eligible occupied final JUMP after the short approaches
+fail. Keep that exact JUMP in the terminal suffix and bound the search for
+free preceding JUMPs. Validate the entire suffix against the sink corridor
+and prove the incumbent replacement before committing the paired cut.
+
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other
 arrivals, try short replacements before checking reverse reachability. Count
