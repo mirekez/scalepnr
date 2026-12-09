@@ -46,6 +46,10 @@ When the initial probe exhausts its work and the driver has a free first JUMP
 within seven Tiles, check for a one-JUMP relocation. If that check fails,
 retry the placed driver in that corridor with at most eight JUMPs and 8,000
 states from the placement scan allowance.
+If those placed attempts fail, check free arrivals through occupied Grounding
+JOINTs within the same seven-Tile corridor before the deep relocation scan.
+These proofs share up to 8,000 occupied states and keep the mapped driver held.
+Claim a JOINT only after proving the request and its owner's replacement.
 If the fixed driver has a complete route longer than its placement proof,
 check the original heading within the proved hop count and one hop's state
 allowance. Keep the complete route when that check finds no improvement.

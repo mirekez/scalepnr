@@ -9863,6 +9863,7 @@ bool RouteDesign::driverMoving(
             const auto fixed_takeoffs = fixed_driver || fixed_placement
                 ? std::span<const FixedDriverTakeoff>{placed_takeoffs}
                 : std::span<const FixedDriverTakeoff>{};
+            size_t wider_placed_grounding_work = 2 * initial_moving_placement_states;
 
             Coord source_hint = driver_resource->coord;
             // Probe each reached reverse layer before expanding another one.
@@ -10541,32 +10542,43 @@ bool RouteDesign::driverMoving(
                     }
                     proved_placed_takeoff = backward_route.success && backward_route.used_fixed_takeoff;
                 }
-                if (!backward_route.success && can_trace_free() &&
-                    (!fixed_driver || fixed_placement))
-                    backward_route = run_backward(blocked_current, nullptr, false, false,
-                        full_search_states_per_hop);
-                // Let the original heading reach this same driver before the deeper
-                // direction-switch scan can spend the free Grounding allowance.
-                if (fixed_placement && !backward_route.success && can_trace_free())
+                const auto trace_free_placement = [&]
                 {
-                    auto alternate = run_backward({}, nullptr, true, false,
-                        full_search_states_per_hop);
-                    if (alternate.success && alternate.fragments.size() <= placement_fragments)
+                    if (!backward_route.success && can_trace_free() &&
+                        (!fixed_driver || fixed_placement))
+                        backward_route = run_backward(blocked_current, nullptr, false, false,
+                            full_search_states_per_hop);
+                    // Let the original heading reach this same driver before the deeper
+                    // direction-switch scan can spend the free Grounding allowance.
+                    if (fixed_placement && !backward_route.success && can_trace_free())
                     {
-                        backward_route = std::move(alternate);
-                        PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction: net='{}'",
-                                 task.net_name);
+                        auto alternate = run_backward({}, nullptr, true, false,
+                            full_search_states_per_hop);
+                        if (alternate.success && alternate.fragments.size() <= placement_fragments)
+                        {
+                            backward_route = std::move(alternate);
+                            PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction: net='{}'",
+                                     task.net_name);
+                        }
+                        else
+                            backward_route.free_terminal_ingress |= alternate.free_terminal_ingress;
                     }
-                    else
-                        backward_route.free_terminal_ingress |= alternate.free_terminal_ingress;
-                }
 
-                if (!backward_route.success && can_trace_free())
-                {
-                    const bool short_free_ingress = backward_route.free_terminal_ingress;
-                    backward_route = run_backward(blocked_current);
-                    backward_route.free_terminal_ingress |= short_free_ingress;
-                }
+                    if (!backward_route.success && can_trace_free())
+                    {
+                        const bool short_free_ingress = backward_route.free_terminal_ingress;
+                        backward_route = run_backward(blocked_current);
+                        backward_route.free_terminal_ingress |= short_free_ingress;
+                    }
+                };
+                // Check the free placements and preserve the short proof's available ingress.
+                // Called before the general occupied scan or after a failed placed Grounding probe.
+                const bool check_placed_grounding = !fixed_placement && !held_placement &&
+                    direct_wider_takeoff && route_preemption_enabled && occupied_scan_work &&
+                    wider_placed_grounding_work && rejected_grounding_cuts.empty() &&
+                    !backward_route.success && !stop_backward();
+                if (!check_placed_grounding)
+                    trace_free_placement();
                 held_takeoff_work_left += occupied_takeoff_reserve;
                 // Bound route refinement after the fixed driver already has a complete path.
                 if (fixed_placement &&
@@ -10600,24 +10612,16 @@ bool RouteDesign::driverMoving(
                         backward_route = std::move(wider_route);
                 }
 
-                if (!backward_route.success && route_preemption_enabled && occupied_scan_work && !stop_backward())
+                if (!backward_route.success && route_preemption_enabled)
                 {
-                    if (backward_route.free_terminal_ingress)
-                    {
-                        auto endpoint = run_backward(blocked_takeoff, nullptr, false, true);
-                        if (endpoint.success)
-                            backward_route = std::move(endpoint);
-                    }
-
-                    // A free ingress can end in an isolated corridor. Start a
-                    // fresh trace for each proved occupied entry.
-                    if (!backward_route.success && occupied_scan_work && !stop_backward())
+                    if (occupied_scan_work && !stop_backward())
                     {
                         const auto trace_occupied_grounding = [&](TrunkGrounding &grounding,
                                                                    size_t expansion_limit,
                                                                    size_t hop_limit,
                                                                    bool &needs_deeper_scan,
-                                                                   const BackwardBlockedTakeoffProbe &takeoff_probe)
+                                                                   const BackwardBlockedTakeoffProbe &takeoff_probe,
+                                                                   size_t wider_placed_work = 0)
                         {
                             struct GroundingLeaseView
                             {
@@ -10656,6 +10660,9 @@ bool RouteDesign::driverMoving(
                             // The short pass checks the placed Takeoff backward before starting any forward join.
                             const bool short_fixed = fixed_placement &&
                                 hop_limit != std::numeric_limits<size_t>::max();
+                            if (wider_placed_work)
+                                endpoint = run_backward({}, projected_grounding, false, true,
+                                    expansion_limit, true, wider_placed_work, true, hop_limit);
                             if (fixed_placement && !short_fixed && !fixed_takeoffs.empty())
                             {
                                 const auto &ingress = *projected_grounding;
@@ -10673,7 +10680,7 @@ bool RouteDesign::driverMoving(
                                     endpoint = run_backward(takeoff_probe, projected_grounding,
                                         true, true, expansion_limit, false, 0, false, /*hop_limit=*/1);
                             }
-                            if (!endpoint.success && occupied_scan_work && !stop_backward())
+                            if (!wider_placed_work && !endpoint.success && occupied_scan_work && !stop_backward())
                                 endpoint = run_backward(takeoff_probe, projected_grounding, short_fixed, true,
                                     expansion_limit, false, 0, false, hop_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
@@ -10713,6 +10720,36 @@ bool RouteDesign::driverMoving(
                         // Check one occupied Grounding within the requested hop and state limits.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
+                        if (check_placed_grounding)
+                        {
+                            const auto try_placed_grounding = [&](TrunkGrounding &grounding)
+                            {
+                                if (target_tile->cb.dst_busy.nodes.testBit(grounding.path.dst))
+                                    return false;
+                                const size_t before = occupied_scan_work;
+                                bool needs_deeper_scan = false;
+                                const bool done = trace_occupied_grounding(grounding,
+                                    wider_placed_grounding_work, initial_moving_placement_hops,
+                                    needs_deeper_scan, {}, wider_placed_grounding_work);
+                                wider_placed_grounding_work -= before - occupied_scan_work;
+                                return done || !wider_placed_grounding_work;
+                            };
+                            // Prove a free arrival through an occupied Grounding JOINT at the placed driver.
+                            // Called by visitTrunkGrounding() for the bounded seven-Tile probe.
+                            visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_placed_grounding);
+                            proved_placed_takeoff = backward_route.success && backward_route.used_fixed_takeoff;
+                            if (!backward_route.success)
+                                trace_free_placement();
+                        }
+
+                        if (!backward_route.success && occupied_scan_work && !stop_backward() &&
+                            backward_route.free_terminal_ingress)
+                        {
+                            auto endpoint = run_backward(blocked_takeoff, nullptr, false, true);
+                            if (endpoint.success)
+                                backward_route = std::move(endpoint);
+                        }
+
                         const auto search_grounding = [&](bool retry_rejected,
                                                           const BackwardBlockedTakeoffProbe &takeoff_probe,
                                                           bool single_replacement_only = false)
@@ -10754,7 +10791,8 @@ bool RouteDesign::driverMoving(
                         // Called by search_trunk() during the in-place occupied Grounding scan.
                         // The deeper passes follow the results of earlier traces through individual lease masks.
                         const bool retrying_refused_grounding = fixed_placement && !rejected_grounding_cuts.empty();
-                        if ((prefer_free_takeoff_to_occupied_grounding || retrying_refused_grounding) &&
+                        if (!backward_route.success && occupied_scan_work && !stop_backward() &&
+                            (prefer_free_takeoff_to_occupied_grounding || retrying_refused_grounding) &&
                             single_endpoint_work_left)
                         {
                             const size_t single_endpoint_work =

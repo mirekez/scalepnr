@@ -205,6 +205,7 @@ set(routing_engine_cases
     8.64_moving_input_checks_long_direct_takeoff
     8.65_moving_bounds_fixed_driver_route_refinement
     8.66_moving_bounds_wider_trunk_retry
+    8.67_moving_checks_wider_occupied_grounding_at_placed_driver
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
