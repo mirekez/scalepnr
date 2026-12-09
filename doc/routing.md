@@ -488,6 +488,12 @@ Direct terminal connections are checked
 before a reverse probe. For a Fanout whose driver is
 more than ten Tiles from the mapped sink, the placed probe shares two hops'
 search allowance across the driver's first landings when relocation is available.
+In Moving destinations, a free placed Fanout probe shares its Grounding
+allowance between the retained branches and the independent driver Takeoff.
+Reserve two hops' Grounding work for the driver component check and trace.
+When the retained search finishes, its unused share stays available to the
+driver. This leaves more of the connection deadline for the sink move and
+for routing its affected inputs and outputs in the same recursive call.
 A recursive input with a protected driver and a displaced output with a
 protected sink use the bounded
 placed forward allowance so the parent can try another placement. A bounded

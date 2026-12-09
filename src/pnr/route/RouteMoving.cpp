@@ -3548,6 +3548,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
         ? std::min(forward_expansion_limit / 2, takeoff_limit) : 0;
     forward_expansions_left -= driver_takeoff_allowance;
+    // Reserve part of the shared Grounding allowance for the independent driver Takeoff.
+    const bool share_placed_grounding = relocating_fanout && !router.moving_trunks_stage &&
+        !router.route_preemption_enabled && !anchors.empty();
+    const size_t driver_grounding_reserve = share_placed_grounding
+        ? std::min(docking_expansions, 2 * full_search_states_per_hop) : 0;
+    docking_expansions -= driver_grounding_reserve;
     size_t retained_cut_work = 0;
     const auto held_moved_input = [&]
     {
@@ -3916,7 +3922,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // A second Takeoff starts at the output LOCAL and reaches different
         // Grounding approaches than the retained branches.
         if (task.fanout)
-            docking_expansions = grounding_allowance;
+            docking_expansions = share_placed_grounding
+                ? docking_expansions + driver_grounding_reserve : grounding_allowance;
         size_t occupied_takeoff_grounding = !immediate_source_only && !source_starts.empty() &&
             router.route_preemption_enabled && router.canCutRoutes()
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
@@ -4098,7 +4105,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Complete a placed connection using its retained branches or the driver's mapped Takeoff.
+// Share free Grounding work between retained branches and the driver's Takeoff before sink movement.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
