@@ -28,6 +28,8 @@ passes share up to 8,000 states from the existing Grounding allowance.
 An ordinary Fanout shares 4,000 replacement states across its cut candidates,
 their owners' retained prefixes, and reverse reachability checks.
 The placed Forward checks in Basic and Moving Trunks use the same allowance.
+Before Moving destinations relocates a Fanout sink, a mapped driver Takeoff
+can use the remaining Forward allowance to try a wider JUMP it already saw.
 Basic leaves its remaining connection time for Moving Trunks when the
 replacement proof uses up the placed search's states.
 Fanout inputs of a held Moving cell share one placed allowance across the

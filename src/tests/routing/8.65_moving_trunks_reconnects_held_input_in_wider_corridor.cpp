@@ -38,7 +38,7 @@ void checkWiderContinuation()
 // Reconnect a held input whose free path needs wider bounds after the first JUMP.
 // Called by case865() to verify the wider continuation from the placed driver.
 
-void checkWiderTakeoffAfterNarrowLimit()
+void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -80,11 +80,14 @@ void checkWiderTakeoffAfterNarrowLimit()
     mesh.finalize();
     mesh.store(retained, trunk);
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
-    router.moving_input_cells.insert(request.to);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
-            "Moving Trunks repeated the exhausted narrow Takeoff and missed the free wider route");
+    router.moving_stage = true;
+    router.moving_trunks_stage = held_sink;
+    router.route_progress_stage = held_sink ? MOVING_TRUNKS_STAGE_INDEX : MOVING_DESTINATIONS_STAGE_INDEX;
+    if (held_sink)
+        router.moving_input_cells.insert(request.to);
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    require(active.finish(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation)),
+            "the placed Fanout missed a free wider Takeoff after its narrow proof exhausted");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_backward") && event.contains("wide_takeoff=false") &&
@@ -94,22 +97,25 @@ void checkWiderTakeoffAfterNarrowLimit()
     {
         return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
                event.contains("success=true");
-    }), "the held Fanout did not use the wider placed Backward proof");
+    }), "the Fanout did not use the wider placed Backward proof");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(retained), trunk);
+    require(request.from->coord == driver && request.to->coord == sink,
+            "the wider Takeoff moved an endpoint");
     mesh.audit();
 }
-// Reconnect a held Fanout whose ordinary Backward proof spends its allowance on typed decoys.
-// Called by case865() for a free driver Takeoff beyond the ordinary overshoot limit.
+// Check a wider mapped Takeoff when the narrow Backward proof spends its allowance on typed decoys.
+// Called by case865() for a held Trunk input and a Fanout before placement can move.
 
 } // namespace
 
 void case865()
 {
     checkWiderContinuation();
-    checkWiderTakeoffAfterNarrowLimit();
+    checkWiderTakeoffAfterNarrowLimit(true);
+    checkWiderTakeoffAfterNarrowLimit(false);
 }
-// Verify wider held Fanout routes that need extra reach at and after Takeoff.
+// Verify wider placed Fanout routes that need extra reach at and after Takeoff.
 // Called by runRoutingEngineRegression() for 8.65_moving_trunks_reconnects_held_input_in_wider_corridor.
 
 } // namespace routing_engines

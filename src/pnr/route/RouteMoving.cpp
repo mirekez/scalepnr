@@ -3710,6 +3710,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wide_only);
             else if (held_input)
                 try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
+            else if (relocating_fanout && wider_takeoff_untried && !free_source_disconnected)
+                try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wider_after_probe);
         }
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
