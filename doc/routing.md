@@ -1333,6 +1333,12 @@ affected segment. Reserve all nodes in the requester and the common prefix
 while proving the detour. Keep the downstream leases and publish the detour
 after every affected route passes the visit checks.
 
+When an enclosing trunk move holds a Fanout driver and the free ingress
+check rules out its forward trace, the placed driver can still try the
+occupied final JUMP using its reserved Grounding work. This search keeps
+both resource positions and proves every incumbent replacement before
+the Fanout takes the paired leases.
+
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other
 arrivals, try short replacements before checking reverse reachability. Count
