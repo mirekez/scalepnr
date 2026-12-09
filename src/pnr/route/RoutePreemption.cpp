@@ -6459,6 +6459,8 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             auto cuts = groundingTerminalCuts(tile, path);
             if (shared_arrival)
                 std::erase_if(cuts, [](const auto &cut) { return cut.type == fpga::CB_NODE_DST; });
+            std::vector<fpga::NetRouteRef> landing_owners;
+            std::vector<fpga::NetRouteRef> incoming_owners;
             if (incoming_cut)
             {
                 const fpga::RouteCutNode landing{tile.coord, fpga::CB_NODE_DST, path.dst};
@@ -6472,11 +6474,11 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 if (incoming_cut->type != fpga::CB_NODE_SRC ||
                     !tile.cb.dst_busy.nodes.testBit(path.dst) || !numericRouteEdgeExists(jump))
                     return false;
-                const auto landing_users = fpga::findNetRouteCutVictims({landing});
-                const auto incoming_users = fpga::findNetRouteCutVictims({*incoming_cut});
-                if (incoming_users.empty() || !std::ranges::all_of(incoming_users, [&](const auto &user)
+                landing_owners = fpga::findNetRouteCutVictims({landing});
+                incoming_owners = fpga::findNetRouteCutVictims({*incoming_cut});
+                if (incoming_owners.empty() || !std::ranges::all_of(incoming_owners, [&](const auto &user)
                     {
-                        return std::ranges::any_of(landing_users, [&](const auto &owner)
+                        return std::ranges::any_of(landing_owners, [&](const auto &owner)
                         { return samePreemptionVictim(owner, user); });
                     }))
                     return false;
@@ -6493,7 +6495,14 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             bool replaces_grounding_here = false;
             for (const fpga::RouteCutNode &cut : cuts)
             {
-                auto owners = fpga::findNetRouteCutVictims({cut});
+                // The paired JUMP already resolved both of its node owners.
+                std::vector<fpga::NetRouteRef> owners;
+                if (incoming_cut && cut.type == fpga::CB_NODE_DST)
+                    owners = std::move(landing_owners);
+                else if (incoming_cut && cut.type == fpga::CB_NODE_SRC)
+                    owners = std::move(incoming_owners);
+                else
+                    owners = fpga::findNetRouteCutVictims({cut});
                 if (owners.empty())
                 {
                     return false;
@@ -6501,6 +6510,9 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
 
                 for (const fpga::NetRouteRef &owner : owners)
                 {
+                    if (std::ranges::any_of(victims, [&](const auto &victim)
+                        { return samePreemptionVictim(victim, owner); }))
+                        continue;
                     if (!owner.net || owner.net->distributed_source ||
                         !owner.net->routeCanBePreempted() ||
                         owner.binding_index >= owner.net->routes.size())
@@ -6537,17 +6549,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                     }
 
                     replaces_grounding_here |= grounds_here;
-                    if (std::none_of(victims.begin(), victims.end(),
-                                     [&](const auto &old)
-                                     {
-                                         return old.net == owner.net &&
-                                                old.binding_index ==
-                                                    owner.binding_index;
-                                     }))
-                    {
-                        victims.push_back(owner);
-                    }
-
+                    victims.push_back(owner);
                 }
 
             }
@@ -6666,7 +6668,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             return true;
         });
 }
-// Preview occupied Grounding and prove complete replacements, preserving retained tails during Moving.
+// Validate each occupied Grounding owner once and prove its complete replacement before preemption.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 
