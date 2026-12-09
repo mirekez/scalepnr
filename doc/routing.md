@@ -376,8 +376,9 @@ for the active connection.
   small share of the work first. Deepen the entries that reached a
   search limit or exposed a wider approach. Keep the already refused
   suffixes for those entries so the deeper trace can skip them.
-  If the placed sink's free component cannot reach a retained branch, skip
-  its free trace and prove any occupied Grounding or Takeoff separately.
+  Omit JOINTs reserved by other packed inputs from the placed sink's free
+  component. If it cannot reach a retained branch, skip the free trace and
+  prove any occupied Grounding or Takeoff separately.
   If the exhausted component has no resolved incoming arcs, an occupied
   Takeoff must jump directly into a mapped sink Crossbar. Try those Takeoffs
   with the local Grounding check while the checked leases remain current.
