@@ -45,13 +45,16 @@ static void checkNearbyDriverBeforeDeepRetainedTrace(bool protected_placements)
             "the free wider path needed a lease cut or a different sink");
     const auto widened_takeoff = [](const auto &event)
     {
-        return event.contains("phase=source_backward") &&
-               event.contains("wider_retry=true") && event.contains("success=true");
+        const bool wider_backward = event.contains("phase=source_backward ") &&
+                                    event.contains("wider_retry=true");
+        const bool wider_arrival = event.contains("phase=source_wider_arrivals ") &&
+                                   event.contains("wider_suffix=true");
+        return (wider_backward || wider_arrival) && event.contains("success=true");
     };
-    // Identify a completed placed Takeoff after widening the Backward search.
+    // Identify a placed Takeoff completed by a wider Backward trace or arrival proof.
     // Called by any_of() over the Fanout's search decisions.
     require(std::ranges::any_of(router.failure_decisions, widened_takeoff),
-            "the placed Takeoff did not widen after confirming the narrow route was blocked");
+            "the placed Takeoff did not complete a wider proof after the narrow route failed");
     const auto started_retained_tree = [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=retained_tree ");
