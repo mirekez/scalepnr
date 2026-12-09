@@ -376,6 +376,10 @@ for the active connection.
   small share of the work first. Deepen the entries that reached a
   search limit or exposed a wider approach. Keep the already refused
   suffixes for those entries so the deeper trace can skip them.
+  During Moving Trunks, a held Fanout with a retained arrival on its
+  sink Crossbar tries the bounded paired cut after the shallow free
+  checks. This gives the replacement proof time before the deep free
+  trace explores paths through other Crossbars.
   Omit JOINTs reserved by other packed inputs from the placed sink's free
   component. If it cannot reach a retained branch, skip the free trace and
   prove any occupied Grounding or Takeoff separately.

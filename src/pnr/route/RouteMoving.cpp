@@ -2614,7 +2614,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Prove occupied Takeoffs while replacement remains possible and bound moved-output suffix work.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
-    enum class GroundingCutPass { all, short_routes, reverse_routes };
+    enum class GroundingCutPass { all, short_routes, reverse_routes, paired_routes };
+    const bool held_trunk_input = router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+        allow_complete_victim && router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    bool paired_grounding_checked = false;
     const auto try_retained_grounding_cut = [&](TraceRouteForward &result, size_t &grounding_work,
                                                 GroundingCutPass pass = GroundingCutPass::all)
     {
@@ -2661,9 +2664,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Called for each transit arc and physical jump after a retained anchor is found.
 
         RouteSearchBudget budget{"fastSearchRetainedPairedGrounding"};
-        const bool held_trunk_input = router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
-            allow_complete_victim && router.moving_input_cells.contains(movingPlacementTarget(task.to));
-        size_t paired_work_left = held_trunk_input ? full_search_states_per_hop / 2 : 0;
+        size_t paired_work_left = held_trunk_input && !paired_grounding_checked
+            ? full_search_states_per_hop / 2 : 0;
         for (auto *target : targets)
         {
             if (!target || !target->cb_type || !grounding_work || stop_trace())
@@ -3200,6 +3202,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const bool reverse = reverse_paired || short_reverse || approach_kind == GroundingApproach::reverse_transit;
                     if ((reverse && pass == GroundingCutPass::short_routes) ||
                         (!reverse && pass == GroundingCutPass::reverse_routes) ||
+                        (!reverse_paired && pass == GroundingCutPass::paired_routes) ||
                         (short_reverse && !scan_short_first) || (reverse_paired && !paired_work_left))
                         continue;
                     if (short_reverse)
@@ -3227,7 +3230,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         return false;
     };
     // Prove retained routes through occupied Grounding and reuse ineligible final-cut decisions.
-    // Called by traceMovingConnection() after the retained component check or the deep trace fails.
+    // Called from the shallow held Fanout probe and after a failed retained component or deep trace.
 
     constexpr int retained_grounding_radius = 12;
     enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar, short_same_crossbar, short_detour, remote };
@@ -4058,15 +4061,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 }
             }
         }
+        const bool retained_on_sink = targets.size() == 1 &&
+            std::ranges::any_of(anchors, [&](const auto &start)
+            {
+                const auto [tile, dst, type] = start;
+                return tile == targets.front() && type == CB_NODE_DST &&
+                       tile->cb.dst_busy.nodes.testBit(dst);
+            });
         const auto join_same_crossbar = [&]
         {
-            const bool retained_on_sink = targets.size() == 1 &&
-                std::ranges::any_of(anchors, [&](const auto &start)
-                {
-                    const auto [tile, dst, type] = start;
-                    return tile == targets.front() && type == CB_NODE_DST &&
-                           tile->cb.dst_busy.nodes.testBit(dst);
-                });
             const bool can_try_driver = probe_nearby_source && retained_on_sink &&
                 mapped_driver_is_remote(mapped_driver_crossbar()) &&
                 docking_expansions >= 2 * full_search_states_per_hop;
@@ -4203,6 +4206,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 {
                     result_starts = &source_starts;
                     result_prefixes = &source_prefixes;
+                }
+                if (!result.success && !result.cancelled && task.fanout && held_trunk_input && retained_on_sink)
+                {
+                    try_retained_grounding_cut(result, docking_expansions, GroundingCutPass::paired_routes);
+                    paired_grounding_checked = true;
                 }
                 if (!joined && !result.success)
                 {
