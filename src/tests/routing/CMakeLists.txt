@@ -10,6 +10,7 @@ set(routing_engine_cases
     1.3_trace_backward_moving_source
     1.4_backward_joint_stack_limit
     1.5_backward_trace_preserves_stack
+    1.6_backward_restores_path_before_retry
     2.1_finish_to_local_also_preemption
     2.2_trace_forward
     2.2_trace_forward_tile_visits
@@ -65,6 +66,7 @@ set(routing_engine_cases
     5.13_fanout_shares_compact_grounding_prefix
     5.14_replacement_shares_earlier_retained_prefix
     5.15_fanout_shares_grounding_work_between_branches
+    5.16_fanout_bounds_work_at_disconnected_sink
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place

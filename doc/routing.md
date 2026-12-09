@@ -332,7 +332,9 @@ for the active connection.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
-visit count at their join. Each root starts its own search timer. The caller
+visit count at their join. A backward frame removes its trial edges on every
+return so a full retry starts from the same Grounding ingress with a clean path.
+Each root starts its own search timer. The caller
 suspends its timer while a nested search or placement probe is active.
 This includes the packing eligibility check at a reached or marked landing.
 The outer routing request also has one second of elapsed time for the entire
@@ -396,6 +398,10 @@ branch and target pairs before calling Moving destinations for the active connec
 When several pairs are eligible, the first pass shares half of the
 Grounding allowance and caps each pair at one hop's work. The remaining
 work is available to the pairs that reached their first-pass limit.
+For a movable sink with one mapped Crossbar, first check whether any free
+predecessor reaches one of the Fanout starts. A complete disconnection proof
+leaves a smaller allowance for occupied Takeoff and Grounding before Moving.
+The component check and the branch attempts use the same allowance.
 A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Each forward start receives an
 equal share of the work left for the untried branches. Hitting that share
