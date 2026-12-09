@@ -3987,10 +3987,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             const size_t available = short_trunk_probe
                 ? search_work - (allowance - remaining) : remaining;
-            if ((wider_work || short_trunk_probe) && available)
+            // A later wider JUMP can need a retry even without reserved first-JUMP work.
+            const bool wider_suffix = short_trunk_probe || (!wider_work && held_fanout && wider_landing_seen);
+            if ((wider_work || wider_suffix) && available)
             {
                 size_t wider_remaining = available;
-                const auto pass = short_trunk_probe ? PlacedTakeoffArrivalPass::wider_corridor
+                const auto pass = wider_suffix ? PlacedTakeoffArrivalPass::wider_corridor
                     : PlacedTakeoffArrivalPass::wider_first_jump;
                 const size_t suffix_hops = short_trunk_probe ? initial_moving_placement_hops
                     : initial_moving_placement_hops - 1;
@@ -4002,8 +4004,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 else
                     remaining = wider_remaining;
                 connection_event(std::format(
-                    "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
-                    task.net_name, used, route.success));
+                    "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} wider_suffix={} success={}",
+                    task.net_name, used, wider_suffix, route.success));
             }
         }
         const size_t wider_retry_allowance = remaining;
@@ -4025,7 +4027,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             wider_takeoff_untried));
         return finish_placed_takeoff(target, route);
     };
-    // Prove a free connection to the mapped driver or its wider first arrival and report unfinished wider work.
+    // Prove a free mapped Takeoff, retry wider first or later JUMPs, and report unfinished wider work.
     // Called for held sinks, moved inputs, distant placed Trunks and before occupied Takeoff in traceMovingConnection().
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 

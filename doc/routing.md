@@ -174,6 +174,10 @@ for the active connection.
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.
   Apply the same held Takeoff allowance when the driver is fixed and the
   enclosing move holds the sink in place.
+  A held Fanout can keep its first arrival within five Tiles when a later
+  JUMP needs seven. If the fixed trace encounters that wider JUMP and no
+  work was reserved for a wider first arrival, check all free first arrivals
+  across the seven-Tile corridor using the remaining placed Takeoff allowance.
   Before a deep Grounding scan, give the current mapped driver a bounded
   free search when an endpoint is held or a direct Takeoff needs seven
   Tiles of overshoot. Check five Tiles first. If a JUMP at Takeoff or
