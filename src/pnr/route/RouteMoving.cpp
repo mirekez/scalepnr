@@ -3693,7 +3693,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called when the retained free search fails in traceMovingConnection().
 
     TraceRouteForward result;
-    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe };
+    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe, nearby_wider_arrivals };
     bool wider_takeoff_untried = false;
     bool full_wider_fanout_takeoff_tried = false;
     const auto try_mapped_takeoff = [&](size_t &search_work,
@@ -3701,8 +3701,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                        size_t hop_limit = std::numeric_limits<size_t>::max())
     {
         auto *source = mapped_driver_crossbar();
-        if (!source || targets.size() != 1 || !search_work ||
-            (!mapped_driver_is_remote(source) && probe != MappedTakeoffProbe::wide_only &&
+        if (!source || targets.size() != 1 || !search_work)
+            return false;
+        const bool remote_driver = mapped_driver_is_remote(source);
+        const bool nearby_wider_arrivals = probe == MappedTakeoffProbe::nearby_wider_arrivals;
+        if ((nearby_wider_arrivals && (remote_driver || stop_trace())) ||
+            (!remote_driver && !nearby_wider_arrivals && probe != MappedTakeoffProbe::wide_only &&
              probe != MappedTakeoffProbe::allow_nearby))
             return false;
         auto &target = *targets.front();
@@ -3711,12 +3715,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             output.setBit(std::get<1>(start));
         const std::array takeoffs{FixedDriverTakeoff{source, output}};
         const bool wide_takeoff = probe == MappedTakeoffProbe::wider_after_probe ||
-            ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only) &&
+            ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only ||
+              nearby_wider_arrivals) &&
              placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord));
-        if (probe == MappedTakeoffProbe::wide_only && !wide_takeoff)
+        if ((probe == MappedTakeoffProbe::wide_only || nearby_wider_arrivals) && !wide_takeoff)
             return false;
         const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
-        const bool wider_fanout_takeoff = moving_fanout && wide_takeoff && !short_trunk_probe;
+        const bool wider_fanout_takeoff = moving_fanout && wide_takeoff && !short_trunk_probe && !nearby_wider_arrivals;
         if (wider_fanout_takeoff && full_wider_fanout_takeoff_tried)
             return false;
         const auto pins = pins_for(target);
@@ -3731,6 +3736,29 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Called for each mapped pin in try_mapped_takeoff().
         auto index = router.backwardResolveIndex(target.coord, radius);
         const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+        const auto finish = [&](BackwardTakeoffRoute &route)
+        {
+            if (!route.success || route.fragments.empty())
+                return false;
+            route.fragments.back() = endpoint(target, route.fragments.back().local);
+            result = {};
+            result.fragments = std::move(route.fragments);
+            result.anchor = route.anchor_id;
+            result.success = true;
+            return true;
+        };
+        // Keep the complete route under its exact driver start and mapped input pin.
+        // Called by the nearby first-arrival and general backward Takeoff probes below.
+        if (nearby_wider_arrivals)
+        {
+            const size_t before = search_work;
+            auto route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
+                index, search_work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops);
+            connection_event(std::format(
+                "CONNECTION_END phase=source_nearby_wider_arrivals net=\"{}\" states_used={} success={}",
+                task.net_name, before - search_work, route.success));
+            return finish(route);
+        }
         RouteEndpoints endpoints;
         endpoints.search_cancel = &stop_trace;
         endpoints.placement_allowed = [](Tile &) { return false; };
@@ -3798,14 +3826,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wide_takeoff={} wider_retry={} success={} wider_untried={}",
             task.net_name, allowance - remaining, wide_takeoff, retry_with_overshoot, route.success,
             wider_takeoff_untried));
-        if (!route.success || route.fragments.empty())
-            return false;
-        route.fragments.back() = endpoint(target, route.fragments.back().local);
-        result = {};
-        result.fragments = std::move(route.fragments);
-        result.anchor = route.anchor_id;
-        result.success = true;
-        return true;
+        return finish(route);
     };
     // Prove a free connection to the mapped driver or its wider first arrival and report unfinished wider work.
     // Called for held sinks, moved inputs, distant placed Trunks and before occupied Takeoff in traceMovingConnection().
@@ -4001,7 +4022,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (!remote_before_reserve && !nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
-                if (!joined)
+                if (!joined && try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::nearby_wider_arrivals))
+                {
+                    result_starts = &source_starts;
+                    result_prefixes = &source_prefixes;
+                }
+                if (!joined && !result.success)
                 {
                     const size_t cut_allowance = !anchors.empty() &&
                         router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
