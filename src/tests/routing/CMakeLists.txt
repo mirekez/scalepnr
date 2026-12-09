@@ -259,6 +259,7 @@ set(routing_engine_cases
     8.82_moving_checks_wider_remote_trunk_after_forward_trace
     8.83_moving_checks_wider_paired_grounding_for_held_input
     8.84_moving_reconnects_held_fanout_through_transit_joint
+    8.85_recursive_moving_performance
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
