@@ -5001,6 +5001,236 @@ static bool finishUnfinishedMovedConnections(
 // Finish retained child connections once the new placement's incident connections are routed.
 // Called by RouteDesign::moveUnfinishedCell() and RouteDesign::routeWithDriverMoving().
 
+using PlacementGroundingNodes = std::array<NodeMask, CB_NODE_DST + 1>;
+
+static bool placementInputsCanGround(
+    RouteDesign &router, Tile &resource, std::span<const fpga::ElementPackingChoice> placements,
+    Tile &selected_crossbar, const PlacementGroundingNodes &selected_nodes,
+    const RouteDesign::RouteTask *trigger = nullptr,
+    std::span<const fpga::RouteCutNode> releases = {})
+{
+    auto *tile = Device::current().routeTile(resource);
+    if (!tile || !tile->cb_type)
+        return true;
+
+    struct Input
+    {
+        rtl::Conn *driver;
+        NodeMask pins;
+        NodeMask local_roots;
+        NodeMask reserved_joints;
+        int constant;
+        size_t signal_order;
+    };
+    auto &type = *tile->cb_type;
+    type.ensureDerivedMasks();
+    std::vector<Input> inputs;
+    absl::flat_hash_map<rtl::Conn *, size_t> signal_order;
+    rtl::Conn *trigger_driver = nullptr;
+    for (const auto &placement : placements)
+        for (auto &conn : placement.inst->conns)
+        {
+            if (!conn.port_ref.peer || conn.port_ref->type != rtl::Port::PORT_IN)
+                continue;
+            auto *driver = conn.follow();
+            if (!driver || !driver->port_ref.peer || !driver->inst_ref.peer)
+                continue;
+            const auto port = conn.port_ref->makeName();
+            if (trigger && placement.inst == trigger->to && port == trigger->to_port)
+            {
+                trigger_driver = driver;
+                continue;
+            }
+            const auto pins = routeTileEndpointNodesAt(*tile, resource, *placement.inst,
+                                                       placement.pos, port, false);
+            if (pins == NodeMask{})
+                continue;
+            auto *net = findNetByDesignator(*placement.inst, conn.port_ref->designator);
+            if (net && net->designatorIsVoid(conn.port_ref->designator))
+                continue;
+            int constant = 0;
+            if (net && net->distributed_source)
+                constant = net->distributed_one ? -2 : -1;
+            else if (driver->port_ref->is_global)
+            {
+                const int literal = driver->port_ref->designator;
+                if ((literal != -2 && literal != -1) ||
+                    (type.constant_one_nodes == NodeMask{} && type.constant_zero_nodes == NodeMask{}))
+                    continue;
+                constant = literal;
+            }
+
+            NodeMask roots;
+            if (constant)
+                roots = constant == -2 ? type.constant_one_nodes : type.constant_zero_nodes;
+            else
+            {
+                if (router.tech && router.tech->check_clocked(placement.inst->cell_ref->type,
+                                                             conn.port_ref->name))
+                    continue;
+                auto &source = *driver->inst_ref;
+                const auto output = driver->port_ref->makeName();
+                const auto packed = std::ranges::find(placements, &source, &fpga::ElementPackingChoice::inst);
+                roots = packed == placements.end() ? routeTileEndpointNodes(*tile, source, output, true)
+                    : routeTileEndpointNodesAt(*tile, resource, source, packed->pos, output, true);
+            }
+            const auto order = signal_order.try_emplace(driver, signal_order.size()).first->second;
+            inputs.push_back({driver, pins, roots,
+                              fpga::packedInputJointReservations(*tile, placement.inst, port), constant, order});
+        }
+    if (inputs.empty())
+        return true;
+
+    // Keep pins of the same signal consecutive so their tentative paths may share nodes.
+    std::stable_sort(inputs.begin(), inputs.end(), [&](const Input &left, const Input &right)
+    {
+        return std::pair{left.driver != trigger_driver, left.signal_order} <
+               std::pair{right.driver != trigger_driver, right.signal_order};
+    });
+
+    constexpr std::array grounding_node_types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
+    PlacementGroundingNodes live;
+    for (const auto kind : grounding_node_types)
+        live[kind] = fpga::congestionNodeMask(tile->cb, kind);
+    live[CB_NODE_LOCAL] |= tile->pin_state.leased_nodes;
+    for (const auto &released : releases)
+        if (released.tile == tile->coord)
+            live[released.type].clearBit(released.node);
+
+    const auto index = router.backwardResolveIndex(tile->coord, 0);
+    const auto &incoming = index.shared_cache->local_incoming;
+    const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
+    size_t work_left = moving_trace_budget;
+    const auto stopped = [&] { return !work_left || router.routeStageSearchCancelled(); };
+    const auto ground_next = [&](const auto &self, size_t next,
+                                 const PlacementGroundingNodes &other_signals,
+                                 const PlacementGroundingNodes &same_signal) -> bool
+    {
+        if (next == inputs.size())
+            return true;
+        if (stopped() || !routeSearchHasStackRoom())
+            return false;
+        const auto &input = inputs[next];
+        PlacementGroundingNodes checked, usable;
+        const auto available = [&](const BackwardTerminalNode &node)
+        {
+            const auto kind = node.type;
+            const int id = node.node;
+            if (checked[kind].testBit(id))
+                return usable[kind].testBit(id);
+            checked[kind].setBit(id);
+            if (other_signals[kind].testBit(id) ||
+                (kind == CB_NODE_JOINT && input.reserved_joints.testBit(id)) ||
+                (kind == CB_NODE_LOCAL && tile->input_local_reservations.contains(id) &&
+                 !fpga::inputLocalReservedByDriver(*tile, id, input.driver)))
+                return false;
+            const bool free = same_signal[kind].testBit(id) || !live[kind].testBit(id) ||
+                fpga::allNetOwnersMatch(*tile, kind, id,
+                [&](const fpga::NetRouteRef &owner)
+                {
+                    if (input.constant)
+                        return owner.net->distributed_source && owner.net->distributed_one == (input.constant == -2);
+                    const auto &binding = owner.net->routes[owner.binding_index];
+                    return rtl::sameRouteSource(binding.from, binding.from_port,
+                        input.driver->inst_ref.peer, input.driver->port_ref->makeName());
+                });
+            if (free)
+                usable[kind].setBit(id);
+            return free;
+        };
+        // Check each node once against the other paths and the live owners of its lease.
+        // Called by the compact and typed paths for the current input.
+
+        const auto accept = [&](PlacementGroundingNodes path)
+        {
+            for (const auto kind : grounding_node_types)
+                path[kind] |= same_signal[kind];
+            if (next + 1 < inputs.size() && inputs[next + 1].driver == input.driver)
+                return self(self, next + 1, other_signals, path);
+            for (const auto kind : grounding_node_types)
+                path[kind] |= other_signals[kind];
+            return self(self, next + 1, path, {});
+        };
+        // Hold a path's resources while checking the remaining inputs.
+        // Called by the compact and typed searches for each complete local path.
+
+        return input.pins.for_each_set_bit([&](int pin)
+        {
+            if (stopped() || !available({tile, CB_NODE_LOCAL, pin}))
+                return false;
+            if (!input.constant)
+                for (const auto &entry : localSearchEntries(type, pin))
+                {
+                    if (!work_left)
+                        return false;
+                    --work_left;
+                    if (!incoming_dsts.testBit(entry.dst) || !available({tile, CB_NODE_DST, entry.dst}) ||
+                        (entry.joint >= 0 && !available({tile, CB_NODE_JOINT, entry.joint})) ||
+                        (entry.joint2 >= 0 && !available({tile, CB_NODE_JOINT, entry.joint2})))
+                        continue;
+                    PlacementGroundingNodes path;
+                    path[CB_NODE_LOCAL].setBit(pin);
+                    path[CB_NODE_DST].setBit(entry.dst);
+                    path[CB_NODE_JOINT].setBit(entry.joint);
+                    path[CB_NODE_JOINT].setBit(entry.joint2);
+                    if (accept(path))
+                        return true;
+                }
+
+            bool assigned = false;
+            const auto enter = [&](const TypedGroundingPath &path)
+            {
+                if (stopped())
+                    return SearchStep::done;
+                --work_left;
+                const auto &node = path.node;
+                const bool dedicated = !input.constant &&
+                    incoming.contains({tile->coord.x, tile->coord.y, node.type, node.node});
+                const bool jump_arrival = node.type == CB_NODE_DST && incoming_dsts.testBit(node.node);
+                // Compact DST paths have already been tried in their cached order.
+                if (node.type == CB_NODE_DST && (input.constant ||
+                    (!jump_arrival && !dedicated) ||
+                    (jump_arrival && RouteEndpoints::compactEndpointPath(path))))
+                    return SearchStep::stop;
+                const bool entry = dedicated || jump_arrival ||
+                    (node.type == CB_NODE_LOCAL && input.local_roots.testBit(node.node));
+                if (!entry)
+                    return SearchStep::expand;
+                PlacementGroundingNodes used;
+                for (auto *part = &path; part; part = part->parent)
+                    used[part->node.type].setBit(part->node.node);
+                assigned = accept(used);
+                if (assigned)
+                    return SearchStep::done;
+                return node.type == CB_NODE_DST ? SearchStep::stop : SearchStep::expand;
+            };
+            // Offer typed paths with longer chains or dedicated LOCAL ingress.
+            // Called at each node of an input's reverse Crossbar search.
+            const auto available_predecessor = [&](const TypedGroundingPath &, const BackwardTerminalNode &node)
+            {
+                return available(node);
+            };
+            // Apply the current input's lease check to a predecessor.
+            // Called by fastSearch() for edges inside the candidate Crossbar.
+            const TypedGroundingSearch search{tile->coord, 0, nullptr, enter, available_predecessor,
+                +[](const TypedGroundingPath &) {}, false, false, stopped, nullptr, 0, false};
+            fastSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
+            return assigned;
+        });
+    };
+    // Assign one compatible Grounding per input, backtracking across alternatives.
+    // Called for the first input and after selecting each subsequent input path.
+
+    if (tile != &selected_crossbar)
+        return ground_next(ground_next, 0, {}, {});
+    if (inputs.front().driver == trigger_driver)
+        return ground_next(ground_next, 0, {}, selected_nodes);
+    return ground_next(ground_next, 0, selected_nodes, {});
+}
+// Prove that the candidate's mapped inputs have a simultaneous local Grounding assignment.
+// Called by sinkMoving(), moveTrunkSink() and driverMoving() during placement.
+// Actual routing can still fail if an input chooses a different path and blocks another input.
+
 bool RouteDesign::moveUnfinishedCell(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
@@ -6527,6 +6757,31 @@ bool RouteDesign::sinkMoving(
                 return false;
             }
 
+            if (!routing_placed_sink)
+            {
+                std::vector<fpga::ElementPackingChoice> placements;
+                for (auto *member : move_cluster)
+                    placements.push_back({member, member->pos});
+                PlacementGroundingNodes used;
+                used[CB_NODE_LOCAL] = blocked_locals;
+                used[CB_NODE_JOINT] = blocked_joints;
+                used[CB_NODE_DST].setBit(reached_dst);
+                for (const auto &edge : typed_terminal)
+                    if (edge.to_node_type == CB_NODE_SRC)
+                        used[CB_NODE_SRC].setBit(edge.to_node);
+                if (takeoff_in_landing)
+                    used[CB_NODE_SRC].setBit(takeoff->jump.jump);
+                const std::span<const fpga::RouteCutNode> released = takeoff
+                    ? std::span<const fpga::RouteCutNode>{takeoff->released} : std::span<const fpga::RouteCutNode>{};
+                if (!placementInputsCanGround(*this, *inst->tile, placements, *reached_tile,
+                                               used, &route_task, released))
+                {
+                    placement_reject_reason = "candidate inputs cannot ground together";
+                    ++move_reject_route;
+                    return false;
+                }
+            }
+
             // Receiving the trigger is insufficient if a connected output has
             // no local takeoff. This is a topology check, never an output-route
             // search.
@@ -6576,7 +6831,7 @@ bool RouteDesign::sinkMoving(
             }
             return true;
         };
-        // Prove exact Grounding, preserve the candidate Const inputs, and check connected outputs.
+        // Prove exact Grounding, check the packed inputs together, and check connected outputs.
         // Called by place_move_cluster on each packed leaf.
 
         auto move_progress_time = std::chrono::steady_clock::now();
@@ -9981,21 +10236,44 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             if (placementWasTried(sink_move.tried, candidate.coord, task.to->pos))
                 return false;
-            if (local_grounding_only)
-                for (auto *member : cluster)
-                    placements.push_back({member, member->pos});
+            placements.clear();
+            for (auto *member : cluster)
+                placements.push_back({member, member->pos});
 
             for (Tile *target : routeTileCandidates(*task.to, task.to_port, false))
             {
                 if (!target || !target->cb_type || (local_grounding_only && target != driver_crossbar))
                     continue;
                 const NodeMask pins = routeTileInputNodes(*target, *task.to, task.to_port);
+                const auto compatible_ingress = [&](const BackwardTerminalIngress &ingress)
+                {
+                    PlacementGroundingNodes used;
+                    used[CB_NODE_LOCAL].setBit(ingress.pin);
+                    for (const auto &node : ingress.nodes)
+                        if (node.tile == target)
+                            used[node.type].setBit(node.node);
+                    return placementInputsCanGround(router, candidate, placements, *target, used, &task);
+                };
+                // Account for the proposed trigger Grounding while checking the other inputs.
+                // Called for free and occupied Grounding entries of this placement.
                 bool has_grounding = false;
                 if (local_grounding_only)
                 {
                     const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
-                    has_grounding = !groundLocalTrunk(*target, *task.from->tile, task, task.from->pos,
-                                                     pins, reserved, placements).empty();
+                    const auto route = groundLocalTrunk(*target, *task.from->tile, task, task.from->pos,
+                                                       pins, reserved, placements);
+                    if (!route.empty())
+                    {
+                        PlacementGroundingNodes used;
+                        for (const auto &edge : route)
+                            if (edge.type == Wire::WIRE_ROUTE_EDGE)
+                            {
+                                used[edge.from_node_type].setBit(edge.from_node);
+                                used[edge.to_node_type].setBit(edge.to_node);
+                            }
+                        has_grounding = placementInputsCanGround(router, candidate, placements,
+                                                                *target, used, &task);
+                    }
                 }
                 else if (pins != NodeMask{} && typed_grounding_budget && !router.routeStageSearchCancelled())
                 {
@@ -10009,26 +10287,23 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                     docking.visitBackwardTerminals(*target, pins, task.from->coord,
                         index, nullptr, result, stopped, typed_grounding_budget,
                         reserved,
-                        [&](const BackwardTerminalIngress &)
+                        [&](const BackwardTerminalIngress &ingress)
                         {
-                            has_grounding = result.success = true;
-                            return true;
+                            has_grounding = result.success = compatible_ingress(ingress);
+                            return has_grounding;
                         });
                 }
 
                 if (search == TrunkSinkSearch::nearby && !has_grounding)
-                    visitTrunkGrounding(router, task, *target, pins, true, [&](TrunkGrounding &)
+                    visitTrunkGrounding(router, task, *target, pins, true, [&](TrunkGrounding &grounding)
                     {
-                        has_grounding = true;
-                        return true;
+                        has_grounding = compatible_ingress(grounding.ingress);
+                        return has_grounding;
                     });
 
                 if (!has_grounding)
                     continue;
                 selected = &candidate;
-                if (!local_grounding_only)
-                    for (auto *member : cluster)
-                        placements.push_back({member, member->pos});
                 return true;
             }
 
@@ -11130,6 +11405,20 @@ bool RouteDesign::driverMoving(
                             continue;
                         }
 
+                        if (!fixed_placement && !current_only)
+                        {
+                            PlacementGroundingNodes used;
+                            used[CB_NODE_LOCAL] = takeoff_locals;
+                            used[CB_NODE_JOINT] = takeoff_joints;
+                            used[CB_NODE_SRC].setBit(src);
+                            if (!placementInputsCanGround(*this, *candidate_pos.tile,
+                                                          candidate_pos.placements, route_tile, used))
+                            {
+                                last_probe_failure = "candidate inputs cannot ground together";
+                                continue;
+                            }
+                        }
+
                         if (takeoff_landing)
                         {
                             Wire first;
@@ -11194,6 +11483,20 @@ bool RouteDesign::driverMoving(
                             endpoint_pos, pin_nodes, reserved, placements);
                         if (route.empty())
                             return false;
+                        if (!fixed_placement && !placed_only)
+                        {
+                            PlacementGroundingNodes used;
+                            for (const auto &edge : route)
+                            {
+                                if (edge.type != Wire::WIRE_ROUTE_EDGE)
+                                    continue;
+                                used[edge.from_node_type].setBit(edge.from_node);
+                                used[edge.to_node_type].setBit(edge.to_node);
+                            }
+                            if (!placementInputsCanGround(*this, *resource, placements,
+                                                          *target_tile, used, &task))
+                                return false;
+                        }
                         if (!fixed_placement)
                         {
                             selected_resource = resource;

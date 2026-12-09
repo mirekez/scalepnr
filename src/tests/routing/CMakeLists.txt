@@ -175,6 +175,7 @@ set(routing_engine_cases
     7.99_moving_checks_shallow_moved_output_arrivals
     7.100_moving_checks_remote_fanout_takeoff_before_retained_trace
     7.101_moving_bounds_pure_jump_grounding
+    7.102_moving_checks_joint_input_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
