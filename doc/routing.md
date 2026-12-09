@@ -151,6 +151,8 @@ for the active connection.
   For a held input more than five Tiles away, check the free first arrivals
   from the existing mapped driver before searching alternative placements.
   Reverse Grounding can join any of those arrivals in up to three JUMPs.
+  Check each joined suffix against the mapped driver's corridor and Takeoff.
+  Continue the active trace if that suffix cannot be joined to the driver.
   This probe uses the ordinary five-Tile corridor and up to 2,000 states
   from the free placement scan's allowance.
   When searching for a driver placement, give each Grounding entry an initial
