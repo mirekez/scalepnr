@@ -137,6 +137,35 @@ void checkFinalHopFromExactAnchor()
 // Called by case310() with one allowance for both compatible paths and decoys.
 // Each decoy has its own DST to exercise the physical incoming check independently.
 
+void checkNoDeeperGroundingWithoutTransit()
+{
+    using namespace fpga;
+    Mesh mesh(16, 10);
+    constexpr Coord anchor{2, 4}, foreign{9, 4}, sink{11, 4};
+    constexpr int arrivals = 12;
+    auto task = connection(mesh, anchor, sink);
+    mesh.jump(anchor, {3, 4}, landing_node);
+    for (int lane = 0; lane < arrivals; ++lane)
+    {
+        const auto jump = mesh.jump(foreign, sink, output_local, 70 + lane, lane, true);
+        mesh.arc(sink, CB_NODE_DST, jump.dst, CB_NODE_LOCAL, input_local);
+    }
+    mesh.finalize();
+
+    auto &target = mesh.tile(sink);
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
+    const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+    const NodeMask pins = NodeMask{0, 1} << input_local;
+    size_t allowance = 50;
+    const auto proof = pnr::fastSearchToGroundingAnchor(mesh.tile(anchor), landing_node, {},
+        target, pins, -1, 16, false, reserved, &index, false, false, &allowance);
+    require(!proof.success && proof.backward_pop_count <= arrivals,
+            "Grounding retried arrivals whose incoming SRCs have no transit DST");
+    mesh.audit();
+}
+// End the reverse search at incoming SRCs that have no transit predecessor.
+// Called by case310() with several physically wired but disconnected Grounding entries.
+
 } // namespace
 
 void case310()
@@ -145,6 +174,7 @@ void case310()
     checkShortGroundingArrivals(true);
     checkDeeperGroundingAfterShortScreen();
     checkFinalHopFromExactAnchor();
+    checkNoDeeperGroundingWithoutTransit();
 }
 // Check exact short arrivals in both coordinate spaces and preserve work for deeper Grounding.
 // Called by runRoutingEngineRegression() for 3.10_reverse_grounding_filters_short_arrivals.
