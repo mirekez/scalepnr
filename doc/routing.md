@@ -383,6 +383,10 @@ for the active connection.
   sink Crossbar tries the bounded paired cut after the shallow free
   checks. This gives the replacement proof time before the deep free
   trace explores paths through other Crossbars.
+  During Moving Destinations with preemption enabled, a moved output with
+  a nearby sink and a free wider Takeoff tries its mapped arrivals after
+  the shallow retained checks. This pass bounds the suffix to seven JUMPs
+  and shares the connection's Grounding allowance across input arrivals.
   Omit JOINTs reserved by other packed inputs from the placed sink's free
   component. If it cannot reach a retained branch, skip the free trace and
   prove any occupied Grounding or Takeoff separately.

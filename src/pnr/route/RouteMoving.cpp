@@ -3928,8 +3928,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (nearby_wider_arrivals)
         {
             const size_t before = search_work;
+            const bool shallow_suffix = hop_limit != std::numeric_limits<size_t>::max();
+            const size_t suffix_hops = shallow_suffix ? hop_limit : initial_moving_placement_hops;
+            const size_t suffix_states = shallow_suffix
+                ? 3 * full_search_states_per_hop / 2 : full_search_states_per_hop / 2;
+            const size_t ingress_states = shallow_suffix
+                ? full_search_states_per_hop / 2 : full_search_states_per_hop;
             auto route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
-                index, search_work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops);
+                index, search_work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
+                suffix_hops, suffix_states, ingress_states);
             connection_event(std::format(
                 "CONNECTION_END phase=source_nearby_wider_arrivals net=\"{}\" states_used={} success={}",
                 task.net_name, before - search_work, route.success));
@@ -4144,9 +4151,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         };
         // Try shallow returns and the fixed driver before a deep return to the sink Crossbar.
         // Called after the short approaches to other retained Crossbars are exhausted.
-        if (!result.success && !result.cancelled &&
-            !join_retained_grounding(result, RetainedGroundingProbe::short_detour) &&
-            !join_same_crossbar())
+        if (!result.success && !result.cancelled)
+            join_retained_grounding(result, RetainedGroundingProbe::short_detour);
+        if (!result.success && !result.cancelled && reconnecting_moved_output &&
+            router.route_preemption_enabled)
+        {
+            // Keep the nearby suffix shallow so dead branches cannot obscure later Grounding entries.
+            constexpr size_t nearby_output_suffix_hops = initial_moving_placement_hops - 1;
+            if (try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::nearby_wider_arrivals,
+                                   nearby_output_suffix_hops))
+            {
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+        }
+        if (!result.success && !result.cancelled && !join_same_crossbar())
         {
             bool grounding_component_spent = false;
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
@@ -4560,7 +4579,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection, including occupied Grounding for held inputs during Moving Trunks.
+// Finish a placed Moving connection using bounded Takeoff and Grounding probes before relocation.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
