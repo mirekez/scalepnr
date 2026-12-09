@@ -339,6 +339,8 @@ The outer routing request also has one second of elapsed time for the entire
 connection. Nested searches, placement attempts, and routing displaced
 connections all consume that time. Expiration immediately raises a hard
 routing failure and records the active net and its enclosing request.
+Moving checks the deadline while reading affected bindings and between
+releasing routes, placing the driver and tracing from the new placement.
 Failure reporting and rendering run after the connection timer stops.
 A branch that runs low on stack space returns to its caller, which
 can then try shorter paths. A shortened deadend proof leaves the node eligible
@@ -1267,12 +1269,18 @@ overshoot limit. A leased
 predecessor records a distance for a retained origin on that node and stops
 the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.
+Reverse measurement uses at most half the remaining replacement work.
+An incomplete guide provides lower bounds while the forward proof uses the
+remaining states to check complete routes.
 Check short routes from the displaced path's retained prefix and from
 surviving branches of the same output before searching deeper from either.
 Resume each retained origin at its first unsearched depth when the bounds
 and projected leases are unchanged.
 A complete reverse guide rules out any disconnected origin inside its
 measured rectangle before the replacement search copies that route prefix.
+If the walk exhausted all predecessors without reaching a corridor boundary,
+reuse that disconnection result for earlier origins. A predecessor outside the
+corridor keeps those origins eligible for their own search.
 For a wider retry, build the reverse guide inside the widened bounds of
 the origin being tested and use it before tracing further JUMPs.
 A replacement that uses a surviving branch shares its source-connected
