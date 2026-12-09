@@ -135,6 +135,7 @@ set(routing_engine_cases
     7.73_moving_tries_driver_before_single_remote_reverse
     7.74_retained_grounding_checks_later_predecessor
     7.75_retained_grounding_checks_shallow_path_first
+    7.76_retained_grounding_skips_unrelated_final_arrivals
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

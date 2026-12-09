@@ -369,6 +369,8 @@ brings the search closest to the retained origin. Leave part of the search
 allowance for other direct predecessors of the same SRC. Charge each attempt
 to its root. Try paths of up to eight JUMPs from the selected ingress before
 deepening, within the same ingress timer and search allowance.
+At the hop limit, skip free arrivals that cannot end the route at a retained
+DST. A deeper pass can still use those arrivals as transit.
 When a sink placement requires an occupied Takeoff, Moving proves the complete
 request and every affected owner's replacement before selecting that placement.
 It checks the Takeoff again at the fixed placement and tries the next candidate
