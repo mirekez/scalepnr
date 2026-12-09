@@ -3838,7 +3838,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             }
             else if (placed_grounding != PlacedGrounding::may_reach_start)
             {
-                try_occupied_retained_grounding(result);
                 const auto *current = findBoundRoute(task.net, task.from, task.to, task.from_port,
                                                      task.to_port, task.net_name);
                 const bool held_remote_fanout = task.fanout && allow_complete_victim &&
