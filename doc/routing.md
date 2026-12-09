@@ -107,7 +107,9 @@ for the active connection.
   through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
   window after the reversal. The three-JUMP Grounding screen checks each
   final-departure DST once. A complete physical JUMP index screens departures
-  that cannot reach the sink. Validate the collected sink entries in their
+  that cannot reach the sink. When one JUMP remains, match each SRC's
+  physical mapping before checking its free JOINT or LOCAL relay.
+  Validate the collected sink entries in their
   existing order. A placed Moving trace can still try a direct JUMP
   from the reached DST into the mapped sink after a failed reverse probe.
   The search then returns to the parent frame's next exit if it has work left.

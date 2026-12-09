@@ -1082,32 +1082,13 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             countRouteSearchExpansion(RouteSearchEngine::backward_join);
         }
 
-        const auto links = forwardSearchMasks(*tile.cb_type, kind, node);
+        const auto &crossbar = *tile.cb_type;
+        const auto links = forwardSearchMasks(crossbar, kind, node);
         const bool anchored_dst = &tile == &anchor_tile && kind == fpga::CB_NODE_DST && node == anchor_node;
         const auto available_locals = anchored_dst && links.locals != NodeMask{}
             ? links.locals & ~blockedTransitLocals(tile) : NodeMask{};
-        const auto sources = shortGroundingSources(tile, links, available_locals);
-        const auto owning_crossbar = [](const fpga::Tile &tile)
+        const auto visit_departure = [&](int src)
         {
-            return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
-        };
-        // Use the same owning Crossbar coordinate as physical JUMP resolution.
-        // Called by mark_short_arrivals() for both ends of a Crossbar-relative mapping.
-        const auto tile_offset = target_tile.coord - tile.coord;
-        const auto crossbar_offset = owning_crossbar(target_tile) - owning_crossbar(tile);
-        forEachSearchNode(*tile.cb_type, fpga::CB_NODE_SRC, sources, [&](int src)
-        {
-            if (options.stopped())
-                return true;
-            const auto &mappings = tile.cb_type->dst_by_src.get(src);
-            if (mappings.empty())
-                return false;
-            if (remaining == 1 && std::ranges::none_of(mappings, [&](const auto &mapping)
-                {
-                    return mapping.delta ==
-                           (mapping.target_tile_coord ? tile_offset : crossbar_offset);
-                }))
-                return false;
             fpga::Device::JumpTargetCursor cursor;
             fpga::TileJumpTarget landing;
             while (fpga::Device::current().nextJumpTarget(tile, src, cursor, landing))
@@ -1125,10 +1106,54 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     self(self, *landing.tile, fpga::CB_NODE_DST, landing.dst_node,
                          remaining - 1, arrivals);
             }
+        };
+        // Collect mapped sink arrivals or follow a free JUMP to the next short-search depth.
+        // Called by mark_short_arrivals() for each eligible departure SRC.
+        // Resolve each physical mapping because different arrivals have separate live leases.
+        if (remaining == 1)
+        {
+            const auto owning_crossbar = [](const fpga::Tile &tile)
+            {
+                return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
+            };
+            // Use the same owning Crossbar coordinate as physical JUMP resolution.
+            // Called by mark_short_arrivals() for both ends of a Crossbar-relative mapping.
+            const auto tile_offset = target_tile.coord - tile.coord;
+            const auto crossbar_offset = owning_crossbar(target_tile) - owning_crossbar(tile);
+            const bool has_free_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+            for (const auto &[src, mappings] : crossbar.dst_by_src.values)
+            {
+                if (options.stopped())
+                    return;
+                if (tile.cb.src_busy.nodes.testBit(src) ||
+                    std::ranges::none_of(mappings, [&](const auto &mapping)
+                    {
+                        return mapping.delta ==
+                            (mapping.target_tile_coord ? tile_offset : crossbar_offset);
+                    }))
+                    continue;
+                int second_joint = -1;
+                if (!links.sources.testBit(src) &&
+                    (!has_free_joint || selectGroundingJoint(tile, kind, node, src,
+                                                         second_joint, false) == -2) &&
+                    findGroundingLocalRelay(crossbar, src, available_locals,
+                                            [](int) { return false; }) < 0)
+                    continue;
+                visit_departure(src);
+            }
+            return;
+        }
+        const auto sources = shortGroundingSources(tile, links, available_locals);
+        forEachSearchNode(crossbar, fpga::CB_NODE_SRC, sources, [&](int src)
+        {
+            if (options.stopped())
+                return true;
+            if (!crossbar.dst_by_src.get(src).empty())
+                visit_departure(src);
             return false;
         });
     };
-    // Screen sink DSTs by the resolved JUMPs from the anchor's reachable SRC mask.
+    // Collect sink DSTs reachable from the anchor within the remaining short JUMPs.
     // Called before broad reverse Grounding and recursively for short continuations.
     // A single SRC can resolve to several physical landings with distinct leases.
 
