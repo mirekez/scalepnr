@@ -953,6 +953,10 @@ with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
 and physical depth limit.
 Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
+Moving checks that the packed inputs have compatible local Grounding paths
+with the selected Grounding or Takeoff in place. Inputs of different drivers
+need separate Crossbar nodes. The later routes can still fail if an input
+chooses a different path and blocks another input.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers
