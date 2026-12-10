@@ -10,6 +10,7 @@ Fixture
 - Retain an outgoing connection from the cell that can move.
 - Provide many packable choices and one designated target Tile.
 - Use numeric CB connections and registered route bindings.
+- Populate the device's reverse routing tables before any timed placement probe.
 
 Checks
 
