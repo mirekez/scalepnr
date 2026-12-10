@@ -193,7 +193,7 @@ struct TraceRouteForward::TakeoffDistances
                     return;
                 ++examined;
                 countRouteSearchExpansion(RouteSearchEngine::forward_join);
-                const auto *sources = resolveBackwardSources(index, arrival, true);
+                const auto sources = resolveBackwardSources(index, arrival, true);
                 if (!sources)
                     continue;
                 const Coord reached{arrival.x, arrival.y};
@@ -369,8 +369,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         first_jumps.limit = full_landing_work;
     }
     if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
-        (join_incoming->shared_cache ? join_incoming->shared_cache->trace : join_incoming->trace)
-            .complete_local_topology)
+        join_incoming->completeTopology())
     {
         const size_t remaining = max_expansions - expansions_used;
         size_t examined = 0;

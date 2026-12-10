@@ -29,7 +29,7 @@ void case414()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, anchor, 14);
     pnr::RouteEndpoints::prepareBackwardTrace(index);
     require(index.trace.complete_local_topology, "the reverse index has incomplete topology");
-    const auto *incoming = pnr::resolveBackwardSources(index, {anchor.x, anchor.y, landing_node}, true);
+    const auto incoming = pnr::resolveBackwardSources(index, {anchor.x, anchor.y, landing_node}, true);
     require(incoming && std::ranges::any_of(*incoming, [&](const auto &source)
         { return source.tile == &mesh.tile(first) && source.src == finish.jump; }),
         "the fixture did not index the physical JUMP into the anchor");

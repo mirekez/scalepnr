@@ -4444,7 +4444,7 @@ struct ReplacementDistances
             {
                 if (hops.size() == discovery_limit || stopped())
                     return;
-                if (const auto *sources = resolveBackwardSources(index, arrival, true))
+                if (const auto sources = resolveBackwardSources(index, arrival, true))
                     for (const auto &source : *sources)
                     {
                         if (!source.tile || !source.tile->cb_type)
@@ -4544,10 +4544,9 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     if (wider || distances.use_origin_corridor)
         distances.restrictToOrigin(first.tile, last.tile);
     auto &device = fpga::Device::current();
-    const auto &index = router.docking_resolved_arcs;
-    const bool use_jump_span = router.docking_resolved_arcs_complete &&
-        index.jumps_stay_on_indexed_tiles &&
-        index.processed_tiles.contains(device.getTile(first.tile.x, first.tile.y));
+    const auto *first_tile = device.getTile(first.tile.x, first.tile.y);
+    const bool use_jump_span = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
+        first_tile && device.routeTile(*first_tile) == first_tile;
     const auto minimum_distance_hops = [&](Coord from)
     {
         if (!use_jump_span)
@@ -4562,8 +4561,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         // Compute the optimistic JUMP count to cover one axis.
         // Called for both axes by minimum_distance_hops().
         const Coord delta = last.tile - from;
-        return std::max(axis_hops(delta.x, index.maximum_jump_span.x),
-                        axis_hops(delta.y, index.maximum_jump_span.y));
+        return std::max(axis_hops(delta.x, device.maximum_jump_span.x),
+                        axis_hops(delta.y, device.maximum_jump_span.y));
     };
     // Bound the distance that the indexed physical JUMPs can cover.
     // Called at the retained origin and for each proposed continuation in proveReplacementSuffix().

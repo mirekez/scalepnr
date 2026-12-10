@@ -62,6 +62,7 @@ int tileIndex(fpga::Coord coord, int width)
 void resetDevice(int width, int height)
 {
     fpga::Device& device = fpga::Device::current();
+    device.reverse_topology_ready = false;
     device.tile_grid.clear();
     device.cb_types.clear();
     device.tile_types.clear();
@@ -288,7 +289,7 @@ static void shortHopPriority()
         {1, 0}, {1, 1}, {0, 1}, {-1, 1}};
     size_t cases = 0;
     for (int direction = 0; direction < 8; ++direction) {
-        for (int cache_mode = 0; cache_mode < 3; ++cache_mode) {
+        for (int topology_mode = 0; topology_mode < 3; ++topology_mode) {
             for (int blocked = 0; blocked < 3; ++blocked) {
                 resetDevice(13, 13);
                 auto& device = fpga::Device::current();
@@ -313,19 +314,24 @@ static void shortHopPriority()
                 auto* off_axis = add(directions[(direction + 2) % 8]);
                 for (int i = 0; i < blocked; ++i)
                     candidates[i]->cb.src_busy.nodes |= bit(src);
-                pnr::BackwardResolveCache cache;
                 pnr::BackwardResolveIndex index;
-                if (cache_mode == 2) {
-                    // Populate long sources first, then extend the same shared cache.
-                    auto initial = pnr::buildBackwardResolveIndex(device, center, 6,
-                        [&](fpga::Coord c) { return c == candidates[2]->coord; }, &cache);
-                    (void)initial;
-                }
-                index = pnr::buildBackwardResolveIndex(device, center, 6, {},
-                                                       cache_mode ? &cache : nullptr);
-                if (cache_mode) {
-                    // A warmed filtered view must retain the same ordering.
-                    pnr::resolveBackwardSources(index, {center.x, center.y, dst});
+                if (topology_mode == 0)
+                    index = pnr::buildBackwardResolveIndex(device, center, 6);
+                else
+                {
+                    device.populateReverseRoutingTopology();
+                    index.device = &device;
+                    index.center = center;
+                    index.radius = 6;
+                    if (topology_mode == 2)
+                    {
+                        auto narrow = pnr::BackwardResolveIndex{};
+                        narrow.device = &device;
+                        narrow.center = center;
+                        narrow.radius = 1;
+                        require(pnr::resolveBackwardSources(narrow, {center.x, center.y, dst}).size() == 2,
+                            "bounded reverse lookup included a source outside its window");
+                    }
                 }
                 std::vector<fpga::Tile*> attempts;
                 auto probe = [&](fpga::Tile& tile, int node, pnr::BackwardTakeoffChoice& choice) {
@@ -339,7 +345,7 @@ static void shortHopPriority()
                 // Busy shorter hops are filtered before the first free probe.
                 require(result.success && result.source_tile == candidates[blocked],
                     "backward traversal did not prefer shortest free hop: direction=" +
-                    std::to_string(direction) + " cache=" + std::to_string(cache_mode) +
+                    std::to_string(direction) + " topology=" + std::to_string(topology_mode) +
                     " blocked=" + std::to_string(blocked) + " selected=(" +
                     std::to_string(result.source_tile ? result.source_tile->coord.x : -1) + "," +
                     std::to_string(result.source_tile ? result.source_tile->coord.y : -1) +

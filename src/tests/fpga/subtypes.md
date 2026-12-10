@@ -17,11 +17,15 @@ Use the configured routing Tile grid and fixed wire connections.
 - Confirm that the primary and secondary register Takeoffs use distinct DQ and DMUX pins.
 - Confirm that every generated subtype has a physical Tile.
 - Check each resolved jump against its original fixed wire connections.
+- Compare `src_by_dst` with every resolved forward JUMP before and after deferred Crossbar activation.
+- Verify loaded inverse Crossbar masks, arrival directions, and reverse typed LOCAL links.
+- Check that two SRCs with the same offset remain distinct in a reverse JUMP mask.
+- Check that two Tiles with identical outgoing links can have different incoming links.
 - Check that same-Tile continuity connects both roles of one physical wire.
 - Confirm that both endpoints of a row-shifted jump encode both offset components.
 - Confirm that the same alias still resolves to the intended DST.
 - Check that structurally equal tables share storage where applicable.
-- Bound the subtype count and verify the loader's reported counts.
+- Bound the original subtype count and verify the total including incoming JUMP variants.
 
 ## Scope
 

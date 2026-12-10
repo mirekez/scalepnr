@@ -1521,7 +1521,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
         std::string text((std::istreambuf_iterator<char>(report)), {});
         require(text.find("net=first_must_fail") != std::string::npos,
                 "failure report does not identify the first task");
-        // Render the placed endpoints and the failure location.
+        // Render the placed endpoints and their midpoint.
         const auto artifact_dir = std::filesystem::path(directory);
         require(text.find("failure_mode=hard") != std::string::npos &&
                     text.find("driver_resource=2,4/0 type=") != std::string::npos &&
@@ -1530,6 +1530,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
                     text.find("sink_crossbar=20,4 locals=[17]\n") != std::string::npos &&
                     text.find("driver_image_coord=2,4\n") != std::string::npos &&
                     text.find("sink_image_coord=20,4\n") != std::string::npos &&
+                    text.find("\nimage_coord=11,4\n") != std::string::npos &&
                     text.find("driver_image_written=true") != std::string::npos &&
                     text.find("sink_image_written=true") != std::string::npos &&
                     text.find("image_written=true") != std::string::npos &&

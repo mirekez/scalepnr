@@ -31,12 +31,12 @@ void case47()
             "the second source did not expose its distinct destination subtype");
 
     auto index = mesh.router.backwardResolveIndex(second_target, ROUTE_DIAGNOSTIC_RADIUS);
-    const auto *incoming = pnr::resolveBackwardSources(index,
+    const auto incoming = pnr::resolveBackwardSources(index,
         {second_target.x, second_target.y, second_dst}, true);
     require(incoming && incoming->size() == 1 && incoming->front().tile == &second_departure &&
                 incoming->front().src == jump.jump,
             "the shared backward index omitted the second physical landing");
-    const auto *wrong_landing = pnr::resolveBackwardSources(index,
+    const auto wrong_landing = pnr::resolveBackwardSources(index,
         {second_target.x, second_target.y, first_dst}, true);
     require(!wrong_landing || wrong_landing->empty(),
             "the shared backward index copied an invalid first-subtype landing");

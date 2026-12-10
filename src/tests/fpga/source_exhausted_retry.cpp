@@ -8,9 +8,13 @@ namespace {
 using routing_tests::SourceInputFixture;
 using routing_tests::require;
 
+// Publish each revision of the fixture's physical connectivity before routing.
+// Called by the fixed-sink and opened-continuation cases in this regression.
+// Each fixture Crossbar has independent forward arcs to finalize.
 void finalize(SourceInputFixture& f) {
     for (auto& cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
+    f.device.populateReverseRoutingTopology();
 }
 
 // Verify Moving Trunks fails at a blocked fixed sink and prove its alternate site.
@@ -144,10 +148,6 @@ void source_exhausted_budget_retry_regression() {
     f.edge({7,1}, {0,0}, 3301, 3303, 3304);
     f.terminal({0,0}, 3304, 87);
     finalize(f);
-    // Production connectivity is immutable after loading. This fixture edits
-    // it between calls, so rebuild the router's cached physical reverse graph.
-    router.docking_resolved_arcs = {};
-    router.docking_resolved_arcs_complete = false;
     require(router.moveUnfinishedTrunk(task, nullptr, &reason, nullptr, &moved) && !moved &&
             f.source->tile.peer == &f.tile({7,0}) && f.sink->wires.size() == 1 &&
             fpga::isRouteComplete(f.sink->wires.front()),

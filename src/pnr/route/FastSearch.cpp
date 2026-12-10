@@ -18,8 +18,6 @@
 #include "Wire.h"
 #endif
 
-#include <bit>
-
 namespace pnr
 {
 
@@ -253,44 +251,97 @@ int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga:
     return nextDestination(directions, angle, cursor);
 }
 
-// Read the next reverse physical source from the current angle bucket.
-// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
-// Multiple populated directions require following the angle order until a bucket is found.
+// Return the row's angle rank and physical distance within that direction.
+// Called by orderBackwardIncoming().
+static std::pair<int, int64_t> incomingRank(
+    fpga::Coord offset, const std::array<uint8_t, 256> &ranks)
+{
+    const int direction = fpga::CBType::hopDirectionIndex(offset);
+    const int encoded = fpga::jumpIndexForDelta(direction / 15 - 7, direction % 15 - 7, 0);
+    const int rank = offset == fpga::Coord{0, 0} ? -1 : ranks[encoded >> 4];
+    return {rank, int64_t(offset.x) * offset.x + int64_t(offset.y) * offset.y};
+}
+
+// Rank this DST's incoming offsets once for the current heading.
+// Called by fastSearch(BackwardIncomingCursor&, fpga::Coord).
+// The angle and physical distance of each offset determine its position in the order.
+static void orderBackwardIncoming(BackwardIncomingCursor &cursor, fpga::Coord angle, size_t size)
+{
+    if (size < 2)
+        return;
+    std::span<size_t> order;
+    if (size <= cursor.short_order.size())
+        order = std::span(cursor.short_order).first(size);
+    else
+    {
+        cursor.long_order.resize(size);
+        order = cursor.long_order;
+    }
+    std::iota(order.begin(), order.end(), size_t{0});
+    const auto &ranks = encodedOffsetRanks(angle);
+    const auto key = [&](size_t at)
+    {
+        if (!cursor.jumps.empty())
+            return incomingRank(cursor.jumps[at].delta, ranks);
+        const auto *tile = cursor.indexed_sources[at].tile;
+        return incomingRank(tile ? tile->coord - cursor.arrival : fpga::Coord{0, 0}, ranks);
+    };
+    std::ranges::sort(order, [&](size_t left, size_t right)
+    {
+        return std::pair{key(left), left} < std::pair{key(right), right};
+    });
+}
+
+// Return one upstream SRC from the angle-ranked incoming JUMPs for this DST.
+// Called by TraceRouteBackward::isDeadend(), next(), tryBlockedTakeoff() and angle_priority.cpp.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle)
 {
-    constexpr uint16_t direction_count = 225;
-    if (!cursor.choices)
-        return nullptr;
-    if (cursor.next == cursor.end && cursor.angle_rank < direction_count)
+    const auto size = cursor.jumps.empty() ? cursor.indexed_sources.size() : cursor.jumps.size();
+    if (!cursor.initialized)
     {
-        const auto &ranges = cursor.choices->ranges;
-        if (ranges.empty())
-            return nullptr;
-        if (ranges.size() == 1)
+        orderBackwardIncoming(cursor, angle, size);
+        cursor.initialized = true;
+    }
+    const auto next_row = [&]
+    {
+        const size_t next = cursor.next++;
+        if (size == 1)
+            return next;
+        return size <= cursor.short_order.size() ? cursor.short_order[next] : cursor.long_order[next];
+    };
+    // Read the next position in the order, including the single-row case.
+    // Called for both the loaded rows and topology indexed by the caller.
+
+    if (cursor.jumps.empty())
+    {
+        while (cursor.next < size)
         {
-            cursor.next = ranges.front().begin;
-            cursor.end = ranges.front().end;
-            cursor.angle_rank = direction_count;
+            const auto &source = cursor.indexed_sources[next_row()];
+            if (source.tile && source.tile->cb_type)
+                return &source;
         }
-        else
-        {
-            const auto &order = fpga::CBType::angleOrder(angle);
-            const bool zero_angle = angle.x == 0 && angle.y == 0;
-            do
-            {
-                const auto direction = backwardDirection(order, zero_angle, cursor.angle_rank++);
-                if (const auto *range = cursor.choices->range(direction))
-                {
-                    cursor.next = range->begin;
-                    cursor.end = range->end;
-                }
-            } while (cursor.next == cursor.end && cursor.angle_rank < direction_count);
-        }
+        return nullptr;
     }
 
-    return cursor.next == cursor.end ? nullptr :
-        &cursor.choices->sources[cursor.choices->source_indices[cursor.next++]];
+    for (;;)
+    {
+        if (cursor.next_src >= 0)
+        {
+            const int src = cursor.jumps[cursor.jump].dsts.nodes.nextSetBit(cursor.next_src);
+            if (src >= 0)
+            {
+                cursor.next_src = src + 1;
+                cursor.source.src = cursor.source.route_jump = src;
+                return &cursor.source;
+            }
+        }
+        if (cursor.next == size)
+            return nullptr;
+        cursor.jump = next_row();
+        cursor.source.tile = cursor.tile_at(cursor.device, cursor.arrival + cursor.jumps[cursor.jump].delta);
+        cursor.next_src = cursor.source.tile && cursor.source.tile->cb_type ? 0 : -1;
+    }
 }
 
 // Borrow the three direct-connectivity masks for this arrival node.
@@ -743,11 +794,9 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
     auto &deadends = tile.cb.joint_dst_deadend.nodes;
     if (!index || deadends.testBit(joint) || RouteSearchBudget::expired(budget))
         return;
-    const auto &trace = index->shared_cache ? index->shared_cache->trace : index->trace;
-    if (!trace.complete_local_topology)
+    if (!index->completeTopology())
         return;
-    const auto &incoming = index->shared_cache ? index->shared_cache->local_incoming
-                                              : index->local_incoming;
+    const auto &incoming = index->incomingLocals();
     TypedSearchNodes visited;
     const auto may_reach_dst = [&](const auto &self, Tile &current,
                                    CBNodeNameType type, int node,
@@ -864,8 +913,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     if (search.incoming)
     {
         const auto &index = *search.incoming;
-        const auto &locals = index.shared_cache ? index.shared_cache->local_incoming
-                                                : index.local_incoming;
+        const auto &locals = index.incomingLocals();
         const auto at = current.tile->coord;
         const auto incoming = locals.find({at.x, at.y, current.type, current.node});
         if (incoming != locals.end() && visitSearchRange(0, incoming->second.size(), [&](size_t i)
@@ -1141,119 +1189,11 @@ CrossbarTraversal::orderedSrcNodes(CBType &type, CBNodeNameType from_type,
     return filtered;
 }
 
-// Sparse rank lookup keeps direction groups compact and access constant-time.
-// Called by fastSearch().
-const BackwardHopChoices::Range *
-BackwardHopChoices::range(uint16_t direction) const
-{
-    const unsigned page = direction / 16, bit = direction % 16;
-    const uint16_t present = directions[page];
-    if (!(present & (uint16_t(1) << bit)))
-        return nullptr;
-    return &ranges[page_offsets[page] +
-                   std::popcount(
-                       uint16_t(present & ((uint16_t(1) << bit) - 1)))];
-}
-
-// Build immutable physical-hop groups once, outside recursive trace calls.
-// Called by RouteEndpoints::prepareBackwardTrace().
-// The sorted source records must be grouped into contiguous runs of equal rank.
-BackwardHopChoices
-CrossbarTraversal::backwardHopChoices(std::span<const BackwardResolveSource> sources,
-                               Coord target)
-{
-    BackwardHopChoices result;
-    result.sources = sources;
-    for (uint32_t at = 0; at < sources.size(); ++at)
-        if (sources[at].tile && sources[at].tile->cb_type)
-            result.source_indices.push_back(at);
-    const auto direction = [&](uint32_t at)
-    {
-        return CBType::hopDirectionIndex(sources[at].tile->coord - target);
-    };
-
-    std::stable_sort(result.source_indices.begin(), result.source_indices.end(),
-                     [&](uint32_t left, uint32_t right)
-                     {
-                         return direction(left) < direction(right);
-                     });
-    for (uint32_t begin = 0; begin < result.source_indices.size();)
-    {
-        const uint16_t bucket = direction(result.source_indices[begin]);
-        uint32_t end = begin + 1;
-        while (end < result.source_indices.size() &&
-               direction(result.source_indices[end]) == bucket)
-            ++end;
-        result.directions[bucket / 16] |= uint16_t(1) << (bucket % 16);
-        result.ranges.push_back({begin, end});
-        begin = end;
-    }
-
-    uint32_t offset = 0;
-    for (size_t page = 0; page < result.directions.size(); ++page)
-    {
-        result.page_offsets[page] = offset;
-        offset += std::popcount(result.directions[page]);
-    }
-
-    return result;
-}
-
-// Index direct reverse arcs for recursive transit through this Crossbar type.
-// Called by RouteEndpoints::prepareBackwardTrace().
-// Each typed adjacency row contributes different reverse links to the destination masks.
+// Build inverse Crossbar masks for callers that construct numeric topology explicitly.
+// Called by RouteEndpoints::prepareBackwardTrace() and the angle and stack regressions.
 BackwardCrossbarMasks CrossbarTraversal::backwardMasks(const CBType &type)
 {
-    BackwardCrossbarMasks result;
-    for (const auto &[dst, row] : type.dst_src.values)
-        row.nodes.for_each_set_bit(
-            [&](int src)
-            {
-                result.source_dsts[src].nodes.setBit(dst);
-                return false;
-            });
-    for (const auto &[local, row] : type.local_src.values)
-        row.nodes.for_each_set_bit(
-            [&](int src)
-            {
-                result.source_locals[src].nodes.setBit(local);
-                return false;
-            });
-    for (const auto &[joint, row] : type.joint_src.values)
-        row.nodes.for_each_set_bit(
-            [&](int src)
-            {
-                result.source_joints[src].nodes.setBit(joint);
-                return false;
-            });
-    for (const auto &[dst, row] : type.dst_local.values)
-        row.nodes.for_each_set_bit(
-            [&](int local)
-            {
-                result.local_dsts[local].nodes.setBit(dst);
-                return false;
-            });
-    for (const auto &[dst, row] : type.dst_joint.values)
-        row.nodes.for_each_set_bit(
-            [&](int joint)
-            {
-                result.joint_dsts[joint].nodes.setBit(dst);
-                return false;
-            });
-    const auto invert = [](const CBType::StateTable &forward, CBType::StateTable &reverse)
-    {
-        for (const auto &[node, row] : forward.values)
-            row.nodes.for_each_set_bit([&](int successor)
-            {
-                reverse[successor].nodes.setBit(node);
-                return false;
-            });
-    };
-    invert(type.local_local, result.local_locals);
-    invert(type.local_joint, result.joint_locals);
-    invert(type.joint_local, result.local_joints);
-    invert(type.joint_joint, result.joint_joints);
-    return result;
+    return type.buildBackwardMasks();
 }
 
 // Visit direct CB arcs in typed numeric order until a candidate is accepted.

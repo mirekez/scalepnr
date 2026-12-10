@@ -13,7 +13,7 @@ Run with `ctest -R '^puzzle.routing_50k_90$'`.
 
 ## Checks
 
-- Prepare the immutable routing topology before timing the first Basic connection.
+- Populate each Crossbar type's `src_by_dst` from the resolved JUMPs during mesh setup.
 - Finish each Basic trunk before dispatching the next connection.
 - Finish each Fanout within its original call, including any Moving fallback.
 - Verify every binding and every final route lease.

@@ -25,7 +25,8 @@ Require empty pending and Moving queues.
 Require the second connection to remain unattempted after failure.
 Compare every SRC, DST, JOINT and LOCAL mask with the snapshot.
 Check that repeat dispatch preserves the failure latch.
-Check the named failure record and the three diagnostic PNG views.
+Check the named failure record, both endpoint PNGs, and the overview PNG at
+the midpoint of the placed endpoints.
 
 ## History
 

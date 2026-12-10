@@ -180,23 +180,26 @@ struct CBType
     {
         SharedMap<std::unordered_map<uint16_t, std::vector<ResolvedJump>>> values;
 
-        // Create a SRC entry while the loader builds resolved jumps.
-        std::vector<ResolvedJump>& operator[](int src)
+        // Create an entry while the loader builds resolved jumps.
+        // Called by CBType and Device population and synthetic routing fixtures.
+        std::vector<ResolvedJump>& operator[](int node)
         {
-            return values[static_cast<uint16_t>(src)];
+            return values[static_cast<uint16_t>(node)];
         }
 
-        // Read a SRC entry without inserting during routing.
-        const std::vector<ResolvedJump>& operator[](int src) const
+        // Read an entry without inserting during routing.
+        // Called by numeric topology comparisons, jump resolution and regression checks.
+        const std::vector<ResolvedJump>& operator[](int node) const
         {
-            return get(src);
+            return get(node);
         }
 
-        // Return an empty jump list for a missing SRC during lookup.
-        const std::vector<ResolvedJump>& get(int src) const
+        // Return an empty jump list for a missing node during lookup.
+        // Called by operator[] and by numeric forward and reverse jump lookups.
+        const std::vector<ResolvedJump>& get(int node) const
         {
             static const std::vector<ResolvedJump> empty;
-            auto it = values.find(static_cast<uint16_t>(src));
+            auto it = values.find(static_cast<uint16_t>(node));
             return it == values.end() ? empty : it->second;
         }
 
@@ -279,6 +282,17 @@ struct CBType
         }
     };
 
+    struct BackwardMasks
+    {
+        StateTable source_dsts, source_locals, source_joints;
+        StateTable local_dsts, joint_dsts;
+        StateTable local_locals, local_joints, joint_locals, joint_joints, joint_sources;
+    };
+
+    BackwardMasks buildBackwardMasks() const;
+    std::shared_ptr<const BackwardMasks> backward_masks;
+    StateTable incoming_dsts_by_direction;
+
     StateTable local_src;
     StateTable local_joint;
     StateTable local_local;
@@ -287,6 +301,9 @@ struct CBType
     ResolvedLocalTable local_by_local;
     StateTable src_joint;
     ResolvedJumpTable dst_by_src;  // maps a selected SRC bit to destination bits and target delta
+    // Maps each DST to source SRCs, their source CB base type, and backward Tile offsets.
+    // ResolvedJump::dsts and dst_wires describe the far end, which is a SRC in this table.
+    ResolvedJumpTable src_by_dst;
     // Numeric routing-priority deltas loaded for this SRC bit.
     SharedMap<std::unordered_map<uint16_t, std::vector<Coord>>> src_priority_deltas;
     StateTable priority_srcs_by_delta;  // loaded numeric delta -> SRC bits used for route priority

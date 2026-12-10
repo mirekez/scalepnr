@@ -37,8 +37,7 @@ void case518()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    router.backwardResolveIndex(sink, 10);
-    require(router.docking_resolved_arcs.maximum_jump_span.y == 2,
+    require(mesh.device.maximum_jump_span.y == 2,
             "the fixture must have two Tiles as the maximum vertical JUMP");
     const RouteReplacementBudget budget(256);
     const std::vector<RouteCutNode> cuts{{first_landing, CB_NODE_DST, landing_node}};

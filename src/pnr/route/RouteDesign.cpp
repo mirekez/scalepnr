@@ -128,7 +128,7 @@ void RouteDesign::RouteStats::clear()
     *this = RouteStats{};
 }
 
-// Create a bounded backward RouteEndpoints index backed by the router's shared connectivity cache.
+// Create a bounded view of the loaded reverse fabric topology.
 // Called by RouteDesign::routeDesign(), RouteDesign::failRouting(), RouteDesign::driverMoving(),
 // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(), auditMovingInputFailure(),
 // moveTrunkSink(), traceFixedConnection() and traceMovingConnection(), with calls in 1.4_trace_docking_5x5.cpp,
@@ -137,29 +137,19 @@ void RouteDesign::RouteStats::clear()
 BackwardResolveIndex RouteDesign::backwardResolveIndex(fpga::Coord center,
                                                        int radius)
 {
-    // Component-level routing can use the active model without a Tech-bound
-    // router. Match the numeric repair helpers' current-device convention.
     auto &device = fpga ? *fpga : fpga::Device::current();
-    if (!docking_resolved_arcs_complete)
-    {
-        // Build the numeric incoming-edge graph once. Per-task indexes below
-        // are lightweight radius views and never rescan the device grid.
-        fpga::Coord device_center{device.size_width / 2,
-                                  device.size_height / 2};
-        int device_radius = std::max(device.size_width, device.size_height);
-        buildBackwardResolveIndex(device, device_center, device_radius, {},
-                                  &docking_resolved_arcs);
-        docking_resolved_arcs_complete = true;
-    }
-
-    // Moving nests input proofs inside its source search. Returning a borrowed
-    // cache entry lets a nested proof overwrite the still-active outer window.
-    // A fresh lightweight view owns its bounds and memoized lookups, while all
-    // views share the once-built numeric connectivity (no grid scan or copy).
     BackwardResolveIndex index;
+    if (device.reverse_topology_ready)
+        index.device = &device;
+    else
+    {
+        // Numeric fixtures can supply an explicit graph without running the fabric loader.
+        const fpga::Coord device_center{device.size_width / 2, device.size_height / 2};
+        index = buildBackwardResolveIndex(device, device_center, std::max(device.size_width, device.size_height));
+        index.filter_indexed_sources = true;
+    }
     index.center = center;
     index.radius = radius;
-    index.shared_cache = &docking_resolved_arcs;
     return index;
 }
 
@@ -2587,11 +2577,6 @@ bool traceFixedConnection(
             ? &RouteCongestionTrace::current->stream() : &std::cout;
         trace.diagnostic = &diagnostic;
     }
-
-    // Prepare the device-wide incoming topology before the recursive root starts its clock.
-    if (router && docking_expansions != 0 && !router->docking_resolved_arcs_complete &&
-        !router->routeStageSearchCancelled())
-        router->backwardResolveIndex(to.coord, radius);
 
     const auto try_free_grounding = [&]
     {
@@ -8125,7 +8110,16 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         // Called by failRouting() for the driver and sink.
         FailureImage driver_image{placed_center(task->from), artifact_directory / failure_image_names[0]};
         FailureImage sink_image{placed_center(task->to), artifact_directory / failure_image_names[1]};
-        FailureImage failure_image{center, artifact_directory / failure_image_names[2]};
+        Coord overview_center = center;
+        if (driver_image.center && sink_image.center)
+        {
+            const auto driver = *driver_image.center;
+            const auto sink = *sink_image.center;
+            // Round toward the lower Tile so reversing the endpoints keeps the same view.
+            overview_center = {std::midpoint(std::min(driver.x, sink.x), std::max(driver.x, sink.x)),
+                               std::midpoint(std::min(driver.y, sink.y), std::max(driver.y, sink.y))};
+        }
+        FailureImage failure_image{overview_center, artifact_directory / failure_image_names[2]};
         for (auto *image : {&driver_image, &sink_image})
         {
             // A later snapshot can replace an earlier one whose endpoint was placed.
@@ -8417,7 +8411,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                     report << key << "_error=" << image.error << '\n';
             };
             // List each rendered view and its center in the failure report.
-            // Called by failRouting() for the driver, sink and failure location.
+            // Called by failRouting() for the driver, sink and overview.
             write_image("driver_image", driver_image);
             write_image("sink_image", sink_image);
             write_image("image", failure_image);
@@ -8565,8 +8559,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         resetRoutingState();
     resetModuleNetDesignatorIndex();
     clock_routes_dirty = false;
-    docking_resolved_arcs = {};
-    docking_resolved_arcs_complete = false;
 
     // Dedicated clocks reserve their numeric resources before constants and
     // ordinary routing; later stages treat these protected leases as fixed.
@@ -9160,12 +9152,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 (!moving_stage && !fanout_route_todo.empty()),
             moving_stage, !moving_deferred_todo.empty());
     };
-    // Build static connectivity before an ordinary net starts its clock.
-    if (scheduler_has_work())
-    {
-        auto index = backwardResolveIndex({0, 0}, 0);
-        RouteEndpoints::prepareBackwardTrace(index);
-    }
     for (int pass = 0; pass < max_route_passes && scheduler_has_work(); ++pass)
     {
         ++stage_pass;
@@ -9233,17 +9219,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         {
             stage_time_charge.finish();
             fail_stage_watchdog(pass_stage_index);
-        }
-
-        if (moving_stage && !docking_resolved_arcs.trace.prepared)
-        {
-            // Incoming arcs are ready, but backward Takeoff also needs
-            // the immutable direction and Crossbar tables.
-            const auto started = std::chrono::steady_clock::now();
-            auto index = backwardResolveIndex({0, 0}, 0);
-            RouteEndpoints::prepareBackwardTrace(index);
-            PNR_LOG1("ROUT", "Moving backward connectivity prepared: seconds={:.3f}",
-                     elapsedSeconds(started, std::chrono::steady_clock::now()));
         }
 
         if (!fanout_stage && !moving_stage)

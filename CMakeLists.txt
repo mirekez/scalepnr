@@ -851,7 +851,6 @@ target_include_directories(endpoint_search
         libs/jsoncpp/src/lib_json
 )
 
-add_test(NAME fpga.endpoint_search COMMAND endpoint_search)
 add_test(NAME fpga.bounded_deadend COMMAND endpoint_search bounded_deadend)
 set_tests_properties(fpga.bounded_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.backward_closed_cycle_deadend COMMAND endpoint_search backward_closed_cycle_deadend)

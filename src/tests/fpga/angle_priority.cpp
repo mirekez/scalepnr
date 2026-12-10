@@ -719,26 +719,58 @@ static void testResolvedJumpOvershoot()
 
 static void testSingleIncomingDirection()
 {
-    const std::array sources{
-        pnr::BackwardResolveSource{.src = 21},
-        pnr::BackwardResolveSource{.src = 20},
-    };
-    pnr::BackwardHopChoices choices;
-    choices.sources = sources;
-    choices.source_indices = {0, 1};
-    choices.ranges.push_back({0, 2});
-    constexpr uint16_t direction = 7 * 15 + 6;
-    choices.directions[direction / 16] = uint16_t(1) << (direction % 16);
-    pnr::BackwardIncomingCursor cursor{&choices};
-    require(pnr::fastSearch(cursor, {0, 1}) == &sources[0],
+    static fpga::CBType type;
+    static fpga::Tile source;
+    source.coord = {4, 3};
+    source.cb_type = &type;
+    const std::array jumps{
+        fpga::CBType::ResolvedJump{.delta = {0, -1}, .dsts = {bit(20) | bit(21)}}};
+    pnr::BackwardIncomingCursor cursor{
+        .jumps = jumps, .arrival = {4, 4},
+        .tile_at = [](fpga::Device *, fpga::Coord at) { return at == source.coord ? &source : nullptr; }};
+    const auto *first = pnr::fastSearch(cursor, {0, 1});
+    require(first && first->tile == &source && first->src == 20 && first->route_jump == 20,
             "reverse scan skipped the sole direction when it pointed away");
-    require(pnr::fastSearch(cursor, {0, 1}) == &sources[1],
+    const auto *second = pnr::fastSearch(cursor, {0, 1});
+    require(second && second->tile == &source && second->src == 21 && second->route_jump == 21,
             "reverse scan skipped the second lane of the sole direction");
     require(pnr::fastSearch(cursor, {0, 1}) == nullptr,
             "reverse scan repeated a lane after exhausting the sole direction");
 }
-// Verify that a sole incoming direction returns each source in its stored order.
+// Verify that a sole incoming offset returns every SRC in its loaded mask.
 // Called by main().
+
+static void testLoadedIncomingAngleOrder()
+{
+    constexpr fpga::Coord arrival{5, 5};
+    const std::array jumps{
+        fpga::CBType::ResolvedJump{.delta = {-2, 0}, .dsts = {bit(5)}},
+        fpga::CBType::ResolvedJump{.delta = {0, -1}, .dsts = {bit(9)}},
+        fpga::CBType::ResolvedJump{.delta = {-1, 0}, .dsts = {bit(100)}}};
+    static fpga::CBType type;
+    static std::array<fpga::Tile, 3> sources;
+    for (size_t at = 0; at < jumps.size(); ++at)
+    {
+        sources[at].coord = arrival + jumps[at].delta;
+        sources[at].cb_type = &type;
+    }
+    pnr::BackwardIncomingCursor cursor{
+        .jumps = jumps, .arrival = arrival, .tile_at = [](fpga::Device *, fpga::Coord at) -> fpga::Tile *
+        {
+            const auto match = std::ranges::find(sources, at, &fpga::Tile::coord);
+            return match == sources.end() ? nullptr : &*match;
+        }};
+    for (int expected : {100, 5, 9})
+    {
+        const auto *source = pnr::fastSearch(cursor, {-6, 0});
+        require(source && source->src == expected,
+                "reverse JUMPs did not follow angle and distance priority");
+    }
+    require(!pnr::fastSearch(cursor, {-6, 0}), "reverse JUMP order repeated a row");
+}
+// Check physical offset ranking across multiple loaded reverse JUMPs.
+// Called by main().
+// Each source Tile represents a separate JUMP whose SRC must be returned in order.
 
 } // namespace
 
@@ -761,6 +793,7 @@ int main()
         testCompletePriorityOrderWithAndWithoutLoadedBuckets();
         testResolvedJumpOvershoot();
         testSingleIncomingDirection();
+        testLoadedIncomingAngleOrder();
     }
 
     catch (const TestFailure &failure)

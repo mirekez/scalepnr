@@ -34,22 +34,23 @@ void case34()
     Route placed_io;
     m.tile(relay).cb_type->joint_src[306].nodes.clearBit(proposed[3].jump);
     m.finalize();
-    const bool indexed_before = m.router.docking_resolved_arcs_complete;
+    const auto before = m.tile(anchor).cb_type->backward_masks;
     require(!fixedTrace(m, io_task, anchor, landing_node, placed_io, true) && placed_io.empty(),
             "the disconnected fixed I/O trace tried Grounding before reaching five Tiles");
-    require(m.router.docking_resolved_arcs_complete == indexed_before,
-            "a trace outside the handoff range unexpectedly built the reverse index");
+    require(before && m.tile(anchor).cb_type->backward_masks == before,
+            "a trace outside the handoff range replaced the loaded reverse masks");
     m.arc(relay, fpga::CB_NODE_JOINT, 306, fpga::CB_NODE_SRC, proposed[3].jump);
     m.finalize();
+    const auto after_rebuild = m.tile(anchor).cb_type->backward_masks;
     require(fixedTrace(m, io_task, anchor, landing_node, placed_io, true),
             "the placed I/O route could not trace to the five-Tile handoff");
-    require(m.router.docking_resolved_arcs_complete,
-            "placed I/O Grounding built a private whole-device index instead of using the router index");
+    require(after_rebuild && m.tile(anchor).cb_type->backward_masks == after_rebuild,
+            "placed I/O Grounding replaced the loaded reverse masks");
     expectPath(placed_io, Route(proposed.begin() + 2, proposed.end()));
     fpga::releaseRouteLeases(placed_io);
     m.audit();
 }
-// Verify the I/O search radius, the trace handoff and reuse of the router's physical index.
+// Verify the I/O search radius, the trace handoff and reuse of loaded reverse masks.
 // Called by runRoutingEngineRegression() for 3.4_io_grounding.
 
 } // namespace routing_engines

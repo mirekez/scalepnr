@@ -383,7 +383,7 @@ void checkFanoutDeadlineBeforeDispatch()
     require(router.route_stage_deadline_expired && router.route_stage_failed &&
                 failure.contains("Fanouts routing timeout"),
             "dispatch did not report the expired Fanout deadline: " + failure);
-    require(router.docking_resolved_arcs.trace.prepared,
+    require(mesh.device.reverse_topology_ready,
             "static backward connectivity was not prepared before timed dispatch");
     require(!router.routeTaskIsComplete(left_task) && !router.routeTaskIsComplete(right_task) &&
                 router.moving_destination_todo.empty() && router.moving_deferred_todo.empty() &&

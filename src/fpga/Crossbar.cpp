@@ -1588,6 +1588,9 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
     local_by_local.clear();
     src_joint.clear();
     dst_by_src.clear();
+    src_by_dst.clear();
+    incoming_dsts_by_direction.clear();
+    backward_masks.reset();
     src_priority_deltas.clear();
     priority_srcs_by_delta.clear();
     joint_src.clear();
@@ -1952,6 +1955,63 @@ Coord CBState::makeJump(const Coord& src, int curr, int orig_curr)
     return src + jumpDeltaFromIndex(curr);
 }
 #endif
+
+// Invert the Crossbar's direct typed arcs for backward transit.
+// Called by Device topology population and CrossbarTraversal::backwardMasks() for explicit indexes.
+CBType::BackwardMasks CBType::buildBackwardMasks() const
+{
+    BackwardMasks result;
+    for (const auto &[dst, row] : dst_src.values)
+        row.nodes.for_each_set_bit(
+            [&](int src)
+            {
+                result.source_dsts[src].nodes.setBit(dst);
+                return false;
+            });
+    for (const auto &[local, row] : local_src.values)
+        row.nodes.for_each_set_bit(
+            [&](int src)
+            {
+                result.source_locals[src].nodes.setBit(local);
+                return false;
+            });
+    for (const auto &[joint, row] : joint_src.values)
+        row.nodes.for_each_set_bit(
+            [&](int src)
+            {
+                result.source_joints[src].nodes.setBit(joint);
+                return false;
+            });
+    for (const auto &[dst, row] : dst_local.values)
+        row.nodes.for_each_set_bit(
+            [&](int local)
+            {
+                result.local_dsts[local].nodes.setBit(dst);
+                return false;
+            });
+    for (const auto &[dst, row] : dst_joint.values)
+        row.nodes.for_each_set_bit(
+            [&](int joint)
+            {
+                result.joint_dsts[joint].nodes.setBit(dst);
+                return false;
+            });
+    const auto invert = [](const CBType::StateTable &forward, CBType::StateTable &reverse)
+    {
+        for (const auto &[node, row] : forward.values)
+            row.nodes.for_each_set_bit([&](int successor)
+            {
+                reverse[successor].nodes.setBit(node);
+                return false;
+            });
+    };
+    invert(local_local, result.local_locals);
+    invert(local_joint, result.joint_locals);
+    invert(joint_local, result.local_joints);
+    invert(joint_joint, result.joint_joints);
+    invert(src_joint, result.joint_sources);
+    return result;
+}
 
 // Map a target direction to the fixed angle table; used by RouteEndpoints enumeration.
 uint16_t CBType::directionIndex(Coord delta)

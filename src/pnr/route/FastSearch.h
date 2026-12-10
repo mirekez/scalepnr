@@ -12,6 +12,7 @@
 
 namespace fpga
 {
+struct Device;
 struct CBState;
 struct Tile;
 struct TileJumpTarget;
@@ -32,40 +33,8 @@ struct BackwardResolveSource
     int route_jump = -1;
 };
 
-// Immutable numeric direction groups built with RouteEndpoints's reverse index.
-// A recursive hop borrows this storage and keeps only scalar cursors.
-struct BackwardHopChoices
-{
-    struct Range
-    {
-        uint32_t begin = 0;
-        uint32_t end = 0;
-    };
-
-    std::array<uint16_t, 16> directions{};
-    std::array<uint32_t, 16> page_offsets{};
-    std::vector<Range> ranges;
-    std::vector<uint32_t> source_indices;
-    std::span<const BackwardResolveSource> sources;
-
-    // Sparse rank lookup keeps direction groups compact and access constant-time.
-    // Called by fastSearch().
-    const Range *range(uint16_t direction) const;
-};
-
 // Direct inverse masks for one immutable CB type, built outside tracing.
-struct BackwardCrossbarMasks
-{
-    fpga::CBType::StateTable source_dsts;
-    fpga::CBType::StateTable source_locals;
-    fpga::CBType::StateTable source_joints;
-    fpga::CBType::StateTable local_dsts;
-    fpga::CBType::StateTable joint_dsts;
-    fpga::CBType::StateTable local_locals;
-    fpga::CBType::StateTable local_joints;
-    fpga::CBType::StateTable joint_locals;
-    fpga::CBType::StateTable joint_joints;
-};
+using BackwardCrossbarMasks = fpga::CBType::BackwardMasks;
 
 struct CrossbarBridge
 {
@@ -219,12 +188,6 @@ struct CrossbarTraversal
     static const std::vector<uint16_t> &
     orderedSrcNodes(fpga::CBType &type, fpga::CBNodeNameType from_type,
                     int from_value, fpga::Coord angle);
-    // Build immutable physical-hop groups once, outside recursive trace calls.
-    // Called by RouteEndpoints::prepareBackwardTrace().
-    // The sorted source records must be grouped into contiguous runs of equal rank.
-    static BackwardHopChoices
-    backwardHopChoices(std::span<const BackwardResolveSource> sources,
-                       fpga::Coord target);
     // Invert only direct numeric arcs; backward hops do not enumerate CB paths.
     // Called by RouteEndpoints::prepareBackwardTrace().
     // Each typed adjacency row contributes different reverse links to the destination masks.
@@ -299,10 +262,18 @@ struct BackwardDstCursor
 
 struct BackwardIncomingCursor
 {
-    const BackwardHopChoices *choices = nullptr;
-    uint16_t angle_rank = 0;
-    uint32_t next = 0;
-    uint32_t end = 0;
+    std::span<const fpga::CBType::ResolvedJump> jumps{};
+    std::span<const BackwardResolveSource> indexed_sources{};
+    fpga::Coord arrival{};
+    fpga::Device *device = nullptr;
+    fpga::Tile *(*tile_at)(fpga::Device *, fpga::Coord) = nullptr;
+    std::array<size_t, 4> short_order{};
+    std::vector<size_t> long_order{};
+    BackwardResolveSource source{};
+    size_t next = 0;
+    size_t jump = 0;
+    int next_src = -1;
+    bool initialized = false;
 };
 
 struct ForwardSearchMasks
@@ -338,9 +309,8 @@ int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga:
 int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &connected,
                const NodeMask &occupied);
-// Read the next reverse physical source from the current angle bucket.
-// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
-// Empty angle buckets must be skipped before reading the next incoming link.
+// Read the next SRC from the angle-ranked offsets for this DST.
+// Called by TraceRouteBackward::isDeadend(), next(), tryBlockedTakeoff() and angle_priority.cpp.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle);
 // Rank departures by angle and visit each eligible in-Tile path to a departure.

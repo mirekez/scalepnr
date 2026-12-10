@@ -4,13 +4,14 @@
 
 #include <algorithm>
 #include <array>
+#include <absl/container/inlined_vector.h>
 
 #include "FastSearch.h"
 #include "LocalSearch.h"
 #include "RoutePreemption.h"
 
 #include "NodeMask.h"
-#include "Tile.h"
+#include "Device.h"
 #include "Wire.h"
 
 #include <functional>
@@ -90,69 +91,21 @@ struct BackwardResolveKeyHash
 
 };
 
-// Dedicated LOCAL transitions can land on any node kind. Keep the kind in
-// the key: a LOCAL and a SRC with the same numeric id are different resources.
-struct BackwardLocalKey
-{
-    int x = 0, y = 0;
-    fpga::CBNodeNameType type = fpga::CB_NODE_LOCAL;
-    int node = -1;
-    // Compare the coordinates, node namespace and number of two reverse LOCAL keys.
-    // Used for key equality in the backward local-source index.
-    bool operator==(const BackwardLocalKey &) const = default;
-};
+using fpga::BackwardLocalKey;
+using fpga::BackwardLocalKeyHash;
+using fpga::BackwardLocalSource;
+using fpga::BackwardLocalSources;
 
-struct BackwardLocalKeyHash
-{
-    // Hash the coordinates and typed node for a reverse LOCAL lookup.
-    // Used by the backward local-source index keyed by BackwardLocalKey.
-    // Each multiplication mixes the preceding hash with the next coordinate or node field.
-    size_t operator()(const BackwardLocalKey &key) const
-    {
-        size_t hash = static_cast<uint32_t>(key.x);
-        for (int value : {key.y, int(key.type), key.node})
-            hash = hash * 0x9e3779b1U + static_cast<uint32_t>(value);
-        return hash;
-    }
-
-};
-
-struct BackwardLocalSource
-{
-    fpga::Tile *tile = nullptr;
-    int local = -1;
-};
-
-using BackwardLocalSources =
-    std::unordered_map<BackwardLocalKey, std::vector<BackwardLocalSource>,
-                       BackwardLocalKeyHash>;
-
-// Read-only hop groups and direct reverse masks shared by angle traces.
+// Read-only direction masks and direct Crossbar arcs shared by angle traces.
 // Constructed by RouteEndpoints outside the recursive search stack.
 struct BackwardTraceIndex
 {
     bool prepared = false;
     bool complete_local_topology = false;
-    std::unordered_map<BackwardResolveKey, BackwardHopChoices,
-                       BackwardResolveKeyHash>
-        hops;
     std::unordered_map<const fpga::CBType *, BackwardCrossbarMasks> crossbars;
     std::unordered_map<const fpga::Tile *,
                        fpga::CBType::StateTable>
         dst_directions;
-};
-
-struct BackwardResolveCache
-{
-    BackwardTraceIndex trace;
-    BackwardLocalSources local_incoming;
-    std::unordered_set<fpga::Tile *> processed_local_tiles;
-    std::unordered_map<BackwardResolveKey, std::vector<BackwardResolveSource>,
-                       BackwardResolveKeyHash>
-        incoming;
-    std::unordered_set<fpga::Tile *> processed_tiles;
-    fpga::Coord maximum_jump_span{0, 0};
-    bool jumps_stay_on_indexed_tiles = true;
 };
 
 struct BackwardResolveIndex
@@ -166,9 +119,36 @@ struct BackwardResolveIndex
     int mapping_reaches_count = 0;
     fpga::Coord center;
     int radius = 0;
-    BackwardResolveCache *shared_cache = nullptr;
-    std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash>
-        resolved_keys;
+    fpga::Device *device = nullptr;
+    bool filter_indexed_sources = false;
+    bool allow_external_sources = true;
+
+    bool completeTopology() const { return (device && allow_external_sources) || trace.complete_local_topology; }
+    bool jumpsStayOnRoutingTiles() const { return device && device->jumps_stay_on_routing_tiles; }
+    const BackwardLocalSources &incomingLocals() const
+    {
+        if (device) return device->incoming_local_sources;
+        return local_incoming;
+    }
+    const DirectionMasks *incomingDirections(const fpga::Tile &tile) const
+    {
+        if (device)
+        {
+            if (!tile.cb_type || tile.cb_type->incoming_dsts_by_direction.values.empty())
+                return nullptr;
+            return &tile.cb_type->incoming_dsts_by_direction;
+        }
+        const auto &directions = trace.dst_directions;
+        const auto found = directions.find(&tile);
+        return found == directions.end() ? nullptr : &found->second;
+    }
+    const BackwardCrossbarMasks *reverseMasks(const fpga::CBType &type) const
+    {
+        if (device) return type.backward_masks.get();
+        const auto &crossbars = trace.crossbars;
+        const auto found = crossbars.find(&type);
+        return found == crossbars.end() ? nullptr : &found->second;
+    }
 };
 
 // Resolve every numeric SRC mapping in a bounded grid region and index it by the destination tile and DST node reached by that source.
@@ -178,22 +158,37 @@ struct BackwardResolveIndex
 // subtype_test.cpp.
 BackwardResolveIndex buildBackwardResolveIndex(
     fpga::Device &device, fpga::Coord center, int radius,
-    const std::function<bool(const fpga::Coord &)> &include_source = {},
-    BackwardResolveCache *shared_cache = nullptr);
+    const std::function<bool(const fpga::Coord &)> &include_source = {});
 
-// Materialize one numeric destination's incoming sources from a shared cache into its bounded reverse-index view and return the resulting source list.
-// Called by RouteEndpoints::TerminalSearch::enter(), RouteEndpoints::visitBackwardTerminals(), reverseFastSearchToAnchor(),
-// dumpBackwardTerminalReport(), routeBackwardToTakeoff() and visitBackwardPhysicalSources(), with calls in
-// backwards_resolve.cpp, docking_test.cpp, moving_test.cpp and subtype_test.cpp.
-// Each resolved source has its own physical coordinates and node identity.
-//
-// Grounding may request the complete incoming list instead: the origin of a long wire can lie outside the
-// window even when its destination is inside. This mode borrows the shared topology directly without changing
-// bounded lookups. A non-shared index must already contain the required topology.
-const std::vector<BackwardResolveSource> *
-resolveBackwardSources(BackwardResolveIndex &index,
-                       const BackwardResolveKey &key,
-                       bool include_external_sources = false);
+// Borrow incoming JUMPs in their indexed physical order.
+// Called by TraceRouteBackward::incomingCursor(), canPlaceAtReverseLanding() and recordBackwardDstBlock().
+std::span<const BackwardResolveSource> indexedBackwardSources(
+    const BackwardResolveIndex &index, const BackwardResolveKey &key);
+
+// Incoming JUMPs for one DST, borrowed from a fixture index or decoded into the caller's frame.
+struct BackwardSources
+{
+    std::span<const BackwardResolveSource> indexed;
+    absl::InlinedVector<BackwardResolveSource, 4> decoded;
+
+    std::span<const BackwardResolveSource> operator*() const
+    {
+        return decoded.empty() ? indexed : std::span<const BackwardResolveSource>(decoded);
+    }
+    explicit operator bool() const { return !(**this).empty(); }
+    const BackwardSources *operator->() const { return this; }
+    size_t size() const { return (**this).size(); }
+    bool empty() const { return (**this).empty(); }
+    const BackwardResolveSource &front() const { return (**this).front(); }
+    auto begin() const { return (**this).begin(); }
+    auto end() const { return (**this).end(); }
+};
+
+// Resolve one arrival's incoming JUMPs and optionally filter them by the search bounds.
+// Called by Grounding, Takeoff, Moving, preemption and backward-route diagnostics.
+BackwardSources resolveBackwardSources(const BackwardResolveIndex &index,
+                                       const BackwardResolveKey &key,
+                                       bool include_external_sources = false);
 
 struct BackwardJoinAttempt
 {
@@ -325,9 +320,9 @@ struct BackwardTakeoffRoute
     bool expansion_limit_reached = false;
     size_t remaining_frontier = 0;
     size_t diagnostic_incoming_sources = 0;
-    size_t diagnostic_cached_sources = 0;
+    size_t diagnostic_all_sources = 0;
     size_t diagnostic_window_sources = 0;
-    bool diagnostic_key_was_resolved = false;
+    bool diagnostic_uses_loaded_topology = false;
     int diagnostic_depth = -1;
     bool diagnostic_depth_limit_reached = false;
     size_t diagnostic_previous_dsts = 0;

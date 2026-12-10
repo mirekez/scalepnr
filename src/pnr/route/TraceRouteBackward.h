@@ -186,10 +186,10 @@ struct TraceRouteBackward
     // Called by TraceRouteBackward::next().
     static const DirectionMasks *backwardDirections(
         const BackwardResolveIndex &index, const fpga::Tile &tile);
-    // Borrow a direction-group view; this lookup neither copies nor enumerates it.
+    // Borrow the incoming JUMPs for one Tile and DST.
     // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
     static BackwardIncomingCursor incomingCursor(const BackwardResolveIndex &index,
-                                                 BackwardResolveKey key);
+                                                 const fpga::Tile &arrival, int dst);
     // Read direct inverse masks already prepared for this immutable CB type.
     // Called by TraceRouteBackward::next().
     static const BackwardCrossbarMasks *

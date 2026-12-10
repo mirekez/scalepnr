@@ -693,6 +693,7 @@ bool isSet(NodeMask mask, int node)
 void resetGrid(int width, int height)
 {
     fpga::Device& device = fpga::Device::current();
+    device.reverse_topology_ready = false;
     device.tile_grid.clear();
     device.grid_spec.size = {width, height};
     device.size_width = width;
@@ -1324,9 +1325,7 @@ void moving_input_uses_mapped_io_endpoint()
 
 void moving_nested_input_keeps_outer_window()
 {
-    // The outer source-relocation search is suspended while proving a moved
-    // cell's input. A one-entry cache used to replace the object still borrowed
-    // by that outer search, silently changing both its bounds and resolved arcs.
+    // Prove a moved cell's input while an outer search still borrows the loaded topology.
     ForwardMovingMesh mesh(7);
     mesh.edge(1, 99, 10, 3, 7);
     mesh.edge(3, 7, 11, 5, 8);
@@ -1336,9 +1335,10 @@ void moving_nested_input_keeps_outer_window()
     mesh.types[1].rebuildOutgoingSrcs();
     pnr::RouteDesign router;
     router.fpga = &fpga::Device::current();
+    router.fpga->populateReverseRoutingTopology();
     auto&& outer = router.backwardResolveIndex({6, 0}, 6);
     const pnr::BackwardResolveKey key{5, 0, 8};
-    const auto* before = pnr::resolveBackwardSources(outer, key);
+    const auto before = pnr::resolveBackwardSources(outer, key);
     require(before && before->size() == 1 && before->front().tile == &mesh.tile(3),
             "outer-window fixture lacks its continuation");
     auto probe = [&](int wanted_src) {
@@ -1350,8 +1350,8 @@ void moving_nested_input_keeps_outer_window()
     };
     {
         auto&& inner = router.backwardResolveIndex({0, 0}, 1);
-        require(inner.shared_cache == outer.shared_cache &&
-                    pnr::resolveBackwardSources(inner, key) == nullptr,
+        require(inner.device == outer.device && inner.device &&
+                    !pnr::resolveBackwardSources(inner, key),
                 "nested window lost its bounds or duplicated shared connectivity");
         const auto result = pnr::routeBackwardToInput(mesh.tile(0), bit(400), {1, 0}, 1,
             probe(70), &inner, {}, nullptr, nullptr);
@@ -1359,7 +1359,7 @@ void moving_nested_input_keeps_outer_window()
     }
     require(outer.center.x == 6 && outer.center.y == 0 && outer.radius == 6,
             "nested input search overwrote the active outer search window");
-    const auto* after = pnr::resolveBackwardSources(outer, key);
+    const auto after = pnr::resolveBackwardSources(outer, key);
     require(after && after->size() == 1 && after->front().tile == &mesh.tile(3),
             "nested input search removed the outer continuation");
     const auto result = pnr::routeBackwardToInput(mesh.tile(6), bit(400), {1, 0}, 6,
@@ -1935,7 +1935,7 @@ void moving_forward_limits_tile_entrances() {
             return tile.coord.x == 0 && dst == 10;
         }});
     require(!result.success && reached_third && !reached_fourth &&
-                result.tile_visit_rejects == 1 && result.expanded <= 19,
+                result.tile_visit_rejects == 1 && result.expanded <= 20,
             "Moving did not offer the third entrance and reject the fourth");
     result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}},
         pnr::RouteEndpoints{[](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&)

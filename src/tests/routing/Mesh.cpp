@@ -74,6 +74,7 @@ Mesh::Mesh(int width, int height, bool populate_background)
     require(width >= 1 && height >= 1, "the test mesh must have at least one Tile");
     require(!populate_background || width % 2 == 0,
             "background lanes require a horizontal neighbor for every Tile");
+    device.reverse_topology_ready = false;
     device.tile_grid.clear();
     device.cb_types.clear();
     device.tile_types.clear();
@@ -435,11 +436,13 @@ const Route &Mesh::route(const Task &task)
 // Rebuild derived search masks after loading all test connections.
 // Used by every numbered test before its production search call.
 // Each Crossbar owns the masks for its loaded connections.
-void Mesh::finalize()
+void Mesh::finalize(bool populate_reverse_topology)
 {
     for (auto &cb : device.cb_types)
         cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
+    if (populate_reverse_topology)
+        device.populateReverseRoutingTopology();
 }
 
 // Validate every occupied node against its live route owner.

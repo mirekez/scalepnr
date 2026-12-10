@@ -274,6 +274,10 @@ void checkFreePath(Mesh &mesh)
                 std::ranges::any_of(jumps, [&](const auto &jump)
                 { return jump.tile->coord == next.tile && jump.dst_node == next.number; }),
                 "missing captured inter-Tile JUMP");
+            const auto &incoming = mesh.tile(next.tile).cb_type->src_by_dst.get(next.number);
+            require(std::ranges::any_of(incoming, [&](const auto &jump)
+                { return jump.delta == node.tile - next.tile && jump.dsts.nodes.testBit(node.number); }),
+                "missing reverse entry for a captured inter-Tile JUMP");
         }
     }
 }
@@ -306,7 +310,11 @@ void case886()
     sibling_pin = {};
     sibling_pin.setBit(sibling_local);
     mesh.ground(capture.sibling_prefix, sibling, sibling_dst, sibling_local);
-    mesh.finalize();
+    mesh.finalize(false);
+    const auto table_start = std::chrono::steady_clock::now();
+    mesh.device.populateReverseRoutingTopology();
+    std::cout << "captured reverse table " << std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - table_start).count() << " ms wall\n";
     mesh.store(seed, capture.sibling_prefix);
     restoreMasks(mesh, capture, task);
     checkFreePath(mesh);

@@ -49,8 +49,7 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
     if (source.tile == &driver)
         return true;
     const auto &tile = *source.tile;
-    const auto &local_incoming = index.shared_cache ? index.shared_cache->local_incoming
-                                                   : index.local_incoming;
+    const auto &local_incoming = index.incomingLocals();
     std::array<NodeMask, CB_NODE_DST + 1> visited;
     const auto may_feed = [&](const auto &recurse, CBNodeNameType type, int node) -> bool
     {
@@ -64,7 +63,7 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
         if (local_incoming.contains({at.x, at.y, type, node}))
             return true;
         if (type == CB_NODE_DST)
-            return resolveBackwardSources(index, {at.x, at.y, node}, true) != nullptr;
+            return bool(resolveBackwardSources(index, {at.x, at.y, node}, true));
         return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
             [&](CBNodeNameType predecessor, int id)
             {
@@ -80,16 +79,14 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
                           BackwardResolveIndex &index, RouteSearchBudget *budget,
                           bool free_only, const RouteOvershoot &overshoot)
 {
-    const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
-    if (!trace.complete_local_topology || &driver == &anchor)
+    if (!index.completeTopology() || &driver == &anchor)
         return true;
 
     const auto at = anchor.coord;
-    const auto &local_incoming = index.shared_cache ? index.shared_cache->local_incoming
-                                                   : index.local_incoming;
+    const auto &local_incoming = index.incomingLocals();
     if (local_incoming.contains({at.x, at.y, fpga::CB_NODE_DST, dst}))
         return true;
-    const auto *sources = resolveBackwardSources(index, {at.x, at.y, dst}, true);
+    const auto sources = resolveBackwardSources(index, {at.x, at.y, dst}, true);
     return sources && std::ranges::any_of(*sources, [&](const auto &source)
     {
         if (!source.tile)
@@ -116,22 +113,23 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
 const DirectionMasks *TraceRouteBackward::backwardDirections(
     const BackwardResolveIndex &index, const fpga::Tile &tile)
 {
-    const auto &trace =
-        index.shared_cache ? index.shared_cache->trace : index.trace;
-    const auto rows = trace.dst_directions.find(&tile);
-    return rows == trace.dst_directions.end() ? nullptr : &rows->second;
+    return index.incomingDirections(tile);
 }
 
-// Borrow a direction-group view; this lookup neither copies nor enumerates it.
+// Borrow the loaded incoming JUMPs, or use the index for bounded and synthetic topology.
 // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
 BackwardIncomingCursor
 TraceRouteBackward::incomingCursor(const BackwardResolveIndex &index,
-                        BackwardResolveKey key)
+                                   const fpga::Tile &arrival, int dst)
 {
-    const auto &trace =
-        index.shared_cache ? index.shared_cache->trace : index.trace;
-    const auto found = trace.hops.find(key);
-    return {found == trace.hops.end() ? nullptr : &found->second};
+    if (index.device && arrival.cb_type)
+    {
+        return {.jumps = arrival.cb_type->src_by_dst.get(dst), .arrival = arrival.coord,
+                .device = index.device,
+                .tile_at = [](fpga::Device *device, fpga::Coord at) { return device->getTile(at.x, at.y); }};
+    }
+    return {.indexed_sources = indexedBackwardSources(index, {arrival.coord.x, arrival.coord.y, dst}),
+            .arrival = arrival.coord};
 }
 
 // Read direct inverse masks already prepared for this immutable CB type.
@@ -140,10 +138,7 @@ const BackwardCrossbarMasks *
 TraceRouteBackward::reverseMasks(const BackwardResolveIndex &index,
                       const fpga::CBType &type)
 {
-    const auto &trace =
-        index.shared_cache ? index.shared_cache->trace : index.trace;
-    const auto found = trace.crossbars.find(&type);
-    return found == trace.crossbars.end() ? nullptr : &found->second;
+    return index.reverseMasks(type);
 }
 
 // Reverse jumps may terminate in the source Tile without another DST.
@@ -156,8 +151,7 @@ bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
     if (dst < 0 || !tile.cb.dst_deadend.nodes.testBit(dst))
         return false;
     RouteEndpoints::prepareBackwardTrace(index);
-    auto incoming =
-        incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
+    auto incoming = incomingCursor(index, tile, dst);
     const auto *resource =
         fpga::Device::current().getTile(destination.x, destination.y);
     while (const auto *source = fastSearch(incoming, {0, 0}))
@@ -176,14 +170,9 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
     if (dst < 0 || tile.cb.dst_deadend.nodes.testBit(dst))
         return false;
 
-    const auto &incoming = index.shared_cache ? index.shared_cache->incoming
-                                              : index.sources;
-    const auto sources = incoming.find({tile.coord.x, tile.coord.y, dst});
-    if (sources == incoming.end())
-        return false;
-
+    const auto sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, dst}, true);
     bool reached = false;
-    for (const auto &source : sources->second)
+    for (const auto &source : *sources)
     {
         if (!source.tile || !source.tile->cb_type)
             continue;
@@ -298,8 +287,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
 {
     if (!docking->blocked_driver_probe)
         return false;
-    auto incoming = incomingCursor(
-        index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
+    auto incoming = incomingCursor(index, arrival_tile, arrival_dst);
     auto source = known_source ? known_source : fastSearch(incoming, source_hint - arrival_tile.coord);
     for (; source && !docking->searchStopped();
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
@@ -396,7 +384,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
         if (!nearby)
         {
-            const auto *incoming = resolveBackwardSources(index, {anchor.coord.x, anchor.coord.y, dst}, true);
+            const auto incoming = resolveBackwardSources(index, {anchor.coord.x, anchor.coord.y, dst}, true);
             if (!incoming || std::ranges::none_of(*incoming, [&](const auto &source)
                 { return source.tile == driver.tile; }))
                 continue;
@@ -551,7 +539,7 @@ static int preferredRetainedPredecessor(
     {
         if (stopped())
             return true;
-        const auto *incoming = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, dst}, true);
+        const auto incoming = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, dst}, true);
         if (!incoming)
             return false;
         for (const auto &source : *incoming)
@@ -707,8 +695,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         engine == RouteSearchEngine::moving_trunk ? root_budget : nullptr;
     const auto follow = [&](CrossbarTransit transit, size_t limit, bool &pass_cutoff)
     {
-        auto incoming = incomingCursor(
-            index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
+        auto incoming = incomingCursor(index, arrival_tile, arrival_dst);
         bool checked_direct_takeoff = false;
         while (!search_stopped())
         {

@@ -95,8 +95,8 @@ static void skipsUnreachableShortDetour()
 
     auto &router = mesh.router;
     router.backwardResolveIndex(sink, 18);
-    require(router.docking_resolved_arcs.jumps_stay_on_indexed_tiles &&
-                router.docking_resolved_arcs.maximum_jump_span.y == 1,
+    require(mesh.device.jumps_stay_on_routing_tiles &&
+                mesh.device.maximum_jump_span.y == 1,
             "the fixture must resolve only unit vertical JUMPs");
     router.moving_stage = true;
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);

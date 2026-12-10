@@ -13,7 +13,7 @@ Run with `ctest -R '^puzzle.routing_fanout_forest$'`.
 
 ## Execution
 
-- Prepare the immutable routing topology before timing the first Basic connection.
+- Populate each Crossbar type's `src_by_dst` from the resolved JUMPs during mesh setup.
 - Schedule one Basic trunk for each physical source.
 - Finish the Basic trunks before routing their Fanout branches.
 - Run each trunk and Fanout through synchronous dispatch, including Moving when needed.

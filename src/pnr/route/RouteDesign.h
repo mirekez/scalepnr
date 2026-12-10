@@ -159,8 +159,6 @@ struct RouteDesign
     bool route_changed = false;
     bool route_progress = false;
     bool clock_routes_dirty = false;
-    BackwardResolveCache docking_resolved_arcs;
-    bool docking_resolved_arcs_complete = false;
 
     struct RouteStats
     {

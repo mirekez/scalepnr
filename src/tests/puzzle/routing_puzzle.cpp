@@ -400,8 +400,15 @@ std::vector<fpga::Tile*> resetPuzzleDevice(const PuzzleParameters& parameters)
         }
     }
     device.rebuildIncomingDstMasks();
+    const auto connectivity_started = std::chrono::steady_clock::now();
+    device.populateReverseRoutingTopology();
+    std::fprintf(stdout, "routing_puzzle connectivity_seconds=%.3f\n",
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - connectivity_started).count());
     return tiles;
 }
+// Build the puzzle Tiles and their forward and reverse routing topology.
+// Called by GeneratedPuzzle's constructor before generating the reference routes.
+// Each Tile needs its own coordinates and fabric connections at the mesh boundary.
 
 struct PuzzleCell
 {
@@ -1830,13 +1837,6 @@ void reroutePuzzle(GeneratedPuzzle& puzzle)
     require(fanouts.size() == puzzle.fanout_suffix_count
             && basic.size() + fanouts.size() == puzzle.design.tasks.size(),
         "routing-puzzle source scheduling did not split trunks and fanouts");
-
-    // Prepare immutable connectivity before the first connection owns a deadline.
-    const auto connectivity_started = std::chrono::steady_clock::now();
-    auto topology = router.backwardResolveIndex({0, 0}, 0);
-    pnr::RouteEndpoints::prepareBackwardTrace(topology);
-    std::fprintf(stdout, "routing_puzzle connectivity_seconds=%.3f\n",
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - connectivity_started).count());
 
     const auto run_stage = [&](pnr::RouteDesign::RouteTaskMode mode, int stage_index,
                                const char* stage, std::vector<pnr::RouteDesign::RouteTask>& tasks)

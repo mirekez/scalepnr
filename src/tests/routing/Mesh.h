@@ -77,7 +77,7 @@ struct Mesh
                int in = input_local, int lane = 0);
     size_t store(const Task &task, Route route);
     const Route &route(const Task &task);
-    void finalize();
+    void finalize(bool populate_reverse_topology = true);
     void audit();
 };
 

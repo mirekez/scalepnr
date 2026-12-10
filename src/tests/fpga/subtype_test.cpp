@@ -13,6 +13,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -508,17 +509,12 @@ void checkFocusedAdjacentEastBackwardIndex(fpga::Device& device,
     require(has_incoming == target->incoming_dst_nodes.testBit(target_dst),
         "focused adjacent ER1END0 disagrees between incoming mask and reverse index");
 
-    pnr::BackwardResolveCache shared_cache;
-    (void)pnr::buildBackwardResolveIndex(device, fpga::Coord{30, 61}, 5,
-                                         {}, &shared_cache);
-    pnr::BackwardResolveIndex cached =
-        pnr::buildBackwardResolveIndex(device, target->coord, 5,
-                                       {}, &shared_cache);
-    auto cached_incoming = shared_cache.incoming.find(target_key);
-    bool has_cached_incoming = cached_incoming != shared_cache.incoming.end()
-        && !cached_incoming->second.empty();
-    require(has_cached_incoming == has_incoming,
-        "shared reverse cache loses focused adjacent ER1END0 incoming state");
+    pnr::BackwardResolveIndex loaded;
+    loaded.device = &device;
+    loaded.center = target->coord;
+    loaded.radius = 5;
+    require(bool(pnr::resolveBackwardSources(loaded, target_key)) == has_incoming,
+        "loaded reverse topology disagrees with the bounded index for ER1END0");
 
     // The immediate tileconn wire need not itself be switchable. In that case
     // dst_by_src legitimately collapses an upstream source through this wire.
@@ -644,28 +640,11 @@ void checkTopTerminationBackwardIndex(fpga::Device& device,
     require(indexed,
         "backward index omits NN2BEG3 -> top-termination SS2END0");
 
-    pnr::BackwardResolveCache shared_cache;
-    fpga::Coord device_center{
-        device.size_width / 2, device.size_height / 2};
-    int device_radius = std::max(device.size_width, device.size_height);
-    (void)pnr::buildBackwardResolveIndex(
-        device, device_center, device_radius, {}, &shared_cache);
-    auto shared_incoming = shared_cache.incoming.find(target_key);
-    bool shared_indexed = shared_incoming != shared_cache.incoming.end()
-        && std::any_of(shared_incoming->second.begin(),
-            shared_incoming->second.end(),
-            [&](const pnr::BackwardResolveSource& candidate) {
-                return candidate.tile == source && candidate.src == source_src;
-            });
-    require(shared_indexed,
-        "shared backward cache omits NN2BEG3 -> top-termination SS2END0");
-
     pnr::BackwardResolveIndex production_view;
     production_view.center = {69, 18};
     production_view.radius = 57;
-    production_view.shared_cache = &shared_cache;
-    const std::vector<pnr::BackwardResolveSource>* production_incoming =
-        pnr::resolveBackwardSources(production_view, target_key);
+    production_view.device = &device;
+    const auto production_incoming = pnr::resolveBackwardSources(production_view, target_key);
     bool production_indexed = production_incoming
         && std::any_of(production_incoming->begin(), production_incoming->end(),
             [&](const pnr::BackwardResolveSource& candidate) {
@@ -680,7 +659,7 @@ void checkTopTerminationBackwardIndex(fpga::Device& device,
               << target->coord.y << ")/" << target_dst
               << " SS2END0 raw_lines="
               << raw_path.lines.size()
-              << " indexed=true shared=true production_view=true\n";
+              << " indexed=true production_view=true\n";
 }
 
 void checkFocusedLongPassThrough(fpga::Device& device, const RawTileConn& raw)
@@ -820,6 +799,7 @@ void checkInternalWireRoles()
     local.materializeIntraCbContinuations();
     jumper.dst_by_src[5].push_back({.delta = {1, 0}, .target_cb_type_id = 0,
         .dsts = {NodeMask{0, 1} << internal_dst}});
+    jumper.dst_by_src[6] = jumper.dst_by_src.get(5);
     auto& outbound = device.cb_types[2];
     outbound = local;
     outbound.type_id = 2;
@@ -833,6 +813,7 @@ void checkInternalWireRoles()
         tile.cb_type = tile.cb.type = &device.cb_types[types[x]];
     }
     device.rebuildIncomingDstMasks(true);
+    device.applyTileConnSubtypes();
 
     const Tile& internal = *device.getTile(0, 0);
     const Tile& landing = *device.getTile(2, 0);
@@ -855,6 +836,16 @@ void checkInternalWireRoles()
                 landing.cb_type->nodeNum(CB_NODE_DST, "wire_0") == internal_dst &&
                 landing.cb_type->dst_by_src[internal_src].empty(),
             "a physical arrival lost its DST role or acquired a local jump");
+    require(converted.src_by_dst.get(internal_dst).empty(),
+            "an internal continuation appeared in the reverse JUMP table");
+    const auto& incoming = landing.cb_type->src_by_dst.get(internal_dst);
+    require(incoming.size() == 2 && incoming[0].delta == Coord{-1, 0} &&
+                incoming[0].target_cb_type_id == 1 && incoming[0].dsts.nodes.testBit(5) &&
+                incoming[0].dsts.nodes.testBit(6) &&
+                incoming[1].delta == Coord{2, 0} && incoming[1].target_cb_type_id == 0 &&
+                incoming[1].dsts.nodes.testBit(internal_src) &&
+                incoming[1].dst_wires.at(internal_src) == std::string_view{"wire_0"},
+            "the reverse JUMP table lost a predecessor or its source annotation");
     const auto& departure = *device.getTile(4, 0)->cb_type;
     require(departure.nodeNum(CB_NODE_SRC, "wire_0") == internal_src &&
                 departure.dst_by_src[internal_src].size() == 1 &&
@@ -868,9 +859,9 @@ void checkFixedWireHasOnlyInterTileLandings()
 {
     using namespace fpga;
     Device device;
-    device.size_width = device.grid_spec.size.x = 3;
+    device.size_width = device.grid_spec.size.x = 4;
     device.size_height = device.grid_spec.size.y = 1;
-    device.tile_grid.resize(3);
+    device.tile_grid.resize(4);
     device.cb_types.resize(3);
     device.tile_types.resize(3);
     for (int x = 0; x < 3; ++x) {
@@ -888,6 +879,10 @@ void checkFixedWireHasOnlyInterTileLandings()
         type.rememberNodeName(CB_NODE_DST, landing, "wire_1");
         type.dst_local[landing].nodes.setBit(2);
     }
+    auto& unconnected = *device.getTile(3, 0);
+    unconnected.coord = unconnected.cb_coord = {3, 0};
+    unconnected.tile_type = &device.tile_types[1];
+    unconnected.cb_type = unconnected.cb.type = &device.cb_types[1];
     auto& source_type = device.cb_types[0];
     source_type.rememberNodeName(CB_NODE_SRC, 0, "wire_0");
     source_type.rememberNodeName(CB_NODE_DST, 0, "wire_0");
@@ -919,9 +914,14 @@ void checkFixedWireHasOnlyInterTileLandings()
     require(!source.incoming_dst_nodes.testBit(0) && !source.incoming_dst_nodes.testBit(1)
                 && first_landing.incoming_dst_nodes.testBit(0),
             "incoming DST masks disagree with the filtered fixed wire");
+    require(first_landing.cb_type != unconnected.cb_type &&
+                first_landing.cb_type->sameDstBySrc(*unconnected.cb_type) &&
+                !first_landing.cb_type->src_by_dst.get(0).empty() &&
+                unconnected.cb_type->src_by_dst.get(0).empty(),
+            "a reverse JUMP leaked to another Tile with the same outgoing links");
     auto backward = pnr::buildBackwardResolveIndex(device, source.coord, 2);
     const auto has_predecessor = [&](const Tile& tile, int dst) {
-        const auto* previous = pnr::resolveBackwardSources(
+        const auto previous = pnr::resolveBackwardSources(
             backward, {tile.coord.x, tile.coord.y, dst});
         return previous && std::ranges::any_of(*previous, [&](const auto& edge) {
             return edge.tile == &source && edge.src == 0;
@@ -934,6 +934,64 @@ void checkFixedWireHasOnlyInterTileLandings()
 // Verify that fixed-wire imports expose only inter-Tile landings in either search direction.
 // Called by main for the fpga.subtypes regression.
 
+// Compare the loaded reverse tables with physical JUMPs and typed LOCAL links.
+// Called by runA7SubtypeReverseTest() for the populated Artix-7 grid.
+// Resolve each forward edge separately because CB subtype and coordinates both affect its landing.
+void checkReverseJumpTables(fpga::Device& device)
+{
+    size_t outgoing_count = 0, incoming_count = 0;
+    for (const auto& tile : device.tile_grid) {
+        if (!tile.cb_type) continue;
+        require(bool(tile.cb_type->backward_masks), "a populated Crossbar has no inverse masks");
+        for (const auto& [local, entries] : tile.cb_type->local_by_local.values) {
+            if (entries.empty()) continue;
+            device.visitLocalTargets(tile, local, [&](const fpga::TileLocalTarget& target) {
+                const auto at = target.tile->coord;
+                const auto incoming = device.incoming_local_sources.find({at.x, at.y, target.node_type, target.node});
+                require(incoming != device.incoming_local_sources.end() &&
+                    std::ranges::any_of(incoming->second, [&](const auto& source) {
+                        return source.tile == &tile && source.local == local;
+                    }), "a resolved LOCAL link has no reverse entry");
+                return false;
+            });
+        }
+        for (const auto& [dst, entries] : tile.cb_type->src_by_dst.values) {
+            for (const auto& entry : entries) {
+                entry.dsts.nodes.for_each_set_bit([&](int) {
+                    ++incoming_count;
+                    return false;
+                });
+            }
+        }
+        if (device.routeTile(tile) != &tile) continue;
+        const uint16_t source_base = baseTypeId(*tile.cb_type);
+        for (const auto& [src, entries] : tile.cb_type->dst_by_src.values) {
+            if (entries.empty()) continue;
+            fpga::Device::JumpTargetCursor cursor;
+            fpga::TileJumpTarget target;
+            while (device.nextJumpTarget(tile, src, cursor, target)) {
+                ++outgoing_count;
+                const auto& incoming = target.tile->cb_type->src_by_dst.get(target.dst_node);
+                const auto offset = tile.coord - target.tile->coord;
+                const auto direction = fpga::CBType::hopDirectionIndex(offset);
+                require(target.tile->cb_type->incoming_dsts_by_direction.get(direction).nodes.testBit(target.dst_node),
+                    "the loaded backward direction mask lost a physical arrival");
+                if (std::ranges::none_of(incoming, [&](const auto& entry) {
+                    return entry.target_tile_coord && entry.delta == offset &&
+                        entry.target_cb_type_id == source_base && entry.dsts.nodes.testBit(src);
+                })) {
+                    throw Failure("missing reverse JUMP from (" + std::to_string(tile.coord.x) + "," +
+                        std::to_string(tile.coord.y) + ")/SRC_" + std::to_string(src) + " to (" +
+                        std::to_string(target.tile->coord.x) + "," + std::to_string(target.tile->coord.y) +
+                        ")/DST_" + std::to_string(target.dst_node));
+                }
+            }
+        }
+    }
+    require(outgoing_count != 0 && incoming_count == outgoing_count,
+            "reverse JUMP tables have a different edge count from the resolved fabric");
+}
+
 void runA7SubtypeReverseTest()
 {
     const std::filesystem::path db =
@@ -945,6 +1003,7 @@ void runA7SubtypeReverseTest()
     fpga::Device& device = fpga::Device::current();
     loadA7Device(device, db);
     const fpga::SubtypeBuildStats& stats = device.last_subtype_build;
+    checkReverseJumpTables(device);
 
     auto* logic = device.getTile(13, 148);
     require(logic && logic->tile_type && logic->tile_type->name == "CLBLM_R",
@@ -970,8 +1029,9 @@ void runA7SubtypeReverseTest()
     checkProgrammableBreakTransit(device);
 
     require(stats.created_subtypes != 0, "A7 load created no routing subtypes");
-    require(stats.created_subtypes <= 1500,
-        "A7 subtype count inflated to " + std::to_string(stats.created_subtypes));
+    const size_t outgoing_subtypes = stats.created_subtypes - stats.incoming_subtypes;
+    require(outgoing_subtypes <= 1500,
+        "A7 outgoing subtype count inflated to " + std::to_string(outgoing_subtypes));
     require(stats.signature_misses <= 7000,
         "A7 subtype signature misses inflated to " + std::to_string(stats.signature_misses));
     const double construction_seconds = stats.elapsed_seconds;
@@ -996,6 +1056,10 @@ void runA7SubtypeReverseTest()
         }
         require(used_types.contains(subtype.type_id),
             "generated subtype " + std::to_string(subtype.type_id) + " is unused");
+        if (subtype.type_id >= stats.final_types - stats.incoming_subtypes) {
+            // These variants share forward data already covered by the original subtype.
+            continue;
+        }
         require(subtype.base_type_id < stats.initial_types,
             "generated subtype has invalid base type " + std::to_string(subtype.base_type_id));
         fpga::Tile* source = representativeTile(device, subtype.type_id);
@@ -1051,15 +1115,17 @@ void runA7SubtypeReverseTest()
         }
     }
 
-    require(checked_subtypes == stats.created_subtypes,
+    require(checked_subtypes == outgoing_subtypes,
         "not every generated subtype was reverse-tested");
     require(checked_connections != 0, "no subtype connections were reverse-tested");
     checkDeferredLoadsPreserveLocalTransitions(device, db);
     device.activateDeferredCBTypes();
+    checkReverseJumpTables(device);
     checkProgrammableBreakTransit(device);
     checkTopTerminationBackwardIndex(device, raw);
     std::cout << "A7 subtype reverse test: base_types=" << stats.initial_types
               << " subtypes=" << checked_subtypes
+              << " incoming_subtypes=" << stats.incoming_subtypes
               << " specialized_tiles=" << stats.specialized_tiles
               << " sources=" << checked_sources
               << " changed_sources=" << changed_sources

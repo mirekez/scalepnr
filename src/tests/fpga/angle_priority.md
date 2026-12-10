@@ -26,7 +26,8 @@ An alternate JOINT to the same SRC remains available on the next call.
 One free LOCAL can also provide an angle-ranked transit exit.
 A direct SRC is tried once when a LOCAL and a JOINT also lead to it.
 An occupied JOINT, a leased LOCAL and a reverse-only PIP cannot drive transit.
-The reverse cursor consumes every lane of its sole incoming direction in order.
+The reverse cursor consumes every SRC of its sole incoming offset.
+Multiple reverse offsets follow angle priority and then distance.
 
 ## History
 

@@ -778,11 +778,12 @@ Resource positions and routing-node positions are different identities; a cell p
 SRC/DST describe fabric roles, not the logical driver and sink. A terminal input LOCAL must not be treated as a jump.
 
 **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
-After selecting a SRC, `dst_by_src` resolves its numeric destination and grid displacement; the reverse incoming index lets backward tracing find its predecessors.
+After selecting a SRC, `dst_by_src` resolves its numeric destination and grid displacement. Backward tracing reads the incoming JUMPs for a DST from `src_by_dst`.
 Numeric jump IDs encode a nominal Tile offset and a lane. The name parser uses the technology map's representative offsets. Resolved jumps can span extra grid columns or rows and can exceed the encoded range. The synthetic routing puzzle packs its physical mesh offsets directly into the IDs.
 
 **Crossbar loading and type classification:** read database connectivity, compare configurations and group equal ones into shared `CBType` objects rather than copying a configuration into every Tile.
 Different numeric connectivity needs a different type/subtype; equal immutable tables and annotations can still share storage. Each Tile keeps its own mutable `CBState` occupancy and deadends.
+Fabric loading also resolves incoming LOCAL links, the maximum JUMP span, and the reverse Crossbar and DST direction masks. Routing uses those tables across calls to `routeDesign()`. A bounded search filters incoming JUMPs for its current window as it reads them.
 
 **Node names:** annotations for pin associations, diagnostics and export, not strings to search during crossbar routing.
 Numeric masks and resolved transitions determine whether a connection exists.
@@ -815,8 +816,8 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 **Grounding** connects the reached routing node to the mapped input LOCAL.
 Search stays in the same connection attempt when changing direction.
 `FastSearch.cpp` supplies ordered numeric Crossbar enumeration and
-`FastSearchEndpoints.cpp` supplies the typed endpoint search and the resolved
-incoming index.
+`FastSearchEndpoints.cpp` supplies the typed endpoint search and reads the loaded
+reverse topology.
 
 Ordinary routing may preempt eligible transit at Takeoff or Grounding.
 `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
@@ -898,11 +899,13 @@ active connection's enclosing call for its deadline or watchdog report. Failure
 reports preserve live state and show the failed path and node ownership.
 `routing_failure1.png` centers on the placed driver and `routing_failure2.png`
 centers on the placed sink. An unplaced endpoint has no image.
-`routing_failure3.png` centers on the failure location. Each PNG covers a 10 × 10
-Tile window, shifted inside the device near its edges. Each view highlights
-the failed net and `routing_failure.txt` records the requested image centers
-and the routing failure location. The report lists each placed endpoint's
-resource position and the numeric LOCAL nodes on its mapped Crossbars.
+`routing_failure3.png` centers on the midpoint of the placed driver and sink
+resource Tiles. Round each midpoint coordinate down to a Tile. Use the
+failure location as the overview center if either endpoint is unplaced.
+Each PNG covers a 10 × 10 Tile window, shifted inside the device near its edges.
+Each view highlights the failed net. `routing_failure.txt` records the image
+centers, the routing failure location, each placed endpoint's resource
+position and the numeric LOCAL nodes on its mapped Crossbars.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must
 finish the current admitted part before the next run. Earlier runs' placements
@@ -1259,7 +1262,7 @@ starts.
    to 10,000 states across the positions. Place a sink only after that
    proof succeeds, then use the proved route. If the search finds no such
    position, continue the driver trace from the original sink.
-   Trace backward from the mapped input through the numeric incoming index. Prioritize the angle toward the old source, then shorter hops within
+   Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
    the same direction. Use existing numeric mappings, not wire-name lookups.
    A rejected packing location does not reject the routing node: continue
    tracing from it. Direction-driven tracing does not prohibit revisiting a

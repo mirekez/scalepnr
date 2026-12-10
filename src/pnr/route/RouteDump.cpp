@@ -306,7 +306,7 @@ void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
                     << (target.incoming_dst_nodes == NodeMask{} ||
                         target.incoming_dst_nodes.testBit(entry.dst))
                     << " terminal_free=" << terminal_free << '\n';
-                const auto *sources = resolveBackwardSources(
+                const auto sources = resolveBackwardSources(
                     index, {target.coord.x, target.coord.y, entry.dst});
                 if (!sources || sources->empty())
                 {

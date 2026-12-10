@@ -449,8 +449,7 @@ static bool freeFanoutGroundingDisconnected(RouteDesign &router, Tile &sink,
     auto &fabric = Device::current();
     auto index = router.backwardResolveIndex(sink.coord, std::max(fabric.size_width, fabric.size_height));
     RouteEndpoints::prepareBackwardTrace(index);
-    const auto &topology = index.shared_cache ? index.shared_cache->trace : index.trace;
-    if (!topology.complete_local_topology)
+    if (!index.completeTopology())
         return false;
 
     using Node = std::tuple<Tile *, int, CBNodeNameType>;

@@ -30,6 +30,43 @@ struct TileLocalTarget
     int node = -1;
 };
 
+// Dedicated LOCAL transitions can land on any node kind. Keep the kind in
+// the key: a LOCAL and a SRC with the same numeric id are different resources.
+struct BackwardLocalKey
+{
+    int x = 0, y = 0;
+    CBNodeNameType type = CB_NODE_LOCAL;
+    int node = -1;
+    // Compare the coordinates, node namespace and number of two reverse LOCAL keys.
+    // Used for key equality in the backward local-source index.
+    bool operator==(const BackwardLocalKey &) const = default;
+};
+
+struct BackwardLocalKeyHash
+{
+    // Hash the coordinates and typed node for a reverse LOCAL lookup.
+    // Used by the backward local-source index keyed by BackwardLocalKey.
+    // Each multiplication mixes the preceding hash with the next coordinate or node field.
+    size_t operator()(const BackwardLocalKey &key) const
+    {
+        size_t hash = static_cast<uint32_t>(key.x);
+        for (int value : {key.y, int(key.type), key.node})
+            hash = hash * 0x9e3779b1U + static_cast<uint32_t>(value);
+        return hash;
+    }
+
+};
+
+struct BackwardLocalSource
+{
+    Tile *tile = nullptr;
+    int local = -1;
+};
+
+using BackwardLocalSources =
+    std::unordered_map<BackwardLocalKey, std::vector<BackwardLocalSource>,
+                       BackwardLocalKeyHash>;
+
 struct LocalRouteWireMapping
 {
     std::string route_type;
@@ -66,6 +103,7 @@ struct SubtypeBuildStats
     size_t initial_types = 0;
     size_t final_types = 0;
     size_t created_subtypes = 0;
+    size_t incoming_subtypes = 0;
     size_t specialized_tiles = 0;
     size_t signature_hits = 0;
     size_t signature_misses = 0;
@@ -106,10 +144,15 @@ struct Device
     std::unordered_map<std::string, std::vector<LocalRouteWireMapping>> local_route_wire_mappings;
     std::unordered_map<std::string, std::vector<RouteWireGraphEdge>> route_wire_graph;
     std::set<std::string> deferred_cb_types;
+    bool deferred_cb_types_pending = false;
     int size_width = 0;
     int size_height = 0;
     int cnt_regs = 0;
     int cnt_luts = 0;
+    BackwardLocalSources incoming_local_sources;
+    Coord maximum_jump_span{0, 0};
+    bool jumps_stay_on_routing_tiles = true;
+    bool reverse_topology_ready = false;
     std::vector<std::vector<Referable<Wire>>> wire_grid;
 //tilegrid.json
     void loadFromSpec(const std::string& spec_name, const std::string& pins_spec_name);
@@ -146,7 +189,14 @@ struct Device
                            absl::FunctionRef<bool(const TileLocalTarget&)> visit) const;
     std::vector<TileLocalTarget> resolveLocalTargets(const Tile& from, int local_node) const;
 
+    // Populate incoming JUMPs after resolving forward topology.
+    // Called by TileType population, deferred type activation and the captured fanout fixture.
+    size_t populateReverseRoutingTopology();
+
     static Device& current();
+
+private:
+    void populateIncomingLocalSources();
 };
 
 int testRouteSrcNodeByPhysicalWireName(CBType& cb_type, const std::string& wire);

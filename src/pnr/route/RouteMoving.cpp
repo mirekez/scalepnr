@@ -1542,8 +1542,8 @@ static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
                                          const RouteStartNodes &starts,
                                          std::span<Tile *const> targets, int hops)
 {
-    const auto &index = router.docking_resolved_arcs;
-    if (!router.docking_resolved_arcs_complete || !index.jumps_stay_on_indexed_tiles || targets.empty())
+    auto &device = router.fpga ? *router.fpga : fpga::Device::current();
+    if (!device.reverse_topology_ready || !device.jumps_stay_on_routing_tiles || targets.empty())
         return true;
 
     const auto axis_reachable = [hops](int delta, int span)
@@ -1555,13 +1555,13 @@ static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
     return std::ranges::any_of(starts, [&](const auto &start)
     {
         auto *tile = std::get<0>(start);
-        if (!index.processed_tiles.contains(tile))
+        if (device.routeTile(*tile) != tile)
             return true;
         return std::ranges::any_of(targets, [&](const Tile *target)
         {
             const Coord delta = target->coord - tile->coord;
-            return axis_reachable(delta.x, index.maximum_jump_span.x) &&
-                   axis_reachable(delta.y, index.maximum_jump_span.y);
+            return axis_reachable(delta.x, device.maximum_jump_span.x) &&
+                   axis_reachable(delta.y, device.maximum_jump_span.y);
         });
     });
 }
@@ -2743,7 +2743,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     countRouteSearchExpansion(RouteSearchEngine::backward_join);
                     if (type == CB_NODE_DST)
                     {
-                        const auto *sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
+                        const auto sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
                         return sources && std::ranges::any_of(*sources, [&](const auto &source)
                         {
                             return source.tile && source.tile->cb_type && bounds.contains(source.tile->coord) &&
@@ -2938,7 +2938,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             return false;
                         --grounding_work;
                         countRouteSearchExpansion(RouteSearchEngine::backward_join);
-                        const auto *sources = resolveBackwardSources(index,
+                        const auto sources = resolveBackwardSources(index,
                             {landing.coord.x, landing.coord.y, dst}, true);
                         if (!sources)
                             return false;
@@ -3000,7 +3000,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
                     if (reverse_paired)
                     {
-                        const auto *incoming = resolveBackwardSources(index,
+                        const auto incoming = resolveBackwardSources(index,
                             {target->coord.x, target->coord.y, entry.dst}, true);
                         if (!incoming)
                             return false;
@@ -3690,13 +3690,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 corridor.minimum.x, corridor.minimum.y, corridor.maximum.x, corridor.maximum.y);
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
             return PlacedGrounding::may_reach_start;
-        const auto &topology = index.shared_cache ? index.shared_cache->trace : index.trace;
-        if (bounded_forward_source && !excluded_local_link && topology.complete_local_topology)
+        if (bounded_forward_source && !excluded_local_link && index.completeTopology())
         {
             checked_takeoff_source = held_source;
             takeoff_suffix_revision = fpga::routeMutationRevision();
         }
-        if (!held_source && !has_physical_predecessor && topology.complete_local_topology)
+        if (!held_source && !has_physical_predecessor && index.completeTopology())
             local_grounding_revision = fpga::routeMutationRevision();
         if (held_source)
         {
@@ -5115,7 +5114,7 @@ static bool placementInputsCanGround(
             live[released.type].clearBit(released.node);
 
     const auto index = router.backwardResolveIndex(tile->coord, 0);
-    const auto &incoming = index.shared_cache->local_incoming;
+    const auto &incoming = index.incomingLocals();
     const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
     size_t work_left = moving_trace_budget;
     bool independent_check_interrupted = false;
@@ -10200,7 +10199,7 @@ static bool visitTrunkGrounding(
             {
                 if (!target.cb.dst_busy.nodes.testBit(entry.dst))
                     continue;
-                const auto *sources = resolveBackwardSources(*incoming_index,
+                const auto sources = resolveBackwardSources(*incoming_index,
                     {target.coord.x, target.coord.y, entry.dst}, true);
                 if (!sources)
                     continue;
@@ -12174,7 +12173,7 @@ bool RouteDesign::driverMoving(
                             {
                                 const auto &ingress = *projected_grounding;
                                 const auto at = ingress.tile->coord;
-                                const auto *incoming = resolveBackwardSources(backward_index,
+                                const auto incoming = resolveBackwardSources(backward_index,
                                     {at.x, at.y, ingress.dst}, true);
                                 const bool direct_takeoff = incoming && std::ranges::any_of(*incoming,
                                     [&](const auto &edge)
@@ -12291,8 +12290,8 @@ bool RouteDesign::driverMoving(
                         std::optional<absl::flat_hash_set<const Tile *>> short_takeoff_tiles;
                         const auto short_takeoff_can_feed = [&](int dst)
                         {
-                            if (fixed_takeoffs.empty() || !backward_index.shared_cache ||
-                                !backward_index.shared_cache->jumps_stay_on_indexed_tiles)
+                            if (fixed_takeoffs.empty() || !backward_index.completeTopology() ||
+                                !backward_index.jumpsStayOnRoutingTiles())
                                 return true;
                             if (!short_takeoff_tiles)
                             {
@@ -12309,7 +12308,7 @@ bool RouteDesign::driverMoving(
                                     }
                                 }
                             }
-                            const auto *incoming = resolveBackwardSources(backward_index,
+                            const auto incoming = resolveBackwardSources(backward_index,
                                 {target_tile->coord.x, target_tile->coord.y, dst}, true);
                             return incoming && std::ranges::any_of(*incoming, [&](const auto &edge)
                             {
@@ -12560,12 +12559,12 @@ bool RouteDesign::driverMoving(
                 std::to_string(backward_route.remaining_frontier) +
                 " diagnostic_incoming=" +
                 std::to_string(backward_route.diagnostic_incoming_sources) +
-                " diagnostic_cached=" +
-                std::to_string(backward_route.diagnostic_cached_sources) +
+                " diagnostic_all_sources=" +
+                std::to_string(backward_route.diagnostic_all_sources) +
                 " diagnostic_window=" +
                 std::to_string(backward_route.diagnostic_window_sources) +
-                " diagnostic_resolved=" +
-                std::to_string(backward_route.diagnostic_key_was_resolved) +
+                " diagnostic_loaded_topology=" +
+                std::to_string(backward_route.diagnostic_uses_loaded_topology) +
                 " diagnostic_depth=" +
                 std::to_string(backward_route.diagnostic_depth) +
                 " diagnostic_depth_limit=" +

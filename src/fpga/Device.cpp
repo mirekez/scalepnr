@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <tuple>
 #include <unordered_set>
 #include <unordered_map>
@@ -43,20 +44,17 @@ TileType* tileTypeFor(std::vector<TileType>& tile_types, const std::string& name
     return nullptr;
 }
 
+// Add a node and its wire annotation to a resolved jump with matching geometry.
+// Called by Device::applyTileConnSubtypes() and assignIncomingJumpTables().
+// Each entry has its own offset, CB type and coordinate basis to match before merging its mask.
 void addResolvedJumpBit(std::vector<CBType::ResolvedJump>& entries, Coord delta,
-                        uint16_t target_cb_type_id, int dst_node,
-                        const std::string& source_cb_type, int src_node,
-                        const std::string& target_cb_type,
-                        const std::string& dst_wire = std::string{},
-                        bool target_tile_coord = false)
+                        uint16_t target_cb_type_id, int node, std::string_view wire,
+                        bool target_tile_coord)
 {
-    (void)source_cb_type;
-    (void)src_node;
-    (void)target_cb_type;
-    if (target_cb_type_id == CB_INVALID_TYPE_ID || dst_node < 0 || dst_node >= CB_MAX_NODES) {
+    if (target_cb_type_id == CB_INVALID_TYPE_ID || node < 0 || node >= CB_MAX_NODES) {
         return;
     }
-    NodeMask bit = NodeMask{0,1} << dst_node;
+    NodeMask bit = NodeMask{0,1} << node;
     for (CBType::ResolvedJump& entry : entries) {
         if (entry.target_cb_type_id != target_cb_type_id) {
             continue;
@@ -64,8 +62,8 @@ void addResolvedJumpBit(std::vector<CBType::ResolvedJump>& entries, Coord delta,
         if (entry.delta.x == delta.x && entry.delta.y == delta.y
             && entry.target_tile_coord == target_tile_coord) {
             entry.dsts.nodes |= bit;
-            if (!dst_wire.empty()) {
-                entry.dst_wires[static_cast<uint16_t>(dst_node)] = dst_wire;
+            if (!wire.empty()) {
+                entry.dst_wires[static_cast<uint16_t>(node)] = wire;
             }
             return;
         }
@@ -73,8 +71,8 @@ void addResolvedJumpBit(std::vector<CBType::ResolvedJump>& entries, Coord delta,
     CBNodeState dsts{};
     dsts.nodes = bit;
     CBType::ResolvedJump entry{delta, target_cb_type_id, dsts, {}, target_tile_coord};
-    if (!dst_wire.empty()) {
-        entry.dst_wires[static_cast<uint16_t>(dst_node)] = dst_wire;
+    if (!wire.empty()) {
+        entry.dst_wires[static_cast<uint16_t>(node)] = wire;
     }
     entries.push_back(std::move(entry));
 }
@@ -1412,6 +1410,7 @@ Device& Device::current()
 
 void Device::loadFromSpec(const std::string& spec_name, const std::string& pins_spec_name)
 {
+    reverse_topology_ready = false;
     // tiles specs
     PNR_LOG("FPGA", "loadFromSpec, spec_name: '{}'", spec_name);
     auto phase_start = std::chrono::steady_clock::now();
@@ -1493,6 +1492,7 @@ void Device::loadFromSpec(const std::string& spec_name, const std::string& pins_
     log_phase("loadTileSiteNames");
     assignAttachedCbTiles(tile_grid);
     log_phase("assignAttachedCbTiles");
+    deferred_cb_types_pending = !deferred_cb_types.empty();
     applyTileConnSubtypes();
     log_phase("applyTileConnSubtypes");
     rebuildSparseRoutingMap();
@@ -1517,8 +1517,10 @@ void Device::applyTileConnSubtypes()
     last_subtype_build = {};
     last_subtype_build.initial_types = cb_types.size();
     if (tile_grid.empty() || tileconn_rules.empty()) {
-        last_subtype_build.final_types = cb_types.size();
         rebuildIncomingDstMasks();
+        last_subtype_build.incoming_subtypes = populateReverseRoutingTopology();
+        last_subtype_build.created_subtypes = last_subtype_build.incoming_subtypes;
+        last_subtype_build.final_types = cb_types.size();
         return;
     }
 
@@ -1895,10 +1897,7 @@ void Device::applyTileConnSubtypes()
             overridden_src[src_node] = true;
         }
         addResolvedJumpBit(cb_type.dst_by_src[src_node], delta,
-                           target_cb_type.type_id, dst_node,
-                           cb_type.name, src_node, target_cb_type.name,
-                           dst_wire,
-                           target_tile_coord);
+                           target_cb_type.type_id, dst_node, dst_wire, target_tile_coord);
         addSrcPriorityDelta(cb_type, src_node, delta);
         cb_type.derived_masks_valid = false;
     };
@@ -2640,8 +2639,7 @@ void Device::applyTileConnSubtypes()
                                         full_path);
                                 }
                                 addResolvedJumpBit(candidate.dst_by_src[src_node], full_outbound_delta,
-                                    target_base_id, target_dst_node, candidate.name, src_node,
-                                    cb_types[target_base_id].name, final_target_wire, true);
+                                    target_base_id, target_dst_node, final_target_wire, true);
                                 addSrcPriorityDelta(candidate, src_node, full_outbound_delta);
                                 candidate.derived_masks_valid = false;
                                 changed = true;
@@ -2796,6 +2794,7 @@ void Device::applyTileConnSubtypes()
     }
 
     rebuildIncomingDstMasks(true);
+    last_subtype_build.incoming_subtypes = populateReverseRoutingTopology();
     created_subtypes = cb_types.size() - last_subtype_build.initial_types;
     specialized_tiles = std::ranges::count_if(tile_grid, [&](const Tile& tile) {
         return tile.cb_type && tile.cb_type->type_id >= last_subtype_build.initial_types
@@ -2824,8 +2823,8 @@ void Device::applyTileConnSubtypes()
         PNR_LOG("FPGA", "tileconn invalid unresolved source total={}", invalid_src_count);
     }
 
-    PNR_LOG("FPGA", "applyTileConnSubtypes created {} CBType subtypes for {} specialized tiles; sig_hit={} sig_miss={} target_calls={} target_ok={} target_fail={} bfs_pops={} edge_calls={} edge_returned={} phase_s(signature={:.3f},copy={:.3f},mapping={:.3f},target={:.3f},dedup={:.3f})",
-        created_subtypes, specialized_tiles,
+    PNR_LOG("FPGA", "applyTileConnSubtypes created {} CBType subtypes, including {} for incoming JUMPs, for {} specialized tiles; sig_hit={} sig_miss={} target_calls={} target_ok={} target_fail={} bfs_pops={} edge_calls={} edge_returned={} phase_s(signature={:.3f},copy={:.3f},mapping={:.3f},target={:.3f},dedup={:.3f})",
+        created_subtypes, last_subtype_build.incoming_subtypes, specialized_tiles,
         signature_cache_hits, signature_cache_misses,
         target_dst_calls, target_dst_success, target_dst_failed,
         target_dst_bfs_pops, valid_edges_calls, valid_edges_returned,
@@ -2918,8 +2917,186 @@ void Device::rebuildSparseRoutingMap()
         crossbars, sparse_crossbars, sparse_resources, SPARSE_ROUTING_TILE_LOAD_MAX);
 }
 
+namespace {
+
+struct IncomingJump
+{
+    uint16_t dst;
+    int dx;
+    int dy;
+    uint16_t source_base_type;
+    uint16_t src;
+    std::string_view source_wire;
+
+    auto operator<=>(const IncomingJump&) const = default;
+};
+
+// Collect exact incoming JUMPs from the resolved forward topology of each routing Tile.
+// Called by Device::populateReverseRoutingTopology().
+// Each SRC may resolve several physical landings whose actual Tile offsets must be recorded.
+std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device)
+{
+    device.maximum_jump_span = {0, 0};
+    device.jumps_stay_on_routing_tiles = true;
+    std::vector<std::vector<IncomingJump>> incoming(device.tile_grid.size());
+    for (Tile& source : device.tile_grid) {
+        if (!source.cb_type || device.routeTile(source) != &source) continue;
+        for (const auto& [src, entries] : source.cb_type->dst_by_src.values) {
+            if (entries.empty()) continue;
+            const auto* name = source.cb_type->internedNodeName(CB_NODE_SRC, src);
+            const std::string_view source_wire = name ? name->view() : std::string_view{};
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget target;
+            while (device.nextJumpTarget(source, src, cursor, target)) {
+                // Use exact Tile coordinates in both directions, including resource-side landings.
+                const Coord at = target.tile->coord;
+                const Coord backward = source.coord - at;
+                auto& span = device.maximum_jump_span;
+                span.x = std::max(span.x, std::abs(backward.x));
+                span.y = std::max(span.y, std::abs(backward.y));
+                if (device.jumps_stay_on_routing_tiles && at != target.tile->cb_coord &&
+                    device.routeTile(*target.tile) != target.tile) {
+                    device.jumps_stay_on_routing_tiles = false;
+                }
+                incoming[at.y * device.grid_spec.size.x + at.x].push_back({
+                    static_cast<uint16_t>(target.dst_node), backward.x, backward.y,
+                    cbBaseTypeId(source.cb_type), src, source_wire});
+            }
+        }
+    }
+    return incoming;
+}
+
+// Assign each Tile a CB type with its exact incoming JUMPs, sharing equal tables across types.
+// Called by Device::populateReverseRoutingTopology().
+void assignIncomingJumpTables(Device& device, std::vector<std::vector<IncomingJump>>& incoming)
+{
+    auto& types = device.cb_types;
+    std::vector<uint16_t> type_ids(device.tile_grid.size(), CB_INVALID_TYPE_ID);
+    std::vector<size_t> tile_order, attached_tiles;
+    tile_order.reserve(type_ids.size());
+    for (size_t index = 0; index < type_ids.size(); ++index) {
+        const auto& tile = device.tile_grid[index];
+        if (!tile.cb_type) continue;
+        type_ids[index] = tile.cb_type->type_id;
+        if (tile.coord == tile.cb_coord) tile_order.push_back(index);
+        else attached_tiles.push_back(index);
+    }
+    // Keep each existing type ID on a physical Crossbar when the type is also used by attached Tiles.
+    tile_order.insert(tile_order.end(), attached_tiles.begin(), attached_tiles.end());
+
+    struct IncomingLayout {
+        CBType::ResolvedJumpTable jumps;
+        CBType::StateTable directions;
+    };
+    std::map<std::vector<IncomingJump>, IncomingLayout> tables;
+    std::vector<std::unordered_map<const IncomingLayout*, uint16_t>> variants(types.size());
+    for (CBType& type : types) {
+        type.src_by_dst.clear();
+        type.incoming_dsts_by_direction.clear();
+    }
+    for (size_t index : tile_order) {
+        const uint16_t id = type_ids[index];
+        auto& jumps = incoming[index];
+        std::ranges::sort(jumps);
+        auto [layout, new_layout] = tables.try_emplace(std::move(jumps));
+        auto& table = layout->second;
+        if (new_layout) {
+            for (const IncomingJump& jump : layout->first) {
+                const Coord offset{jump.dx, jump.dy};
+                addResolvedJumpBit(table.jumps[jump.dst], offset, jump.source_base_type,
+                    jump.src, jump.source_wire, true);
+                table.directions[CBType::hopDirectionIndex(offset)].nodes.setBit(jump.dst);
+            }
+            for (auto& [dst, arrivals] : table.jumps.values.write()) {
+                std::ranges::sort(arrivals, {}, [](const CBType::ResolvedJump& entry) {
+                    const auto [x, y] = entry.delta;
+                    return std::tuple{int64_t(x) * x + int64_t(y) * y, y, x, entry.target_cb_type_id};
+                });
+            }
+        }
+
+        auto& by_layout = variants[id];
+        auto [variant, new_variant] = by_layout.try_emplace(&table, id);
+        if (new_variant) {
+            if (by_layout.size() > 1) {
+                PNR_ASSERT(types.size() < CB_INVALID_TYPE_ID, "too many CB subtypes: {}", types.size());
+                CBType copy = types[id];
+                copy.base_type_id = cbBaseTypeId(&types[id]);
+                copy.type_id = static_cast<uint16_t>(types.size());
+                variant->second = copy.type_id;
+                types.push_back(std::move(copy));
+            }
+            types[variant->second].src_by_dst = table.jumps;
+            types[variant->second].incoming_dsts_by_direction = table.directions;
+        }
+        type_ids[index] = variant->second;
+    }
+
+    for (size_t index = 0; index < type_ids.size(); ++index) {
+        if (type_ids[index] == CB_INVALID_TYPE_ID) continue;
+        auto& tile = device.tile_grid[index];
+        tile.cb_type = tile.cb.type = &types[type_ids[index]];
+    }
+}
+
+// Invert each distinct set of Crossbar arcs once and share it across loaded subtypes.
+// Called by Device::populateReverseRoutingTopology().
+void populateBackwardCrossbarMasks(Device& device)
+{
+    std::map<std::array<uintptr_t, 10>, std::shared_ptr<const CBType::BackwardMasks>> masks;
+    for (CBType& type : device.cb_types) {
+        const std::array tables{&type.dst_src, &type.local_src, &type.joint_src, &type.dst_local,
+            &type.dst_joint, &type.local_local, &type.local_joint, &type.joint_local, &type.joint_joint,
+            &type.src_joint};
+        std::array<uintptr_t, tables.size()> key;
+        std::ranges::transform(tables, key.begin(), [](const CBType::StateTable* table) {
+            return reinterpret_cast<uintptr_t>(&table->values.read());
+        });
+        auto [entry, inserted] = masks.try_emplace(key);
+        if (inserted) entry->second = std::make_shared<const CBType::BackwardMasks>(type.buildBackwardMasks());
+        type.backward_masks = entry->second;
+    }
+}
+
+}
+
+// Index dedicated LOCAL links by the exact destination Tile and typed node.
+// Called by Device topology population and LOCAL-link rebuilding.
+// Each resolved link can have a different source and destination Tile.
+void Device::populateIncomingLocalSources()
+{
+    incoming_local_sources.clear();
+    for (Tile& source : tile_grid) {
+        if (!source.cb_type) continue;
+        for (const auto& [local, entries] : source.cb_type->local_by_local.values) {
+            if (entries.empty()) continue;
+            visitLocalTargets(source, local, [&](const TileLocalTarget& target) {
+                const auto at = target.tile->coord;
+                incoming_local_sources[{at.x, at.y, target.node_type, target.node}].push_back({&source, local});
+                return false;
+            });
+        }
+    }
+}
+
+// Populate the reverse fabric topology and return the number of inbound subtype splits.
+// Called by Device::applyTileConnSubtypes() and Device::activateDeferredCBTypes().
+size_t Device::populateReverseRoutingTopology()
+{
+    reverse_topology_ready = false;
+    const size_t original_types = cb_types.size();
+    auto incoming = collectIncomingJumps(*this);
+    assignIncomingJumpTables(*this, incoming);
+    populateBackwardCrossbarMasks(*this);
+    populateIncomingLocalSources();
+    reverse_topology_ready = true;
+    return cb_types.size() - original_types;
+}
+
 void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
 {
+    reverse_topology_ready = false;
     using JumpPair = std::pair<uint16_t, uint16_t>;
     std::vector<std::vector<JumpPair>> candidates(cb_types.size());
     if (reclassify_internal_jumps)
@@ -3366,6 +3543,7 @@ void Device::loadCBFromSpec(const std::string& spec_name, TechMap& map,
                             const std::vector<std::string>& constant_one_nodes,
                             const std::vector<std::string>& constant_zero_nodes)
 {
+    if (!tile_grid.empty()) reverse_topology_ready = false;
     // crossbars
     PNR_LOG("FPGA", "loadCBFromSpec, spec_name: '{}'", spec_name);
     TileTypesSpec spec;
@@ -3434,6 +3612,7 @@ void Device::loadCBFromSpec(const std::string& spec_name, TechMap& map,
             if (auto* type = exactCBTypeFor(cb_types, name)) removeIntraCrossbarJumpLandings(*type);
             deferred_cb_types.insert(name);
         }
+        deferred_cb_types_pending = true;
         rebuildLocalTransitions();
     }
     const char* debug_dst_text = std::getenv("SCALEPNR_DEBUG_CB_DST");
@@ -3696,10 +3875,16 @@ void Device::rebuildLocalTransitions()
             type.local_by_local = cb_types[type.base_type_id].local_by_local;
         }
     }
+    if (reverse_topology_ready && !deferred_cb_types_pending) populateIncomingLocalSources();
 }
 
+// Activate dedicated Crossbar types and refresh the reverse JUMPs for the resulting topology.
+// Called by RouteClocks::routeDesign() and the subtype regression.
+// Each physical Tile needs the type matching its loaded resource name and the resulting incoming links.
 void Device::activateDeferredCBTypes()
 {
+    if (!deferred_cb_types_pending) return;
+
     // Activate only explicitly deferred exact types; no name-based lookup is
     // performed by routing after this load-time transition.
     size_t matching_tiles = 0;
@@ -3720,6 +3905,8 @@ void Device::activateDeferredCBTypes()
         tile.cb_full_name = tile.full_name;
         ++activated_tiles;
     }
+    populateReverseRoutingTopology();
+    deferred_cb_types_pending = false;
     PNR_LOG("FPGA", "activateDeferredCBTypes deferred={} matching_tiles={} activated_tiles={}",
         deferred_cb_types.size(), matching_tiles, activated_tiles);
 }
