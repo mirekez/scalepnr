@@ -56,6 +56,7 @@ struct Mesh
 
     Mesh();
     Mesh(int width, int height);
+    Mesh(int width, int height, bool populate_background);
     fpga::Tile &tile(Coord at);
     void packable(Coord at);
     rtl::Inst &cell(Coord at, std::string_view name,

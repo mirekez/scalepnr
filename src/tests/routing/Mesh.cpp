@@ -63,10 +63,17 @@ Mesh::Mesh() : Mesh(10, 10)
 // Build the standard-size routing fixture.
 // Used by regressions that exercise short routes and nearby Tiles.
 
-Mesh::Mesh(int width, int height)
+Mesh::Mesh(int width, int height) : Mesh(width, height, true)
 {
-    require(width >= 2 && width % 2 == 0 && height >= 1,
-            "the test mesh requires a horizontal neighbor for every Tile");
+}
+// Build a synthetic routing mesh with a protected background lane on each Tile.
+// Called by the standard-size constructor and the numbered routing fixtures.
+
+Mesh::Mesh(int width, int height, bool populate_background)
+{
+    require(width >= 1 && height >= 1, "the test mesh must have at least one Tile");
+    require(!populate_background || width % 2 == 0,
+            "background lanes require a horizontal neighbor for every Tile");
     device.tile_grid.clear();
     device.cb_types.clear();
     device.tile_types.clear();
@@ -118,6 +125,9 @@ Mesh::Mesh(int width, int height)
     router.route_preemption_enabled = false;
     router.route_recursion_budget = router.iteration_limit = router.route_suffix_depth_limit = 80;
 
+    if (!populate_background)
+        return;
+
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x)
         {
@@ -138,8 +148,8 @@ Mesh::Mesh(int width, int height)
         }
 
 }
-// Initialize the fixture Crossbars and occupy one physical lane in every Tile.
-// Used by all routing engine regressions.
+// Initialize the fixture Crossbars and install background lanes when requested.
+// Called by the synthetic mesh constructor and by captured routing fixtures.
 
 fpga::Tile &Mesh::tile(Coord at)
 {
