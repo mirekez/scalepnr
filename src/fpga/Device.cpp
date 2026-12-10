@@ -193,17 +193,18 @@ int countBits(const NodeMask& mask)
 
 bool debugResolveJumpCoord(const Coord& coord)
 {
-    const char* text = std::getenv("SCALEPNR_DEBUG_RESOLVE_JUMP");
-    if (!text || !*text) {
-        return false;
-    }
-    int x = 0;
-    int y = 0;
-    if (std::sscanf(text, "%d,%d", &x, &y) != 2) {
-        return false;
-    }
-    return coord.x == x && coord.y == y;
+    static const auto configured_tile = []() -> std::optional<Coord> {
+        const char* text = std::getenv("SCALEPNR_DEBUG_RESOLVE_JUMP");
+        Coord tile{};
+        if (text && std::sscanf(text, "%d,%d", &tile.x, &tile.y) == 2) {
+            return tile;
+        }
+        return std::nullopt;
+    }();
+    return configured_tile && coord == *configured_tile;
 }
+// Match the configured startup diagnostic Tile without reading the environment for each JUMP.
+// Called by Device::resolveJump(), Device::nextJumpTarget() and Device::resolveJumpToward().
 
 bool debugTileConnCoord(const Coord& coord)
 {

@@ -1138,6 +1138,47 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         // Resolve each physical mapping because different arrivals have separate live leases.
         if (remaining == 1)
         {
+            const bool has_free_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+            const auto can_reach_source = [&](int src)
+            {
+                int second_joint = -1;
+                return links.sources.testBit(src) ||
+                    (has_free_joint && selectGroundingJoint(tile, kind, node, src,
+                                                          second_joint, false) != -2) ||
+                    findGroundingLocalRelay(crossbar, src, available_locals,
+                                            [](int) { return false; }) >= 0;
+            };
+            // Check a direct or compact typed path from the current node to a candidate SRC.
+            // Called by the loaded and explicit-topology last-JUMP checks in mark_short_arrivals().
+            if (complete_index)
+            {
+                if (!options.respectsForwardBounds(tile.coord, target_tile.coord, target_tile.coord))
+                    return;
+                const auto offset = tile.coord - target_tile.coord;
+                const auto direction = fpga::CBType::hopDirectionIndex(offset);
+                const auto &target_crossbar = *target_tile.cb_type;
+                const auto &direction_arrivals = target_crossbar.incoming_dsts_by_direction.get(direction).nodes;
+                if (direction_arrivals != NodeMask{})
+                    options.inspect(target_tile.coord);
+                const auto available = direction_arrivals & ~(target_tile.cb.dst_busy.nodes | arrivals);
+                available.for_each_set_bit([&](int dst)
+                {
+                    if (options.stopped())
+                        return true;
+                    for (const auto &jump : target_crossbar.src_by_dst.get(dst))
+                    {
+                        if (jump.delta != offset)
+                            continue;
+                        if ((jump.dsts.nodes & ~tile.cb.src_busy.nodes).for_each_set_bit(can_reach_source))
+                        {
+                            arrivals.setBit(dst);
+                            break;
+                        }
+                    }
+                    return false;
+                });
+                return;
+            }
             const auto owning_crossbar = [](const fpga::Tile &tile)
             {
                 return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
@@ -1146,7 +1187,6 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             // Called by mark_short_arrivals() for both ends of a Crossbar-relative mapping.
             const auto tile_offset = target_tile.coord - tile.coord;
             const auto crossbar_offset = owning_crossbar(target_tile) - owning_crossbar(tile);
-            const bool has_free_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
             for (const auto &[src, mappings] : crossbar.dst_by_src.values)
             {
                 if (options.stopped())
@@ -1158,14 +1198,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                             (mapping.target_tile_coord ? tile_offset : crossbar_offset);
                     }))
                     continue;
-                int second_joint = -1;
-                if (!links.sources.testBit(src) &&
-                    (!has_free_joint || selectGroundingJoint(tile, kind, node, src,
-                                                         second_joint, false) == -2) &&
-                    findGroundingLocalRelay(crossbar, src, available_locals,
-                                            [](int) { return false; }) < 0)
-                    continue;
-                visit_departure(src);
+                if (can_reach_source(src))
+                    visit_departure(src);
             }
             return;
         }
