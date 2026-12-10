@@ -4602,6 +4602,19 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     // Read the occupancy that would remain after admitting the complete requester and its replacements.
     // Called for each departure, arrival, and terminal node during proveReplacementSuffix().
 
+    const auto landing_occupied = [&](const Tile &tile, int dst)
+    {
+        if (const auto claimed = reserved.find(tile.coord);
+            claimed != reserved.end() && claimed->second[CB_NODE_DST].testBit(dst))
+            return true;
+        if (const auto freed = released.find(tile.coord);
+            freed != released.end() && freed->second[CB_NODE_DST].testBit(dst))
+            return false;
+        return tile.cb.dst_busy.nodes.testBit(dst);
+    };
+    // Check one landing DST under the requester and victim leases.
+    // Called by can_follow_jump() before following a physical JUMP.
+
     constexpr size_t max_states = 32768;
     size_t states = 0;
     const auto stopped = [&]
@@ -4759,7 +4772,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             locals.setBit(reservation.first);
         const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived)
         {
-            if ((arrived != last && occupied(destination, CB_NODE_DST).testBit(arrived.node)) ||
+            if ((arrived != last && landing_occupied(destination, arrived.node)) ||
                 overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
                 return false;
             const size_t remaining_jumps = distances.minimum(arrived);
