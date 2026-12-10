@@ -1100,13 +1100,16 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         return true;
 
     const size_t remaining_hops = depth_limit - depth;
-    if (iterativeFastSearch(arrival_tile.coord, destination, remaining_hops,
-        [&](size_t limit, bool &pass_cutoff)
+    const bool joined = depth == 0
+        ? follow(CrossbarTransit::bridged, depth_limit, cutoff)
+        : iterativeFastSearch(arrival_tile.coord, destination, remaining_hops,
+            [&](size_t limit, bool &pass_cutoff)
         {
-            const bool joined = follow(CrossbarTransit::bridged, depth + limit, pass_cutoff);
+            const bool found = follow(CrossbarTransit::bridged, depth + limit, pass_cutoff);
             cutoff |= pass_cutoff && limit == remaining_hops;
-            return joined;
-        }, search_stopped))
+            return found;
+        }, search_stopped);
+    if (joined)
         return true;
 
     if (!retained_anchors && !search_stopped() && markDeadend(arrival_tile, arrival_dst, index))
@@ -1133,8 +1136,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     result.expansion_limit_reached = false;
     RouteSearchBudget budget{"fastSearchBackward"};
     bool cutoff = false;
-    const size_t step = fastSearchStep(ingress.tile->coord,
-        trace.fixed_driver_position.value_or(source_hint));
+    const auto destination = trace.fixed_driver_position.value_or(source_hint);
+    const size_t step = fastSearchStep(ingress.tile->coord, destination);
     const size_t depth_limit = std::min(10 * step, hop_limit);
     const auto &device = fpga::Device::current();
     const bool scan_placements = trace.engine == RouteSearchEngine::moving_trunk &&
@@ -1225,26 +1228,24 @@ bool TraceRouteBackward::IngressVisitor::operator()(
             cutoff = true;
         }
     }
-    if (!joined && trace.retained_anchors)
+    if (!joined && (trace.retained_anchors || !check_short || cutoff))
     {
         // Try other arrivals at the current depth before following a long detour.
         const auto try_depth = [&](size_t hops, bool &pass_cutoff)
         {
             return trace_ingress(hops, remaining_expansions, pass_cutoff);
         };
-        // Search one retained-suffix depth with the root timer and remaining states.
+        // Search one backward depth with the root timer and remaining states.
         // Called by iterativeFastSearch() for each reached depth boundary.
         const auto stop_depths = [&]
         {
             return stopped || RouteSearchBudget::expired(&budget);
         };
-        // Stop reopening the retained ingress after the root allowance expires.
-        // Called by iterativeFastSearch() between retained-suffix passes.
-        joined = iterativeFastSearch(ingress.tile->coord, source_hint, depth_limit,
+        // Stop reopening the ingress after the root allowance expires.
+        // Called by iterativeFastSearch() between all backward passes.
+        joined = iterativeFastSearch(ingress.tile->coord, destination, depth_limit,
                                      try_depth, stop_depths);
     }
-    else if (!joined && (!check_short || cutoff))
-        joined = trace_ingress(depth_limit, remaining_expansions, cutoff);
     const size_t used = ingress_limit - remaining_expansions;
     result.expansions_used += used;
     if (moving_work)
@@ -1262,7 +1263,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Check alternate placement depths and narrow eligible driver sites within the same ingress allowance.
+// Step backward depth toward a placed driver, a placement hint or a retained branch within one ingress allowance.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.

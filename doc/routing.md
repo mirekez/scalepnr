@@ -536,11 +536,14 @@ the call computes `STEP = max(1, ceil(1.5 × square_distance))` using its
 own Tile and the destination. It tries bridged paths within STEP physical
 hops. A branch cut off by that bound can be tried again under 2 × STEP,
 3 × STEP, and up to 10 × STEP, within the enclosing hop limit.
-The root caps physical depth at ten times its STEP, subject to any smaller
-depth supplied by the caller. All passes share the root timer and state
-allowance. A backward root also charges each forward Takeoff join against
-that allowance. The Takeoff can use only the JUMPs left after counting the
-backward suffix. Endpoint checks and the active Tile visit limit also apply.
+Forward and backward roots compute STEP from their own start and target.
+After any bounded endpoint probes, they search at STEP, 2 × STEP, and up to
+10 × STEP, subject to any smaller depth supplied by the caller. They deepen
+only when a branch reached the current depth limit. The same schedule applies
+to Takeoff and Grounding after a direction switch. All passes share the root
+timer and state allowance. A backward root charges each forward Takeoff join
+against that allowance. The Takeoff can use only the JUMPs left after counting
+the backward suffix. Endpoint checks and the active Tile visit limit also apply.
 Check short routes first for exact Takeoffs, including a Grounding DST on
 the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
 the exact DST. Leave other arrivals eligible when the search deepens.
@@ -558,13 +561,13 @@ and require free transit after it. A complete component rules out
 unconnected first arrivals before their occupied leases are evaluated.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
-checks the short sink arrivals that the anchor can reach in at most two physical
-JUMPs. The reverse proof checks each connected node's live lease.
-On the first broader pass, check each hop depth through STEP before deepening.
-Each depth tries compact entries, then typed entries with available LOCALs
-and JOINTs. Inside the direction switch window, the short screen already
-covers compact paths through two JUMPs. At the final hop, test the exact
-anchor without expanding unrelated predecessors. When the anchor is inside
+screens short sink arrivals before the broader search. Inside the direction
+switch window, the screen can follow up to three physical JUMPs within the
+caller's depth limit. Compact-only requests cap the screen at two. The reverse
+proof checks each connected node's live lease.
+The broader search starts at STEP. Each pass tries compact entries, then typed
+entries with available LOCALs and JOINTs. At the final hop, test the exact anchor
+before expanding unrelated predecessors. When the anchor is inside
 the sink window, Grounding can follow a JUMP between two Tiles in that window.
 Elsewhere, a JUMP can cross or move away from the anchor by up to five Tiles
 on each axis. A path outside that allowance can move closer or keep that
@@ -821,8 +824,7 @@ requester's resources aside in its search masks, and proves replacement
 suffixes from surviving source-connected prefixes. Each additional
 replacement respects the previous proofs. Start with the longest usable
 prefix and try earlier source-connected arrivals if needed. The replacement
-trace increases its hop limit one JUMP at a time through the first STEP.
-Later passes increase by STEP. All passes spend one shared state allowance.
+trace uses the same STEP schedule and spends one shared state allowance.
 Backward Moving gives each complete endpoint candidate up to 4,000
 replacement states, shared across every affected binding. A refused
 candidate leaves its owners in place and the next candidate starts with a

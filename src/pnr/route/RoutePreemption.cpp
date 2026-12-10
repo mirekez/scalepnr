@@ -4548,24 +4548,27 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     const bool use_jump_span = router.docking_resolved_arcs_complete &&
         index.jumps_stay_on_indexed_tiles &&
         index.processed_tiles.contains(device.getTile(first.tile.x, first.tile.y));
-    const auto can_cover_distance = [&](Coord from, size_t hops)
+    const auto minimum_distance_hops = [&](Coord from)
     {
         if (!use_jump_span)
-            return true;
-        const auto within_hops = [hops](int delta, int span)
+            return size_t{0};
+        const auto axis_hops = [](int delta, int span)
         {
             const size_t distance = std::abs(delta);
-            return distance == 0 || (span > 0 && (distance - 1) / size_t(span) < hops);
+            if (distance == 0)
+                return size_t{0};
+            return span > 0 ? (distance - 1) / size_t(span) + 1 : std::numeric_limits<size_t>::max();
         };
-        // Determine whether the remaining JUMPs can cover one axis.
-        // Called for both axes by can_cover_distance().
+        // Compute the optimistic JUMP count to cover one axis.
+        // Called for both axes by minimum_distance_hops().
         const Coord delta = last.tile - from;
-        return within_hops(delta.x, index.maximum_jump_span.x) &&
-               within_hops(delta.y, index.maximum_jump_span.y);
+        return std::max(axis_hops(delta.x, index.maximum_jump_span.x),
+                        axis_hops(delta.y, index.maximum_jump_span.y));
     };
-    // Reject a physical displacement that exceeds the indexed span of the remaining JUMPs.
-    // Called at the retained origin and for each proposed landing in proveReplacementSuffix().
-    if (!can_cover_distance(first.tile, max_hops))
+    // Bound the distance that the indexed physical JUMPs can cover.
+    // Called at the retained origin and for each proposed continuation in proveReplacementSuffix().
+    const size_t minimum_hops = minimum_distance_hops(first.tile);
+    if (minimum_hops == std::numeric_limits<size_t>::max() || minimum_hops > max_hops)
         return false;
 
     const auto finish = device.getTile(last.tile.x, last.tile.y);
@@ -4776,7 +4779,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
                 return false;
             const size_t remaining_jumps = distances.minimum(arrived);
-            if (remaining_jumps < depth && can_cover_distance(arrived.tile, depth - 1))
+            if (remaining_jumps < depth && minimum_distance_hops(arrived.tile) < depth)
                 return true;
             cutoff |= remaining_jumps != std::numeric_limits<size_t>::max();
             return false;
@@ -4858,8 +4861,11 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
         depth_progress.next_hops = 1;
     }
-    if (wider && !distances.measured && !can_depart())
+    if (!distances.measured && (wider || max_hops > quick_replacement_hops) && !can_depart())
+    {
+        depth_progress.exhausted = !stopped();
         return false;
+    }
     if (tries_local)
     {
         if (max_hops > quick_replacement_hops)
@@ -4871,8 +4877,22 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         }
     }
 
-    const size_t depth = std::min(max_hops, 10 * fastSearchStep(first.tile, last.tile));
-    bool first_pass = true;
+    const size_t step = fastSearchStep(first.tile, last.tile);
+    const size_t depth = std::min(max_hops, 10 * step);
+    const size_t direct_depth = std::max(quick_replacement_hops, minimum_hops);
+    // Probe the shortest feasible distance before measuring a larger reverse component.
+    if (direct_depth < std::min(step, depth) && depth_progress.next_hops <= direct_depth)
+    {
+        bool cutoff = false;
+        if (trace(trace, first, direct_depth, cutoff))
+            return true;
+        if (stopped())
+            return false;
+        depth_progress.next_hops = direct_depth + 1;
+        depth_progress.exhausted = !cutoff;
+        if (depth_progress.exhausted)
+            return false;
+    }
     return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
     {
         if (limit < depth_progress.next_hops)
@@ -4880,29 +4900,19 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             cutoff = true;
             return false;
         }
-        const size_t first_limit = first_pass ? std::max(size_t{1}, depth_progress.next_hops) : limit;
-        first_pass = false;
-        for (size_t hops = first_limit; hops <= limit; ++hops)
+        if (wider || limit > quick_replacement_hops)
+            measure_distances();
+        if (trace(trace, first, limit, cutoff))
+            return true;
+        if (!stopped())
         {
-            if (wider || hops > quick_replacement_hops)
-                measure_distances();
-            cutoff = false;
-            if (trace(trace, first, hops, cutoff))
-                return true;
-            if (stopped())
-                break;
-            depth_progress.next_hops = hops + 1;
-            if (!cutoff)
-            {
-                depth_progress.exhausted = true;
-                break;
-            }
+            depth_progress.next_hops = limit + 1;
+            depth_progress.exhausted = !cutoff;
         }
-
         return false;
     }, stopped);
 }
-// Prove a replacement under the retained route's Tile visits and the live lease projection.
+// Step the replacement depth under the retained route's Tile visits and the live lease projection.
 // Called by proveTransitReturn() and the retained-origin, sibling-origin and shared-suffix searches in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,

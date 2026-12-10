@@ -152,7 +152,7 @@ set(routing_engine_cases
     7.76_moving_grounds_retained_branch_through_wider_detour
     7.77_moving_tries_nearby_return_before_same_crossbar
     7.78_moving_probes_wider_displaced_output
-    7.79_moving_checks_nearby_input_after_grounding_limit
+    7.79_moving_reconnects_nearby_input_with_short_grounding
     7.80_moving_checks_wider_remote_retained_grounding
     7.81_moving_checks_wider_fixed_input_before_preemption
     7.82_retained_grounding_checks_later_predecessor

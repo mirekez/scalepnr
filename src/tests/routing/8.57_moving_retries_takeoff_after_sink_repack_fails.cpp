@@ -1,5 +1,7 @@
 #include "Mesh.h"
 
+#include <algorithm>
+
 namespace routing_engines
 {
 
@@ -29,12 +31,14 @@ void case857()
     router.route_preemption_enabled = true;
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
-    const auto before = work(Engine::preemption_replacement);
     std::string reason;
     const bool routed = router.routeWithDriverMoving(requester, nullptr, &reason);
     require(routed, reason);
-    require(work(Engine::preemption_replacement) > before,
-            "Moving skipped the incumbent's replacement proof");
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+    {
+        return event.contains("TRUNK_LEASE_REJECT phase=replacement_proof ") &&
+               event.contains(requester.net_name) && event.contains("occupied_takeoff=true");
+    }), "Moving did not reject the occupied Takeoff during replacement proof");
     require(requester.from->coord == relocated_driver && requester.to->coord == sink,
             "Moving failed to use the free driver site at the original sink");
     expectPath(mesh.route(requester), alternate);

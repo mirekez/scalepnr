@@ -47,6 +47,30 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
 }
 // Check the same reverse landing under two total hop allowances and two lease states.
 // Called by case49().
+
+void checkBackwardStepsBeforeTakeoff()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{1, 1}, sink{8, 1};
+    mesh.line({driver, {6, 6}, {7, 6}, {8, 6}, {9, 6}, {9, 5}, {9, 4}, {9, 3},
+               {9, 2}, {8, 2}, {7, 2}, {7, 3}, {7, 4}, {7, 5}, {7, 1}, sink});
+    const auto shorter = mesh.line({driver, {5, 0}, {8, 0}, sink});
+    mesh.finalize();
+
+    // The direction-preferred final JUMP leads to a detour beyond the first eleven-JUMP pass.
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
+    const auto route = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
+        nullptr, nullptr, 512, {}, Engine::backward_join, {}, {&fixed, 1}, {},
+        nullptr, {}, nullptr, {}, nullptr, driver);
+    require(route.success && route.used_fixed_takeoff, "backward STEP did not reach the fixed driver");
+    expectPath(route.fragments, shorter);
+    mesh.audit();
+}
+// Check that the first backward STEP reaches a short branch before the angle-preferred long detour.
+// Called by case49().
 }
 
 void case49()
@@ -55,7 +79,8 @@ void case49()
     checkFixedTakeoffHopLimit(3, false);
     checkFixedTakeoffHopLimit(2, true);
     checkFixedTakeoffHopLimit(3, true);
+    checkBackwardStepsBeforeTakeoff();
 }
-// Exercise free and occupied Takeoff across a direction switch with a fixed hop limit.
+// Exercise free and occupied Takeoff limits and the order of backward depth passes.
 // Called by the routing engine harness in Run.cpp.
 }

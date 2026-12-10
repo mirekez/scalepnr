@@ -55,14 +55,9 @@ void case779()
     require(complete, reason);
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
-        return event.contains("phase=source_exit ") && event.contains("docking_left=0 ") &&
-               event.contains("success=false");
-    }), "the placed Forward trace did not exhaust its Grounding allowance");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-    {
-        return event.contains("phase=source_backward ") && event.contains("wide_takeoff=false ") &&
-               event.contains("success=true");
-    }), "the moved input skipped the free Backward proof at the current driver");
+        return event.contains("phase=source_exit ") && event.contains("success=true") &&
+               !event.contains("docking_left=0 ");
+    }), "the short Grounding proof did not reconnect the placed input within its allowance");
     require(move.finish(true) && driver.coord == driver_tile && sink.coord == sink_tile,
             "reconnecting the moved input changed a placement");
     expectPath(mesh.route(input), expected);
@@ -70,7 +65,7 @@ void case779()
     expectPath(mesh.route(enclosing), trigger);
     mesh.audit();
 }
-// Reconnect a moved input at its nearby driver after the Forward Grounding allowance runs out.
-// Called by runRoutingEngineRegression() for 7.79_moving_checks_nearby_input_after_grounding_limit.
+// Reconnect a moved input at its nearby driver before the Grounding allowance runs out.
+// Called by runRoutingEngineRegression() for 7.79_moving_reconnects_nearby_input_with_short_grounding.
 
 } // namespace routing_engines

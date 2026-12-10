@@ -439,7 +439,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.76_moving_grounds_retained_branch_through_wider_detour", case776},
         Test{"7.77_moving_tries_nearby_return_before_same_crossbar", case777},
         Test{"7.78_moving_probes_wider_displaced_output", case778},
-        Test{"7.79_moving_checks_nearby_input_after_grounding_limit", case779},
+        Test{"7.79_moving_reconnects_nearby_input_with_short_grounding", case779},
         Test{"7.80_moving_checks_wider_remote_retained_grounding", case780},
         Test{"7.81_moving_checks_wider_fixed_input_before_preemption", case781},
         Test{"7.82_retained_grounding_checks_later_predecessor", case782},
