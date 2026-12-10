@@ -14,6 +14,7 @@
 #include "RouteSearchBudget.h"
 #include "RouteSearchStack.h"
 #include "RouteSource.h"
+#include "RouteTaskTiming.h"
 #include "Tech.h"
 #include "TraceRouteBackward.h"
 #include "TraceRouteForward.h"
@@ -2531,6 +2532,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     task.net_name));
             return false;
         }
+        const RouteTaskTiming timing("occupied Takeoff", task.net_name);
         const bool direct_grounding_only = direct_probe || needs_direct_takeoff();
         if (!direct_probe && direct_grounding_only && !starts.empty())
             connection_event(std::format(
@@ -2659,6 +2661,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (!router.route_preemption_enabled || !router.fanout_preemption_enabled ||
             !router.canCutRoutes() || stop_trace() || grounding_work == 0)
             return false;
+        const RouteTaskTiming timing("occupied retained Grounding", task.net_name);
         const size_t initial_grounding_work = grounding_work;
 
         RouteLandingOffsets retained;
@@ -3274,6 +3277,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     bool nearby_grounding_exhausted = false;
     const auto join_retained_grounding = [&](TraceRouteForward &result, RetainedGroundingProbe probe)
     {
+        const RouteTaskTiming timing("retained Grounding", task.net_name);
         const bool short_return = probe == RetainedGroundingProbe::short_same_crossbar;
         const bool same_crossbar = short_return || probe == RetainedGroundingProbe::same_crossbar;
         const bool short_detour = probe == RetainedGroundingProbe::short_detour;
@@ -3907,6 +3911,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     };
     bool wider_takeoff_untried = false;
     bool full_wider_fanout_takeoff_tried = false;
+    std::optional<uint64_t> exhausted_ordinary_takeoff_revision;
     const auto try_mapped_takeoff = [&](size_t &search_work,
                                        MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary,
                                        size_t hop_limit = std::numeric_limits<size_t>::max())
@@ -3938,6 +3943,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const bool wider_fanout_takeoff = moving_fanout && wide_takeoff && !short_trunk_probe && !wider_arrival_probe;
         if (wider_fanout_takeoff && full_wider_fanout_takeoff_tried)
             return false;
+        const bool full_ordinary_takeoff = task.fanout && !wide_takeoff && !short_trunk_probe &&
+            !wider_arrival_probe && search_work >= full_search_states_per_hop;
+        if (full_ordinary_takeoff && exhausted_ordinary_takeoff_revision == fpga::routeMutationRevision())
+        {
+            connection_event(std::format(
+                "CONNECTION_SKIP phase=source_backward reason=unchanged_takeoff_exhausted net=\"{}\"",
+                task.net_name));
+            return false;
+        }
+        const RouteTaskTiming timing("mapped Takeoff", task.net_name);
         const auto available_pins = placed_input_pins(target);
         auto index = router.backwardResolveIndex(target.coord, radius);
         const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
@@ -3985,6 +4000,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         backward.moving_work_left = &remaining;
         auto route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr,
                                   reserved, nullptr, hop_limit, ingress_limit);
+        const bool narrow_limit_reached = route.expansion_limit_reached;
         remaining += wider_work;
         if (!route.success && !stop_trace())
         {
@@ -4023,6 +4039,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         wider_takeoff_untried = !route.success && wider_landing_seen &&
             ((!retry_with_overshoot && (short_trunk_probe || !remaining)) ||
              (reserve_wider && !remaining && wider_retry_allowance < allowance));
+        // A later phase may try the same endpoints again with the full allowance.
+        // Keep retries available after a cutoff or a change in the live route leases.
+        if (full_ordinary_takeoff && !route.success && !narrow_limit_reached &&
+            !route.expansion_limit_reached && !wider_takeoff_untried && remaining && !stop_trace())
+            exhausted_ordinary_takeoff_revision = fpga::routeMutationRevision();
         search_work -= allowance - remaining;
         connection_event(std::format(
             "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wide_takeoff={} wider_retry={} success={} wider_untried={}",

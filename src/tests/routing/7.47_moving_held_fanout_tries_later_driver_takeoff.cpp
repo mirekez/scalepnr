@@ -165,12 +165,61 @@ static void checkShortRouteThroughSharedTakeoff()
 // Called by case747() for a free four-JUMP route from a held endpoint.
 // Each lane adds a different Crossbar path to the shared departure.
 
+static void checkExhaustedTakeoffIsNotRepeated()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{1, 4}, sink{8, 4}, sibling{1, 5}, revisited{5, 4};
+    constexpr std::array turns{Coord{5, 3}, Coord{4, 4}, Coord{5, 5}};
+    constexpr int first_arrival = 90, sink_arrival = 100;
+    auto task = connection(mesh, driver, sink);
+    task.fanout = true;
+    auto &other = mesh.cell(sibling, "sibling", {{"I0", false}});
+    mesh.net(*task.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*task.net, *task.from, other);
+    const auto trunk = mesh.line({driver, sibling});
+    mesh.jump(driver, revisited, output_local, first_arrival, 0, true);
+    for (size_t visit = 0; visit < turns.size(); ++visit)
+    {
+        const int arrival = first_arrival + static_cast<int>(visit);
+        mesh.jump(revisited, turns[visit], arrival, arrival);
+        mesh.jump(turns[visit], revisited, arrival, arrival + 1);
+    }
+    mesh.jump(revisited, sink, first_arrival + static_cast<int>(turns.size()), sink_arrival);
+    mesh.arc(sink, CB_NODE_DST, sink_arrival, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(task.to);
+    require(!traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation),
+            "the only path required a fourth Tile visit");
+    const auto attempted = std::ranges::count_if(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_END phase=source_backward");
+    });
+    require(attempted == 1, "the exhausted Takeoff ran " + std::to_string(attempted) + " times");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("reason=unchanged_takeoff_exhausted");
+    }), "the later phase never requested the already exhausted Takeoff");
+    expectPath(mesh.route(trunk_task), trunk);
+    mesh.audit();
+}
+// Reject a fanout whose only path needs four visits to the same Tile and avoid a duplicate proof.
+// Called by case747() for an exhausted fixed-driver Takeoff.
+// The turns give each visit its own numeric DST and physical JUMP.
+
 void case747()
 {
     checkForwardWorkForLaterTakeoff(false);
     checkForwardWorkForLaterTakeoff(true);
     checkGroundingWorkForLaterTakeoff();
     checkShortRouteThroughSharedTakeoff();
+    checkExhaustedTakeoffIsNotRepeated();
 }
 // Bound the Forward and Grounding work spent on early Takeoffs for a held Fanout.
 // Called by runRoutingEngineRegression() for 7.47_moving_held_fanout_tries_later_driver_takeoff.
