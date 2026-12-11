@@ -2,12 +2,14 @@
 
 #include "SearchNodeMask.h"
 #include "RouteVisitLimit.h"
+#include <absl/container/flat_hash_map.h>
 #include <absl/functional/function_ref.h>
 #include <functional>
 #include <map>
 #include <limits>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace fpga
@@ -127,6 +129,23 @@ struct TypedGroundingPath
     size_t size = parent ? parent->size + 1 : 1;
 };
 
+// Limit the number of routing fragments in one complete backward STEP pass.
+struct BackwardRouteDepth
+{
+    using GroundingNode = std::tuple<const fpga::Tile *, fpga::CBNodeNameType, int>;
+    size_t fragments;
+    bool cutoff = false;
+    RouteSearchBudget *budget = nullptr;
+    bool first_pass = true;
+    bool grounding_bounds_ready = false;
+    bool grounding_excluded_by_overshoot = false;
+    absl::flat_hash_map<GroundingNode, size_t> distance_to_dst;
+    absl::FunctionRef<bool(const fpga::Tile &, int)> ingress_has_work =
+        +[](const fpga::Tile &, int) { return true; };
+    absl::FunctionRef<bool(const fpga::Tile &, size_t)> within_driver_hops =
+        +[](const fpga::Tile &, size_t) { return true; };
+};
+
 // RouteEndpoints supplies the endpoint, lease and budget rules for the typed reverse search.
 struct TypedGroundingSearch
 {
@@ -145,6 +164,7 @@ struct TypedGroundingSearch
     bool dst_callback_runs_nested_search = false;
     const NodeMask *physical_target_joints = nullptr;
     bool *interrupted = nullptr;
+    BackwardRouteDepth *depth = nullptr;
 };
 
 // Numeric connectivity helpers used by transit, RouteEndpoints and Repair.

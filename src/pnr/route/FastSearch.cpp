@@ -850,7 +850,8 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     bool &reached_dst, TypedSearchNodes &active,
                                     const TypedSearchNodes::Banks &banks)
 {
-    if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(&budget))
+    if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(&budget) ||
+        (search.depth && RouteSearchBudget::expired(search.depth->budget)))
     {
         if (search.interrupted)
             *search.interrupted = true;
@@ -887,9 +888,26 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
         const auto next_banks = previous.tile == current.tile ? banks : active.banks(*previous.tile);
         return active.visit(previous, next_banks, [&]
         {
-            return search.available(path, previous) &&
-                   visitTypedGroundingPath(search, {previous, &path}, budget,
-                                           found_dst, active, next_banks);
+            if (!search.available(path, previous))
+                return false;
+            if (search.depth)
+            {
+                const auto &bounds = search.depth->distance_to_dst;
+                const auto remaining = bounds.find({previous.tile, previous.type, previous.node});
+                if (remaining != bounds.end() && remaining->second == std::numeric_limits<size_t>::max())
+                    return false;
+                // Leave one fragment for Takeoff after reaching a Grounding DST.
+                if (path.size >= search.depth->fragments ||
+                    (remaining != bounds.end() &&
+                     remaining->second >= search.depth->fragments - path.size))
+                {
+                    search.depth->cutoff = true;
+                    found_dst = true;
+                    return false;
+                }
+            }
+            return visitTypedGroundingPath(search, {previous, &path}, budget,
+                                          found_dst, active, next_banks);
         });
     };
     const auto &crossbar = *current.tile->cb_type;

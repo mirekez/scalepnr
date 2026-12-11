@@ -236,7 +236,8 @@ struct TraceRouteBackward
               const RoutePlacementBounds *placement_bounds,
               size_t nearby_takeoff_limit,
               BackwardTakeoffStateView *path_states,
-              BridgeTakeoffWork *bridge_work = nullptr);
+              BridgeTakeoffWork *bridge_work = nullptr,
+              BackwardRouteDepth *route_depth = nullptr);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -263,9 +264,10 @@ struct TraceRouteBackward
         size_t nearby_takeoff_limit;
         BackwardTakeoffStateView *path_states;
         bool prefer_shallow_placement;
+        BackwardRouteDepth *route_depth = nullptr;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
-        bool operator()(const BackwardTerminalIngress &ingress) const;
+        bool operator()(const BackwardTerminalIngress &ingress, size_t *shared_ingress_work = nullptr) const;
     };
 
     // Establish one attempt context with the sink's packing reservations.

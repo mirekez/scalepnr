@@ -448,18 +448,25 @@ struct RouteEndpoints
         // Called by TerminalSearch::run().
         bool available(const BackwardTerminalNode &node, fpga::Tile &target,
                        int pin) const;
+        // Find the minimum typed Grounding length from each reachable node to a DST.
+        // Called by visitBackwardTerminals() before the first fixed-driver typed pass.
+        void buildDepthBounds(fpga::Tile &target, const NodeMask &pins,
+                              BackwardResolveIndex &index, const RouteOvershoot *overshoot,
+                              fpga::Coord corridor_target, BackwardRouteDepth &depth) const;
         // Offer a physical DST entry to the reverse trace and charge the search budget.
         // Called by TerminalSearch::run().
         SearchStep enter(const TypedGroundingPath &path, fpga::Tile &target,
                          BackwardResolveIndex &index, std::ostream *decisions,
-                         BackwardTakeoffRoute &result, bool &stopped, int pin) const;
+                         BackwardTakeoffRoute &result, bool &stopped, int pin,
+                         BackwardRouteDepth *depth) const;
         // Hand the mapped input to bounded combinational Grounding search.
         // Called by RouteEndpoints::visitBackwardTerminals().
         bool run(fpga::Tile &target, BackwardResolveIndex &index,
                  std::ostream *decisions, BackwardTakeoffRoute &result,
                  bool &stopped, int pin, fpga::Coord corridor_target,
                  const RouteOvershoot *overshoot, const NodeMask &physical_joints,
-                 absl::FunctionRef<bool()> external_ingress_possible) const;
+                 absl::FunctionRef<bool()> external_ingress_possible,
+                 BackwardRouteDepth *depth) const;
         // Log the Tile and typed node at a backward ingress.
         // Called by RouteEndpoints::TerminalSearch::enter().
         static void debug_ingress(std::ostream *out, fpga::Tile &tile,
@@ -488,7 +495,8 @@ struct RouteEndpoints
         size_t &remaining_expansions, const NodeMask &reserved_terminal_joints,
         const std::function<bool(const BackwardTerminalIngress &)> &visitor,
         const RouteOvershoot *overshoot = nullptr,
-        std::optional<fpga::Coord> fixed_driver_position = std::nullopt)
+        std::optional<fpga::Coord> fixed_driver_position = std::nullopt,
+        BackwardRouteDepth *depth = nullptr)
         const;
 
     // Describe one compact DST-to-LOCAL connection and the nodes it must lease.

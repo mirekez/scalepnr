@@ -283,6 +283,15 @@ for the active connection.
   With a nearby driver hint, start with four JUMPs and spend at most half
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.
+  When fixed Grounding can follow LOCAL links outside the sink Crossbar,
+  run a STEP pass over the complete backward route.
+  Count the Grounding fragments before tracing JUMPs, and give the Takeoff
+  only the remaining depth. Inspect the other Grounding entries at that
+  depth before increasing it. Keep the per-ingress JUMP ceiling and share
+  the fixed search's time and work across the complete-route STEP passes.
+  Reuse the minimum Grounding length to a DST and the minimum Tile hops
+  from the driver to skip branches that cannot fit. External Grounding
+  paths that enter the same DST share its JUMP work within a STEP.
   In Moving Destinations, try retained branches nearest the old sink first
   when selecting a placement. After a rejected placement, try the trigger's
   retained prefix before branches borrowed from sibling routes.

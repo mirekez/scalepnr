@@ -3297,6 +3297,108 @@ bool RouteEndpoints::TerminalSearch::available(
     }
 }
 
+void RouteEndpoints::TerminalSearch::buildDepthBounds(
+    fpga::Tile &target, const NodeMask &pins, BackwardResolveIndex &index,
+    const RouteOvershoot *overshoot, fpga::Coord corridor_target, BackwardRouteDepth &depth) const
+{
+    constexpr size_t unreachable = std::numeric_limits<size_t>::max();
+    struct Node
+    {
+        std::vector<size_t> toward_sink;
+        size_t distance = unreachable;
+    };
+    absl::flat_hash_map<BackwardRouteDepth::GroundingNode, size_t> numbers;
+    std::vector<Node> graph;
+    std::vector<size_t> reached_dsts;
+    const auto &incoming = index.incomingLocals();
+    bool complete = true;
+    const auto inspect = [&](const auto &self, const BackwardTerminalNode &node,
+                             std::optional<size_t> next) -> void
+    {
+        if (!complete || !node.tile || !node.tile->cb_type ||
+            !withinSearchWindow(node.tile->coord, target.coord, index.radius))
+            return;
+        const int pin = node.tile == &target && pins.testBit(node.node) ? node.node : -1;
+        if (!available(node, target, pin) ||
+            (node.type == fpga::CB_NODE_JOINT &&
+             (node.tile == &target ? reserved_terminal_joints
+                                   : fpga::packedInputJointReservations(*node.tile)).testBit(node.node)))
+            return;
+        const auto [entry, added] = numbers.try_emplace({node.tile, node.type, node.node}, graph.size());
+        const size_t id = entry->second;
+        if (added)
+            graph.emplace_back();
+        if (next)
+            graph[id].toward_sink.push_back(*next);
+        if (!added)
+            return;
+        if (remaining_expansions == 0 || docking->searchStopped() || !routeSearchHasStackRoom())
+        {
+            complete = false;
+            return;
+        }
+        RouteSearchBudget::expired(depth.budget);
+        --remaining_expansions;
+        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+        const auto at = node.tile->coord;
+        if (node.type == fpga::CB_NODE_DST)
+        {
+            const auto resolved = resolveBackwardSources(index, {at.x, at.y, node.node}, true);
+            if ((resolved && !resolved->empty()) || node.tile->incoming_dst_nodes.testBit(node.node))
+            {
+                graph[id].distance = 0;
+                reached_dsts.push_back(id);
+                return;
+            }
+        }
+        CrossbarTraversal::predecessors(*node.tile->cb_type, node.type, node.node,
+            [&](fpga::CBNodeNameType kind, int number)
+            {
+                self(self, {node.tile, kind, number}, id);
+                return !complete;
+            });
+        if (const auto sources = incoming.find({at.x, at.y, node.type, node.node}); sources != incoming.end())
+            for (const auto &source : sources->second)
+            {
+                if (overshoot && source.tile && source.tile != node.tile &&
+                    overshoot->rejects(target.coord, at, source.tile->coord, corridor_target))
+                {
+                    depth.grounding_excluded_by_overshoot = true;
+                    continue;
+                }
+                self(self, {source.tile, fpga::CB_NODE_LOCAL, source.local}, id);
+            }
+    };
+    // Record the reachable predecessor graph once without imposing the active path's temporary leases.
+    // Called for each mapped input pin and recursively for every distinct typed predecessor.
+    pins.for_each_set_bit([&](int pin)
+    {
+        inspect(inspect, {&target, fpga::CB_NODE_LOCAL, pin}, std::nullopt);
+        return !complete;
+    });
+    depth.grounding_bounds_ready = true;
+    if (!complete)
+        return;
+
+    // Propagate minimum distances in layers, starting at all possible DST entries.
+    for (size_t i = 0; i < reached_dsts.size(); ++i)
+    {
+        RouteSearchBudget::expired(depth.budget);
+        const auto &node = graph[reached_dsts[i]];
+        for (const size_t next : node.toward_sink)
+            if (graph[next].distance == unreachable)
+            {
+                graph[next].distance = node.distance + 1;
+                reached_dsts.push_back(next);
+            }
+    }
+    depth.distance_to_dst.reserve(numbers.size());
+    for (const auto &[node, id] : numbers)
+        depth.distance_to_dst.emplace(node, graph[id].distance);
+}
+// Compute a lower bound for Grounding length using free typed connectivity toward the mapped sink pins.
+// Called by visitBackwardTerminals() once per fixed-driver search.
+
 // Log the Tile and typed node at a backward ingress.
 // Called by RouteEndpoints::TerminalSearch::enter().
 void RouteEndpoints::TerminalSearch::debug_ingress(std::ostream *out, fpga::Tile &tile,
@@ -3311,7 +3413,8 @@ void RouteEndpoints::TerminalSearch::debug_ingress(std::ostream *out, fpga::Tile
 // Called by RouteEndpoints::TerminalSearch::run().
 SearchStep RouteEndpoints::TerminalSearch::enter(
     const TypedGroundingPath &path, fpga::Tile &target, BackwardResolveIndex &index,
-    std::ostream *decisions, BackwardTakeoffRoute &result, bool &stopped, int pin) const
+    std::ostream *decisions, BackwardTakeoffRoute &result, bool &stopped, int pin,
+    BackwardRouteDepth *depth) const
 {
     if (docking->searchStopped() ||
         remaining_expansions == 0)
@@ -3331,7 +3434,8 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
 
     const auto at = current.tile->coord;
     const auto incoming = resolveBackwardSources(index, {at.x, at.y, current.node}, true);
-    if ((incoming && !incoming->empty()) || current.tile->incoming_dst_nodes.testBit(current.node))
+    if ((!depth || depth->ingress_has_work(*current.tile, current.node)) &&
+        ((incoming && !incoming->empty()) || current.tile->incoming_dst_nodes.testBit(current.node)))
     {
         BackwardTerminalIngress ingress{current.tile, current.node, pin};
         ingress.nodes.reserve(path.size);
@@ -3353,7 +3457,7 @@ bool RouteEndpoints::TerminalSearch::run(
     fpga::Tile &target, BackwardResolveIndex &index, std::ostream *decisions,
     BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord corridor_target,
     const RouteOvershoot *overshoot, const NodeMask &physical_joints,
-    absl::FunctionRef<bool()> external_ingress_possible) const
+    absl::FunctionRef<bool()> external_ingress_possible, BackwardRouteDepth *depth) const
 {
     if (target.isPinNodeLeased(pin))
         return false;
@@ -3365,7 +3469,7 @@ bool RouteEndpoints::TerminalSearch::run(
         if (remaining_ingress_expansions == 0)
             return SearchStep::done;
         --remaining_ingress_expansions;
-        return enter(path, target, index, decisions, result, stopped, pin);
+        return enter(path, target, index, decisions, result, stopped, pin, depth);
     };
     std::optional<bool> has_external_ingress;
     const auto can_follow = [&](const TypedGroundingPath &path, const BackwardTerminalNode &node)
@@ -3421,6 +3525,7 @@ bool RouteEndpoints::TerminalSearch::run(
         .root_reserved_joints = &reserved_terminal_joints,
         .dst_callback_runs_nested_search = true,
         .physical_target_joints = physical_joints != NodeMask{} ? &physical_joints : nullptr,
+        .depth = depth,
     };
     const bool joined = fastSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
     if (!joined && result.success)
@@ -3773,7 +3878,7 @@ void RouteEndpoints::visitBackwardTerminals(
     const NodeMask &reserved_terminal_joints,
     const std::function<bool(const BackwardTerminalIngress &)> &visitor,
     const RouteOvershoot *overshoot,
-    std::optional<fpga::Coord> fixed_driver_position) const
+    std::optional<fpga::Coord> fixed_driver_position, BackwardRouteDepth *depth) const
 {
     const auto *direction_masks = index.incomingDirections(target);
     bool may_have_ingress = false;
@@ -3839,8 +3944,27 @@ void RouteEndpoints::visitBackwardTerminals(
         reserved_terminal_joints, physical_pins, physical_joints, physical_blockers);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
+    if (depth && !depth->first_pass && !depth->grounding_bounds_ready)
+        typed_walk.buildDepthBounds(target, pins, index, overshoot, corridor_target, *depth);
+    if (depth)
+        excluded_local_predecessor |= depth->grounding_excluded_by_overshoot;
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
+        if (depth)
+        {
+            const auto &bounds = depth->distance_to_dst;
+            const auto minimum = bounds.find({&target, fpga::CB_NODE_LOCAL, pin});
+            if (minimum != bounds.end())
+            {
+                if (minimum->second == std::numeric_limits<size_t>::max())
+                    return false;
+                if (minimum->second >= depth->fragments)
+                {
+                    depth->cutoff = true;
+                    return false;
+                }
+            }
+        }
         const bool same_tile_ingress = physical_pins.testBit(pin);
         if (!reachable[fpga::CB_NODE_LOCAL].testBit(pin) ||
             (!same_tile_ingress && !localIngressMayReachJump(typed_walk, target, pin, index,
@@ -3855,10 +3979,10 @@ void RouteEndpoints::visitBackwardTerminals(
         // Called by TerminalSearch::run() at the first eligible external predecessor.
         may_have_ingress = true;
         return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target,
-                              overshoot, physical_joints, external_ingress_possible);
+                              overshoot, physical_joints, external_ingress_possible, depth);
     });
     result.free_terminal_ingress_disconnected =
-        !excluded_local_predecessor && !may_have_ingress && !searchStopped();
+        !excluded_local_predecessor && !may_have_ingress && !(depth && depth->cutoff) && !searchStopped();
     if (!result.success && !stopped && result.diagnostic_fragments.empty())
         retainBlockedPhysicalIngress(typed_walk, target, pins & ~reachable[fpga::CB_NODE_LOCAL],
                                      physical_blockers, result);

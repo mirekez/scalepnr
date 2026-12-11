@@ -40,14 +40,6 @@ void restoreLocalPredecessorOrder(Device &device, const Json::Value &capture)
 // Called by case887() after Device::populateReverseRoutingTopology().
 // Each destination owns an ordered list of predecessors that a bitmask cannot represent.
 
-std::array<int, 16> routeFragment(const Wire &wire)
-{
-    return {wire.type, wire.from.x, wire.from.y, wire.to.x, wire.to.y,
-            wire.local, wire.jump, wire.route_jump, wire.dst, wire.joint, wire.joint2,
-            wire.pos, wire.from_node_type, wire.from_node, wire.to_node_type, wire.to_node};
-}
-// Describe a fragment using its physical coordinates and numeric node IDs.
-// Called by case887() when comparing the replay with the route recorded in Example 1.
 } // namespace
 
 void case887()
@@ -92,26 +84,31 @@ void case887()
     const auto fixed_site = [&](Tile &tile) { return &tile == fixed.front().tile; };
     // Keep the fixed-driver search's callback configuration while rejecting occupied Takeoffs.
     // Passed to traceBackwardToTakeoff() to verify the recorded free route.
-    const auto result = pnr::traceBackwardToTakeoff(*sink, pins, hint, index,
+    auto result = pnr::traceBackwardToTakeoff(*sink, pins, hint, index,
         placed_driver, {}, nullptr, nullptr, search["expand"].asUInt64(), fixed_site,
         Engine::moving_trunk, blocked_driver, fixed, preemption, nullptr, reserved,
         nullptr, {}, &work, source, overshoot, search["takeofflimit"].asUInt64());
     require(result.success, "the fixed-driver backward search did not reconnect the captured route");
     require(!result.takeoff_needs_preemption, "the captured route depended on a preempted Takeoff");
-    const auto &expected = capture["route"];
-    require(expected.size() == 81, "the Example 1 witness must contain 81 fragments");
-    require(result.fragments.size() == expected.size(),
+    require(capture["route"].size() == 81, "the original Example 1 witness must contain 81 fragments");
+    const auto fragments = result.fragments.size();
+    require(fragments <= 45,
             "the fixed-driver search returned " + std::to_string(result.fragments.size()) +
-                " fragments instead of 81");
-    for (Json::ArrayIndex i = 0; i < expected.size(); ++i)
-    {
-        const auto fragment = routeFragment(result.fragments[i]);
-        require(std::ranges::equal(fragment, expected[i], {}, std::identity{},
-                    [](const Json::Value &field) { return field.asInt(); }),
-                "the fixed-driver search returned a different physical fragment at " + std::to_string(i));
-    }
-    std::cout << "fixed-driver Example 1 replay found " << result.fragments.size()
-              << " fragments after expanding " << result.expanded << " states\n";
+                " fragments despite a free 45-fragment route");
+    require(!result.fragments.empty() && result.fragments.front().from == source &&
+                result.fragments.back().to == at && pins.testBit(result.fragments.back().local) &&
+                fixed.front().output_locals.testBit(result.takeoff.local),
+            "the replay must use the captured driver and sink pins");
+    Wire source_pin;
+    source_pin.type = Wire::WIRE_TILE_PIN;
+    source_pin.from = source_pin.to = source;
+    source_pin.local = result.takeoff.local;
+    source_pin.setPinDirection(TILE_PIN_OUTPUT);
+    result.fragments.insert(result.fragments.begin(), source_pin);
+    require(isRouteComplete(result.fragments) && pnr::commitPreparedRoute(result.fragments),
+            "the shorter route could not acquire its physical leases");
+    std::cout << "fixed-driver Example 1 replay found " << fragments
+              << " fragments within " << search["work"].asUInt64() - work << " search states\n";
 }
 // Replay the fixed-driver backward search from the numeric Example 1 snapshot.
 // Called by runRoutingEngineRegression() for 8.87_moving_replays_fixed_driver_retrace.
