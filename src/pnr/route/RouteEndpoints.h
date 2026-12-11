@@ -624,6 +624,8 @@ struct RouteEndpoints
     PlacementAllowed placement_allowed;
     // Closed Crossbar coordinate ranges containing the usable packing resources.
     std::optional<fpga::Rect> placement_extent;
+    // Start a retried Moving search at a deeper pass with the same search limits.
+    size_t initial_moving_depth = 0;
     // The Moving reporter classifies every reached candidate and checks
     // placement eligibility before trying to pack it.
     bool inspect_ineligible_arrivals = false;

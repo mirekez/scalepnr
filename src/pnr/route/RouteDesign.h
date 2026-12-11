@@ -999,7 +999,8 @@ struct RouteDesign
         const RouteTask &task, std::vector<RouteTask> *moved_tasks,
         const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
-        MovedRouteConnections &connections, const std::string &recursive_connection_failure);
+        MovedRouteConnections &connections, const std::string &recursive_connection_failure,
+        std::vector<fpga::Wire> &last_placement_trace);
 
     struct TrunkSinkMove;
     enum class DriverPlacementSearch
@@ -1015,7 +1016,8 @@ struct RouteDesign
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move,
         MovedRouteConnections &connections, const std::string &recursive_input_failure,
-        bool allow_sink_move, DriverPlacementSearch placement_search, size_t *occupied_grounding_probe_work = nullptr);
+        bool allow_sink_move, DriverPlacementSearch placement_search,
+        std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_grounding_probe_work = nullptr);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink().

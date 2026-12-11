@@ -1177,7 +1177,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     const bool bounded_relocation = prefer_shallow_placement && scan_placements && !nearby_driver &&
         ingress_limit != 0 && ingress_limit <= short_states &&
         hop_limit == std::numeric_limits<size_t>::max();
-    const bool check_short = (scan_placements || remote_retained) && short_states &&
+    const size_t initial_depth = trace.docking->initial_moving_depth;
+    const bool check_short = !initial_depth && (scan_placements || remote_retained) && short_states &&
         (bounded_relocation || ingress_limit > short_states);
     bool joined = false;
     if (check_short)
@@ -1231,7 +1232,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         // Stop reopening the ingress after the root allowance expires.
         // Called by iterativeFastSearch() between all backward passes.
         joined = iterativeFastSearch(ingress.tile->coord, destination, depth_limit,
-                                     try_depth, stop_depths);
+                                     try_depth, stop_depths, initial_depth);
     }
     const size_t used = ingress_limit - remaining_expansions;
     result.expansions_used += used;
@@ -1250,7 +1251,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Step backward depth toward a placed driver, a placement hint or a retained branch within one ingress allowance.
+// Step backward depth toward the driver or retained branch, starting deeper on a Moving retry.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.
@@ -1350,7 +1351,8 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const NodeMask &reserved_terminal_joints,
     size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left,
     std::optional<fpga::Coord> fixed_driver_position, RouteOvershoot overshoot,
-    size_t nearby_takeoff_limit, size_t hop_limit, bool prefer_shallow_placement)
+    size_t nearby_takeoff_limit, size_t hop_limit, bool prefer_shallow_placement,
+    size_t initial_moving_depth)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -1359,6 +1361,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     docking.fixed_takeoff_preemption = std::move(fixed_takeoff_preemption);
     docking.search_cancel = &cancel;
     docking.driver_state = state_view;
+    docking.initial_moving_depth = initial_moving_depth;
     TraceRouteBackward trace;
     trace.docking = &docking;
     trace.fixed_driver_tiles = fixed_driver_tiles;

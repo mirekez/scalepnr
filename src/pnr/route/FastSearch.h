@@ -374,7 +374,7 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst);
 // Called by both traces and the forward and backward GAP searches.
 bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_depth,
                          absl::FunctionRef<bool(size_t, bool &)> attempt,
-                         absl::FunctionRef<bool()> stopped);
+                         absl::FunctionRef<bool()> stopped, size_t initial_depth = 0);
 
 // Collect the LOCAL nodes unavailable as transit, including packed inputs.
 // Called by both traces and GAP search.

@@ -597,15 +597,14 @@ bool RouteOvershoot::rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to,
 // Keep resolved JUMPs within the root and hop bounds, plus the held endpoints when joining.
 // Called by TraceRouteForward::next(), TraceRouteBackward::next() and mayFeedTakeoffAnchor().
 
-// Reopen a bounded root at increasing depths while sharing its remaining states and time.
-// Called by TraceRouteForward::run(), TraceRouteBackward::IngressVisitor and GAP fastSearch().
-// A pass must tell the next one whether any live branch reached the depth boundary.
 bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_depth,
                          absl::FunctionRef<bool(size_t, bool &)> attempt,
-                         absl::FunctionRef<bool()> stopped)
+                         absl::FunctionRef<bool()> stopped, size_t initial_depth)
 {
     const size_t step = fastSearchStep(from, destination);
-    for (size_t pass = 1; pass <= 10 && !stopped(); ++pass)
+    const size_t start_depth = std::min(initial_depth, max_depth);
+    const size_t first_pass = start_depth ? std::min((start_depth - 1) / step + 1, size_t{10}) : 1;
+    for (size_t pass = first_pass; pass <= 10 && !stopped(); ++pass)
     {
         const size_t limit = std::min(pass * step, max_depth);
         bool cutoff = false;
@@ -616,6 +615,9 @@ bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_d
     }
     return false;
 }
+// Continue from the first STEP pass that covers the requested depth under the same root timer.
+// Called by TraceRouteForward::run(), TraceRouteBackward::IngressVisitor and the endpoint and replacement searches.
+// Each pass reports whether any live branch reached its depth boundary before the next pass can run.
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
 // Exclude live LOCAL leases and mapped input reservations from transit.

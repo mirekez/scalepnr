@@ -335,6 +335,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
     const bool short_placement = placement_bounds &&
         engine == RouteSearchEngine::moving_destination &&
+        !docking->initial_moving_depth &&
         max_expansions > route_detail::initial_moving_placement_states &&
         std::min(limit, hop_step) > short_placement_hops;
     // Find a close placement before a detour can consume the first landing's allowance.
@@ -410,7 +411,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         // Reuse the completed two-JUMP check and run each broader depth once.
         // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
         iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper,
-            [&] { return cancelled || RouteSearchBudget::expired(&budget); });
+            [&] { return cancelled || RouteSearchBudget::expired(&budget); },
+            docking->initial_moving_depth);
     }
     if (!success && !cancelled && expansions_used >= max_expansions)
         budget_exhausted = cancelled = true;
@@ -435,7 +437,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Step a forward root's hop limit while sharing its allowance with short Takeoff and placement probes.
+// Step a forward root's hop limit and resume Moving retries at the carried placement depth.
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 

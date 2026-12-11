@@ -307,6 +307,6 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     RouteOvershoot overshoot = {},
     size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop,
     size_t hop_limit = std::numeric_limits<size_t>::max(),
-    bool prefer_shallow_placement = false);
+    bool prefer_shallow_placement = false, size_t initial_moving_depth = 0);
 
 } // namespace pnr

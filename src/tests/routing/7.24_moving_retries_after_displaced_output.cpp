@@ -1,5 +1,7 @@
 #include "Mesh.h"
 
+#include <algorithm>
+
 namespace routing_engines
 {
 
@@ -45,6 +47,14 @@ void case724()
     require(router.moveUnfinishedCell(trigger, nullptr, &trigger, &reason), reason);
     require(sink.coord == selected && output_load.coord == load,
             "the output failure did not lead to a different parent placement");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
+    {
+        return decision.contains("SCAN phase=indexed_branches") &&
+            decision.contains("recursive_connection_failure=\"recursive output") &&
+            decision.ends_with(" initial_depth=2");
+    }), "the retry forgot the prior one-JUMP sink placement trace");
+    // Match the retried trigger's first open search at two JUMPs.
+    // Called by any_of() to inspect the recorded Moving decisions.
     expectPath(mesh.route(trigger), expected_trigger);
     expectPath(mesh.route(output), expected_output);
     expectPath(mesh.route(trunk), trunk_route);

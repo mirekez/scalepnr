@@ -867,6 +867,12 @@ placement search work available to the same Moving call. The
 placement scan and fixed retrace each keep their own free and occupied
 search allowances across driver placements for the same sink. A new sink
 placement starts new allowances because it exposes different Grounding.
+The Moving call keeps the last placement trace when either endpoint's
+candidate fails. The next open placement scan starts with a depth that can
+extend that trace by another JUMP. Other eligible branches can still finish
+within the deeper pass. A driver rollback keeps exact refused routes for
+their slots while the sink stays fixed. A failed fixed sink retrace restores
+the previous placement and continues with the next candidate in the same call.
 When the free Grounding check has ruled out every physical ingress, other
 free traces with the same sink and leases can skip that check. An incomplete
 check leaves those traces eligible. Occupied Grounding uses its own proof.
