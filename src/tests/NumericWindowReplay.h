@@ -47,6 +47,11 @@ inline NodeMask mask(const Json::Value &nodes)
 
 inline void loadType(CBType &type, const Json::Value &snapshot)
 {
+    type.size = snapshot.get("size", 0).asUInt();
+    static constexpr std::array tables{
+        &CBType::local_src, &CBType::local_joint, &CBType::local_local,
+        &CBType::dst_src, &CBType::dst_joint, &CBType::dst_local,
+        &CBType::joint_src, &CBType::joint_joint, &CBType::joint_local, &CBType::src_joint};
     static constexpr CBNodeNameType from[] = {
         CB_NODE_LOCAL, CB_NODE_LOCAL, CB_NODE_LOCAL, CB_NODE_DST, CB_NODE_DST,
         CB_NODE_DST, CB_NODE_JOINT, CB_NODE_JOINT, CB_NODE_JOINT, CB_NODE_SRC};
@@ -58,6 +63,11 @@ inline void loadType(CBType &type, const Json::Value &snapshot)
     {
         type.rememberNodeName(kind, node, labels.at(kind) + std::to_string(node));
     };
+    const auto &buckets = snapshot["arc_buckets"];
+    require(buckets.empty() || buckets.size() == tables.size(), "invalid captured arc bucket counts");
+    for (Json::ArrayIndex kind = 0; kind < buckets.size(); ++kind)
+        if (const auto count = buckets[kind].asUInt(); count)
+            (type.*tables[kind]).values.write().rehash(count);
     for (const auto &row : snapshot["arcs"])
     {
         const int kind = number(row, 0);
@@ -67,20 +77,7 @@ inline void loadType(CBType &type, const Json::Value &snapshot)
         name(from[kind], id);
         for (const auto &target : row[2])
             name(to[kind], target.asInt());
-        switch (kind)
-        {
-        case 0: type.local_src[id].nodes = bits; break;
-        case 1: type.local_joint[id].nodes = bits; break;
-        case 2: type.local_local[id].nodes = bits; break;
-        case 3: type.dst_src[id].nodes = bits; break;
-        case 4: type.dst_joint[id].nodes = bits; break;
-        case 5: type.dst_local[id].nodes = bits; break;
-        case 6: type.joint_src[id].nodes = bits; break;
-        case 7: type.joint_joint[id].nodes = bits; break;
-        case 8: type.joint_local[id].nodes = bits; break;
-        case 9: type.src_joint[id].nodes = bits; break;
-        default: throw std::runtime_error("unknown Crossbar arc type");
-        }
+        (type.*tables[kind])[id].nodes = bits;
     }
     const auto &ports = snapshot["ports"];
     type.local_input_nodes = mask(ports[0]);
@@ -89,8 +86,8 @@ inline void loadType(CBType &type, const Json::Value &snapshot)
     type.valid_dst_nodes = mask(ports[3]);
 }
 // Load a Crossbar's original numeric arcs and generate its node labels.
-// Called by the GAP and Fanout window loaders.
-// Each row selects a sparse matrix, and each endpoint needs its own label.
+// Called by the numeric routing window loaders.
+// Each row selects a sparse matrix, and its insertion order can affect backward traversal.
 
 inline Wire wire(const Json::Value &row, Coord offset = {0, 0})
 {

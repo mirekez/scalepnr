@@ -4,7 +4,7 @@
 
 namespace fpga::numeric_window_replay
 {
-inline void loadGapTiles(Device &device, const Json::Value &capture, Coord grid_size, Coord offset)
+inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord grid_size, Coord offset)
 {
     const auto &tiles = capture["tiles"];
     const auto &types = capture["types"];
@@ -122,5 +122,5 @@ inline void loadGapTiles(Device &device, const Json::Value &capture, Coord grid_
     }
 }
 // Restore the numeric Crossbars, leases and resolved links between captured Tiles.
-// Called by the two Example 1 GAP regressions.
+// Called by case887() to restore the Example 1 fixed-driver capture.
 } // namespace fpga::numeric_window_replay

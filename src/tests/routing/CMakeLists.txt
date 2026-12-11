@@ -261,6 +261,7 @@ set(routing_engine_cases
     8.84_moving_reconnects_held_fanout_through_transit_joint
     8.85_recursive_moving_performance
     8.86_moving_retraces_captured_displaced_fanout
+    8.87_moving_replays_fixed_driver_retrace
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
