@@ -408,7 +408,7 @@ void checkConnectionDeadlineInNestedSearch()
         pnr::RouteDesign::ActiveRouteRequest request(router, outer, false);
         router.failRouting(&outer, "ordinary routing failure", fpga::CB_NODE_LOCAL,
                            -1, false, true);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5100));
         require(!pnr::RouteSearchBudget::expired(nullptr) && !router.route_stage_failed,
                 "failure reporting kept the connection clock running");
     }
@@ -421,14 +421,16 @@ void checkConnectionDeadlineInNestedSearch()
         const pnr::RouteSearchBudget::Pause pause(&parent_search);
         pnr::RouteDesign::ActiveRouteRequest child(router, nested, false);
         pnr::route_detail::TaskCongestionDiagnostic diagnostic(router, nested, "nested search");
-        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        require(!pnr::RouteSearchBudget::expired(nullptr), "the connection expired after only three seconds");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2100));
         pnr::RouteSearchBudget fresh_search("fresh search");
         pnr::RouteSearchBudget::enterSearch(&fresh_search);
     }
     catch (const pnr::RouteSearchTimeout &error)
     {
         const std::string_view message(error.what());
-        failed = message.contains("connection timeout after 1 second") &&
+        failed = message.contains("connection timeout after 5 seconds") &&
             message.contains("outer_deadline");
     }
     require(failed && router.route_stage_failed && router.active_route_request == nullptr,

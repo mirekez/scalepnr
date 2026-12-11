@@ -246,7 +246,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     catch (const pnr::RouteSearchTimeout &error)
     {
         const std::string_view message = error.what();
-        if (open || source_moving || !message.contains("connection timeout after 1 second") ||
+        if (open || source_moving || !message.contains("connection timeout after ") ||
             !message.contains(task.net_name))
             throw;
         const auto disconnected_net = SourceInputFixture::port(*receiver, other_port).makeNetName();

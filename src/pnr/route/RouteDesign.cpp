@@ -5928,7 +5928,8 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
     RouteTask failed = active && &active->router == &outer.router ? active->task : outer.request;
     outer.router.rememberRouteTaskFailure(failed);
     outer.router.failRouting(&failed,
-        std::format("connection timeout after 1 second (outer connection '{}')", outer.request.net_name),
+        std::format("connection timeout after {} seconds (outer connection '{}')",
+                    RouteSearchBudget::Connection::timeout_seconds, outer.request.net_name),
         fpga::CB_NODE_LOCAL, -1, true, false, true);
 }
 // Record the outer deadline's wall and CPU time and the active calls before aborting routing.

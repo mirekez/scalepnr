@@ -31,6 +31,7 @@ struct RouteSearchBudget
     {
     public:
         using TimeoutHandler = void (*)(void *);
+        static constexpr unsigned timeout_seconds = 5;
 
         Connection(TimeoutHandler report, void *request)
             : report(report), request(request)
@@ -38,7 +39,7 @@ struct RouteSearchBudget
             if (!active)
             {
                 const auto &configuration = clock();
-                deadline = ticks(configuration) + configuration.ticks_per_second;
+                deadline = ticks(configuration) + timeout_seconds * configuration.ticks_per_second;
                 active = this;
             }
         }
@@ -177,7 +178,8 @@ private:
             return;
         connection->deadline = 0;
         connection->report(connection->request);
-        throw RouteSearchTimeout("routing failed: connection timeout after 1 second");
+        throw RouteSearchTimeout("routing failed: connection timeout after " +
+                                 std::to_string(Connection::timeout_seconds) + " seconds");
     }
     // Report the expired connection once, before failure diagnostics run their own searches.
     // Called by enterSearch() and expired().

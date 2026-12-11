@@ -1,6 +1,7 @@
 #include "Mesh.h"
 #include "LocalSearch.h"
 #include "FastSearch.h"
+#include "RouteSearchBudget.h"
 #include "TraceRouteForward.h"
 
 #include <chrono>
@@ -13,14 +14,14 @@ void case22AttemptBudget()
 {
     using namespace fpga;
     using namespace std::chrono_literals;
-    const auto wait_past_search_limit = []
+    const auto wait_past_deadline = [](std::chrono::milliseconds allowance = 1s)
     {
-        const auto deadline = std::chrono::steady_clock::now() + 1100ms;
+        const auto deadline = std::chrono::steady_clock::now() + allowance + 100ms;
         while (std::chrono::steady_clock::now() < deadline)
             std::this_thread::yield();
     };
-    // Keep the caller active beyond a one-second search allowance.
-    // Called by the root, nested, LOCAL and typed timeout probes in case22AttemptBudget().
+    // Keep the caller active beyond the deadline under test.
+    // Called by the connection, root, nested, LOCAL and typed timeout probes in case22AttemptBudget().
     // A steady-clock check after each yield avoids relying on a host sleep wakeup.
 
     Mesh mesh;
@@ -50,7 +51,7 @@ void case22AttemptBudget()
         if (tile.coord == relay && delay_relay)
         {
             if (!cancel_on_relay)
-                wait_past_search_limit();
+                wait_past_deadline();
             stage_cancelled = cancel_on_relay;
             return false;
         }
@@ -59,7 +60,7 @@ void case22AttemptBudget()
             return false;
         ++sink_probes;
         if (delay_grounding)
-            wait_past_search_limit();
+            wait_past_deadline();
         input = terminal;
         return true;
     };
@@ -87,7 +88,7 @@ void case22AttemptBudget()
         pnr::RouteDesign::ActiveRouteRequest attempt(mesh.router, requester, true);
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
-        wait_past_search_limit();
+        wait_past_deadline(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeout_seconds));
         require(expect_timeout(run, "routing failed: connection timeout") && sink_probes == 0 &&
                     mesh.router.route_stage_failed,
                 "the expired connection reached a sink probe or failed without aborting");
@@ -148,7 +149,7 @@ void case22AttemptBudget()
     auto &crossbar = *mesh.tile(sink).cb_type;
     const auto slow_local = [&](pnr::LocalPath)
     {
-        wait_past_search_limit();
+        wait_past_deadline();
         return true;
     };
     require(expect_timeout([&] { pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
@@ -164,7 +165,7 @@ void case22AttemptBudget()
         if (path.node.type != CB_NODE_DST)
             return pnr::SearchStep::expand;
         if (delay_typed)
-            wait_past_search_limit();
+            wait_past_deadline();
         return pnr::SearchStep::done;
     };
     const pnr::TypedGroundingSearch endpoint{sink, 0, nullptr, visit_typed,

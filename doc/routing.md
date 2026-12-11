@@ -519,7 +519,7 @@ return so a full retry starts from the same Grounding ingress with a clean path.
 Each root starts its own search timer. The caller
 suspends its timer while a nested search or placement probe is active.
 This includes the packing eligibility check at a reached or marked landing.
-The outer routing request also has one second of elapsed time for the entire
+The outer routing request also has five seconds of elapsed time for the entire
 connection. Nested searches, placement attempts, and routing displaced
 connections all consume that time. Expiration immediately raises a hard
 routing failure and records the active net and its enclosing request.
@@ -904,7 +904,7 @@ another candidate. When a driver placement is rejected before its new route
 commits, restore the saved paths under their original bindings and restore
 the corresponding leases and Tile registrations.
 
-The outer ordinary connection has one second of wall time. Its placed search,
+The outer ordinary connection has five seconds of wall time. Its placed search,
 Moving fallback, nested routing, and replacement proofs all use that same
 deadline. On expiration, routing reports both the outer connection and the
 connection active at the cutoff, then terminates the request.
