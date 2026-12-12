@@ -28,7 +28,7 @@ void arc(SourceInputFixture& f,Node a,Node b) {
   if(k==fpga::CB_NODE_SRC && l==fpga::CB_NODE_DST) {
     auto& targets=cb.dst_by_src[n];if(!targets.empty())return;
     fpga::CBType::ResolvedJump j;j.delta={u-x,v-y};j.target_tile_coord=true;
-    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.nodes.setBit(m);targets.push_back(j);return;
+    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.node = m;targets.push_back(j);return;
   }
   require(x==u && y==v,"unexpected non-jump coordinate change");
   if(k==0 && l==3)cb.local_src[n].nodes.setBit(m);

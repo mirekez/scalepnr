@@ -93,16 +93,8 @@ inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord g
             if (!target || !target->cb_type)
                 continue;
             auto &jumps = cb.dst_by_src[number(link, 2)];
-            const auto entry_index = size_t(number(link, 4));
-            if (jumps.size() <= entry_index)
-                jumps.resize(entry_index + 1);
-            auto &jump = jumps[entry_index];
-            require(jump.dsts.nodes == NodeMask{} || jump.delta == landed - at,
-                    "captured jump entries must share a resolved target Tile");
-            jump.delta = landed - at;
-            jump.target_cb_type_id = target->cb_type->type_id;
-            jump.target_tile_coord = true;
-            jump.dsts.nodes.setBit(number(link, 3));
+            CBType::ResolvedJumpTable::insert(jumps,
+                {landed - at, target->cb_type->type_id, uint16_t(number(link, 3)), {}, true});
         }
         for (const auto &link : links["local_links"])
         {

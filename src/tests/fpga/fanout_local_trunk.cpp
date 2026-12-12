@@ -101,7 +101,7 @@ struct Fixture {
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
     if(takeoff) cb.local_src[in].nodes.setBit(src); else cb.dst_src[in].nodes.setBit(src);
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
-    j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(dst); cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=to.cb_type->type_id; j.node = dst; cb.dst_by_src[src].push_back(j);
   }
   rtl::Inst *cell(const std::string &name,fpga::Coord c,int pos) {
     auto &type=cells.emplace_back(); type.name=name; type.type="LUT6";

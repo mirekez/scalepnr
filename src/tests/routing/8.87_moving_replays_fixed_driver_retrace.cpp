@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <unordered_set>
 
 namespace routing_engines
 {
@@ -40,6 +41,48 @@ void restoreLocalPredecessorOrder(Device &device, const Json::Value &capture)
 // Called by case887() after Device::populateReverseRoutingTopology().
 // Each destination owns an ordered list of predecessors that a bitmask cannot represent.
 
+void checkTileNeighbors(Device &device)
+{
+    for (const Tile &source : device.tile_grid)
+    {
+        std::unordered_set<const Tile *> visited;
+        std::vector<const Tile *> expected;
+        const auto remember = [&](const Tile *target)
+        {
+            if (visited.insert(target).second)
+                expected.push_back(target);
+            return false;
+        };
+        // Keep the first occurrence of each exact Tile in physical link order.
+        // Called while streaming JUMP and dedicated LOCAL destinations.
+        if (source.cb_type)
+        {
+            for (const auto &[src, links] : source.cb_type->dst_by_src.values)
+            {
+                Device::JumpTargetCursor cursor;
+                TileJumpTarget jump;
+                while (device.nextJumpTarget(source, src, cursor, jump))
+                    remember(jump.tile);
+            }
+            for (const auto &[local, links] : source.cb_type->local_by_local.values)
+                device.visitLocalTargets(source, local, [&](const TileLocalTarget &target)
+                { return remember(target.tile); });
+        }
+
+        const auto indexed = device.routingTileNeighbors(source);
+        require(indexed.has_value(), "loaded Tile is missing its routing neighbors");
+        const auto ordered = std::span(expected);
+        const size_t jump_count = indexed->jumps.size();
+        require(jump_count + indexed->locals.size() == ordered.size() &&
+                    std::ranges::equal(indexed->jumps, ordered.first(jump_count)) &&
+                    std::ranges::equal(indexed->locals, ordered.subspan(jump_count)),
+                "indexed Tile neighbors differ from ordered physical links");
+    }
+}
+// Compare the loaded Tile graph with the original physical JUMP and LOCAL enumeration.
+// Called by case887() after populating reverse topology.
+// Each mapped link must be resolved to verify its exact Tile and traversal order.
+
 } // namespace
 
 void case887()
@@ -52,6 +95,7 @@ void case887()
     numeric::loadFabricWindow(device, capture, numeric::coord(capture["size"]), {0, 0});
     device.populateReverseRoutingTopology();
     restoreLocalPredecessorOrder(device, capture);
+    checkTileNeighbors(device);
     const auto &layout = capture["jump_layout"];
     device.jumps_stay_on_routing_tiles = numeric::number(layout, 0) != 0;
     device.maximum_jump_span = numeric::coord(layout, 1);

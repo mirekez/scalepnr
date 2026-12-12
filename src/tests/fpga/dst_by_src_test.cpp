@@ -121,9 +121,7 @@ void runWideResolvedDeltaDoesNotDropSourceRegression()
     cb.rememberNodeName(fpga::CB_NODE_DST, dst, "ABC_EAST_ARRIVE0");
     cb.dst_src[dst].nodes |= bit(src);
 
-    fpga::CBNodeState dsts{};
-    dsts.nodes = bit(dst);
-    cb.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{{2, 0}, cb.type_id, dsts, {}, false});
+    cb.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{{2, 0}, cb.type_id, uint16_t(dst), {}, false});
     cb.rebuildOutgoingSrcs();
     cb.ensureDerivedMasks();
 
@@ -163,7 +161,7 @@ void runSparseRoutingLookupsRegression()
     }
     const int src = jumpIndex(1, 0, 0);
     const int dst = jumpIndex(-1, 0, 0);
-    cb.dst_by_src[src].push_back({{1, 0}, 0, {bit(dst)}, {}, true});
+    cb.dst_by_src[src].push_back({{1, 0}, 0, uint16_t(dst), {}, true});
     cb.local_src[5].nodes = bit(src);
     cb.dst_src[dst].nodes = bit(src);
     cb.rebuildOutgoingSrcs();
@@ -213,13 +211,13 @@ void runInternalWireBecomesJointRegression()
     cb.rememberNodeName(fpga::CB_NODE_DST, 23, "relay_q");
     cb.local_src[0].nodes = bit(17);
     cb.dst_local[23].nodes = bit(1);
-    cb.dst_by_src[17].push_back({{0, 0}, 0, {bit(23)}, {}, true});
+    cb.dst_by_src[17].push_back({{0, 0}, 0, 23, {}, true});
     // Equal numeric IDs alone must NOT create a physical connection.
     cb.rememberNodeName(fpga::CB_NODE_SRC, 41, "separate_r");
     cb.rememberNodeName(fpga::CB_NODE_DST, 41, "separate_s");
     cb.local_src[0].nodes |= bit(41);
     cb.dst_local[41].nodes = bit(1);
-    cb.dst_by_src[41].push_back({{1, 0}, 0, {bit(41)}, {}, true});
+    cb.dst_by_src[41].push_back({{1, 0}, 0, 41, {}, true});
     cb.rebuildOutgoingSrcs();
     auto& tile = device.tile_grid[0];
     tile.coord = tile.cb_coord = {0, 0};

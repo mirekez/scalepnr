@@ -93,7 +93,7 @@ struct ConstantFixture {
         cb->rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
         cb->rememberNodeName(fpga::CB_NODE_SRC, src, "departure_" + std::to_string(src));
         fpga::CBType::ResolvedJump jump{};
-        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(dst);
+        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.node = dst;
         cb->dst_by_src[src].push_back(jump);
         matrix().incoming_dst_nodes.setBit(dst);
     }

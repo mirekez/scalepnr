@@ -2421,8 +2421,8 @@ void packing_input_demand_reservation(bool shared_crossbar)
     for (int dst = 0; dst < 9; ++dst) {
         arrivals.setBit(dst);
         cb->dst_local[dst].nodes.setBit(90);
+        cb->dst_by_src[7].push_back({{1, 0}, 0, uint16_t(dst), {}, true});
     }
-    cb->dst_by_src[7].push_back({{1, 0}, 0, arrivals, {}, true});
     auto [left, right] = resetTwoTiles(type);
     left.cb_type = right.cb_type = left.cb.type = right.cb.type = cb;
     fpga::Device::current().rebuildIncomingDstMasks();

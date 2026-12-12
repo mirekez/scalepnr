@@ -115,10 +115,8 @@ fpga::CBType makeCrossbar(const std::vector<int> &sources, int local)
         cb.rememberNodeName(fpga::CB_NODE_SRC, src, std::format("SRC_{}", src));
         cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("DST_{}", src));
         cb.local_src[local].nodes |= bit(src);
-        fpga::CBNodeState dsts{};
-        dsts.nodes = bit(src);
         cb.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{
-            encodedJumpDelta(src), cb.type_id, dsts, {}, false});
+            encodedJumpDelta(src), cb.type_id, uint16_t(src), {}, false});
     }
 
     cb.rebuildOutgoingSrcs();
@@ -724,7 +722,8 @@ static void testSingleIncomingDirection()
     source.coord = {4, 3};
     source.cb_type = &type;
     const std::array jumps{
-        fpga::CBType::ResolvedJump{.delta = {0, -1}, .dsts = {bit(20) | bit(21)}}};
+        fpga::CBType::ResolvedJump{.delta = {0, -1}, .node = 20},
+        fpga::CBType::ResolvedJump{.delta = {0, -1}, .node = 21}};
     pnr::BackwardIncomingCursor cursor{
         .jumps = jumps, .arrival = {4, 4},
         .tile_at = [](fpga::Device *, fpga::Coord at) { return at == source.coord ? &source : nullptr; }};
@@ -744,9 +743,9 @@ static void testLoadedIncomingAngleOrder()
 {
     constexpr fpga::Coord arrival{5, 5};
     const std::array jumps{
-        fpga::CBType::ResolvedJump{.delta = {-2, 0}, .dsts = {bit(5)}},
-        fpga::CBType::ResolvedJump{.delta = {0, -1}, .dsts = {bit(9)}},
-        fpga::CBType::ResolvedJump{.delta = {-1, 0}, .dsts = {bit(100)}}};
+        fpga::CBType::ResolvedJump{.delta = {-2, 0}, .node = 5},
+        fpga::CBType::ResolvedJump{.delta = {0, -1}, .node = 9},
+        fpga::CBType::ResolvedJump{.delta = {-1, 0}, .node = 100}};
     static fpga::CBType type;
     static std::array<fpga::Tile, 3> sources;
     for (size_t at = 0; at < jumps.size(); ++at)

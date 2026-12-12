@@ -323,12 +323,12 @@ Wire Mesh::jump(Coord from, Coord to, int input, int dst, int lane,
         mapping.delta = delta;
         mapping.target_tile_coord = true;
         mapping.target_cb_type_id = landing.cb_type->type_id;
-        mapping.dsts.nodes.setBit(dst);
+        mapping.node = dst;
         mappings.push_back(std::move(mapping));
     }
 
     require(mappings.size() == 1 && mappings.front().delta == delta &&
-                mappings.front().dsts.nodes.testBit(dst), "conflicting fixture jump");
+                (mappings.front().node == dst), "conflicting fixture jump");
     Wire wire;
     wire.from = from;
     wire.to = to;

@@ -148,8 +148,12 @@ struct ReplayMesh
                 jump.delta = coord(row, 1);
                 jump.target_cb_type_id = row[3].asUInt();
                 jump.target_tile_coord = row[4].asInt() != 0;
-                jump.dsts.nodes = mask(row[5]);
-                cb.dst_by_src[row[0].asInt()].push_back(std::move(jump));
+                auto& entries = cb.dst_by_src[row[0].asInt()];
+                mask(row[5]).for_each_set_bit([&](int node) {
+                    jump.node = node;
+                    entries.push_back(jump);
+                    return false;
+                });
             }
 
             for (const auto &row : capture["links"][entry[3].asUInt()])

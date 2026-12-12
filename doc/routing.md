@@ -290,8 +290,10 @@ for the active connection.
   depth before increasing it. Keep the per-ingress JUMP ceiling and share
   the fixed search's time and work across the complete-route STEP passes.
   Reuse the minimum Grounding length to a DST and the minimum Tile hops
-  from the driver to skip branches that cannot fit. External Grounding
-  paths that enter the same DST share its JUMP work within a STEP.
+  from the driver to skip branches that cannot fit. The Tile-distance search
+  reads the ordered neighbor lists built from resolved JUMPs and LOCAL links
+  during topology loading. External Grounding paths that enter the same DST
+  share its JUMP work within a STEP.
   In Moving Destinations, try retained branches nearest the old sink first
   when selecting a placement. After a rejected placement, try the trigger's
   retained prefix before branches borrowed from sibling routes.
@@ -519,7 +521,7 @@ return so a full retry starts from the same Grounding ingress with a clean path.
 Each root starts its own search timer. The caller
 suspends its timer while a nested search or placement probe is active.
 This includes the packing eligibility check at a reached or marked landing.
-The outer routing request also has five seconds of elapsed time for the entire
+The outer routing request also has ten seconds of elapsed time for the entire
 connection. Nested searches, placement attempts, and routing displaced
 connections all consume that time. Expiration immediately raises a hard
 routing failure and records the active net and its enclosing request.
@@ -788,6 +790,7 @@ SRC/DST describe fabric roles, not the logical driver and sink. A terminal input
 
 **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
 After selecting a SRC, `dst_by_src` resolves its numeric destination and grid displacement. Backward tracing reads the incoming JUMPs for a DST from `src_by_dst`.
+Each resolved JUMP stores one numeric endpoint in `node`. During topology loading, a SRC with multiple candidate DSTs produces a warning and candidates on its own Crossbar are ignored.
 Numeric jump IDs encode a nominal Tile offset and a lane. The name parser uses the technology map's representative offsets. Resolved jumps can span extra grid columns or rows and can exceed the encoded range. The synthetic routing puzzle packs its physical mesh offsets directly into the IDs.
 
 **Crossbar loading and type classification:** read database connectivity, compare configurations and group equal ones into shared `CBType` objects rather than copying a configuration into every Tile.
@@ -904,7 +907,7 @@ another candidate. When a driver placement is rejected before its new route
 commits, restore the saved paths under their original bindings and restore
 the corresponding leases and Tile registrations.
 
-The outer ordinary connection has five seconds of wall time. Its placed search,
+The outer ordinary connection has ten seconds of wall time. Its placed search,
 Moving fallback, nested routing, and replacement proofs all use that same
 deadline. On expiration, routing reports both the outer connection and the
 connection active at the cutoff, then terminates the request.

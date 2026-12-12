@@ -99,23 +99,19 @@ int encodedJump(int dx, int dy, int num = 0) {
 }
 
 void rememberJumpTarget(fpga::CBType &cb, int src, int dst, fpga::Coord delta) {
-  fpga::CBNodeState dsts{};
-  dsts.nodes = bit(dst);
   fpga::CBType::ResolvedJump entry{};
   entry.delta = delta;
   entry.target_cb_type_id = cb.type_id;
-  entry.dsts = dsts;
+  entry.node = dst;
   cb.dst_by_src[src].push_back(entry);
 }
 
 void rememberJumpTarget(fpga::CBType &cb, int src, int dst, fpga::Coord delta,
                         int target_cb_type_id) {
-  fpga::CBNodeState dsts{};
-  dsts.nodes = bit(dst);
   fpga::CBType::ResolvedJump entry{};
   entry.delta = delta;
   entry.target_cb_type_id = target_cb_type_id;
-  entry.dsts = dsts;
+  entry.node = dst;
   entry.target_tile_coord = true;
   cb.dst_by_src[src].push_back(entry);
 }

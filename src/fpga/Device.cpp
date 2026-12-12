@@ -44,39 +44,6 @@ TileType* tileTypeFor(std::vector<TileType>& tile_types, const std::string& name
     return nullptr;
 }
 
-// Add a node and its wire annotation to a resolved jump with matching geometry.
-// Called by Device::applyTileConnSubtypes() and assignIncomingJumpTables().
-// Each entry has its own offset, CB type and coordinate basis to match before merging its mask.
-void addResolvedJumpBit(std::vector<CBType::ResolvedJump>& entries, Coord delta,
-                        uint16_t target_cb_type_id, int node, std::string_view wire,
-                        bool target_tile_coord)
-{
-    if (target_cb_type_id == CB_INVALID_TYPE_ID || node < 0 || node >= CB_MAX_NODES) {
-        return;
-    }
-    NodeMask bit = NodeMask{0,1} << node;
-    for (CBType::ResolvedJump& entry : entries) {
-        if (entry.target_cb_type_id != target_cb_type_id) {
-            continue;
-        }
-        if (entry.delta.x == delta.x && entry.delta.y == delta.y
-            && entry.target_tile_coord == target_tile_coord) {
-            entry.dsts.nodes |= bit;
-            if (!wire.empty()) {
-                entry.dst_wires[static_cast<uint16_t>(node)] = wire;
-            }
-            return;
-        }
-    }
-    CBNodeState dsts{};
-    dsts.nodes = bit;
-    CBType::ResolvedJump entry{delta, target_cb_type_id, dsts, {}, target_tile_coord};
-    if (!wire.empty()) {
-        entry.dst_wires[static_cast<uint16_t>(node)] = wire;
-    }
-    entries.push_back(std::move(entry));
-}
-
 int jumpIndexForDeltaLocal(Coord delta, int num);
 Coord jumpDeltaFromNodeLocal(int node);
 
@@ -429,22 +396,20 @@ std::size_t nodeMaskHash(const NodeMask& mask)
 
 std::size_t resolveJumpTopologyHash(const CBType& cb_type, int src_node)
 {
-    std::size_t hash = nodeMaskHash(cb_type.dstMaskForSrc(src_node));
-    hashCombine(hash, cb_type.dst_by_src[src_node].size());
+    std::size_t hash = cb_type.dst_by_src.get(src_node).size();
     for (const CBType::ResolvedJump& entry : cb_type.dst_by_src[src_node]) {
         hashCombine(hash, static_cast<std::size_t>(static_cast<uint16_t>(entry.delta.x)));
         hashCombine(hash, static_cast<std::size_t>(static_cast<uint16_t>(entry.delta.y)));
         hashCombine(hash, entry.target_cb_type_id);
-        hashCombine(hash, nodeMaskHash(entry.dsts.nodes));
-        hashCombine(hash, entry.dst_wires.size());
-        for (const auto& [dst, wire] : entry.dst_wires) {
-            hashCombine(hash, dst);
-            hashCombine(hash, std::hash<std::string>{}(wire));
-        }
+        hashCombine(hash, entry.node);
+        hashCombine(hash, std::hash<std::string_view>{}(entry.wire.view()));
         hashCombine(hash, entry.target_tile_coord ? 1 : 0);
     }
     return hash;
 }
+// Hash the resolved destinations and wire annotations of one SRC.
+// Called by routingSubtypeHash() to distinguish outgoing Crossbar layouts.
+// Each endpoint contributes its ordered mapping and wire annotation.
 
 // Hash a sparse node-mask table independently of unordered-map iteration order.
 // Called by routingSubtypeHash() for the priority and DST adjacency tables.
@@ -1219,93 +1184,70 @@ Coord crossbarCoord(const Tile& tile)
 // Called by resolvedJumpTarget().
 
 TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int src_node,
-                                  Coord delta, uint16_t target_cb_type_id,
-                                  const NodeMask& dst_candidates, bool target_tile_coord,
-                                  const std::unordered_map<uint16_t, InternedString>* dst_wires,
-                                  bool debug, int selected_dst = -1)
+                                  const CBType::ResolvedJump& jump, bool debug)
 {
-    const CBType* expected_cb_type = cbTypeById(device.cb_types, target_cb_type_id);
-    Coord source_cb_coord = crossbarCoord(from);
-    Coord source_coord = target_tile_coord ? from.coord : source_cb_coord;
-    Coord next = source_coord + delta;
+    const CBType* expected_cb_type = cbTypeById(device.cb_types, jump.target_cb_type_id);
+    const Coord source_cb_coord = crossbarCoord(from);
+    const Coord next = (jump.target_tile_coord ? from.coord : source_cb_coord) + jump.delta;
     auto tile_at = [&](Coord coord) -> Tile* {
-        if (coord.x < 0 || coord.y < 0 || coord.x >= device.size_width || coord.y >= device.size_height) {
+        if (coord.x < 0 || coord.y < 0 || coord.x >= device.size_width || coord.y >= device.size_height)
             return nullptr;
-        }
         return const_cast<Referable<Tile>*>(&device.tile_grid[coord.y * device.size_width + coord.x]);
     };
-    Tile* next_tile = target_tile_coord
+    Tile* next_tile = jump.target_tile_coord
         ? tile_at(next)
         : attachedRouteTileForCbCoord(const_cast<Device&>(device).tile_grid, next, expected_cb_type);
-    if (!next_tile || !next_tile->cb_type) {
-        if (debug) {
-            PNR_LOG("FPGA", "resolveJump reject no target src={} jump={} d=({}, {}) target=({}, {}) target_cb='{}' target_tile_coord={}",
-                src_node, src_node, delta.x, delta.y, next.x, next.y,
-                expected_cb_type ? expected_cb_type->name : std::string{}, target_tile_coord);
-        }
+    if (!next_tile || !next_tile->cb_type || crossbarCoord(*next_tile) == source_cb_coord || !expected_cb_type ||
+        cbBaseTypeId(next_tile->cb_type) != cbBaseTypeId(expected_cb_type)) {
+        if (debug)
+            PNR_LOG("FPGA", "resolveJump rejected mapping src={} node={} target=({}, {}) target_cb={}",
+                src_node, jump.node, next.x, next.y, jump.target_cb_type_id);
         return {};
     }
-    if (crossbarCoord(*next_tile) == source_cb_coord) return {};
-    if (!expected_cb_type || cbBaseTypeId(next_tile->cb_type) != cbBaseTypeId(expected_cb_type)) {
-        if (debug) {
-            PNR_LOG("FPGA", "resolveJump reject target type src={} jump={} target=({}, {}) tile_cb='{}' expected='{}'",
-                src_node, src_node, next.x, next.y, next_tile->cb_type->name,
-                expected_cb_type ? expected_cb_type->name : std::string{});
-        }
-        return {};
-    }
-
     next_tile->cb_type->ensureDerivedMasks();
-    const NodeMask& valid_dsts = next_tile->cb_type->valid_dst_nodes;
-    const auto log_candidates = [&](int candidate_count, int intersection_count) {
-        const std::string* src_name = from.cb_type ? from.cb_type->nodeName(CB_NODE_SRC, src_node) : nullptr;
-        PNR_LOG("FPGA", "resolveJump try from=({}, {}) tile='{}' cb='{}' src={} '{}' jump={} d=({}, {}) target=({}, {}) tile='{}' cb='{}' target_tile_coord={} candidates={} valid={} intersect={}",
-            from.coord.x, from.coord.y, from.name, from.cb_type ? from.cb_type->name : std::string{}, src_node,
-            src_name ? *src_name : std::string{},
-            src_node, delta.x, delta.y, next.x, next.y, next_tile->name, next_tile->cb_type->name,
-            target_tile_coord, candidate_count, countBits(valid_dsts), intersection_count);
-    };
-    int dst_node = -1;
-    if (selected_dst >= 0) {
-        // The hop cursor already selected a set bit in the entry's mask.
-        if (valid_dsts.testBit(selected_dst))
-            dst_node = selected_dst;
+    if (!next_tile->cb_type->valid_dst_nodes.testBit(jump.node)) {
         if (debug)
-            log_candidates(1, dst_node >= 0);
-    }
-    else {
-        const NodeMask dst_mask = dst_candidates & valid_dsts;
-        dst_node = dst_mask.testBit(src_node) ? src_node : dst_mask.firstSetBit();
-        if (debug)
-            log_candidates(countBits(dst_candidates), countBits(dst_mask));
-    }
-    if (dst_node < 0) {
-        if (debug) {
-            PNR_LOG("FPGA", "resolveJump reject no dst src={} jump={} target=({}, {})",
-                src_node, src_node, next.x, next.y);
-        }
+            PNR_LOG("FPGA", "resolveJump rejected unavailable DST src={} node={} target=({}, {})",
+                src_node, jump.node, next_tile->coord.x, next_tile->coord.y);
         return {};
     }
-    std::string dst_wire;
-    if (dst_wires) {
-        auto wire_it = dst_wires->find(static_cast<uint16_t>(dst_node));
-        if (wire_it != dst_wires->end()) {
-            dst_wire = wire_it->second;
-        }
-    }
+    std::string dst_wire(jump.wire.view());
     if (dst_wire.empty()) {
-        if (const std::string* name = next_tile->cb_type->nodeName(CB_NODE_DST, dst_node)) {
+        if (const auto* name = next_tile->cb_type->nodeName(CB_NODE_DST, jump.node))
             dst_wire = *name;
-        }
     }
-    if (debug) {
-        PNR_LOG("FPGA", "resolveJump accept src={} jump={} dst={} '{}'",
-            src_node, src_node, dst_node, dst_wire);
-    }
-    return TileJumpTarget{next_tile, dst_node, src_node, dst_wire};
+    if (debug)
+        PNR_LOG("FPGA", "resolveJump accept src={} dst={} target=({}, {})",
+            src_node, jump.node, next_tile->coord.x, next_tile->coord.y);
+    return TileJumpTarget{next_tile, jump.node, src_node, std::move(dst_wire)};
 }
 // Resolve one inter-Tile jump landing using the destination CB's validity mask.
 // Called by Device's scalar, directional and exact target lookups and its landing cursor.
+
+TileJumpTarget mappedJumpTarget(const Device& device, const Tile& from, int src_node,
+                                const std::vector<CBType::ResolvedJump>& entries,
+                                size_t& next, bool debug)
+{
+    const size_t begin = next++;
+    while (next < entries.size() && entries[begin].sameMapping(entries[next]))
+        ++next;
+    const auto mapping = std::span(entries).subspan(begin, next - begin);
+    if (auto matching = std::ranges::find(mapping, src_node, &CBType::ResolvedJump::node);
+        matching != mapping.end()) {
+        auto target = resolvedJumpTarget(device, from, src_node, *matching, debug);
+        if (target.tile) return target;
+    }
+    for (const auto& jump : mapping) {
+        if (jump.node == src_node) continue;
+        auto target = resolvedJumpTarget(device, from, src_node, jump, debug);
+        if (target.tile) return target;
+    }
+    return {};
+}
+// Resolve one mapping, preferring the SRC's numeric ID among its DST candidates.
+// Called by Device::resolveJump() and Device::resolveJumpToward().
+// The actual Tile subtype determines which sorted candidate nodes are valid.
+
 
 int scaledDirectionAxis(int value, int max_abs)
 {
@@ -1897,8 +1839,8 @@ void Device::applyTileConnSubtypes()
             cb_type.dst_by_src[src_node].clear();
             overridden_src[src_node] = true;
         }
-        addResolvedJumpBit(cb_type.dst_by_src[src_node], delta,
-                           target_cb_type.type_id, dst_node, dst_wire, target_tile_coord);
+        CBType::ResolvedJumpTable::insert(cb_type.dst_by_src[src_node], CBType::ResolvedJump{
+            delta, target_cb_type.type_id, static_cast<uint16_t>(dst_node), dst_wire, target_tile_coord});
         addSrcPriorityDelta(cb_type, src_node, delta);
         cb_type.derived_masks_valid = false;
     };
@@ -2639,8 +2581,9 @@ void Device::applyTileConnSubtypes()
                                             : std::string{},
                                         full_path);
                                 }
-                                addResolvedJumpBit(candidate.dst_by_src[src_node], full_outbound_delta,
-                                    target_base_id, target_dst_node, final_target_wire, true);
+                                CBType::ResolvedJumpTable::insert(candidate.dst_by_src[src_node],
+                                    CBType::ResolvedJump{full_outbound_delta, target_base_id,
+                                        static_cast<uint16_t>(target_dst_node), final_target_wire, true});
                                 addSrcPriorityDelta(candidate, src_node, full_outbound_delta);
                                 candidate.derived_masks_valid = false;
                                 changed = true;
@@ -2679,9 +2622,9 @@ void Device::applyTileConnSubtypes()
                     src_name ? *src_name : std::string{},
                     countBits(candidate.dstMaskForSrc(src_node)), candidate.dst_by_src[src_node].size());
                 for (const CBType::ResolvedJump& entry : candidate.dst_by_src[src_node]) {
-                    PNR_LOG("FPGA", "tileconn candidate coord=({}, {}) src={} entry delta=({}, {}) target_cb_id={} dst_bits={}",
+                    PNR_LOG("FPGA", "tileconn candidate coord=({}, {}) src={} entry delta=({}, {}) target_cb_id={} dst={}",
                         source_cb_coord.x, source_cb_coord.y, src_node, entry.delta.x, entry.delta.y,
-                        entry.target_cb_type_id, countBits(entry.dsts.nodes));
+                        entry.target_cb_type_id, entry.node);
                 }
             }
         }
@@ -2932,16 +2875,64 @@ struct IncomingJump
     auto operator<=>(const IncomingJump&) const = default;
 };
 
-// Collect exact incoming JUMPs from the resolved forward topology of each routing Tile.
-// Called by Device::populateReverseRoutingTopology().
-// Each SRC may resolve several physical landings whose actual Tile offsets must be recorded.
-std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device)
+struct TileNeighborCollector
+{
+    const Tile& source;
+    std::vector<const Tile*>& neighbors;
+    size_t first_neighbor;
+    std::span<const Tile* const> earlier;
+    NodeMask256 nearby;
+
+    TileNeighborCollector(const Tile& source, std::vector<const Tile*>& neighbors,
+                          std::span<const Tile* const> earlier = {})
+        : source(source), neighbors(neighbors), first_neighbor(neighbors.size()), earlier(earlier)
+    {
+        for (const Tile* target : earlier) nearby.setBit(nearbyBit(target->coord - source.coord));
+    }
+    // Start an ordered set of neighbors, retaining JUMPs when collecting LOCAL links.
+    // Called by collectIncomingJumps() and Device::populateIncomingLocalSources().
+    // A separate bit records the offset of each existing nearby JUMP destination.
+
+    void append(const Tile& target)
+    {
+        const int bit = nearbyBit(target.coord - source.coord);
+        if (bit >= 0) {
+            if (nearby.testBit(bit)) return;
+            nearby.setBit(bit);
+        } else if (std::ranges::find(earlier, &target) != earlier.end() ||
+                   std::find(neighbors.begin() + first_neighbor, neighbors.end(), &target) != neighbors.end()) {
+            return;
+        }
+        neighbors.push_back(&target);
+    }
+    // Append the first link to each exact neighbor, including offsets outside the mask.
+    // Called when resolving JUMPs and dedicated LOCAL links during topology loading.
+
+    static int nearbyBit(Coord delta)
+    {
+        constexpr int radius = 7;
+        constexpr int width = 2 * radius + 1;
+        if (std::abs(delta.x) > radius || std::abs(delta.y) > radius) return -1;
+        return (delta.y + radius) * width + delta.x + radius;
+    }
+    // Encode the 225 nearby offsets in a 256-bit deduplication mask.
+    // Called by TileNeighborCollector() and append().
+};
+
+std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device,
+    std::vector<size_t>& neighbor_offsets, std::vector<const Tile*>& neighbors)
 {
     device.maximum_jump_span = {0, 0};
     device.jumps_stay_on_routing_tiles = true;
     std::vector<std::vector<IncomingJump>> incoming(device.tile_grid.size());
+    neighbor_offsets.clear();
+    neighbor_offsets.reserve(device.tile_grid.size() + 1);
+    neighbors.clear();
     for (Tile& source : device.tile_grid) {
-        if (!source.cb_type || device.routeTile(source) != &source) continue;
+        neighbor_offsets.push_back(neighbors.size());
+        if (!source.cb_type) continue;
+        const bool routing_tile = device.routeTile(source) == &source;
+        TileNeighborCollector collect(source, neighbors);
         for (const auto& [src, entries] : source.cb_type->dst_by_src.values) {
             if (entries.empty()) continue;
             const auto* name = source.cb_type->internedNodeName(CB_NODE_SRC, src);
@@ -2949,6 +2940,8 @@ std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device)
             Device::JumpTargetCursor cursor;
             TileJumpTarget target;
             while (device.nextJumpTarget(source, src, cursor, target)) {
+                collect.append(*target.tile);
+                if (!routing_tile) continue;
                 // Use exact Tile coordinates in both directions, including resource-side landings.
                 const Coord at = target.tile->coord;
                 const Coord backward = source.coord - at;
@@ -2965,8 +2958,12 @@ std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device)
             }
         }
     }
+    neighbor_offsets.push_back(neighbors.size());
     return incoming;
 }
+// Resolve outgoing JUMPs once to build incoming routing entries and ordered Tile neighbors.
+// Called by Device::populateReverseRoutingTopology().
+// Each SRC can resolve several physical destinations using different coordinate mappings.
 
 // Assign each Tile a CB type with its exact incoming JUMPs, sharing equal tables across types.
 // Called by Device::populateReverseRoutingTopology().
@@ -3005,14 +3002,14 @@ void assignIncomingJumpTables(Device& device, std::vector<std::vector<IncomingJu
         if (new_layout) {
             for (const IncomingJump& jump : layout->first) {
                 const Coord offset{jump.dx, jump.dy};
-                addResolvedJumpBit(table.jumps[jump.dst], offset, jump.source_base_type,
-                    jump.src, jump.source_wire, true);
+                CBType::ResolvedJumpTable::insert(table.jumps[jump.dst], CBType::ResolvedJump{
+                    offset, jump.source_base_type, jump.src, jump.source_wire, true});
                 table.directions[CBType::hopDirectionIndex(offset)].nodes.setBit(jump.dst);
             }
             for (auto& [dst, arrivals] : table.jumps.values.write()) {
                 std::ranges::sort(arrivals, {}, [](const CBType::ResolvedJump& entry) {
                     const auto [x, y] = entry.delta;
-                    return std::tuple{int64_t(x) * x + int64_t(y) * y, y, x, entry.target_cb_type_id};
+                    return std::tuple{int64_t(x) * x + int64_t(y) * y, y, x, entry.target_cb_type_id, entry.node};
                 });
             }
         }
@@ -3062,42 +3059,128 @@ void populateBackwardCrossbarMasks(Device& device)
 
 }
 
-// Index dedicated LOCAL links by the exact destination Tile and typed node.
-// Called by Device topology population and LOCAL-link rebuilding.
-// Each resolved link can have a different source and destination Tile.
 void Device::populateIncomingLocalSources()
 {
     incoming_local_sources.clear();
+    local_neighbor_offsets.clear();
+    local_neighbor_offsets.reserve(tile_grid.size() + 1);
+    local_neighbors.clear();
     for (Tile& source : tile_grid) {
-        if (!source.cb_type) continue;
+        const size_t tile_index = local_neighbor_offsets.size();
+        local_neighbor_offsets.push_back(local_neighbors.size());
+        if (!source.cb_type || source.cb_type->local_by_local.values.empty()) continue;
+        const size_t first_jump = jump_neighbor_offsets[tile_index];
+        const auto jumps = std::span(jump_neighbors).subspan(first_jump,
+            jump_neighbor_offsets[tile_index + 1] - first_jump);
+        TileNeighborCollector collect(source, local_neighbors, jumps);
         for (const auto& [local, entries] : source.cb_type->local_by_local.values) {
             if (entries.empty()) continue;
             visitLocalTargets(source, local, [&](const TileLocalTarget& target) {
                 const auto at = target.tile->coord;
                 incoming_local_sources[{at.x, at.y, target.node_type, target.node}].push_back({&source, local});
+                collect.append(*target.tile);
                 return false;
             });
         }
     }
+    local_neighbor_offsets.push_back(local_neighbors.size());
 }
+// Index dedicated LOCAL links by typed destination and add their distinct Tile neighbors after JUMPs.
+// Called by Device::populateReverseRoutingTopology() and Device::rebuildLocalTransitions().
+// Each resolved link may connect a different pair of Tiles.
 
-// Populate the reverse fabric topology and return the number of inbound subtype splits.
-// Called by Device::applyTileConnSubtypes() and Device::activateDeferredCBTypes().
 size_t Device::populateReverseRoutingTopology()
 {
     reverse_topology_ready = false;
     const size_t original_types = cb_types.size();
-    auto incoming = collectIncomingJumps(*this);
+    auto incoming = collectIncomingJumps(*this, jump_neighbor_offsets, jump_neighbors);
     assignIncomingJumpTables(*this, incoming);
     populateBackwardCrossbarMasks(*this);
     populateIncomingLocalSources();
+    neighbor_grid = tile_grid.data();
     reverse_topology_ready = true;
     return cb_types.size() - original_types;
 }
+// Populate reverse fabric topology and ordered Tile neighbors, returning the number of subtype splits.
+// Called by Device::applyTileConnSubtypes() and Device::activateDeferredCBTypes().
+
+std::optional<RoutingTileNeighbors> Device::routingTileNeighbors(const Tile& from) const
+{
+    if (!reverse_topology_ready || neighbor_grid != tile_grid.data() ||
+        jump_neighbor_offsets.size() != tile_grid.size() + 1 ||
+        local_neighbor_offsets.size() != tile_grid.size() + 1 ||
+        from.coord.x < 0 || from.coord.x >= size_width ||
+        from.coord.y < 0 || from.coord.y >= size_height)
+        return std::nullopt;
+
+    const size_t index = size_t(from.coord.y) * size_width + from.coord.x;
+    if (index >= tile_grid.size() || &tile_grid[index] != &from) return std::nullopt;
+    const size_t jump_start = jump_neighbor_offsets[index];
+    const size_t local_start = local_neighbor_offsets[index];
+    return RoutingTileNeighbors{
+        std::span(jump_neighbors).subspan(jump_start, jump_neighbor_offsets[index + 1] - jump_start),
+        std::span(local_neighbors).subspan(local_start, local_neighbor_offsets[index + 1] - local_start)};
+}
+// Return the exact ordered neighbors of a Tile in the loaded fabric.
+// Called by TraceRouteBackward::run() and the fixed-driver replay regression.
+
+void Device::filterAmbiguousJumpTargets()
+{
+    std::vector<std::vector<uint16_t>> ambiguous(cb_types.size());
+    bool has_ambiguous = false;
+    for (size_t id = 0; id < cb_types.size(); ++id) {
+        for (const auto& [src, entries] : cb_types[id].dst_by_src.values)
+            if (entries.size() > 1) {
+                ambiguous[id].push_back(src);
+                has_ambiguous = true;
+            }
+    }
+    if (!has_ambiguous) return;
+
+    std::vector<std::vector<const Tile*>> instances(cb_types.size());
+    for (const Tile& tile : tile_grid)
+        if (tile.cb_type && tile.cb_type->type_id < ambiguous.size() &&
+            !ambiguous[tile.cb_type->type_id].empty())
+            instances[tile.cb_type->type_id].push_back(&tile);
+
+    for (size_t id = 0; id < cb_types.size(); ++id) {
+        if (ambiguous[id].empty()) continue;
+        auto& type = cb_types[id];
+        const auto stays_on_crossbar = [&](const CBType::ResolvedJump& jump) {
+            if (jump.delta == Coord{0, 0}) return true;
+            return jump.target_tile_coord && !instances[id].empty() &&
+                std::ranges::all_of(instances[id], [&](const Tile* source) {
+                    const Coord at = source->coord + jump.delta;
+                    const auto* destination = getTile(at.x, at.y);
+                    return destination && crossbarCoord(*destination) == crossbarCoord(*source);
+                });
+        };
+        // A shared mapping can be removed only when all its Tiles stay in their own Crossbar.
+        // Called while filtering the extra candidates of each ambiguous SRC.
+        bool removed_all = false;
+        for (const uint16_t src : ambiguous[id]) {
+            const auto& entries = std::as_const(type).dst_by_src.get(src);
+            const size_t count = entries.size();
+            size_t removed = 0;
+            if (std::ranges::any_of(entries, stays_on_crossbar)) {
+                auto& mutable_entries = type.dst_by_src[src];
+                removed = std::erase_if(mutable_entries, stays_on_crossbar);
+                removed_all |= mutable_entries.empty();
+            }
+            PNR_LOG("FPGA", "WARNING: CB type '{}' ({}) SRC {} has {} candidate DST mappings, "
+                            "discarded {} same-Crossbar mappings", type.name, type.type_id, src, count, removed);
+        }
+        if (removed_all) pruneUnresolvedRouteSources(type);
+    }
+}
+// Warn about ambiguous forward SRCs and drop same-Crossbar alternatives shared by all Tile instances.
+// Called by Device::rebuildIncomingDstMasks() before incoming topology and single-link JOINT conversion.
+// A Tile-relative candidate can resolve to a different Crossbar for each instance of the same type.
 
 void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
 {
     reverse_topology_ready = false;
+    filterAmbiguousJumpTargets();
     using JumpPair = std::pair<uint16_t, uint16_t>;
     std::vector<std::vector<JumpPair>> candidates(cb_types.size());
     if (reclassify_internal_jumps)
@@ -3963,24 +4046,19 @@ TileJumpTarget Device::resolveJump(const Tile& from, int src_node) const
             src_name ? *src_name : std::string{},
             exact.size(), countBits(from.cb_type->dstMaskForSrc(src_node)));
     }
-    if (!exact.empty()) {
-        for (const CBType::ResolvedJump& entry : exact) {
-            TileJumpTarget target = resolvedJumpTarget(*this, from, src_node, entry.delta,
-                                                       entry.target_cb_type_id, entry.dsts.nodes,
-                                                       entry.target_tile_coord, &entry.dst_wires, debug);
-            if (!target.tile) {
-                continue;
-            }
+    for (size_t next = 0; next < exact.size();) {
+        auto target = mappedJumpTarget(*this, from, src_node, exact, next, debug);
+        if (target.tile) {
             cache[cache_key] = target;
             return target;
         }
-        cache[cache_key] = {};
-        return {};
     }
-
     cache[cache_key] = {};
     return {};
 }
+// Resolve the first valid mapping of a forward SRC.
+// Called by route construction, Clock routing, Tcl wire queries and topology tests.
+// One SRC can have multiple loaded mappings whose validity depends on the destination Tile.
 
 bool Device::nextJumpTarget(const Tile& from, int src_node,
                             JumpTargetCursor& cursor, TileJumpTarget& target) const
@@ -3990,34 +4068,20 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
     const auto& entries = from.cb_type->dst_by_src.get(src_node);
     while (cursor.entry < entries.size())
     {
-        const auto& entry = entries[cursor.entry];
-        const int dst = entry.dsts.nodes.nextSetBit(cursor.next_dst);
-        if (dst < 0)
-        {
-            ++cursor.entry;
-            cursor.next_dst = 0;
-            continue;
-        }
-
-        cursor.next_dst = dst + 1;
-        target = resolvedJumpTarget(*this, from, src_node, entry.delta,
-            entry.target_cb_type_id, entry.dsts.nodes, entry.target_tile_coord,
-            &entry.dst_wires, debugResolveJumpCoord(from.coord), dst);
+        const size_t position = cursor.entry++;
+        const auto& entry = entries[position];
+        target = resolvedJumpTarget(*this, from, src_node, entry, debugResolveJumpCoord(from.coord));
         if (!target.tile)
             continue;
 
-        // Tile-relative and Crossbar-relative mappings can resolve to the
-        // same numeric arrival. Both describe the same search continuation.
-        const bool duplicate = std::any_of(entries.begin(), entries.begin() + cursor.entry,
+        const bool duplicate = std::any_of(entries.begin(), entries.begin() + position,
             [&](const CBType::ResolvedJump& earlier)
             {
-                return earlier.dsts.nodes.testBit(dst) &&
-                    resolvedJumpTarget(*this, from, src_node, earlier.delta, earlier.target_cb_type_id,
-                        earlier.dsts.nodes, earlier.target_tile_coord, &earlier.dst_wires, false, dst).tile ==
-                        target.tile;
+                return earlier.node == entry.node &&
+                    resolvedJumpTarget(*this, from, src_node, earlier, false).tile == target.tile;
             });
-        // Check earlier mappings for the same resolved Tile and DST.
-        // Called by nextJumpTarget() while comparing aliases.
+        // Compare earlier aliases by their exact resolved Tile and numeric node.
+        // Called by nextJumpTarget() before exposing a distinct physical endpoint.
         if (!duplicate)
             return true;
     }
@@ -4026,7 +4090,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
 }
 // Stream distinct physical landings in loaded order and preserve the first wire annotation.
 // Called by forward and backward routing, RouteEndpoints, Repair, Device::rebuildIncomingDstMasks() and Device::resolveJumpTargets().
-// Each mapping has its own coordinate space, so overlapping DST masks alone cannot establish equivalence.
+// Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 
 std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src_node) const
 {
@@ -4096,10 +4160,7 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     // avoid retaining a string-bearing cache entry for every target angle.
     if (exact.size() == 1) {
         const CBType::ResolvedJump& entry = exact.front();
-        return resolvedJumpTarget(*this, from, src_node, entry.delta,
-                                  entry.target_cb_type_id, entry.dsts.nodes,
-                                  entry.target_tile_coord, &entry.dst_wires,
-                                  debugResolveJumpCoord(from.coord));
+        return resolvedJumpTarget(*this, from, src_node, entry, debugResolveJumpCoord(from.coord));
     }
     static const Referable<Tile>* cached_grid_data = nullptr;
     static size_t cached_grid_size = 0;
@@ -4126,10 +4187,8 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     bool debug = debugResolveJumpCoord(from.coord);
     TileJumpTarget best;
     PriorityRank best_rank;
-    for (const CBType::ResolvedJump& entry : exact) {
-        TileJumpTarget candidate = resolvedJumpTarget(*this, from, src_node, entry.delta,
-                                                      entry.target_cb_type_id, entry.dsts.nodes,
-                                                      entry.target_tile_coord, &entry.dst_wires, debug);
+    for (size_t next = 0; next < exact.size();) {
+        auto candidate = mappedJumpTarget(*this, from, src_node, exact, next, debug);
         if (!candidate.tile) {
             continue;
         }
@@ -4143,3 +4202,6 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     cache[cache_key] = best;
     return best;
 }
+// Resolve the forward mapping whose displacement ranks best for the target direction.
+// Called by routing takeoff and transit code and the angle-priority tests.
+// Each candidate can reach a different Tile and needs its own directional rank.

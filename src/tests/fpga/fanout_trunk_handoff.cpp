@@ -140,7 +140,7 @@ struct Fixture {
     else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.node = dst;
     cb.dst_by_src[src].push_back(jump);
   }
   void terminal(fpga::Coord c,int dst) {

@@ -52,12 +52,10 @@ int encodeJump(int dx, int dy, int lane)
 
 void rememberJumpTarget(fpga::CBType& cb, int src, int dst, fpga::Coord delta)
 {
-    fpga::CBNodeState dsts{};
-    dsts.nodes = bit(dst);
     fpga::CBType::ResolvedJump entry{};
     entry.delta = delta;
     entry.target_cb_type_id = cb.type_id;
-    entry.dsts = dsts;
+    entry.node = dst;
     cb.dst_by_src[src].push_back(entry);
 }
 

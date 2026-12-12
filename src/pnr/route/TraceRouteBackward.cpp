@@ -1398,7 +1398,15 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                 return false;
             };
             // Add each exact Tile once, disregarding the nodes and leases within it.
-            // Called by the physical JUMP and resolved LOCAL traversals in this distance layer.
+            // Called for indexed neighbors and for fixtures with unresolved reverse topology.
+            if (const auto neighbors = index.device->routingTileNeighbors(*departure))
+            {
+                for (const auto *arrival : neighbors->jumps)
+                    follow(arrival);
+                for (const auto *arrival : neighbors->locals)
+                    follow(arrival);
+                continue;
+            }
             if (!departure->cb_type)
                 continue;
             for (const auto &[src, links] : departure->cb_type->dst_by_src.values)

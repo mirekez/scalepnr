@@ -18,7 +18,9 @@ void case322()
     Route early_grounding{mesh.jump(high, sink, landing_node, high_sink_dst)};
     mesh.ground(early_grounding, sink, high_sink_dst);
 
-    auto &first_jump = mesh.tile(anchor).cb_type->dst_by_src[early.jump].front();
+    auto &first_arrivals = mesh.tile(anchor).cb_type->dst_by_src[early.jump];
+    auto first_jump = first_arrivals.front();
+    first_arrivals.clear();
     Wire low_jump;
     for (int offset = 0; offset < low_inputs; ++offset)
     {
@@ -26,14 +28,17 @@ void case322()
         const Wire candidate = mesh.jump(relay, low, arrival, first_low_arrival);
         if (offset == 0)
             low_jump = candidate;
-        first_jump.dsts.nodes.setBit(arrival);
+        first_jump.node = arrival;
+        first_arrivals.push_back(first_jump);
     }
-    auto &low_dst_mask = mesh.tile(relay).cb_type->dst_by_src[low_jump.jump].front().dsts.nodes;
+    auto &low_dst_arrivals = mesh.tile(relay).cb_type->dst_by_src[low_jump.jump];
+    auto low_dst_arrival = low_dst_arrivals.front();
     for (int offset = 1; offset < low_arrivals; ++offset)
     {
         const int arrival = first_low_arrival + offset;
         mesh.arc(low, CB_NODE_DST, arrival, CB_NODE_LOCAL, 171);
-        low_dst_mask.setBit(arrival);
+        low_dst_arrival.node = arrival;
+        low_dst_arrivals.push_back(low_dst_arrival);
     }
     mesh.arc(anchor, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 170);
 

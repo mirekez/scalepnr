@@ -122,10 +122,10 @@ struct Fixture {
     if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_DST) {
       auto &jumps=cb.dst_by_src[id];
       for(const auto &j:jumps)
-        if(same(j.delta,Coord{nx-x,ny-y}) && j.dsts.nodes.testBit(nid)) return;
+        if(same(j.delta,Coord{nx-x,ny-y}) && (j.node == nid)) return;
       fpga::CBType::ResolvedJump j{}; j.delta={nx-x,ny-y};
       j.target_tile_coord=true; j.target_cb_type_id=to.cb_type->type_id;
-      j.dsts.nodes.setBit(nid); jumps.push_back(j); return;
+      j.node = nid; jumps.push_back(j); return;
     }
     if(kind==fpga::CB_NODE_LOCAL && (x!=nx || y!=ny)) {
       fpga::CBType::ResolvedLocal l{}; l.delta={nx-x,ny-y};
@@ -199,11 +199,11 @@ struct Fixture {
       // directly, including Tiles introduced by the later real-path import.
       jump.target_tile_coord = true;
       jump.target_cb_type_id = target.cb_type->type_id;
-      jump.dsts.nodes.setBit(dst);
+      jump.node = dst;
       jumps.push_back(jump);
     } else {
       require(jumps.size() == 1 && same(jumps.front().delta, to - from) &&
-              jumps.front().dsts.nodes.testBit(dst), "inconsistent synthetic physical jump");
+              (jumps.front().node == dst), "inconsistent synthetic physical jump");
     }
     target.incoming_dst_nodes.setBit(dst);
     Wire w;

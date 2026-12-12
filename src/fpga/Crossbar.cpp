@@ -62,8 +62,8 @@ size_t commonDataHash(const T& value)
     }
     else if constexpr (std::is_same_v<T, CBType::ResolvedJump>) {
         size_t hash = combineCommonHash(commonDataHash(value.delta), value.target_cb_type_id);
-        hash = combineCommonHash(hash, commonDataHash(value.dsts));
-        hash = combineCommonHash(hash, commonDataHash(value.dst_wires));
+        hash = combineCommonHash(hash, commonDataHash(value.node));
+        hash = combineCommonHash(hash, commonDataHash(value.wire));
         return combineCommonHash(hash, value.target_tile_coord);
     }
     else if constexpr (std::is_same_v<T, CBType::ResolvedLocal>) {
@@ -490,35 +490,40 @@ void rememberOutgoingSrc(CBType& type, CBNodeNameType from_type, int from_value,
     }
 }
 
-// Merge equal physical jump landings in loaded numeric topology.
-void addResolvedJump(std::vector<CBType::ResolvedJump>& entries, Coord delta,
-                     uint16_t target_cb_type_id, const CBNodeState& dsts,
-                     bool target_tile_coord = false)
-{
-    if (target_cb_type_id == CB_INVALID_TYPE_ID || dsts.nodes == NodeMask{}) {
-        return;
-    }
-    for (CBType::ResolvedJump& entry : entries) {
-        if (entry.target_cb_type_id == target_cb_type_id
-            && entry.delta.x == delta.x && entry.delta.y == delta.y
-            && entry.target_tile_coord == target_tile_coord) {
-            entry.dsts.nodes |= dsts.nodes;
-            return;
-        }
-    }
-    entries.push_back(CBType::ResolvedJump{delta, target_cb_type_id, dsts, {}, target_tile_coord});
-}
+} // namespace
 
-}
-
-// Compare complete jump landings when SharedMap::Pool::share checks
-// dst_by_src equality from CBType::shareCommonData.
-bool CBType::ResolvedJump::operator==(const ResolvedJump& other) const
+bool CBType::ResolvedJump::sameMapping(const ResolvedJump& other) const
 {
     return delta == other.delta && target_cb_type_id == other.target_cb_type_id
-        && dsts == other.dsts && dst_wires == other.dst_wires
         && target_tile_coord == other.target_tile_coord;
 }
+// Check whether two endpoints share the same Tile mapping.
+// Called by ResolvedJumpTable::insert(), ResolvedJump::operator==() and mappedJumpTarget().
+
+bool CBType::ResolvedJump::operator==(const ResolvedJump& other) const
+{
+    return sameMapping(other) && node == other.node && wire == other.wire;
+}
+// Compare exact endpoint mappings and wire annotations.
+// Called while sharing loaded jump tables and comparing Crossbar subtypes.
+
+void CBType::ResolvedJumpTable::insert(std::vector<ResolvedJump>& entries, ResolvedJump entry)
+{
+    if (entry.target_cb_type_id == CB_INVALID_TYPE_ID || entry.node >= CB_MAX_NODES) return;
+    auto position = std::ranges::find_if(entries, [&](const ResolvedJump& existing) {
+        return existing.sameMapping(entry);
+    });
+    while (position != entries.end() && position->sameMapping(entry) && position->node < entry.node)
+        ++position;
+    if (position != entries.end() && position->sameMapping(entry) && position->node == entry.node) {
+        if (!entry.wire.empty()) position->wire = entry.wire;
+        return;
+    }
+    entries.insert(position, std::move(entry));
+}
+// Store one endpoint, preserving mapping order and ascending node order within each mapping.
+// Called by Crossbar loading and Device forward and reverse topology population.
+// Each existing mapping has its own coordinates and endpoint order to preserve.
 
 // Compare dedicated landings when SharedMap::Pool::share checks
 // local_by_local equality from CBType::shareCommonData.
@@ -787,8 +792,6 @@ void CBType::rebuildPrioritySrcsByDelta()
 
 }
 
-// Add same-wire SRC-to-DST continuations in Device::applyTileConnSubtypes
-// before rebuilding route indexes.
 NodeMask CBType::materializeIntraCbContinuations()
 {
     NodeMask sources;
@@ -796,21 +799,21 @@ NodeMask CBType::materializeIntraCbContinuations()
     for (const auto& [wire, src] : src_nodes_by_name) {
         auto match = dst_nodes_by_name.find(wire);
         if (match == dst_nodes_by_name.end()) continue;
-        const int dst = match->second;
+        const uint16_t dst = match->second;
         // A name-only segment alias is not a switchable destination.
         if (view.dst_src[dst].nodes == NodeMask{} &&
             view.dst_local[dst].nodes == NodeMask{} &&
             view.dst_joint[dst].nodes == NodeMask{}) continue;
-        CBNodeState arrival{};
-        arrival.nodes.setBit(dst);
-        addResolvedJump(dst_by_src[src], {0, 0},
-                        base_type_id != CB_INVALID_TYPE_ID ? base_type_id : type_id,
-                        arrival);
+        ResolvedJumpTable::insert(dst_by_src[src], ResolvedJump{{0, 0},
+            base_type_id != CB_INVALID_TYPE_ID ? base_type_id : type_id, dst, {}, false});
         sources.setBit(src);
     }
     if (sources != NodeMask{}) derived_masks_valid = false;
     return sources;
 }
+// Identify same-wire SRC-to-DST continuations for subsequent JOINT classification.
+// Called by CBType::loadFromSpec(), Device::applyTileConnSubtypes() and the subtype regression.
+// Each wire name has to resolve to a DST with a switchable connection.
 
 std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() const
 {
@@ -824,7 +827,7 @@ std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() cons
         if (entries.empty() || !std::ranges::all_of(entries, [&](const ResolvedJump& entry) {
                 return entry.delta == Coord{0, 0}
                     && entry.target_cb_type_id == (base_type_id == CB_INVALID_TYPE_ID ? type_id : base_type_id)
-                    && entry.dsts.nodes == (NodeMask{0, 1} << dst);
+                    && entry.node == dst;
             })) continue;
         if (seen_dsts.testBit(dst)) shared_dsts.setBit(dst);
         seen_dsts.setBit(dst);
@@ -1182,8 +1185,6 @@ void CBType::ensureDerivedMasks()
     }
 }
 
-// Combine a SRC's resolved DST bits for Device::applyTileConnSubtypes
-// and Device::resolveJump diagnostics.
 NodeMask CBType::dstMaskForSrc(int src) const
 {
     NodeMask mask;
@@ -1191,13 +1192,14 @@ NodeMask CBType::dstMaskForSrc(int src) const
         return mask;
     }
     for (const ResolvedJump& entry : dst_by_src[src]) {
-        mask |= entry.dsts.nodes;
+        mask.setBit(entry.node);
     }
     return mask;
 }
+// Collect the numeric destination nodes of a SRC in a mask.
+// Called by Device topology loading, Device::resolveJump() diagnostics and topology tests.
+// Each mapping stores a single endpoint, so each endpoint contributes its own bit.
 
-// Compare resolved jumps for CBType::sameRoutingSubtype, called by
-// Device::applyTileConnSubtypes.
 bool CBType::sameDstBySrc(const CBType& other) const
 {
     size_t lhs_nonempty = 0;
@@ -1211,20 +1213,7 @@ bool CBType::sameDstBySrc(const CBType& other) const
         if (rhs_it == other.dst_by_src.values.end()) {
             return false;
         }
-        const auto& rhs = rhs_it->second;
-        if (lhs.size() != rhs.size()) {
-            return false;
-        }
-        for (size_t i = 0; i < lhs.size(); ++i) {
-            if (lhs[i].delta.x != rhs[i].delta.x
-                || lhs[i].delta.y != rhs[i].delta.y
-                || lhs[i].target_cb_type_id != rhs[i].target_cb_type_id
-                || lhs[i].dsts.nodes != rhs[i].dsts.nodes
-                || lhs[i].dst_wires != rhs[i].dst_wires
-                || lhs[i].target_tile_coord != rhs[i].target_tile_coord) {
-                return false;
-            }
-        }
+        if (lhs != rhs_it->second) return false;
     }
     for (const auto& [src, rhs] : other.dst_by_src.values) {
         (void)src;
@@ -1232,6 +1221,9 @@ bool CBType::sameDstBySrc(const CBType& other) const
     }
     return lhs_nonempty == rhs_nonempty;
 }
+// Compare the ordered destinations and annotations of each nonempty SRC.
+// Called by CBType::sameRoutingSubtype() and the Crossbar subtype regression.
+// Sparse SRC rows can include empty entries and each endpoint has its own mapping.
 
 // Compare numeric topology and names in Device::applyTileConnSubtypes
 // before shareCommonData.
@@ -1687,9 +1679,8 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
                 PNR_ASSERT(0, "wire from src to src: {} - {}\n", pair.first, pair.second);
             }
             if (to_type == CB_NODE_DST) {  // dst
-                addResolvedJump(dst_by_src[from_node],
-                                jumpDeltaFromIndex(from_node),
-                                type_id, CBNodeState{NodeMask{0,1} << to_node});
+                ResolvedJumpTable::insert(dst_by_src[from_node], ResolvedJump{
+                    jumpDeltaFromIndex(from_node), type_id, static_cast<uint16_t>(to_node), {}, false});
             }
             if (to_type == CB_NODE_JOINT) {  // joint
                 src_joint[from_node].nodes.setBit(to_node);
@@ -1733,9 +1724,8 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
     const NodeMask internal_sources = materializeIntraCbContinuations();
     for (const auto& [name, src] : src_nodes_by_name) {
         if (src < CB_MAX_NODES && !internal_sources.testBit(src)) {
-            CBNodeState self_dst{};
-            self_dst.nodes = NodeMask{0,1} << src;
-            addResolvedJump(dst_by_src[src], jumpDeltaFromIndex(src), type_id, self_dst);
+            ResolvedJumpTable::insert(dst_by_src[src], ResolvedJump{
+                jumpDeltaFromIndex(src), type_id, src, {}, false});
         }
     }
     rebuildOutgoingSrcs();

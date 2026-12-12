@@ -250,8 +250,8 @@ bool sameEntry(const fpga::CBType::ResolvedJump& left,
 {
     return left.delta.x == right.delta.x && left.delta.y == right.delta.y
         && left.target_cb_type_id == right.target_cb_type_id
-        && left.dsts.nodes == right.dsts.nodes
-        && left.dst_wires == right.dst_wires
+        && left.node == right.node
+        && left.wire == right.wire
         && left.target_tile_coord == right.target_tile_coord;
 }
 
@@ -798,13 +798,13 @@ void checkInternalWireRoles()
     local.rememberConnName(CB_NODE_DST, internal_dst, CB_NODE_JOINT, 0, "wire_0", "joint_0");
     local.materializeIntraCbContinuations();
     jumper.dst_by_src[5].push_back({.delta = {1, 0}, .target_cb_type_id = 0,
-        .dsts = {NodeMask{0, 1} << internal_dst}});
+        .node = internal_dst});
     jumper.dst_by_src[6] = jumper.dst_by_src.get(5);
     auto& outbound = device.cb_types[2];
     outbound = local;
     outbound.type_id = 2;
     outbound.dst_by_src[internal_src].push_back({.delta = {-2, 0}, .target_cb_type_id = 0,
-        .dsts = {NodeMask{0, 1} << internal_dst}});
+        .node = internal_dst});
     static constexpr int types[] = {0, 1, 0, 0, 2};
     for (int x = 0; x < 5; ++x) {
         auto& tile = *device.getTile(x, 0);
@@ -839,12 +839,12 @@ void checkInternalWireRoles()
     require(converted.src_by_dst.get(internal_dst).empty(),
             "an internal continuation appeared in the reverse JUMP table");
     const auto& incoming = landing.cb_type->src_by_dst.get(internal_dst);
-    require(incoming.size() == 2 && incoming[0].delta == Coord{-1, 0} &&
-                incoming[0].target_cb_type_id == 1 && incoming[0].dsts.nodes.testBit(5) &&
-                incoming[0].dsts.nodes.testBit(6) &&
-                incoming[1].delta == Coord{2, 0} && incoming[1].target_cb_type_id == 0 &&
-                incoming[1].dsts.nodes.testBit(internal_src) &&
-                incoming[1].dst_wires.at(internal_src) == std::string_view{"wire_0"},
+    require(incoming.size() == 3 && incoming[0].delta == Coord{-1, 0} &&
+                incoming[0].target_cb_type_id == 1 && incoming[0].node == 5 &&
+                incoming[1].delta == Coord{-1, 0} && incoming[1].target_cb_type_id == 1 &&
+                incoming[1].node == 6 &&
+                incoming[2].delta == Coord{2, 0} && incoming[2].target_cb_type_id == 0 &&
+                incoming[2].node == internal_src && incoming[2].wire == std::string_view{"wire_0"},
             "the reverse JUMP table lost a predecessor or its source annotation");
     const auto& departure = *device.getTile(4, 0)->cb_type;
     require(departure.nodeNum(CB_NODE_SRC, "wire_0") == internal_src &&
@@ -956,12 +956,7 @@ void checkReverseJumpTables(fpga::Device& device)
             });
         }
         for (const auto& [dst, entries] : tile.cb_type->src_by_dst.values) {
-            for (const auto& entry : entries) {
-                entry.dsts.nodes.for_each_set_bit([&](int) {
-                    ++incoming_count;
-                    return false;
-                });
-            }
+            incoming_count += entries.size();
         }
         if (device.routeTile(tile) != &tile) continue;
         const uint16_t source_base = baseTypeId(*tile.cb_type);
@@ -978,7 +973,7 @@ void checkReverseJumpTables(fpga::Device& device)
                     "the loaded backward direction mask lost a physical arrival");
                 if (std::ranges::none_of(incoming, [&](const auto& entry) {
                     return entry.target_tile_coord && entry.delta == offset &&
-                        entry.target_cb_type_id == source_base && entry.dsts.nodes.testBit(src);
+                        entry.target_cb_type_id == source_base && (entry.node == src);
                 })) {
                     throw Failure("missing reverse JUMP from (" + std::to_string(tile.coord.x) + "," +
                         std::to_string(tile.coord.y) + ")/SRC_" + std::to_string(src) + " to (" +
@@ -1087,30 +1082,28 @@ void runA7SubtypeReverseTest()
                 const fpga::CBType& target_base = device.cb_types[entry.target_cb_type_id];
                 require(target != source && entry.delta != fpga::Coord{0, 0},
                         "a populated Crossbar retains an intra-Tile jump");
-                entry.dsts.nodes.for_each_set_bit([&](int dst_node) {
-                    ProvenancePath path = findRawPath(device, raw, *source, base,
-                        src_node, *target, target_base, dst_node);
-                    const std::string* source_name =
-                        subtype.nodeName(fpga::CB_NODE_SRC, src_node);
-                    const std::string* target_name =
-                        target_base.nodeName(fpga::CB_NODE_DST, dst_node);
-                    require(path.found,
-                        "no tileconn database path for subtype " + std::to_string(subtype.type_id)
-                            + " base '" + base.name + "' at (" + std::to_string(source->coord.x)
-                            + "," + std::to_string(source->coord.y) + ") src="
-                            + std::to_string(src_node) + " '"
-                            + (source_name ? *source_name : std::string{"<unnamed>"})
-                            + "' to base '" + target_base.name
-                            + "' at (" + std::to_string(target->coord.x) + ","
-                            + std::to_string(target->coord.y) + ") dst="
-                            + std::to_string(dst_node) + " '"
-                            + (target_name ? *target_name : std::string{"<unnamed>"}) + "'");
-                    require(!path.lines.empty(),
-                        "resolved subtype connection has no responsible tileconn source line");
-                    provenance_lines += path.lines.size();
-                    ++checked_connections;
-                    return false;
-                });
+                const uint16_t dst_node = entry.node;
+                ProvenancePath path = findRawPath(device, raw, *source, base,
+                    src_node, *target, target_base, dst_node);
+                const std::string* source_name =
+                    subtype.nodeName(fpga::CB_NODE_SRC, src_node);
+                const std::string* target_name =
+                    target_base.nodeName(fpga::CB_NODE_DST, dst_node);
+                require(path.found,
+                    "no tileconn database path for subtype " + std::to_string(subtype.type_id)
+                        + " base '" + base.name + "' at (" + std::to_string(source->coord.x)
+                        + "," + std::to_string(source->coord.y) + ") src="
+                        + std::to_string(src_node) + " '"
+                        + (source_name ? *source_name : std::string{"<unnamed>"})
+                        + "' to base '" + target_base.name
+                        + "' at (" + std::to_string(target->coord.x) + ","
+                        + std::to_string(target->coord.y) + ") dst="
+                        + std::to_string(dst_node) + " '"
+                        + (target_name ? *target_name : std::string{"<unnamed>"}) + "'");
+                require(!path.lines.empty(),
+                    "resolved subtype connection has no responsible tileconn source line");
+                provenance_lines += path.lines.size();
+                ++checked_connections;
             }
         }
     }

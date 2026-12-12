@@ -10,7 +10,9 @@
 #include "referable.h"
 
 #include <absl/functional/function_ref.h>
+#include <optional>
 #include <set>
+#include <span>
 #include <unordered_map>
 
 namespace fpga {
@@ -28,6 +30,12 @@ struct TileLocalTarget
     Tile* tile = nullptr;
     CBNodeNameType node_type = CB_NODE_LOCAL;
     int node = -1;
+};
+
+struct RoutingTileNeighbors
+{
+    std::span<const Tile* const> jumps;
+    std::span<const Tile* const> locals;
 };
 
 // Dedicated LOCAL transitions can land on any node kind. Keep the kind in
@@ -176,7 +184,6 @@ struct Device
     struct JumpTargetCursor
     {
         size_t entry = 0;
-        int next_dst = 0;
     };
 
     bool nextJumpTarget(const Tile& from, int src_node,
@@ -188,6 +195,7 @@ struct Device
     bool visitLocalTargets(const Tile& from, int local_node,
                            absl::FunctionRef<bool(const TileLocalTarget&)> visit) const;
     std::vector<TileLocalTarget> resolveLocalTargets(const Tile& from, int local_node) const;
+    std::optional<RoutingTileNeighbors> routingTileNeighbors(const Tile& from) const;
 
     // Populate incoming JUMPs after resolving forward topology.
     // Called by TileType population, deferred type activation and the captured fanout fixture.
@@ -196,7 +204,11 @@ struct Device
     static Device& current();
 
 private:
+    void filterAmbiguousJumpTargets();
     void populateIncomingLocalSources();
+    std::vector<size_t> jump_neighbor_offsets, local_neighbor_offsets;
+    std::vector<const Tile*> jump_neighbors, local_neighbors;
+    const Referable<Tile>* neighbor_grid = nullptr;
 };
 
 int testRouteSrcNodeByPhysicalWireName(CBType& cb_type, const std::string& wire);

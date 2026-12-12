@@ -694,7 +694,7 @@ void dataRoutingTest(Fixture& f)
         fpga::CBType::ResolvedJump jump;
         jump.delta = directions[index / lanes];
         jump.target_cb_type_id = 0;
-        jump.dsts.nodes = bit(node);
+        jump.node = node;
         cb.dst_by_src[node].push_back(jump);
         arc(fpga::CB_NODE_SRC, node, fpga::CB_NODE_DST, node);
         for (int local : {1, 16}) {

@@ -87,7 +87,7 @@ struct Fixture {
     cb->rememberNodeName(fpga::CB_NODE_SRC,src,"node_s"+std::to_string(src));
     cb->rememberNodeName(fpga::CB_NODE_DST,landing,"node_d"+std::to_string(landing));
     fpga::CBType::ResolvedJump jump{}; jump.delta = to-from;
-    jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(landing);
+    jump.target_cb_type_id = 0; jump.node = landing;
     cb->dst_by_src[src].push_back(jump);
     device.getTile(to.x,to.y)->incoming_dst_nodes.setBit(landing);
     fpga::Wire w; w.from=from; w.to=to; w.local=dst; w.jump=src; w.dst=landing; w.pos=pos;

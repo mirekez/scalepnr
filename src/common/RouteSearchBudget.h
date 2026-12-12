@@ -31,7 +31,7 @@ struct RouteSearchBudget
     {
     public:
         using TimeoutHandler = void (*)(void *);
-        static constexpr unsigned timeout_seconds = 5;
+        static constexpr unsigned timeout_seconds = 10;
 
         Connection(TimeoutHandler report, void *request)
             : report(report), request(request)

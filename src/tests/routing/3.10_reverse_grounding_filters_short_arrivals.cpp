@@ -110,10 +110,12 @@ void checkFinalHopFromExactAnchor()
     mesh.arc(sink, CB_NODE_DST, decoy_entry, CB_NODE_LOCAL, input_local);
     const auto to_decoy = mesh.jump(relay, decoy, relay_dst, decoy_dst);
     const auto to_relay = mesh.jump(foreign, relay, 300, relay_dst);
-    auto &arrivals = mesh.tile(foreign).cb_type->dst_by_src[to_relay.jump].front().dsts.nodes;
+    auto &arrivals = mesh.tile(foreign).cb_type->dst_by_src[to_relay.jump];
+    auto arrival = arrivals.front();
     for (int dst = relay_dst + 1; dst < relay_dst + 65; ++dst)
     {
-        arrivals.setBit(dst);
+        arrival.node = dst;
+        arrivals.push_back(arrival);
         mesh.arc(relay, CB_NODE_DST, dst, CB_NODE_SRC, to_decoy.jump);
     }
 

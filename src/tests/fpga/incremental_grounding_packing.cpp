@@ -97,7 +97,7 @@ struct Fixture {
         cb->rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
         cb->rememberNodeName(fpga::CB_NODE_SRC, src, "departure_" + std::to_string(src));
         fpga::CBType::ResolvedJump jump{};
-        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(dst);
+        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.node = dst;
         cb->dst_by_src[src].push_back(jump);
         matrix().incoming_dst_nodes.setBit(dst);
     }
@@ -223,7 +223,7 @@ struct Fixture {
         cb->rememberNodeName(fpga::CB_NODE_SRC, exit, "departure_1200");
         cb->rememberNodeName(fpga::CB_NODE_DST, landing, "arrival_91");
         fpga::CBType::ResolvedJump jump{};
-        jump.delta = {2, 0}; jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(landing);
+        jump.delta = {2, 0}; jump.target_cb_type_id = 0; jump.node = landing;
         cb->dst_by_src[exit].push_back(jump);
         remote.incoming_dst_nodes.setBit(landing);
         auto& through = wires[2];

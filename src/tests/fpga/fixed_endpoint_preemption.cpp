@@ -148,13 +148,13 @@ struct Fixture {
     else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.node = dst;
     auto &landings=cb.dst_by_src[src];
     if(landings.empty()) landings.push_back(jump);
     else require(landings.size()==1 && landings.front().delta.x==jump.delta.x &&
                  landings.front().delta.y==jump.delta.y &&
                  landings.front().target_cb_type_id==jump.target_cb_type_id &&
-                 landings.front().dsts.nodes==jump.dsts.nodes,
+                 landings.front().node==jump.node,
                  "one physical SRC was assigned two different landings");
   }
   void terminal(fpga::Coord c,int dst) {

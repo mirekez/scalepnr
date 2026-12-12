@@ -292,8 +292,6 @@ static void orderBackwardIncoming(BackwardIncomingCursor &cursor, fpga::Coord an
     });
 }
 
-// Return one upstream SRC from the angle-ranked incoming JUMPs for this DST.
-// Called by TraceRouteBackward::isDeadend(), next(), tryBlockedTakeoff() and angle_priority.cpp.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle)
 {
@@ -324,25 +322,21 @@ const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
         return nullptr;
     }
 
-    for (;;)
+    while (cursor.next < size)
     {
-        if (cursor.next_src >= 0)
+        const auto &jump = cursor.jumps[next_row()];
+        auto *source = cursor.tile_at(cursor.device, cursor.arrival + jump.delta);
+        if (source && source->cb_type)
         {
-            const int src = cursor.jumps[cursor.jump].dsts.nodes.nextSetBit(cursor.next_src);
-            if (src >= 0)
-            {
-                cursor.next_src = src + 1;
-                cursor.source.src = cursor.source.route_jump = src;
-                return &cursor.source;
-            }
+            cursor.source = {source, jump.node, jump.node};
+            return &cursor.source;
         }
-        if (cursor.next == size)
-            return nullptr;
-        cursor.jump = next_row();
-        cursor.source.tile = cursor.tile_at(cursor.device, cursor.arrival + cursor.jumps[cursor.jump].delta);
-        cursor.next_src = cursor.source.tile && cursor.source.tile->cb_type ? 0 : -1;
     }
+    return nullptr;
 }
+// Return one upstream SRC from the angle-ranked incoming JUMPs for this DST.
+// Called by TraceRouteBackward::isDeadend(), next(), tryBlockedTakeoff() and angle_priority.cpp.
+// Each record may resolve to a different source Tile.
 
 // Borrow the three direct-connectivity masks for this arrival node.
 // Called by TraceRouteForward::next() and fastSearch(), with calls in angle_priority.cpp.

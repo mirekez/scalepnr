@@ -88,7 +88,7 @@ struct Fixture {
     cb.rememberConnName(kind,input,fpga::CB_NODE_SRC,src,*cb.nodeName(kind,input),
         *cb.nodeName(fpga::CB_NODE_SRC,src));
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
-    j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(dst); cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=to.cb_type->type_id; j.node = dst; cb.dst_by_src[src].push_back(j);
   }
   void bridge(Coord a,Coord b,int dst,int local,int src,int landing,int mode) {
     if(mode==1) {edge(a,b,dst,src,landing);return;}

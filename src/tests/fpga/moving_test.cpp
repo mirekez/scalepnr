@@ -537,8 +537,7 @@ void moving_source_candidate_requires_a_free_takeoff()
     constexpr int direct_src = 10;
     constexpr int joint_src = 11;
     constexpr int first_joint = 20;
-    fpga::CBNodeState destination;
-    destination.nodes = node_bit(30);
+    constexpr uint16_t destination = 30;
 
     type.local_src[local].nodes = node_bit(direct_src);
     type.dst_by_src[direct_src].push_back(
@@ -923,7 +922,7 @@ struct ForwardMovingMesh {
     void edge(int from, int dst, int src, int to, int arrival) {
         types[from].dst_src[dst].nodes |= bit(src);
         types[from].dst_by_src[src].push_back({tile(to).coord - tile(from).coord,
-            static_cast<uint16_t>(to), {bit(arrival)}, {}, true});
+            static_cast<uint16_t>(to), uint16_t(arrival), {}, true});
         types[from].rebuildOutgoingSrcs();
         types[to].dst_local[arrival].nodes |= bit(400);
         types[to].rebuildOutgoingSrcs();
@@ -1428,7 +1427,7 @@ void moving_forward_observer_work()
         mesh.types[1].rememberNodeName(fpga::CB_NODE_LOCAL,400,"input_pattern_400");
         mesh.types[0].local_src[8].nodes|=bit(10);
         mesh.types[0].local_src[7+count-1].nodes|=bit(10);
-        mesh.types[0].dst_by_src[10].push_back({{1,0},1,{bit(11)},{},true});
+        mesh.types[0].dst_by_src[10].push_back({{1,0},1,11,{},true});
         mesh.types[1].dst_local[11].nodes|=bit(400);
         for(auto& cb:mesh.types)cb.rebuildOutgoingSrcs();
         mesh.tile(1).incoming_dst_nodes|=bit(11);
@@ -1508,11 +1507,11 @@ void moving_snapshot_lookup_work()
                                                 "branch_arrival");
         mesh.types[branch].dst_src[7].nodes.setBit(9);
         mesh.types[branch].dst_by_src[9].push_back(
-            {{1, 0}, static_cast<uint16_t>(branch + 1), {bit(8)}, {}, true});
+            {{1, 0}, static_cast<uint16_t>(branch + 1), 8, {}, true});
         mesh.types[branch + 1].dst_src[8].nodes.setBit(8);
         mesh.types[branch].dst_local[8].nodes.setBit(93);
         mesh.types[branch + 1].dst_by_src[8].push_back(
-            {{-1, 0}, static_cast<uint16_t>(branch), {bit(8)}, {}, true});
+            {{-1, 0}, static_cast<uint16_t>(branch), 8, {}, true});
         mesh.types[branch].rebuildOutgoingSrcs();
         mesh.types[branch + 1].rebuildOutgoingSrcs();
         mesh.tile(branch).incoming_dst_nodes.setBit(8);
@@ -1720,7 +1719,7 @@ void moving_remote_local_reservation()
     mesh.edge(0, 7, 10, 1, 17);
     mesh.types[1].dst_local[17].nodes.setBit(20);
     mesh.types[1].local_src[20].nodes.setBit(30);
-    mesh.types[1].dst_by_src[30].push_back({{1, 0}, 2, {bit(8)}, {}, true});
+    mesh.types[1].dst_by_src[30].push_back({{1, 0}, 2, 8, {}, true});
     mesh.types[2].dst_local[8].nodes.setBit(40);
     for (auto& type : mesh.types) type.rebuildOutgoingSrcs();
     mesh.tile(2).incoming_dst_nodes.setBit(8);
@@ -2029,7 +2028,7 @@ void moving_forward_trace_has_compact_path_storage() {
                 const int dst = 20 + (direction + 2) % 4;
                 type.local_src[0].nodes.setBit(src);
                 type.dst_by_src[src].push_back({directions[direction], 0,
-                    {bit(dst)}, {}, true});
+                    uint16_t(dst), {}, true});
                 type.rememberNodeName(fpga::CB_NODE_SRC, src,
                                      "departure_" + std::to_string(direction));
                 type.rememberNodeName(fpga::CB_NODE_DST, 20 + direction,
@@ -2471,7 +2470,7 @@ void moving_forward_deep_recursion_resumes_local_state() {
             type.name = "deep_box_71";
             type.type_id = type.base_type_id = 0;
             type.dst_src[7].nodes.setBit(10);
-            type.dst_by_src[10].push_back({{1, 0}, 0, {bit(7)}, {}, true});
+            type.dst_by_src[10].push_back({{1, 0}, 0, 7, {}, true});
             type.rebuildOutgoingSrcs();
             for (auto& tile : device.tile_grid) tile.cb_type = tile.cb.type = &type;
             device.getTile(0, 0)->cb.dst_busy.nodes = bit(7);
@@ -2510,8 +2509,8 @@ void moving_forward_paths_preserve_metadata()
             type.local_joint[4095].nodes = bit(4094);
         }
         type.joint_src[4094].nodes = bit(4092);
-        type.dst_by_src[4092].push_back({{1, 0}, 1, {bit(4091)},
-                                       {{4091, "landing_alias_57"}}, true});
+        type.dst_by_src[4092].push_back({{1, 0}, 1, 4091,
+                                       "landing_alias_57", true});
         type.rememberNodeName(from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL,
                               4095, "origin_58");
         type.rememberConnName(fpga::CB_NODE_JOINT, 4094, fpga::CB_NODE_SRC,
@@ -3998,10 +3997,8 @@ void moving_empty_suffix_reuses_sibling_takeoff(bool indexed, bool alias)
     constexpr int src = 117;
     constexpr int dst = 217;
     type.local_src[local].nodes = bit(src);
-    fpga::CBNodeState destination;
-    destination.nodes = bit(dst);
     type.dst_by_src[src].push_back(
-        fpga::CBType::ResolvedJump{{1, 0}, 1, destination, {}, false});
+        fpga::CBType::ResolvedJump{{1, 0}, 1, uint16_t(dst), {}, false});
     type.rebuildOutgoingSrcs();
     owner.wires.push_back({});
     owner.wires.push_back({crossbar({0, 0}, {1, 0}, local, src, dst, 0),
@@ -4563,10 +4560,8 @@ void moving_proven_input_prefix_survives_invalidation_and_commit(
     anchor->cb.type = anchor->cb_type = &anchor_type;
     target->cb.type = target->cb_type = &target_type;
     anchor_type.dst_src[anchor_dst].nodes = bit(120);
-    fpga::CBNodeState destinations;
-    destinations.nodes = bit(220);
     anchor_type.dst_by_src[120].push_back(
-        {{3 - anchor->coord.x, 0}, 1, destinations, {}, true});
+        {{3 - anchor->coord.x, 0}, 1, 220, {}, true});
     target_type.dst_local[220].nodes = bit(321);
     anchor_type.rebuildOutgoingSrcs();
     target_type.rebuildOutgoingSrcs();

@@ -649,7 +649,7 @@ void grounding_skips_takeoff_and_policy_rejections()
         bypass.delta = bypass_to - bypass_from;
         bypass.target_tile_coord = true;
         bypass.target_cb_type_id = f.type->type_id;
-        bypass.dsts.nodes.setBit(sink_jump.dst);
+        bypass.node = sink_jump.dst;
         f.type->dst_by_src[bypass_src].push_back(bypass);
         const size_t first_size = first.driver.wires[0].size();
         if (!protected_takeoff) first.net.route_protected = true;

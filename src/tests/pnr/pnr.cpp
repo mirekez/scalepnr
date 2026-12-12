@@ -72,7 +72,7 @@ void mesh(int width=6, int height=6, MeshJumpIds ids=MeshJumpIds::recorded) {
         cb.dst_src[i].nodes=sources;
         cb.dst_local[i].nodes=bit(1);
         fpga::CBType::ResolvedJump jump{};
-        jump.delta=dirs[index/8]; jump.target_cb_type_id=0; jump.dsts.nodes=bit(i);
+        jump.delta=dirs[index/8]; jump.target_cb_type_id=0; jump.node = i;
         cb.dst_by_src[i].push_back(jump);
     }
     auto arc = [&](fpga::CBNodeNameType from_type,int from,fpga::CBNodeNameType to_type,int to) {

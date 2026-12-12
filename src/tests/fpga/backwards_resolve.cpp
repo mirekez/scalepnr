@@ -116,18 +116,12 @@ void addMapping(fpga::Device& device, int width, fpga::Coord source, int src,
     source_type.rememberNodeName(fpga::CB_NODE_SRC, src,
         "SOURCE_NODE_" + std::to_string(src));
 
-    fpga::CBNodeState destination_state{};
-    for (int dst : dsts) {
-        destination_state.nodes |= bit(dst);
-    }
-    fpga::CBType::ResolvedJump mapping{};
-    mapping.delta = target - source;
-    mapping.target_cb_type_id = target_type;
-    mapping.dsts = destination_state;
-    mapping.target_tile_coord = true;
-    source_type.dst_by_src[src].push_back(mapping);
-    if (duplicate_entry) {
-        source_type.dst_by_src[src].push_back(mapping);
+    auto& entries = source_type.dst_by_src[src];
+    for (const int dst : dsts) {
+        const fpga::CBType::ResolvedJump mapping{
+            target - source, target_type, uint16_t(dst), {}, true};
+        entries.push_back(mapping);
+        if (duplicate_entry) entries.push_back(mapping);
     }
 }
 
@@ -236,10 +230,11 @@ void runRandomArena(uint32_t seed)
             int second_dst = next_dst[static_cast<size_t>(target_index)]++;
             addTargetPin(device.cb_types[static_cast<size_t>(target_index)], second_dst);
             fpga::CBType& source_type = device.cb_types[static_cast<size_t>(source_index)];
-            source_type.dst_by_src[src].back().dsts.nodes |= bit(second_dst);
-            if (connection % 17 == 0) {
-                source_type.dst_by_src[src].front().dsts.nodes |= bit(second_dst);
-            }
+            auto& entries = source_type.dst_by_src[src];
+            auto second = entries.back();
+            second.node = second_dst;
+            entries.push_back(second);
+            if (connection % 17 == 0) entries.push_back(second);
             expected_edges.push_back(ExpectedEdge{source, src, target, second_dst});
         }
     }
@@ -760,7 +755,7 @@ static void typedSourceIngress()
         mapping.delta = target.coord - source.coord;
         mapping.target_tile_coord = true;
         mapping.target_cb_type_id = target.cb_type->type_id;
-        mapping.dsts.nodes = bit(dst);
+        mapping.node = dst;
         source.cb_type->dst_by_src[src].push_back(mapping);
     };
     auto typedArc = [](const fpga::Wire& wire, fpga::Coord from,

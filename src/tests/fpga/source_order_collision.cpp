@@ -71,10 +71,8 @@ struct Fixture {
     {
         cb.rememberNodeName(fpga::CB_NODE_SRC, src, std::format("exit_{}", src));
         cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("landing_{}", src));
-        fpga::CBNodeState landing{};
-        landing.nodes.setBit(src);
         cb.dst_by_src[src].push_back({fpga::jumpDeltaFromIndex(src),
-                                      cb.type_id, landing, {}, false});
+                                      cb.type_id, uint16_t(src), {}, false});
     }
 
     std::vector<uint16_t> ordered(fpga::CBNodeNameType role)

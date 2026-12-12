@@ -88,11 +88,11 @@ struct SourceInputFixture {
     name(from,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
     if(takeoff) cb.local_src[input].nodes.setBit(src); else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{}; jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.node = dst;
     auto &targets=cb.dst_by_src[src];
     if(targets.empty()) targets.push_back(jump);
     else require(targets.size()==1 && targets.front().delta.x==jump.delta.x &&
-        targets.front().delta.y==jump.delta.y && targets.front().dsts.nodes==jump.dsts.nodes,
+        targets.front().delta.y==jump.delta.y && targets.front().node==jump.node,
         "one source node has incompatible physical landings");
     fpga::Wire w; w.from=a; w.to=b; w.local=input; w.jump=src; w.dst=dst;
     w.pos=takeoff?0:1; w.owns_landing=true; return w;

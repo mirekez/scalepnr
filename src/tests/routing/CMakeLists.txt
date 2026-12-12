@@ -277,6 +277,8 @@ foreach(case IN LISTS routing_engine_cases)
         ENVIRONMENT "SCALEPNR_FAILURE_ARTIFACT_DIR=${CMAKE_CURRENT_BINARY_DIR}/${case}"
     )
 endforeach()
+# This case waits out two connection deadlines as well as the placement checks.
+set_tests_properties(7.13_moving_preserves_deadline_cancellation PROPERTIES TIMEOUT 45)
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
 set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY

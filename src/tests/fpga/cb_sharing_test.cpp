@@ -38,8 +38,8 @@ fpga::CBType makeType(bool reverse, unsigned seed)
     fpga::CBType::ResolvedJump jump;
     jump.delta = {1, static_cast<int>(seed % 3)};
     jump.target_cb_type_id = static_cast<uint16_t>(seed);
-    jump.dsts.nodes = NodeMask{0, 1} << 3000;
-    jump.dst_wires[3000] = "XYZ_REMOTE_ARRIVAL";
+    jump.node = 3000;
+    jump.wire = "XYZ_REMOTE_ARRIVAL";
     type.dst_by_src[0].push_back(jump);
     fpga::CBType::ResolvedLocal local;
     local.delta = {0, 1};

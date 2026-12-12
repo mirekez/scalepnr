@@ -297,9 +297,7 @@ void free_output_checks_mask_direct_and_joint_exits()
     type.local_joint[output].nodes = bit(joint);
     type.joint_src[joint].nodes = bit(via_joint);
     for (int src : {direct, via_joint}) {
-        fpga::CBNodeState landing{};
-        landing.nodes = bit(src + 100);
-        type.dst_by_src[src].push_back({{1, 0}, type.type_id, landing, {}, false});
+        type.dst_by_src[src].push_back({{1, 0}, type.type_id, uint16_t(src + 100), {}, false});
     }
     type.rebuildOutgoingSrcs();
     fpga::CBState state{};

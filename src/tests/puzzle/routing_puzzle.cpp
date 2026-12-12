@@ -161,12 +161,10 @@ void rememberConnection(fpga::CBType& cb, fpga::CBNodeNameType from_type,
 
 void rememberJump(fpga::CBType& cb, int src, int dst, fpga::Coord delta)
 {
-    fpga::CBNodeState dsts{};
-    dsts.nodes = bit(dst);
     fpga::CBType::ResolvedJump jump{};
     jump.delta = delta;
     jump.target_cb_type_id = cb.type_id;
-    jump.dsts = dsts;
+    jump.node = dst;
     cb.dst_by_src[src].push_back(jump);
 }
 

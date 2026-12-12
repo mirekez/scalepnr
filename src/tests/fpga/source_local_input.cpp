@@ -218,7 +218,7 @@ struct LocalInputFixture : SourceInputFixture {
     name(to,static_cast<fpga::CBNodeNameType>(b.kind),b.id);
     if(a.kind==fpga::CB_NODE_SRC && b.kind==fpga::CB_NODE_DST) {
       fpga::CBType::ResolvedJump e{};e.delta={b.x-a.x,b.y-a.y};e.target_tile_coord=true;
-      e.target_cb_type_id=to.cb_type->type_id;e.dsts.nodes.setBit(b.id);cb.dst_by_src[a.id].push_back(e);return;
+      e.target_cb_type_id=to.cb_type->type_id;e.node = b.id;cb.dst_by_src[a.id].push_back(e);return;
     }
     if(a.kind==fpga::CB_NODE_LOCAL && (a.x!=b.x || a.y!=b.y)) {
       resolvedLocal({a.x,a.y},a.id,{b.x,b.y},static_cast<fpga::CBNodeNameType>(b.kind),b.id);return;

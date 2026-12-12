@@ -35,7 +35,7 @@ void owner_working_set_regression() {
   cb.dst_local[401].nodes.setBit(501);
   for(auto [src,dst]:{std::pair{101,201},{301,401}}) {
     fpga::CBType::ResolvedJump j{};j.delta={0,1};j.target_tile_coord=true;
-    j.target_cb_type_id=0;j.dsts.nodes.setBit(dst);cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=0;j.node = dst;cb.dst_by_src[src].push_back(j);
   }
   cb.rebuildOutgoingSrcs();device.rebuildIncomingDstMasks();
   struct Signal {Referable<rtl::Net> net;Referable<rtl::Cell> source_cell,sink_cell;rtl::Inst source,sink;};

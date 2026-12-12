@@ -1169,7 +1169,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     {
                         if (jump.delta != offset)
                             continue;
-                        if ((jump.dsts.nodes & ~tile.cb.src_busy.nodes).for_each_set_bit(can_reach_source))
+                        if (!tile.cb.src_busy.nodes.testBit(jump.node) && can_reach_source(jump.node))
                         {
                             arrivals.setBit(dst);
                             break;
@@ -2177,11 +2177,7 @@ BackwardSources resolveBackwardSources(const BackwardResolveIndex &index,
             const auto at = arrival->coord + jump.delta;
             auto *source = index.device->getTile(at.x, at.y);
             if (source && in_bounds(*source))
-                jump.dsts.nodes.for_each_set_bit([&](int src)
-                {
-                    result.decoded.push_back({source, src, src});
-                    return false;
-                });
+                result.decoded.push_back({source, jump.node, jump.node});
         }
         return result;
     }
@@ -3409,8 +3405,6 @@ void RouteEndpoints::TerminalSearch::debug_ingress(std::ostream *out, fpga::Tile
              << ") type=" << static_cast<int>(type) << " node=" << node << '\n';
 }
 
-// Offer a physical DST entry to the reverse trace and charge the search budget.
-// Called by RouteEndpoints::TerminalSearch::run().
 SearchStep RouteEndpoints::TerminalSearch::enter(
     const TypedGroundingPath &path, fpga::Tile &target, BackwardResolveIndex &index,
     std::ostream *decisions, BackwardTakeoffRoute &result, bool &stopped, int pin,
@@ -3437,19 +3431,32 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
     if ((!depth || depth->ingress_has_work(*current.tile, current.node)) &&
         ((incoming && !incoming->empty()) || current.tile->incoming_dst_nodes.testBit(current.node)))
     {
-        BackwardTerminalIngress ingress{current.tile, current.node, pin};
-        ingress.nodes.reserve(path.size);
-        ingress.suffix.reserve(path.size);
-        appendNodes(path, ingress.nodes);
-        appendSuffix(path, target, pin, ingress.suffix);
-        if (docking->visitLeasedIngress(ingress, target, visitor))
-            return SearchStep::done;
+        // The same Tile-distance bound used by the trace can rule out an external
+        // ingress before we build its suffix and temporarily lease its nodes.
+        const size_t grounding_fragments = path.size - 1;
+        const bool fits_step = !depth || current.tile == &target ||
+            (grounding_fragments < depth->fragments &&
+             depth->within_driver_hops(*current.tile, depth->fragments - grounding_fragments));
+        if (fits_step)
+        {
+            BackwardTerminalIngress ingress{current.tile, current.node, pin};
+            ingress.nodes.reserve(path.size);
+            ingress.suffix.reserve(path.size);
+            appendNodes(path, ingress.nodes);
+            appendSuffix(path, target, pin, ingress.suffix);
+            if (docking->visitLeasedIngress(ingress, target, visitor))
+                return SearchStep::done;
+        }
+        else
+            depth->cutoff = true;
     }
 
     // Offer a marked DST only for an exact source landing.
     return current.tile->cb.dst_deadend.nodes.testBit(current.node)
                ? SearchStep::stop : SearchStep::expand;
 }
+// Offer a physical DST ingress within the current STEP and charge typed search work.
+// Called by RouteEndpoints::TerminalSearch::run().
 
 // Search typed Grounding with live reservations and the free physical entry mask.
 // Called by RouteEndpoints::visitBackwardTerminals().

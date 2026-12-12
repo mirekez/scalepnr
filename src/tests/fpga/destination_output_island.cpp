@@ -36,10 +36,10 @@ void arc(SourceInputFixture& f,N a,N b) {
   auto& cb=*f.tile({x,y}).cb_type;
   if(k==3 && l==4) {
     fpga::CBType::ResolvedJump j;j.delta={u-x,v-y};j.target_tile_coord=true;
-    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.nodes.setBit(m);
+    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.node = m;
     auto& links=cb.dst_by_src[n];
     if(links.empty())links.push_back(j);
-    else require(links.front().delta==j.delta && links.front().dsts.nodes==j.dsts.nodes,"conflicting captured jump");
+    else require(links.front().delta==j.delta && links.front().node==j.node,"conflicting captured jump");
     return;
   }
   require(x==u && y==v,"unexpected non-jump captured arc");

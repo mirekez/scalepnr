@@ -162,7 +162,7 @@ Capture loadFabric(Mesh &mesh)
                 mapping.delta = to - tile->coord;
                 mapping.target_cb_type_id = target.cb_type->type_id;
                 mapping.target_tile_coord = true;
-                mapping.dsts.nodes.setBit(target_node);
+                mapping.node = target_node;
             }
             else
             {
@@ -276,7 +276,7 @@ void checkFreePath(Mesh &mesh)
                 "missing captured inter-Tile JUMP");
             const auto &incoming = mesh.tile(next.tile).cb_type->src_by_dst.get(next.number);
             require(std::ranges::any_of(incoming, [&](const auto &jump)
-                { return jump.delta == node.tile - next.tile && jump.dsts.nodes.testBit(node.number); }),
+                { return jump.delta == node.tile - next.tile && jump.node == node.number; }),
                 "missing reverse entry for a captured inter-Tile JUMP");
         }
     }

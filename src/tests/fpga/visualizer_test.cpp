@@ -63,10 +63,8 @@ void prepareDevice(fpga::Device& device, int size = 5)
     addBit(cb.constant_zero_nodes, constant_zero_local);
     addBit(cb.constant_one_nodes, constant_one_local);
     addBit(cb.valid_dst_nodes, target_dst);
-    fpga::CBNodeState destinations;
-    addBit(destinations.nodes, target_dst);
     cb.dst_by_src[source_node].push_back(
-        {{1, 0}, cb.type_id, destinations, {}, false});
+        {{1, 0}, cb.type_id, uint16_t(target_dst), {}, false});
 
     cb.rememberNodeName(fpga::CB_NODE_LOCAL, source_local, "LOCAL_SOURCE");
     cb.rememberNodeName(fpga::CB_NODE_LOCAL, target_local, "LOCAL_TARGET");
@@ -434,7 +432,7 @@ void runVisualizerRegression()
         fpga::CBType::ResolvedJump jump_target;
         jump_target.delta = {1, 0};
         jump_target.target_cb_type_id = dense_cb.type_id;
-        jump_target.dsts.nodes.setBit(target_dst);
+        jump_target.node = target_dst;
         dense_cb.dst_by_src[node].push_back(std::move(jump_target));
     }
     visualizer.drawCB(2, 2);
@@ -461,10 +459,8 @@ void runOffscreenIncomingDirectionRegression()
     for (auto direction : directions) {
         for (int lane = 0; lane < 4; ++lane) {
             int node = node_id(direction, lane);
-            fpga::CBNodeState destinations;
-            addBit(destinations.nodes, node);
             cb.dst_by_src[node].push_back(
-                {direction, cb.type_id, destinations, {}, false});
+                {direction, cb.type_id, uint16_t(node), {}, false});
             addBit(cb.dst_local[node].nodes, 4);
             addBit(cb.valid_dst_nodes, node);
             cb.rememberNodeName(fpga::CB_NODE_SRC, node,
@@ -513,10 +509,8 @@ void runSingleRowEdgesRegression()
         for (int i = 0; i < 40; ++i) {
             int src = 500 + edge * 100 + i % 24;
             int dst = 1500 + edge * 100 + i;
-            fpga::CBNodeState destinations;
-            addBit(destinations.nodes, dst);
             cb.dst_by_src[src].push_back(
-                {directions[edge], cb.type_id, destinations, {}, false});
+                {directions[edge], cb.type_id, uint16_t(dst), {}, false});
             addBit(cb.dst_local[dst].nodes, 4);
             addBit(cb.valid_dst_nodes, dst);
             cb.rememberNodeName(fpga::CB_NODE_SRC, src,
@@ -588,11 +582,9 @@ void runCompactCaptionRegression()
     const std::array<fpga::Coord, 4> directions{{{0, -1}, {1, 0},
                                                {0, 1}, {-1, 0}}};
     for (int edge = 0; edge < 4; ++edge) {
-        fpga::CBNodeState destinations;
-        addBit(destinations.nodes, 3);
         cb.dst_by_src[sources[edge]].clear();
         cb.dst_by_src[sources[edge]].push_back(
-            {directions[edge], cb.type_id, destinations, {}, false});
+            {directions[edge], cb.type_id, 3, {}, false});
         cb.rememberNodeName(fpga::CB_NODE_SRC, sources[edge], label);
     }
     fpga::Visualizer visualizer(device);

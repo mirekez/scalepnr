@@ -312,7 +312,7 @@ void runIntraCbWireContinuityRegression()
             "continuity fixture did not separate the numeric roles");
     const auto& links = std::as_const(cb).dst_by_src[src];
     require(links.size() == 1 && links[0].delta.x == 0 && links[0].delta.y == 0 &&
-                links[0].dsts.nodes == (NodeMask{0, 1} << dst),
+                links[0].node == dst,
             "same physical wire lost its zero-distance SRC-to-DST continuity");
 }
 
@@ -355,12 +355,10 @@ void runTransitPipRolesRegression()
 void addResolvedStep(fpga::CBType& from, int src, fpga::CBType& to, int dst, fpga::Coord delta)
 {
 
-    fpga::CBNodeState dsts{};
-    addBit(dsts.nodes, dst);
     from.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{
         delta,
         to.type_id,
-        dsts,
+        uint16_t(dst),
         {},
         true,
     });
@@ -381,7 +379,7 @@ void checkResolvedStep(const fpga::CBType& from, int src, const fpga::CBType& to
         if (entry.delta.x != delta.x || entry.delta.y != delta.y) {
             continue;
         }
-        if (!hasBit(entry.dsts.nodes, dst)) {
+        if (entry.node != dst) {
             continue;
         }
         found = true;
@@ -476,8 +474,8 @@ void runSharedSubtypeNamesRegression()
     base.dst_src[9].nodes = NodeMask{0, 1} << 7;
     fpga::CBType::ResolvedJump jump;
     jump.delta = {1, 0};
-    jump.dsts.nodes = NodeMask{0, 1} << 9;
-    jump.dst_wires[9] = target_name;
+    jump.node = 9;
+    jump.wire = target_name;
     base.dst_by_src[7].push_back(jump);
 
     const std::string* source = base.nodeName(fpga::CB_NODE_SRC, 7);
@@ -490,7 +488,7 @@ void runSharedSubtypeNamesRegression()
         const auto* conn = pnr::RouteEndpoints::connName(subtype, fpga::CB_NODE_DST, 9, fpga::CB_NODE_SRC, 7);
         require(conn && &conn->from.str() == target && &conn->to.str() == source,
             "connection names do not share node text");
-        require(&subtype.dst_by_src[7][0].dst_wires.at(9).str() == target,
+        require(&subtype.dst_by_src[7][0].wire.str() == target,
             "resolved jump copied destination text");
         require(subtype.sameRoutingSubtype(base), "interning changed subtype equality");
     }
@@ -498,11 +496,11 @@ void runSharedSubtypeNamesRegression()
     // A subtype can override its names without modifying the base or its siblings.
     auto& changed = subtypes.front();
     changed.node_names[key] = "ABC_SUBTYPE_ONLY_SOURCE";
-    changed.dst_by_src[7][0].dst_wires[9] = "XYZ_SUBTYPE_ONLY_TARGET";
+    changed.dst_by_src[7][0].wire = "XYZ_SUBTYPE_ONLY_TARGET";
     changed.conn_names[{fpga::CB_NODE_DST, 9, fpga::CB_NODE_SRC, 7}][0].to = "ABC_SUBTYPE_ONLY_SOURCE";
     require(*base.nodeName(fpga::CB_NODE_SRC, 7) == source_name, "subtype changed base source name");
     require(subtypes[1].nodeName(fpga::CB_NODE_SRC, 7) == source, "subtype changed sibling name");
-    require(base.dst_by_src[7][0].dst_wires.at(9) == target_name, "subtype changed base destination name");
+    require(base.dst_by_src[7][0].wire == target_name, "subtype changed base destination name");
     require(pnr::RouteEndpoints::connName(base, fpga::CB_NODE_DST, 9, fpga::CB_NODE_SRC, 7)->to == source_name,
         "subtype changed base connection name");
     require(!changed.sameRoutingSubtype(base), "subtype name override was ignored");
@@ -516,7 +514,7 @@ void runSharedSubtypeNamesRegression()
     subtypes.reserve(128);
     require(subtypes[1].nodeName(fpga::CB_NODE_SRC, 7) == source && *source == source_name,
         "source reference did not survive storage growth");
-    require(&subtypes[1].dst_by_src[7][0].dst_wires.at(9).str() == target && *target == target_name,
+    require(&subtypes[1].dst_by_src[7][0].wire.str() == target && *target == target_name,
         "destination reference did not survive storage growth");
     require(subtypes[1].nodeName(fpga::CB_NODE_LOCAL, 7) == nullptr,
         "interned source name leaked into another node namespace");

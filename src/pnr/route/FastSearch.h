@@ -291,8 +291,6 @@ struct BackwardIncomingCursor
     std::vector<size_t> long_order{};
     BackwardResolveSource source{};
     size_t next = 0;
-    size_t jump = 0;
-    int next_src = -1;
     bool initialized = false;
 };
 

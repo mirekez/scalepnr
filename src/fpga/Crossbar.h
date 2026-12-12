@@ -169,9 +169,10 @@ struct CBType
     {
         Coord delta;
         uint16_t target_cb_type_id = CB_INVALID_TYPE_ID;
-        CBNodeState dsts;
-        std::unordered_map<uint16_t, InternedString> dst_wires;
+        uint16_t node = CB_INVALID_TYPE_ID;
+        InternedString wire;
         bool target_tile_coord = false;
+        bool sameMapping(const ResolvedJump& other) const;
         // Compare resolved landings while Device shares equal type tables.
         bool operator==(const ResolvedJump& other) const;
     };
@@ -179,6 +180,7 @@ struct CBType
     struct ResolvedJumpTable
     {
         SharedMap<std::unordered_map<uint16_t, std::vector<ResolvedJump>>> values;
+        static void insert(std::vector<ResolvedJump>& entries, ResolvedJump entry);
 
         // Create an entry while the loader builds resolved jumps.
         // Called by CBType and Device population and synthetic routing fixtures.
@@ -300,9 +302,9 @@ struct CBType
     // cross-tile continuations numerically through this table.
     ResolvedLocalTable local_by_local;
     StateTable src_joint;
-    ResolvedJumpTable dst_by_src;  // maps a selected SRC bit to destination bits and target delta
+    ResolvedJumpTable dst_by_src;  // Maps a SRC to its resolved DST endpoints.
     // Maps each DST to source SRCs, their source CB base type, and backward Tile offsets.
-    // ResolvedJump::dsts and dst_wires describe the far end, which is a SRC in this table.
+    // ResolvedJump::node and wire describe the far end in either direction.
     ResolvedJumpTable src_by_dst;
     // Numeric routing-priority deltas loaded for this SRC bit.
     SharedMap<std::unordered_map<uint16_t, std::vector<Coord>>> src_priority_deltas;

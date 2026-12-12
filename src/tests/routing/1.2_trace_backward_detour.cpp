@@ -209,7 +209,7 @@ void connect(Device &device, const Node &from, const Node &to)
         jump.delta = to.tile - from.tile;
         jump.target_tile_coord = true;
         jump.target_cb_type_id = landing.type_id;
-        jump.dsts.nodes.setBit(to.id);
+        jump.node = to.id;
         auto &mappings = departure.dst_by_src[from.id];
         if (std::ranges::find(mappings, jump) == mappings.end())
             mappings.push_back(std::move(jump));
