@@ -180,7 +180,7 @@ struct CrossbarTraversal
     // Each sparse row owns a distinct predecessor number to emit.
     static bool predecessors(
         const fpga::CBType &type, fpga::CBNodeNameType to_type, int to_node,
-        const std::function<bool(fpga::CBNodeNameType, int)> &visit,
+        absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit,
         const NodeMask &excluded_joints = {});
     // Return the first alias for RouteEndpoints's route fragments and route tests; delegates the lookup to CrossbarTraversal::connNames.
     // Called by RouteEndpoints::connName().

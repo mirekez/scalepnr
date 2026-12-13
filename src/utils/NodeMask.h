@@ -198,24 +198,21 @@ struct FixedNodeMask
         }
     }
 
+    // Enumerate a word in numeric order using native-width bit operations.
+    // Called by for_each_set_bit() for every populated word.
+    // Each set bit represents a separate callback that can end the traversal.
     template <typename F>
     bool for_each_set_bit128(__uint128_t part, int offset, F&& f) const
     {
-        while (part) {
-            __uint128_t lsb = part & -part;
-            int index = 0;
-            uint64_t low = static_cast<uint64_t>(lsb);
-            if (low != 0) {
-                index = __builtin_ctzll(low);
-            } else {
-                index = 64 + __builtin_ctzll(static_cast<uint64_t>(lsb >> 64));
-            }
-            if (f(offset + index)) {
-                return true;
-            }
-            part &= part - 1;
-        }
-        return false;
+        const auto visit_half = [&](uint64_t bits, int base)
+        {
+            for (; bits; bits &= bits - 1)
+                if (f(base + __builtin_ctzll(bits)))
+                    return true;
+            return false;
+        };
+        return visit_half(static_cast<uint64_t>(part), offset) ||
+               visit_half(static_cast<uint64_t>(part >> 64), offset + 64);
     }
 
     template <typename F>

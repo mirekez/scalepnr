@@ -12,7 +12,7 @@ void case14()
     using namespace fpga;
     CBType crossbar;
     constexpr int src = 64, deep_arrival = 16, short_arrival = 17;
-    constexpr int first_joint = 1, last_joint = 191, short_joint = 192;
+    constexpr int first_joint = 1, last_joint = 1024, short_joint = last_joint + 1;
     crossbar.dst_joint[deep_arrival].nodes.setBit(first_joint);
     for (int joint = first_joint; joint < last_joint; ++joint)
         crossbar.joint_joint[joint].nodes.setBit(joint + 1);
@@ -41,7 +41,7 @@ void case14()
     arrivals.clear();
     pthread_attr_t attributes;
     require(pthread_attr_init(&attributes) == 0, "could not initialize worker attributes");
-    const int sized = pthread_attr_setstacksize(&attributes, 256 * 1024);
+    const int sized = pthread_attr_setstacksize(&attributes, 128 * 1024);
     pthread_t worker;
     const auto run_on_worker = [](void *data) -> void *
     {
@@ -54,8 +54,10 @@ void case14()
     pthread_attr_destroy(&attributes);
     require(started == 0, "could not start the reduced-stack worker");
     require(pthread_join(worker, nullptr) == 0, "could not join the reduced-stack worker");
+    require(std::ranges::find(arrivals, deep_arrival) == arrivals.end(),
+            "the deep route fits on the worker stack and did not exercise the limit");
     require(arrivals == std::vector<int>{short_arrival},
-            "a deep reverse JOINT chain hid a shorter route that fits on the worker stack");
+            "the shorter route disappeared after the deep branch reached the stack limit");
 #endif
 }
 // Check that reverse transit can still enumerate a short branch when a longer branch reaches the stack limit.

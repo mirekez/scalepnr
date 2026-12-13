@@ -965,41 +965,63 @@ void CBType::rebuildOutgoingSrcs()
     for (const auto &[node, row] : dst_by_src.values)
         valid_src_nodes.setBit(node);
 
-    for (int joint = 0; joint < CB_MAX_NODES; ++joint) {
+    const auto populated = [](auto const &...tables)
+    {
+        NodeMask result;
+        const auto collect = [&](const StateTable &table)
+        {
+            for (const auto &[id, row] : table.values)
+                if (row.nodes != NodeMask{})
+                    result.setBit(id);
+        };
+        (collect(tables), ...);
+        return result;
+    };
+    // Enumerate the existing rows once in numeric order, skipping empty IDs.
+    // Called by rebuildOutgoingSrcs() for each typed source namespace.
+    // Sparse tables can contain the same row ID in several destination namespaces.
+    const NodeMask joint_rows = populated(joint_src, joint_local, joint_joint);
+    const NodeMask source_rows = populated(src_joint);
+    const NodeMask local_rows = populated(local_src, local_joint);
+    const NodeMask destination_rows = populated(dst_src, dst_local, dst_joint);
+
+    joint_rows.for_each_set_bit([&](int joint) {
         self.joint_src[joint].nodes.for_each_set_bit([&](int src) {
-            joint_reachable_srcs[joint].nodes |= NodeMask{0,1} << src;
-            src_reachable_joints[src].nodes |= NodeMask{0,1} << joint;
+            joint_reachable_srcs[joint].nodes.setBit(src);
+            src_reachable_joints[src].nodes.setBit(joint);
             return false;
         });
         self.joint_local[joint].nodes.for_each_set_bit([&](int local) {
-            local_reachable_joints[local].nodes |= NodeMask{0,1} << joint;
+            local_reachable_joints[local].nodes.setBit(joint);
             return false;
         });
-    }
+        return false;
+    });
 
-    for (int src = 0; src < CB_MAX_NODES; ++src) {
+    source_rows.for_each_set_bit([&](int src) {
         self.src_joint[src].nodes.for_each_set_bit([&](int joint) {
-            joint_reachable_srcs[joint].nodes |= NodeMask{0,1} << src;
-            src_reachable_joints[src].nodes |= NodeMask{0,1} << joint;
+            joint_reachable_srcs[joint].nodes.setBit(src);
+            src_reachable_joints[src].nodes.setBit(joint);
             return false;
         });
-    }
+        return false;
+    });
 
-    auto add_dst_to_src = [&](int dst, NodeMask srcs) {
+    auto add_dst_to_src = [&](int dst, const NodeMask &srcs) {
         srcs.for_each_set_bit([&](int src) {
-            dsts_reaching_src[src].nodes |= NodeMask{0,1} << dst;
+            dsts_reaching_src[src].nodes.setBit(dst);
             return false;
         });
     };
 
-    auto add_dst_to_local = [&](int dst, NodeMask locals) {
+    auto add_dst_to_local = [&](int dst, const NodeMask &locals) {
         locals.for_each_set_bit([&](int local) {
-            dsts_reaching_local[local].nodes |= NodeMask{0,1} << dst;
+            dsts_reaching_local[local].nodes.setBit(dst);
             return false;
         });
     };
 
-    auto add_dst_through_joints = [&](int dst, NodeMask joints) {
+    auto add_dst_through_joints = [&](int dst, const NodeMask &joints) {
         joints.for_each_set_bit([&](int joint) {
             add_dst_to_src(dst, self.joint_reachable_srcs[joint].nodes);
             add_dst_to_local(dst, self.joint_local[joint].nodes);
@@ -1012,21 +1034,19 @@ void CBType::rebuildOutgoingSrcs()
         });
     };
 
-    for (int dst = 0; dst < CB_MAX_NODES; ++dst) {
-        if (self.dst_src[dst].nodes != NodeMask{} || self.dst_local[dst].nodes != NodeMask{} || self.dst_joint[dst].nodes != NodeMask{}) {
-            valid_dst_nodes |= NodeMask{0,1} << dst;
-        }
+    valid_dst_nodes = destination_rows;
+    destination_rows.for_each_set_bit([&](int dst) {
         add_dst_to_src(dst, self.dst_src[dst].nodes);
         add_dst_to_local(dst, self.dst_local[dst].nodes);
         add_dst_through_joints(dst, self.dst_joint[dst].nodes);
-
-    }
+        return false;
+    });
 
     auto add_src = [&](CBNodeNameType from_type, int from_value, int src_value) {
         rememberOutgoingSrc(*this, from_type, from_value, CB_NODE_SRC, src_value);
     };
 
-    auto add_joint_srcs = [&](CBNodeNameType from_type, int from_value, NodeMask joints) {
+    auto add_joint_srcs = [&](CBNodeNameType from_type, int from_value, const NodeMask &joints) {
         joints.for_each_set_bit([&](int joint) {
             self.joint_reachable_srcs[joint].nodes.for_each_set_bit([&](int src) {
                 add_src(from_type, from_value, src);
@@ -1043,29 +1063,32 @@ void CBType::rebuildOutgoingSrcs()
         });
     };
 
-    for (int local = 0; local < CB_MAX_NODES; ++local) {
+    local_rows.for_each_set_bit([&](int local) {
         self.local_src[local].nodes.for_each_set_bit([&](int src) {
             add_src(CB_NODE_LOCAL, local, src);
             return false;
         });
         add_joint_srcs(CB_NODE_LOCAL, local, self.local_joint[local].nodes);
-    }
+        return false;
+    });
 
-    for (int dst = 0; dst < CB_MAX_NODES; ++dst) {
+    destination_rows.for_each_set_bit([&](int dst) {
         self.dst_src[dst].nodes.for_each_set_bit([&](int src) {
             add_src(CB_NODE_DST, dst, src);
             return false;
         });
         add_joint_srcs(CB_NODE_DST, dst, self.dst_joint[dst].nodes);
-    }
+        return false;
+    });
 
-    for (int joint = 0; joint < CB_MAX_NODES; ++joint) {
+    joint_rows.for_each_set_bit([&](int joint) {
         self.joint_src[joint].nodes.for_each_set_bit([&](int src) {
             add_src(CB_NODE_JOINT, joint, src);
             return false;
         });
         add_joint_srcs(CB_NODE_JOINT, joint, self.joint_joint[joint].nodes);
-    }
+        return false;
+    });
 
     rebuildNodeBanks();
     derived_masks_valid = true;
@@ -1951,55 +1974,31 @@ Coord CBState::makeJump(const Coord& src, int curr, int orig_curr)
 CBType::BackwardMasks CBType::buildBackwardMasks() const
 {
     BackwardMasks result;
-    for (const auto &[dst, row] : dst_src.values)
-        row.nodes.for_each_set_bit(
-            [&](int src)
-            {
-                result.source_dsts[src].nodes.setBit(dst);
-                return false;
-            });
-    for (const auto &[local, row] : local_src.values)
-        row.nodes.for_each_set_bit(
-            [&](int src)
-            {
-                result.source_locals[src].nodes.setBit(local);
-                return false;
-            });
-    for (const auto &[joint, row] : joint_src.values)
-        row.nodes.for_each_set_bit(
-            [&](int src)
-            {
-                result.source_joints[src].nodes.setBit(joint);
-                return false;
-            });
-    for (const auto &[dst, row] : dst_local.values)
-        row.nodes.for_each_set_bit(
-            [&](int local)
-            {
-                result.local_dsts[local].nodes.setBit(dst);
-                return false;
-            });
-    for (const auto &[dst, row] : dst_joint.values)
-        row.nodes.for_each_set_bit(
-            [&](int joint)
-            {
-                result.joint_dsts[joint].nodes.setBit(dst);
-                return false;
-            });
-    const auto invert = [](const CBType::StateTable &forward, CBType::StateTable &reverse)
+    const auto invert = [&](const StateTable &forward, StateTable &reverse,
+                            CBNodeNameType from, CBNodeNameType to)
     {
         for (const auto &[node, row] : forward.values)
             row.nodes.for_each_set_bit([&](int successor)
             {
                 reverse[successor].nodes.setBit(node);
+                result.ordered_predecessors[(int(to) << 12) | successor]
+                    .push_back((int(from) << 12) | node);
                 return false;
             });
     };
-    invert(local_local, result.local_locals);
-    invert(local_joint, result.joint_locals);
-    invert(joint_local, result.local_joints);
-    invert(joint_joint, result.joint_joints);
-    invert(src_joint, result.joint_sources);
+    // Reverse each forward table in the order used by the typed predecessor walk.
+    // Called once per table by buildBackwardMasks().
+    // A destination bit contributes a typed predecessor to its own ordered list.
+    invert(dst_src, result.source_dsts, CB_NODE_DST, CB_NODE_SRC);
+    invert(local_src, result.source_locals, CB_NODE_LOCAL, CB_NODE_SRC);
+    invert(joint_src, result.source_joints, CB_NODE_JOINT, CB_NODE_SRC);
+    invert(dst_local, result.local_dsts, CB_NODE_DST, CB_NODE_LOCAL);
+    invert(joint_local, result.local_joints, CB_NODE_JOINT, CB_NODE_LOCAL);
+    invert(local_local, result.local_locals, CB_NODE_LOCAL, CB_NODE_LOCAL);
+    invert(dst_joint, result.joint_dsts, CB_NODE_DST, CB_NODE_JOINT);
+    invert(joint_joint, result.joint_joints, CB_NODE_JOINT, CB_NODE_JOINT);
+    invert(local_joint, result.joint_locals, CB_NODE_LOCAL, CB_NODE_JOINT);
+    invert(src_joint, result.joint_sources, CB_NODE_SRC, CB_NODE_JOINT);
     return result;
 }
 
