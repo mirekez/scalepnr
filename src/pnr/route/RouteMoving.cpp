@@ -5041,11 +5041,23 @@ static bool finishUnfinishedMovedConnections(
 
 using PlacementGroundingNodes = std::array<NodeMask, CB_NODE_DST + 1>;
 
+struct InputGroundingAllocation
+{
+    const RouteDesign::RouteTask *input;
+    Tile *tile;
+    int pin;
+    PlacementGroundingNodes nodes;
+    NodeMask transit_cuts;
+};
+
 static bool placementInputsCanGround(
     RouteDesign &router, Tile &resource, std::span<const fpga::ElementPackingChoice> placements,
     Tile &selected_crossbar, const PlacementGroundingNodes *selected_nodes,
     const RouteDesign::RouteTask *trigger = nullptr,
-    std::span<const fpga::RouteCutNode> releases = {})
+    std::span<const fpga::RouteCutNode> releases = {},
+    std::span<const RouteDesign::RouteTask> live_inputs = {},
+    std::vector<InputGroundingAllocation> *groundings = nullptr,
+    bool allocate_with_transit_cuts = false)
 {
     auto *tile = Device::current().routeTile(resource);
     if (!tile || !tile->cb_type)
@@ -5054,6 +5066,7 @@ static bool placementInputsCanGround(
     struct Input
     {
         rtl::Conn *driver;
+        const RouteDesign::RouteTask *task;
         NodeMask pins;
         NodeMask local_roots;
         NodeMask reserved_joints;
@@ -5074,6 +5087,18 @@ static bool placementInputsCanGround(
             if (!driver || !driver->port_ref.peer || !driver->inst_ref.peer)
                 continue;
             const auto port = conn.port_ref->makeName();
+            const RouteDesign::RouteTask *input_task = nullptr;
+            if (groundings)
+            {
+                const auto input = std::ranges::find_if(live_inputs, [&](const auto &task)
+                {
+                    return task.to == placement.inst && task.to_port == port &&
+                           !router.routeTaskIsComplete(task);
+                });
+                if (input == live_inputs.end())
+                    continue;
+                input_task = &*input;
+            }
             if (trigger && placement.inst == trigger->to && port == trigger->to_port)
             {
                 trigger_driver = driver;
@@ -5113,7 +5138,7 @@ static bool placementInputsCanGround(
                     : routeTileEndpointNodesAt(*tile, resource, source, packed->pos, output, true);
             }
             const auto order = signal_order.try_emplace(driver, signal_order.size()).first->second;
-            inputs.push_back({driver, pins, roots,
+            inputs.push_back({driver, input_task, pins, roots,
                               fpga::packedInputJointReservations(*tile, placement.inst, port), constant, order});
         }
     if (inputs.empty())
@@ -5159,6 +5184,7 @@ static bool placementInputsCanGround(
         }
         const auto &input = inputs[next];
         PlacementGroundingNodes checked, usable;
+        NodeMask transit_cuts;
         const auto available = [&](const BackwardTerminalNode &node)
         {
             const auto kind = node.type;
@@ -5184,12 +5210,17 @@ static bool placementInputsCanGround(
 
                     // A driver placement may need to cut a transit arrival when
                     // the recursive input route proves its Grounding and repair.
-                    return !trigger && kind == CB_NODE_DST && router.moving_trunks_stage &&
+                    const bool cuttable = (!groundings || allocate_with_transit_cuts) &&
+                        !trigger && kind == CB_NODE_DST && router.moving_trunks_stage &&
                         router.route_preemption_enabled && router.canCutRoutes() &&
                         owner.net->routeCanBePreempted() && !owner.net->distributed_source &&
                         !bindingGroundsInTile(binding, *tile) &&
+                        (!groundings || !preemptionOwnerIsProtected(&router, *owner.net, binding)) &&
                         fpga::canPreemptNetRouteFromNodes(*owner.net, owner.binding_index,
                                                        {{tile->coord, kind, id}});
+                    if (cuttable && groundings)
+                        transit_cuts.setBit(id);
+                    return cuttable;
                 });
             if (free)
                 usable[kind].setBit(id);
@@ -5198,15 +5229,23 @@ static bool placementInputsCanGround(
         // Check each node once against other paths, live owners and eligible transit cuts.
         // Called by the compact and typed paths for the current input.
 
-        const auto accept = [&](PlacementGroundingNodes path)
+        const auto accept = [&](const PlacementGroundingNodes &path, int pin)
         {
+            auto held = path;
             for (const auto kind : grounding_node_types)
-                path[kind] |= same_signal[kind];
+                held[kind] |= same_signal[kind];
+            bool success;
             if (next + 1 < end && inputs[next + 1].driver == input.driver)
-                return self(self, next + 1, end, other_signals, path);
-            for (const auto kind : grounding_node_types)
-                path[kind] |= other_signals[kind];
-            return self(self, next + 1, end, path, {});
+                success = self(self, next + 1, end, other_signals, held);
+            else
+            {
+                for (const auto kind : grounding_node_types)
+                    held[kind] |= other_signals[kind];
+                success = self(self, next + 1, end, held, {});
+            }
+            if (success && groundings)
+                groundings->push_back({input.task, tile, pin, path, path[CB_NODE_DST] & transit_cuts});
+            return success;
         };
         // Hold a path's resources while checking the remaining inputs.
         // Called by the compact and typed searches for each complete local path.
@@ -5230,7 +5269,7 @@ static bool placementInputsCanGround(
                     path[CB_NODE_DST].setBit(entry.dst);
                     path[CB_NODE_JOINT].setBit(entry.joint);
                     path[CB_NODE_JOINT].setBit(entry.joint2);
-                    if (accept(path))
+                    if (accept(path, pin))
                         return true;
                 }
 
@@ -5256,7 +5295,7 @@ static bool placementInputsCanGround(
                 PlacementGroundingNodes used;
                 for (auto *part = &path; part; part = part->parent)
                     used[part->node.type].setBit(part->node.node);
-                assigned = accept(used);
+                assigned = accept(used, pin);
                 if (assigned)
                     return SearchStep::done;
                 return node.type == CB_NODE_DST ? SearchStep::stop : SearchStep::expand;
@@ -5315,9 +5354,146 @@ static bool placementInputsCanGround(
     return ground_next(ground_next, 0, inputs.size(),
         applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
 }
-// Check whether each input can Ground independently, or prove that their paths can coexist.
-// Called by sinkMoving(), moveTrunkSink() and driverMoving() during placement.
-// Actual routing can still fail if an input chooses a different path and blocks another input.
+// Check packing candidates or select live Groundings which can be leased together.
+// Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
+
+class MovingInputGroundings
+{
+    struct Claim
+    {
+        InputGroundingAllocation path;
+        PlacementGroundingNodes leased;
+        bool pin_leased = false;
+    };
+    std::vector<Claim> claims;
+    static constexpr std::array types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
+
+    // Release only leases acquired by this claim, leaving live routes and parent claims in place.
+    // Called by the destructor and by handoff() before the current input searches.
+    void release(Claim &claim)
+    {
+        for (const auto type : types)
+        {
+            RouteEndpoints::terminalMask(*claim.path.tile, type) &= ~claim.leased[type];
+            claim.leased[type] = {};
+        }
+        if (claim.pin_leased)
+        {
+            claim.path.tile->pin_state.leased_nodes.clearBit(claim.path.pin);
+            claim.pin_leased = false;
+        }
+    }
+
+    // Claim the still-free nodes of one proved Grounding while retaining any same-signal leases.
+    // Called by allocate() and reclaimShared() after an input is routed.
+    void lease(Claim &claim)
+    {
+        for (const auto type : types)
+        {
+            auto &busy = RouteEndpoints::terminalMask(*claim.path.tile, type);
+            claim.leased[type] |= claim.path.nodes[type] & ~busy;
+            busy |= claim.leased[type];
+        }
+        if (!claim.pin_leased)
+            claim.pin_leased = claim.path.tile->leasePinNode(claim.path.pin);
+    }
+
+public:
+    // Release claims remaining after the input recursion returns or aborts.
+    // Called on exit from RouteDesign::moveInputSources().
+    ~MovingInputGroundings()
+    {
+        for (auto &claim : claims)
+            release(claim);
+    }
+
+    // Lease simultaneous Groundings, proving replacements before taking any occupied transit DSTs.
+    // Called by RouteDesign::moveInputSources() after Const inputs have been committed.
+    bool allocate(RouteDesign &router, std::span<const RouteDesign::RouteTask> inputs)
+    {
+        std::vector<Tile *> resources;
+        std::vector<fpga::RouteCutNode> cuts;
+        const RouteDesign::RouteTask *requester = nullptr;
+        for (const auto &input : inputs)
+            if (!router.routeTaskIsComplete(input) && input.to && input.to->tile.peer &&
+                std::ranges::find(resources, input.to->tile.peer) == resources.end())
+                resources.push_back(input.to->tile.peer);
+
+        for (auto *resource : resources)
+        {
+            auto *crossbar = Device::current().routeTile(*resource);
+            if (!crossbar)
+                continue;
+            std::vector<fpga::ElementPackingChoice> placements;
+            for (const auto &input : inputs)
+                if (input.to && input.to->tile.peer == resource &&
+                    std::ranges::find(placements, input.to, &fpga::ElementPackingChoice::inst) == placements.end())
+                    placements.push_back({input.to, input.to->pos});
+
+            const PlacementGroundingNodes unused;
+            std::vector<InputGroundingAllocation> selected;
+            if (!placementInputsCanGround(router, *resource, placements, *crossbar, &unused,
+                                          nullptr, {}, inputs, &selected) &&
+                !(router.moving_trunks_stage && router.route_preemption_enabled && router.canCutRoutes() &&
+                  placementInputsCanGround(router, *resource, placements, *crossbar, &unused,
+                                           nullptr, {}, inputs, &selected, true)))
+                return false;
+            for (auto &path : selected)
+            {
+                path.transit_cuts.for_each_set_bit([&](int dst)
+                {
+                    requester = path.input;
+                    cuts.push_back({path.tile->coord, CB_NODE_DST, dst});
+                    return false;
+                });
+                auto &claim = claims.emplace_back(Claim{std::move(path), {}});
+                lease(claim);
+            }
+        }
+        if (requester)
+        {
+            if (!router.replacePreemptedRoutes(*requester, cuts, {}))
+                return false;
+            reclaimShared();
+        }
+        return true;
+    }
+
+    // Transfer this input's leases to its synchronous route search, including same-signal sharing.
+    // Called by RouteDesign::moveInputSources() immediately before routing the owning input.
+    void handoff(const RouteDesign::RouteTask &input)
+    {
+        const auto mine = std::ranges::find_if(claims, [&](const Claim &claim)
+        { return claim.path.input == &input; });
+        if (mine == claims.end())
+            return;
+        for (auto &claim : claims)
+        {
+            if (claim.path.tile != mine->path.tile)
+                continue;
+            for (const auto type : types)
+            {
+                const auto overlap = claim.leased[type] & mine->path.nodes[type];
+                RouteEndpoints::terminalMask(*claim.path.tile, type) &= ~overlap;
+                claim.leased[type] &= ~overlap;
+            }
+            if (claim.pin_leased && claim.path.pin == mine->path.pin)
+            {
+                claim.path.tile->pin_state.leased_nodes.clearBit(claim.path.pin);
+                claim.pin_leased = false;
+            }
+        }
+        claims.erase(mine);
+    }
+
+    // Reclaim the unconsumed parts of shared Groundings before another input starts.
+    // Called by RouteDesign::moveInputSources() after successfully attaching an input.
+    void reclaimShared()
+    {
+        for (auto &claim : claims)
+            lease(claim);
+    }
+};
 
 static size_t movingTraceHops(std::span<const Wire> trace)
 {
@@ -5366,7 +5542,7 @@ bool RouteDesign::moveUnfinishedCell(
                 moving_input_cells.erase(connections.cell);
         });
         MovingConnectionFailure current_failure;
-        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure);
+        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure, new_placement);
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -9647,7 +9823,8 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
 // Called by moveInputSources(), rerouteMovedOutputs(), and case512().
 
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
-                                   std::string *reason, MovingConnectionFailure &failure)
+                                   std::string *reason, MovingConnectionFailure &failure,
+                                   bool newly_placed)
 {
     if (const auto invalid = movingInputEndpointFailure(inputs);
         !invalid.empty())
@@ -9662,6 +9839,13 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
     InputRouteProtection protection(*this, inputs);
     if (!routeConstantTasksImmediately(inputs, reason))
         return false;
+    MovingInputGroundings groundings;
+    if (newly_placed && !groundings.allocate(*this, inputs))
+    {
+        if (reason)
+            *reason = "the new placement could not lease Grounding for all of its inputs";
+        return false;
+    }
     for (size_t index = 0; index < inputs.size();)
     {
         auto &input = inputs[index];
@@ -9670,6 +9854,8 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         protection.protect(input.from, input.from_port);
         if (routeTaskIsComplete(input))
         {
+            groundings.handoff(input);
+            groundings.reclaimShared();
             ++index;
             continue;
         }
@@ -9712,10 +9898,12 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         const auto probe = moving_input_cells.contains(movingSourcePlacementOwner(input.from))
             ? MovingForwardProbe::protected_endpoint
             : MovingForwardProbe::before_endpoint_relocation;
+        groundings.handoff(input);
         if (reuseMovedConnection(input) || reconnectPlacedConnection(input, probe))
         {
             if (!repair.finish(true))
                 return false;
+            groundings.reclaimShared();
             index = 0;
             continue;
         }
@@ -9739,6 +9927,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                               std::move(nested_failure));
         }
 
+        groundings.reclaimShared();
         // A nested move may invalidate an earlier input. Finish it
         // synchronously instead of relying on an outer queue whose completed
         // copy may be retired.
@@ -9747,7 +9936,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Finish each input at the parent placement and return failures to its placement search.
+// Lease Grounding at a new placement, finish its inputs, and report any failed connection to Moving.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -10072,7 +10261,8 @@ bool RouteDesign::routeWithDriverMoving(
                 if (!sameRouteTask(output, task) && !routeWasCut(output))
                     appendUniqueRouteTask(displaced_outputs, output);
             MovingConnectionFailure current_failure;
-            completed = moveInputSources(connections.inputs, fail_reason, current_failure);
+            completed = moveInputSources(connections.inputs, fail_reason, current_failure,
+                                         connections.trigger_net != nullptr);
             if (completed)
             {
                 const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -10129,7 +10319,7 @@ bool RouteDesign::routeWithDriverMoving(
             for (const auto &output : incident.outputs)
                 appendUniqueRouteTask(sink_move.displaced_outputs, output);
             MovingConnectionFailure current_failure;
-            completed = moveInputSources(incident.inputs, fail_reason, current_failure);
+            completed = moveInputSources(incident.inputs, fail_reason, current_failure, true);
             if (completed)
             {
                 const InputRouteProtection protected_inputs(*this, incident.inputs);

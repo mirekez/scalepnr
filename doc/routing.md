@@ -1010,12 +1010,19 @@ Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
 Moving checks that the packed inputs have compatible local Grounding paths
 with the selected Grounding or Takeoff in place. Inputs of different drivers
-need separate Crossbar nodes. The later routes can still fail if an input
-chooses a different path and blocks another input.
-During a Moving Trunks driver placement, this check can use a cuttable transit
-DST for an input. The recursive input route still has to prove and repair the cut.
-After packing the driver, check the inputs against the live reservations
-before leasing the trunk.
+need separate Crossbar nodes. During the placement search, a cuttable transit
+DST can be considered as a possible input arrival. After installing the
+placement and its triggering route, finish local Const inputs and select
+compatible Grounding paths from the live Crossbar state for the remaining
+inputs. Claim their DST, JOINT and LOCAL nodes and pin leases together before
+reconnecting any of these inputs. If a selected path needs a transit DST,
+claim the free nodes first and prove every affected replacement before
+acquiring that DST. If the paths cannot be claimed, continue with the next
+placement in the same call.
+Only the current input can take over its Grounding leases. The other inputs'
+resources stay occupied during routing and preemption, including while proving
+replacement paths. Release unused claims when the input recursion returns or
+abandons the placement.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers

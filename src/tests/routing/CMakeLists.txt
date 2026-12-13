@@ -262,7 +262,8 @@ set(routing_engine_cases
     8.85_recursive_moving_performance
     8.86_moving_retraces_captured_displaced_fanout
     8.87_moving_replays_fixed_driver_retrace
-    8.88_moving_replays_44_routes
+    8.88_moving_replays_recursive_relocation
+    8.89_moving_replays_blocked_sibling_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -280,7 +281,8 @@ foreach(case IN LISTS routing_engine_cases)
 endforeach()
 # This case waits out two connection deadlines as well as the placement checks.
 set_tests_properties(7.13_moving_preserves_deadline_cancellation PROPERTIES TIMEOUT 45)
-set_tests_properties(8.88_moving_replays_44_routes PROPERTIES TIMEOUT 90)
+set_tests_properties(8.88_moving_replays_recursive_relocation PROPERTIES TIMEOUT 90)
+set_tests_properties(8.89_moving_replays_blocked_sibling_grounding PROPERTIES TIMEOUT 90)
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
 set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY

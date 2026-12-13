@@ -1,21 +1,17 @@
-#include "ElapsedClock.h"
+#pragma once
+
 #include "Mesh.h"
-#include "MovingLimits.h"
 #include "../NumericWindowReplay.h"
 #include "RouteHelpers.h"
-#include "RouteTaskObserver.h"
 #include "on_return.h"
 
-#include <algorithm>
-#include <ctime>
+#include <array>
 #include <filesystem>
-#include <iostream>
+#include <format>
 #include <list>
 #include <zlib.h>
 
-namespace routing_engines
-{
-namespace
+namespace routing_engines::moving_checkpoint
 {
 using namespace fpga;
 using fpga::numeric_window_replay::coord;
@@ -23,7 +19,7 @@ using fpga::numeric_window_replay::mask;
 using pnr::RouteDesign;
 using pnr::route_detail::FULL_NAME_LIMIT;
 
-struct Checkpoint
+struct MovingCheckpoint
 {
     technology::Tech &tech = technology::Tech::current();
     Device &device = Device::current();
@@ -440,7 +436,7 @@ struct Checkpoint
     }
 
     // Restore the device and design from streamed records in dependency order.
-    // Called by case888() before starting the routing benchmark.
+    // Called by case888() and case889() before starting the captured Moving call.
     void load(const std::filesystem::path &path)
     {
         gzFile input = gzopen(path.string().c_str(), "rb");
@@ -544,178 +540,4 @@ struct Checkpoint
     }
 };
 
-using RouteKey = std::array<std::string, 5>;
-
-struct RouteCompletion
-{
-    RouteKey key;
-    size_t fragments;
-};
-
-struct RoutingCall
-{
-    RouteKey key;
-    size_t first_child_completion;
-    bool initially_complete;
-};
-
-struct CellSite
-{
-    Coord coordinate;
-    int position;
-    bool placed;
-
-    bool operator==(const CellSite &) const = default;
-};
-
-struct EndOfCapturedMoving {};
-
-// Read the current route of a task at scope entry or exit.
-// Called by the observation callback in case888().
-const std::vector<Wire> *boundRoute(const RouteDesign::RouteTask &task)
-{
-    return pnr::findBoundRoute(task.net, task.from, task.to,
-                                        task.from_port, task.to_port, task.net_name);
-}
-
-// Capture the exact physical endpoints of a routing call as they enter Moving.
-// Called by the observation callback in case888().
-RouteKey routeKey(const RouteDesign::RouteTask &task, std::string_view operation)
-{
-    const auto name = [](rtl::Inst *instance)
-    { return instance ? instance->makeName(FULL_NAME_LIMIT) : std::string{}; };
-    return {std::string(operation), name(task.from), task.from_port,
-            name(task.to), task.to_port};
-}
-
-// Check the restored run against all recorded placements and route completions.
-// Called by case888() after the last completion in the original Moving prefix.
-size_t verifyMovingPrefix(const Checkpoint &checkpoint,
-                          const std::vector<RouteCompletion> &completions,
-                          const std::vector<CellSite> &original_sites)
-{
-    require(checkpoint.expected_routes.size() == 44 && completions.size() == 44,
-            std::format("expected 44 completed route attempts, got {}", completions.size()));
-    size_t fragments = 0;
-    for (Json::ArrayIndex i = 0; i < completions.size(); ++i)
-    {
-        const auto &expected = checkpoint.expected_routes[i];
-        const auto &actual = completions[i];
-        for (Json::ArrayIndex field = 0; field < actual.key.size(); ++field)
-            require(actual.key[field] == expected[field].asString(),
-                    std::format("route attempt {} differs from the capture at {}", i + 1,
-                                actual.key[1]));
-        require(actual.fragments == expected[5].asUInt(),
-                std::format("{} → {} finished with {} fragments, expected {}", actual.key[1],
-                            actual.key[3], actual.fragments, expected[5].asUInt()));
-        fragments += actual.fragments;
-    }
-
-    size_t checked = 0;
-    require(checkpoint.expected_positions.size() == 17, "expected 17 moved cells");
-    for (size_t i = 0; i < checkpoint.insts.size(); ++i)
-    {
-        auto *cell = checkpoint.insts[i];
-        const CellSite current{cell->coord, cell->pos, cell->tile.peer != nullptr};
-        if (current == original_sites[i])
-            continue;
-        const auto name = cell->makeName(FULL_NAME_LIMIT);
-        require(checkpoint.expected_positions.isMember(name),
-                std::format("unexpected moved cell {}", name));
-        const auto &site = checkpoint.expected_positions[name];
-        require(cell->tile.peer && cell->coord == coord(site) && cell->pos == site[2].asInt(),
-                std::format("{} did not move to its captured site", name));
-        ++checked;
-    }
-    require(checked == 17, "some captured moved cells were missing");
-    return fragments;
-}
-
-} // namespace
-
-void case888()
-{
-    Checkpoint checkpoint;
-    checkpoint.load(std::filesystem::path(__FILE__).replace_extension("jsonl.gz"));
-    std::vector<CellSite> original_sites;
-    original_sites.reserve(checkpoint.insts.size());
-    for (const auto *cell : checkpoint.insts)
-        original_sites.push_back({cell->coord, cell->pos, cell->tile.peer != nullptr});
-    std::vector<RoutingCall> calls;
-    std::vector<RouteCompletion> completions;
-    calls.reserve(16);
-    completions.reserve(44);
-    bool cutoff = false;
-    auto stopped_wall = scalepnr::ElapsedClock::time_point{};
-    std::int64_t stopped_cpu = 0;
-    const auto observe = [&](const RouteDesign::RouteTask &task,
-                              std::string_view operation, bool entering)
-    {
-        if (cutoff)
-            return;
-        if (entering)
-        {
-            auto key = routeKey(task, operation);
-            if (operation == "driverMoving" && key[1].ends_with("$29510") &&
-                key[2] == "O" && key[3].ends_with("$29509") && key[4] == "I5")
-            {
-                cutoff = true;
-                require(!checkpoint.tech.route.routeStageSearchCancelled(),
-                        "Moving was cancelled before reaching the captured boundary");
-                stopped_wall = scalepnr::ElapsedClock::now();
-                stopped_cpu = scalepnr::processCpuMicroseconds();
-                throw EndOfCapturedMoving{};
-            }
-            const auto *route = boundRoute(task);
-            calls.push_back({std::move(key), completions.size(), route && isRouteComplete(*route)});
-            return;
-        }
-        auto frame = std::move(calls.back());
-        calls.pop_back();
-        if (frame.initially_complete)
-            return;
-        const auto *route = boundRoute(task);
-        if (!route || !isRouteComplete(*route))
-            return;
-        const auto same_binding = [&](const RouteCompletion &child)
-        {
-            return std::equal(frame.key.begin() + 1, frame.key.end(), child.key.begin() + 1) &&
-                   child.fragments == route->size();
-        };
-        // A wrapper and its child can both return the same completed route.
-        if (!std::ranges::any_of(std::span(completions).subspan(frame.first_child_completion),
-                                 same_binding))
-            completions.push_back({std::move(frame.key), route->size()});
-    };
-    using pnr::route_detail::RouteTaskObserver;
-    const RouteTaskObserver::Callback callback(observe);
-    const auto old = std::exchange(RouteTaskObserver::current, &callback);
-    const on_return restore([&] { RouteTaskObserver::current = old; });
-    // The fixture enters Moving directly, so initialize its stage timers with
-    // the same defaults as routeDesign(). The production move starts the
-    // connection timer and each nested search starts its own timer.
-    auto &router = checkpoint.tech.route;
-    startMovingStageTimers(router);
-    const auto start_wall = scalepnr::ElapsedClock::now();
-    const auto start_cpu = scalepnr::processCpuMicroseconds();
-    size_t fragments = 0;
-    try
-    {
-        std::string reason;
-        router.moveUnfinishedCell(checkpoint.trigger, nullptr, &checkpoint.trigger, &reason);
-        require(false, std::format("Moving returned before the captured boundary: {}", reason));
-    }
-    catch (const EndOfCapturedMoving &)
-    {
-        fragments = verifyMovingPrefix(checkpoint, completions, original_sites);
-    }
-
-    std::cout << std::format(
-        "44 completed routes, {} fragments, 17 relocated cells, cpu_ms={:.3f} wall_ms={:.3f}\n",
-        fragments, (stopped_cpu - start_cpu) / 1000.0,
-        std::chrono::duration<double, std::milli>(stopped_wall - start_wall).count());
-}
-// Replay the original Example 1 move and stop before the first unfinished driver search.
-// Called by runRoutingEngineRegression() for 8.88_moving_replays_44_routes.
-
-} // namespace routing_engines
+} // namespace routing_engines::moving_checkpoint

@@ -4315,16 +4315,8 @@ bool RouteDesign::ActiveRouteRequest::finish(bool completed)
 static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester);
 
-namespace
-{
-
-constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
-using route_detail::ROUTE_POS_FORK;
-using route_detail::ROUTE_POS_SOURCE;
-using route_detail::ROUTE_POS_TRANSIT;
-
 // Protect the nets and physical source trees of every enclosing requesting connection.
-// Used by Takeoff and Grounding preemption when checking transit owners.
+// Called by preemptTakeoff(), preemptGroundingTerminal(), and placementInputsCanGround().
 // Nested repairs have different active nets and endpoints, which cannot be compared by a node mask.
 bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
                                 const rtl::NetRouteBinding &binding)
@@ -4340,6 +4332,14 @@ bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
         router->preemption_protected_source_keys,
         sourceRouteKey(binding.from, binding.from_port));
 }
+
+namespace
+{
+
+constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
+using route_detail::ROUTE_POS_FORK;
+using route_detail::ROUTE_POS_SOURCE;
+using route_detail::ROUTE_POS_TRANSIT;
 
 using TakeoffVictim = fpga::NetRouteRef;
 
