@@ -15,6 +15,7 @@
 #include "RoutePreemption.h"
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
+#include "RouteTaskObserver.h"
 #include "RouteVCC.h"
 #include "SearchNodeMask.h"
 #include "Tech.h"
@@ -4222,6 +4223,17 @@ bool RouteDesign::routePlacedConnection(
 
 namespace pnr::route_detail
 {
+// Notify the observer before the task changes its watchdog or routing state.
+// Called by TaskCongestionDiagnostic::TaskCongestionDiagnostic().
+static bool beginObservedRouteTask(RouteDesign &router,
+                                   const RouteDesign::RouteTask &task,
+                                   std::string_view operation)
+{
+    if (const auto *observer = RouteTaskObserver::current)
+        (*observer)(task, operation, true);
+    return router.watchdog_diagnostics.beginAttempt();
+}
+
 // One outer task invocation is a diagnostic work cycle; nested input proofs
 // retain their own net identity in the trace without consuming another cycle.
 // Used by ordinary routing, Fanouts, Moving, and blocking route repair.
@@ -4231,7 +4243,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
                          const char *operation,
                          bool sample_source_input)
     : router(router), task(task), operation(operation), previous(current),
-      counted(router.watchdog_diagnostics.beginAttempt()),
+      counted(beginObservedRouteTask(router, task, operation)),
       history(task.net, operation, task.net_name),
       timing(operation, task.net_name),
       sampled_source_input(sample_source_input)
@@ -4431,6 +4443,8 @@ void TaskCongestionDiagnostic::failSearchTimeout(std::string_view engine)
 // Used when TaskCongestionDiagnostic leaves scope in routing and Moving.
 TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
 {
+    if (const auto *observer = RouteTaskObserver::current)
+        (*observer)(task, operation, false);
     if (record_attempt)
     {
         auto summary = std::format(
