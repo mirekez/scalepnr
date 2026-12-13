@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "RouteHelpers.h"
 
 #include <algorithm>
@@ -23,10 +24,14 @@ void case866()
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     const auto search = [&](const pnr::TakeoffPathAccept &accept)
     {
-        return pnr::traceBackwardToTakeoff(
-            mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
-            nullptr, nullptr, 256, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
-            nullptr, {}, nullptr, accept, nullptr, driver);
+        return runIsolatedMovingTrace(mesh.router, "typed Takeoff replay", [&]
+        {
+            const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+            return pnr::traceBackwardToTakeoff(
+                mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, stop,
+                nullptr, nullptr, 256, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
+                nullptr, {}, nullptr, accept, nullptr, driver);
+        });
     };
     // Trace from the held input to the mapped output and apply the caller's route filter.
     // Called before and after recording a refused path in case866().

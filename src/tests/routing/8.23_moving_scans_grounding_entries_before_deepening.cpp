@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "TraceRouteBackward.h"
 
 #include <array>
@@ -18,12 +19,17 @@ static void checkDisconnectedScan(Mesh &mesh, const Task &task)
     endpoints.placement_allowed = [](Tile &) { return false; };
     auto &sink = mesh.tile(task.to->coord);
     auto index = pnr::buildBackwardResolveIndex(Device::current(), sink.coord, 12);
+    const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+    endpoints.search_cancel = &stop;
     pnr::TraceRouteBackward trace;
     trace.docking = &endpoints;
     trace.engine = Engine::moving_trunk;
     trace.moving_work_left = &work_left;
-    const auto route = trace.run(sink, NodeMask{0, 1} << input_local, task.from->coord,
-                                 index, nullptr, nullptr, {}, nullptr);
+    const auto route = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        return trace.run(sink, NodeMask{0, 1} << input_local, task.from->coord,
+                                     index, nullptr, nullptr, {}, nullptr);
+    });
     require(!route.success && route.expansion_limit_reached && work_left == 0 &&
                 route.expansions_used == work_limit,
             "the disconnected Grounding did not stop at its shared placement work limit");

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -40,9 +41,13 @@ static void checkSharedMovingScanAllowance(bool typed_grounding)
     // Passed to traceBackwardToTakeoff() for both scan allowances.
     const auto trace = [&](size_t &scan_work)
     {
-        return traceBackwardToTakeoff(mesh.tile(sink), pins, source, index,
-            probe, {}, nullptr, nullptr, route_detail::full_search_states_per_hop, place,
-            Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &scan_work);
+        return runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+        {
+            const BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+            return traceBackwardToTakeoff(mesh.tile(sink), pins, source, index,
+                probe, stop, nullptr, nullptr, route_detail::full_search_states_per_hop, place,
+                Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &scan_work);
+        });
     };
     // Keep the per-root allowance unchanged while varying the remaining scan work.
     // Called by checkSharedMovingScanAllowance() with and without sufficient scan work.

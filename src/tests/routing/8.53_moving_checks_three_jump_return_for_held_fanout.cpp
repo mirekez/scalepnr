@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 
@@ -37,7 +38,7 @@ static void checkThreeJumpReturn(bool remote_branch)
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(tracePlacedMovingFixture(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the held input could not reconnect through its sibling");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {

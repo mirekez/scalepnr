@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 
@@ -28,7 +29,7 @@ void checkWiderContinuation()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
-    const bool connected = traceMovingConnection(router, request, true,
+    const bool connected = tracePlacedMovingFixture(router, request, true,
                                                  MovingForwardProbe::before_endpoint_relocation);
     require(connected, "Moving Trunks missed the held input's free wider route");
     expectPath(mesh.route(request), expected);

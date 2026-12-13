@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -21,7 +22,7 @@ void case867()
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
-    require(traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation),
+    require(tracePlacedMovingFixture(router, task, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed driver could not reconnect the moved input");
     expectPath(mesh.route(task), direct);
     require(task.from->coord == driver && task.to->coord == sink,

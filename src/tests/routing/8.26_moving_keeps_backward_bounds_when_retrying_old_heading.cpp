@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "TraceRouteBackward.h"
 
 namespace routing_engines
@@ -23,10 +24,14 @@ void case826()
     // Accept the two Takeoff exits of the installed driver.
     // Called by traceBackwardToTakeoff() while comparing the two corridors.
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    auto trace = pnr::traceBackwardToTakeoff(
-        mesh.tile(sink), NodeMask{0, 1} << input_local, old_heading, index,
-        driver, {}, nullptr, nullptr, 32768, {}, Engine::moving_trunk,
-        {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, source);
+    auto trace = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(
+            mesh.tile(sink), NodeMask{0, 1} << input_local, old_heading, index,
+            driver, stop, nullptr, nullptr, 32768, {}, Engine::moving_trunk,
+            {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, source);
+    });
     require(trace.success, "the backward trace could not reach the installed driver");
     expectPath(trace.fragments, expected);
     mesh.store(task, std::move(trace.fragments));

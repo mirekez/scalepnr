@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "on_return.h"
 
 #include <cstdlib>
@@ -39,7 +40,10 @@ void checkRecursiveInputs()
     auto constant_task = m.task(local, constant, load, "I1");
     std::vector<Task> inputs{ordinary, constant_task};
     std::string reason;
-    const bool completed = m.router.moveInputSources(inputs, &reason);
+    const bool completed = runIsolatedMovingTrace(m.router, ordinary.net_name, [&]
+    {
+        return m.router.moveInputSources(inputs, &reason);
+    });
     require(completed, reason);
     require(driver.coord == selected && inputs.size() == 1,
             "recursive inputs did not finish the constant and move the ordinary driver");

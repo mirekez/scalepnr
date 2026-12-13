@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "../NumericFabricWindow.h"
 
 #include <algorithm>
@@ -91,6 +92,9 @@ void case887()
     require(input.good(), "cannot open the fixed-driver routing capture");
     Json::Value capture;
     input >> capture;
+    auto &tech = technology::Tech::current();
+    tech.init();
+    auto &router = tech.route;
     auto &device = Device::current();
     numeric::loadFabricWindow(device, capture, numeric::coord(capture["size"]), {0, 0});
     device.populateReverseRoutingTopology();
@@ -128,10 +132,15 @@ void case887()
     const auto fixed_site = [&](Tile &tile) { return &tile == fixed.front().tile; };
     // Keep the fixed-driver search's callback configuration while rejecting occupied Takeoffs.
     // Passed to traceBackwardToTakeoff() to verify the recorded free route.
-    auto result = pnr::traceBackwardToTakeoff(*sink, pins, hint, index,
-        placed_driver, {}, nullptr, nullptr, search["expand"].asUInt64(), fixed_site,
-        Engine::moving_trunk, blocked_driver, fixed, preemption, nullptr, reserved,
-        nullptr, {}, &work, source, overshoot, search["takeofflimit"].asUInt64());
+    startMovingStageTimers(router);
+    auto result = runIsolatedMovingTrace(router, "Example 1 fixed-driver replay", [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(*sink, pins, hint, index,
+            placed_driver, stop, nullptr, nullptr, search["expand"].asUInt64(), fixed_site,
+            Engine::moving_trunk, blocked_driver, fixed, preemption, nullptr, reserved,
+            nullptr, {}, &work, source, overshoot, search["takeofflimit"].asUInt64());
+    });
     require(result.success, "the fixed-driver backward search did not reconnect the captured route");
     require(!result.takeoff_needs_preemption, "the captured route depended on a preempted Takeoff");
     require(capture["route"].size() == 81, "the original Example 1 witness must contain 81 fragments");

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "../NumericWindowReplay.h"
 #include "RouteHelpers.h"
 #include "RouteTaskObserver.h"
@@ -693,12 +694,8 @@ void case888()
     // the same defaults as routeDesign(). The production move starts the
     // connection timer and each nested search starts its own timer.
     auto &router = checkpoint.tech.route;
-    router.resetRouteProgressWatchdog(router.route_progress_stage, router.route_progress_stage_name,
-        std::max<size_t>(1, router.movingFanoutWatchdogRemainingTasks()), 60,
-        pnr::RouteProgressWatchdog::default_low_progress_windows);
+    startMovingStageTimers(router);
     const auto start_wall = std::chrono::steady_clock::now();
-    router.route_stage_deadline = start_wall + std::chrono::minutes(10);
-    router.route_stage_deadline_enabled = true;
     const auto start_cpu = std::clock();
     size_t fragments = 0;
     try

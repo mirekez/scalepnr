@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 #include <array>
@@ -559,7 +560,10 @@ void runRoutingEngineRegression(std::string_view name)
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");
-    entry->run();
+    if (name.starts_with("8."))
+        runMovingRegression(entry->run);
+    else
+        entry->run();
 }
 // Dispatch exactly one numbered routing regression by matching its CTest name.
 // Called by the grounding_preemption executable's routing_engine mode.

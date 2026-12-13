@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -19,8 +20,11 @@ void case863()
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
     const auto before = work(Engine::preemption_replacement);
-    require(router.reconnectPlacedConnection(task, MovingForwardProbe::before_endpoint_relocation),
-            "the moved input missed its free detour after the Forward trace failed");
+    const bool connected = runIsolatedMovingTrace(router, task.net_name, [&]
+    {
+        return router.reconnectPlacedConnection(task, MovingForwardProbe::before_endpoint_relocation);
+    });
+    require(connected, "the moved input missed its free detour after the Forward trace failed");
     expectPath(mesh.route(task), detour);
     require(task.from->coord == driver && task.to->coord == sink &&
                 work(Engine::preemption_replacement) == before && router.pending_route_todo.empty(),

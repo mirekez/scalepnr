@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -13,13 +14,17 @@ size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected,
     const Coord sink = expected.back().to;
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
     size_t work_left = allowance;
-    auto routed = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
-        source_hint, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
-        {
-            choice.local = output_local;
-            return tile.coord == driver && src == expected[1].jump;
-        }, {}, nullptr, nullptr, allowance, [&](Tile &tile) { return tile.coord == driver; },
-        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &work_left);
+    auto routed = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+            source_hint, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+            {
+                choice.local = output_local;
+                return tile.coord == driver && src == expected[1].jump;
+            }, stop, nullptr, nullptr, allowance, [&](Tile &tile) { return tile.coord == driver; },
+            Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &work_left);
+    });
     require(routed.success, "no moving Takeoff after " + std::to_string(routed.expansions_used) +
                             " reverse placement states");
     require(allowance - work_left == routed.expansions_used,
@@ -112,6 +117,8 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
     endpoints.driver_probe = &probe;
     endpoints.placement_allowed = [&](Tile &tile) { return tile.coord == new_driver; };
     size_t remaining = 32;
+    const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+    endpoints.search_cancel = &stop;
     pnr::TraceRouteBackward trace;
     trace.docking = &endpoints;
     trace.engine = Engine::moving_trunk;
@@ -120,8 +127,11 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
     auto &target = mesh.tile(sink);
     const auto grounding = pnr::RouteEndpoints::compactIngress(target, input_local, {terminal_dst, -1, -1});
-    auto route = trace.run(target, NodeMask{0, 1} << input_local, old_driver, index, nullptr,
-                           &grounding, {}, nullptr, 2);
+    auto route = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        return trace.run(target, NodeMask{0, 1} << input_local, old_driver, index, nullptr,
+                               &grounding, {}, nullptr, 2);
+    });
     require(route.success, "two-JUMP placement exhausted " + std::to_string(route.expansions_used) + " states");
     require(route.expansions_used == 3 && remaining == 29,
             "a predecessor beyond the two-JUMP pass consumed a placement state");

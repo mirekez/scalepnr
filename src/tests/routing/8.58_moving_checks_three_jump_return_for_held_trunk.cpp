@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 
@@ -29,7 +30,7 @@ void case858()
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
     const auto before = work(Engine::backward_join);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(tracePlacedMovingFixture(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the held trunk could not close from its retained prefix");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {

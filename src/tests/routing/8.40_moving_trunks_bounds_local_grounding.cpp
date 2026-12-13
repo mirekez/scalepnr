@@ -1,5 +1,6 @@
 #include "FastSearch.h"
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 
@@ -45,7 +46,7 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
     using namespace fpga;
     Mesh mesh;
     constexpr Coord driver{8, 2}, source_hint{7, 2}, entry{8, 4}, sink{8, 8};
-    connection(mesh, driver, sink);
+    const auto task = connection(mesh, driver, sink);
     const auto takeoff = addLocalGroundingDetour(mesh, driver, entry, sink, detour);
     mesh.finalize();
 
@@ -60,11 +61,15 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
     // Accept the only Takeoff after Grounding offers its exact incoming DST.
     // Passed to traceBackwardToTakeoff() in checkLocalGroundingOvershoot().
     bool wider_landing_seen = false;
-    const auto result = pnr::traceBackwardToTakeoff(
-        mesh.tile(sink), inputs, source_hint, index, probe, {}, nullptr, nullptr, 2000, {},
-        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, driver,
-        {.tiles = allowance, .wider_landing_seen = &wider_landing_seen,
-         .bound_local_grounding = true});
+    const auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(
+            mesh.tile(sink), inputs, source_hint, index, probe, stop, nullptr, nullptr, 2000, {},
+            Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, driver,
+            {.tiles = allowance, .wider_landing_seen = &wider_landing_seen,
+             .bound_local_grounding = true});
+    });
     require(result.success == expected,
             std::format("typed Grounding with detour {} and allowance {} returned {}",
                         detour, allowance, result.success));

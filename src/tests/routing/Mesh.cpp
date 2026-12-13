@@ -1,15 +1,24 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "RouteHelpers.h"
+#include "on_return.h"
 
 #include <algorithm>
 #include <format>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
+
+namespace pnr::route_detail
+{
+int iterationLimitFromCells(int cells);
+}
 
 namespace routing_engines
 {
 namespace
 {
+thread_local bool moving_regression = false;
 
 // Find the declared port on an endpoint.
 // Used by Mesh::net() when wiring the logical connection.
@@ -50,6 +59,37 @@ std::vector<Jump> jumps(const Route &route)
 }
 
 } // namespace
+
+void runMovingRegression(void (*run)())
+{
+    const bool previous = std::exchange(moving_regression, true);
+    const on_return restore([&] { moving_regression = previous; });
+    run();
+}
+// Select production routing limits when constructing an 8.x fixture.
+// Called by runRoutingEngineRegression().
+
+void startMovingStageTimers(pnr::RouteDesign &router)
+{
+    const auto remaining = std::max<size_t>(1, router.movingFanoutWatchdogRemainingTasks());
+    router.resetRouteProgressWatchdog(router.route_progress_stage, router.route_progress_stage_name,
+                                     remaining, 60, pnr::RouteProgressWatchdog::default_low_progress_windows);
+    router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+    router.route_stage_deadline_enabled = true;
+}
+// Start a fresh stage deadline and watchdog using routeDesign()'s defaults.
+// Called by Mesh::finalize() and the captured Moving replays.
+
+bool tracePlacedMovingFixture(pnr::RouteDesign &router, Task &task, bool allow_complete_victim,
+                              pnr::route_detail::MovingForwardProbe probe)
+{
+    return runIsolatedMovingTrace(router, task.net_name, [&]
+    {
+        return pnr::route_detail::traceMovingConnection(router, task, allow_complete_victim, probe);
+    });
+}
+// Bound the placed Moving trace when the fixture invokes it without task dispatch.
+// Called by the 8.x placed-connection regressions.
 
 void require(bool condition, std::string_view reason)
 {
@@ -124,7 +164,14 @@ Mesh::Mesh(int width, int height, bool populate_background)
     tech.design.top.cell_ref.set(&tech.design.top_cell);
     router.complete_routes_only = true;
     router.route_preemption_enabled = false;
-    router.route_recursion_budget = router.iteration_limit = router.route_suffix_depth_limit = 80;
+    if (moving_regression)
+    {
+        // The synthetic background routes are occupancy fixtures.
+        router.iteration_limit = pnr::route_detail::iterationLimitFromCells(0);
+        router.route_recursion_budget = router.route_suffix_depth_limit;
+    }
+    else
+        router.route_recursion_budget = router.iteration_limit = router.route_suffix_depth_limit = 80;
 
     if (!populate_background)
         return;
@@ -443,7 +490,11 @@ void Mesh::finalize(bool populate_reverse_topology)
     device.rebuildIncomingDstMasks();
     if (populate_reverse_topology)
         device.populateReverseRoutingTopology();
+    if (moving_regression)
+        startMovingStageTimers(router);
 }
+// Rebuild the fixture's search topology and start the stage timers for Moving.
+// Called by the numbered routing regressions before their search starts.
 
 // Validate every occupied node against its live route owner.
 // Used by the numbered tests after success or a deliberate failure.
