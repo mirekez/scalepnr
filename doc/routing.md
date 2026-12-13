@@ -843,10 +843,12 @@ suffixes from surviving source-connected prefixes. Each additional
 replacement respects the previous proofs. Start with the longest usable
 prefix and try earlier source-connected arrivals if needed. The replacement
 trace uses the same STEP schedule and spends one shared state allowance.
-Backward Moving gives each complete endpoint candidate up to 4,000
-replacement states, shared across every affected binding. A refused
-candidate leaves its owners in place and the next candidate starts with a
-fresh allowance under the enclosing connection deadline.
+Moving Trunks gives a complete endpoint candidate up to 32,768 replacement
+states when the proof has to reconnect multiple bindings. Those bindings
+share the allowance. A single-binding proof has up to 4,000 states.
+An enclosing replacement allowance still applies to nested probes.
+A refused candidate leaves its owners in place and the next candidate
+keeps the enclosing connection deadline.
 When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
 first check for one bounded replacement between the existing prefix and
 the shared downstream DST. This check uses part of the candidate's

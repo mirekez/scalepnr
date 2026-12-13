@@ -271,6 +271,7 @@ void case886();
 void case887();
 void case888();
 void case889();
+void case890();
 void case91();
 void case92();
 void case101();
@@ -555,6 +556,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.87_moving_replays_fixed_driver_retrace", case887},
         Test{"8.88_moving_replays_recursive_relocation", case888},
         Test{"8.89_moving_replays_blocked_sibling_grounding", case889},
+        Test{"8.90_moving_proves_captured_shared_takeoff_replacements", case890},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

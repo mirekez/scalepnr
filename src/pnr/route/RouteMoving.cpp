@@ -54,7 +54,6 @@ namespace pnr::route_detail
 
 using rtl::routeSourceEndpoint;
 
-constexpr size_t moving_trace_budget = 32768;
 constexpr size_t moving_trunk_scan_budget = 16 * moving_trace_budget;
 
 static fpga::Rect packingCrossbarExtent(fpga::Device &device)

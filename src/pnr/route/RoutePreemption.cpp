@@ -5859,8 +5859,10 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
         PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} cuts={}",
                  task.net_name, victims.size(), nodes);
     }
+    const bool shared_moving_proof = moving_trunks_stage && victims.size() > 1;
     const route_detail::RouteReplacementBudget replacement_budget(
-        2 * route_detail::full_search_states_per_hop);
+        shared_moving_proof ? route_detail::moving_trace_budget
+                            : 2 * route_detail::full_search_states_per_hop);
     if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
             /*preserve_transit_tail=*/moving_trunks_stage))
@@ -5876,8 +5878,8 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Prove all endpoint replacements within one candidate's allowance, preserving transit tails during nested Moving Trunks.
-// Called by driverMoving() after validating the complete requester.
+// Prove all endpoint replacements within one candidate's shared allowance and the existing deadline.
+// Called by driverMoving() and MovingInputGroundings::allocate() after validating a candidate.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
 // Called by RouteDesign::preemptTakeoff() and continuedTakeoffRoot().
