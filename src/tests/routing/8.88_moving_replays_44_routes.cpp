@@ -658,6 +658,8 @@ void case888()
                 key[2] == "O" && key[3].ends_with("$29509") && key[4] == "I5")
             {
                 cutoff = true;
+                require(!checkpoint.tech.route.routeStageSearchCancelled(),
+                        "Moving was cancelled before reaching the captured boundary");
                 stopped_wall = std::chrono::steady_clock::now();
                 stopped_cpu = std::clock();
                 throw EndOfCapturedMoving{};
@@ -687,19 +689,23 @@ void case888()
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
-    // The captured call boundary, rather than elapsed time on the test host,
-    // determines how much of the outer Moving connection to replay.
-    pnr::RouteSearchBudget::Connection replay_connection(+[](void *) {}, nullptr);
-    pnr::RouteSearchBudget::Connection::stop();
+    // The fixture enters Moving directly, so initialize its stage timers with
+    // the same defaults as routeDesign(). The production move starts the
+    // connection timer and each nested search starts its own timer.
+    auto &router = checkpoint.tech.route;
+    router.resetRouteProgressWatchdog(router.route_progress_stage, router.route_progress_stage_name,
+        std::max<size_t>(1, router.movingFanoutWatchdogRemainingTasks()), 60,
+        pnr::RouteProgressWatchdog::default_low_progress_windows);
     const auto start_wall = std::chrono::steady_clock::now();
+    router.route_stage_deadline = start_wall + std::chrono::minutes(10);
+    router.route_stage_deadline_enabled = true;
     const auto start_cpu = std::clock();
     size_t fragments = 0;
     try
     {
         std::string reason;
-        checkpoint.tech.route.moveUnfinishedCell(checkpoint.trigger, nullptr,
-                                                &checkpoint.trigger, &reason);
-        require(false, "Moving returned before reaching the captured unfinished route");
+        router.moveUnfinishedCell(checkpoint.trigger, nullptr, &checkpoint.trigger, &reason);
+        require(false, std::format("Moving returned before the captured boundary: {}", reason));
     }
     catch (const EndOfCapturedMoving &)
     {
