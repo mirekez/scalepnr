@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ElapsedClock.h"
 #include "RouteMoving.h"
 #include "RoutePreemption.h"
 #include "RouteDiagnostic.h"
@@ -119,7 +120,7 @@ struct RouteDesign
     int route_suffix_depth_limit = 5;
     // A preliminary current-position check; failed relocation still gets the
     // normal full repair budget before this connection is declared failed.
-    std::chrono::steady_clock::time_point route_stage_deadline{};
+    scalepnr::ElapsedClock::time_point route_stage_deadline{};
     bool route_stage_deadline_enabled = false;
     bool route_stage_deadline_expired = false;
     bool route_deadline_diagnostics = false;
@@ -328,8 +329,8 @@ struct RouteDesign
         RouteDesign &router;
         const RouteTask &request;
         ActiveRouteRequest *previous;
-        std::chrono::steady_clock::time_point connection_started;
-        std::clock_t connection_cpu_started;
+        scalepnr::ElapsedClock::time_point connection_started;
+        std::int64_t connection_cpu_started;
         RouteSearchBudget::Connection connection_deadline;
         RouteTileVisit::Attempt route_visit_attempt;
         bool hard_failure;
@@ -1235,8 +1236,8 @@ class TaskCongestionDiagnostic
     uint64_t attempt = 0;
     uint64_t parent_attempt = 0;
     bool record_attempt = false;
-    std::chrono::steady_clock::time_point started;
-    std::clock_t cpu_started = 0;
+    scalepnr::ElapsedClock::time_point started;
+    std::int64_t cpu_started = 0;
     size_t searches_before = 0, pops_before = 0, cuts_before = 0;
     RouteSearchCounts engine_expansions_before;
 

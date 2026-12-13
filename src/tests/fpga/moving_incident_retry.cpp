@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteEndpoints.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
@@ -16,7 +17,7 @@ void moving_incident_retry_regression() {
   // at (2,0), a real preserved control prefix, and a reachable slot at (1,0).
   const auto artifacts = std::filesystem::temp_directory_path() /
       ("scalepnr-incident-retry-" + std::to_string(
-          std::chrono::steady_clock::now().time_since_epoch().count()));
+          scalepnr::ElapsedClock::now().time_since_epoch().count()));
   std::filesystem::create_directories(artifacts);
   setenv("SCALEPNR_FAILURE_ARTIFACT_DIR", artifacts.c_str(), 1);
   for (int mode = 0; mode < 5; ++mode) {
@@ -49,7 +50,7 @@ void moving_incident_retry_regression() {
     if (mode == 3) f.source->outline.fixed = f.source->pnr_completed = true;
     if (mode == 4) {
       router.route_stage_deadline_enabled = true;
-      router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+      router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
     }
     bool done = false;
     std::string failure;

@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "RoutePreemption.h"
 #include "FastSearch.h"
@@ -4144,8 +4145,8 @@ namespace pnr
 RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_request),
-      connection_started(previous ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now()),
-      connection_cpu_started(previous ? std::clock_t(-1) : std::clock()),
+      connection_started(previous ? scalepnr::ElapsedClock::time_point{} : scalepnr::ElapsedClock::now()),
+      connection_cpu_started(previous ? -1 : scalepnr::processCpuMicroseconds()),
       connection_deadline(failConnectionTimeout, this),
       route_visit_attempt(request.net),
       hard_failure(hard_failure)
@@ -5327,7 +5328,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
     bool diagnose = false, bool publish_replacements = true, bool preserve_transit_tail = false)
 {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const auto deadline = scalepnr::ElapsedClock::now() + std::chrono::seconds(1);
     const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
         router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
     const bool use_origin_corridor = ordinary_fanouts ||
@@ -5339,7 +5340,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         return false;
     const auto interrupted = [&]
     {
-        return !routeSearchHasStackRoom() || cancelled() || std::chrono::steady_clock::now() >= deadline;
+        return !routeSearchHasStackRoom() || cancelled() || scalepnr::ElapsedClock::now() >= deadline;
     };
     // Leave room for the active typed hop and its lease cleanup before the stack guard.
     // Called by the replacement work guard and before publishing completed replacements.
@@ -5562,8 +5563,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                  binding.route_name, kept, start.tile.x, start.tile.y,
                                  static_cast<int>(start.type), start.node, max_hops,
                                  depth_progress ? depth_progress->next_hops : 0, bounds.overshoot_tiles);
-                    const auto begin = diagnose ? std::chrono::steady_clock::now()
-                                                : std::chrono::steady_clock::time_point{};
+                    const auto begin = diagnose ? scalepnr::ElapsedClock::now()
+                                                : scalepnr::ElapsedClock::time_point{};
                     constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
                     const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
                     ReplacementProofWork diagnostic_work;
@@ -5577,7 +5578,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                  kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                  bounds.explored, bounds.complete_layers, bounds.exhausted,
                                  std::chrono::duration_cast<std::chrono::microseconds>(
-                                     std::chrono::steady_clock::now() - begin).count(),
+                                     scalepnr::ElapsedClock::now() - begin).count(),
                                  diagnostic_work.transit_checks, diagnostic_work.jump_targets,
                                  diagnostic_work.grounding_arcs, diagnostic_work.skipped_bridged_exits);
                     if (!found)
@@ -5686,8 +5687,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                 continue;
                             ++tried_prefixes;
                             proof.route.assign(prefix.begin(), prefix.end());
-                            const auto begin = diagnose ? std::chrono::steady_clock::now()
-                                                        : std::chrono::steady_clock::time_point{};
+                            const auto begin = diagnose ? scalepnr::ElapsedClock::now()
+                                                        : scalepnr::ElapsedClock::time_point{};
                             constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
                             const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
                             if (diagnose)
@@ -5703,7 +5704,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                          size, found, routeSearchCounts()[replacement_engine] - states_before,
                                          sibling_distances.explored, sibling_distances.complete_layers, sibling_distances.exhausted,
                                          std::chrono::duration_cast<std::chrono::microseconds>(
-                                             std::chrono::steady_clock::now() - begin).count());
+                                             scalepnr::ElapsedClock::now() - begin).count());
                             if (!found)
                                 continue;
                             for (auto &wire : std::span(proof.route).first(size))
@@ -5768,7 +5769,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
                             first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
                             last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted, work_left,
-                            std::chrono::steady_clock::now() >= deadline);
+                            scalepnr::ElapsedClock::now() >= deadline);
                     return false;
                 }
             }

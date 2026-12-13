@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 
 #include <chrono>
@@ -25,8 +26,8 @@ void case12RootTimeout()
     size_t slow_probes = 0, alternate_probes = 0;
     const auto wait_past_search_limit = []
     {
-        const auto deadline = std::chrono::steady_clock::now() + 1100ms;
-        while (std::chrono::steady_clock::now() < deadline)
+        const auto deadline = scalepnr::ElapsedClock::now() + 1100ms;
+        while (scalepnr::ElapsedClock::now() < deadline)
             std::this_thread::yield();
     };
     // Keep a probe active longer than one search timer.

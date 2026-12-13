@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Device.h"
 #include "EstimateDesign.h"
 #include "OutlineDesign.h"
@@ -961,13 +962,13 @@ void runPaintedPuzzle(Fixture& fixture, const std::string& label,
             "painted reference did not exercise placed timing paths");
 
     fixture.clearPlacement();
-    auto estimate_started = std::chrono::steady_clock::now();
+    auto estimate_started = scalepnr::ElapsedClock::now();
     pnr::EstimateDesign estimate;
     estimate.tech = &fixture.tech;
     estimate.clocks = &fixture.clocks;
     estimate.estimateDesign(fixture.design);
     double estimate_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - estimate_started).count();
+        scalepnr::ElapsedClock::now() - estimate_started).count();
     std::cout << "OUTLINE_PUZZLE_PHASE case=" << label
               << " phase=estimate elapsed_s=" << estimate_seconds << std::endl;
     require(estimate.data_outs.size() == Fixture::tree_count,
@@ -992,7 +993,7 @@ void runPaintedPuzzle(Fixture& fixture, const std::string& label,
 
     pnr::OutlineDesign outline;
     outline.tech = &fixture.tech;
-    auto anchors_started = std::chrono::steady_clock::now();
+    auto anchors_started = scalepnr::ElapsedClock::now();
     outline.placeIOBs(estimate.data_outs, fixture.assignments);
     outline.placeInstIOBs(fixture.design.top, fixture.assignments);
     std::map<rtl::Inst*, std::pair<float, float>> fixed_positions;
@@ -1006,7 +1007,7 @@ void runPaintedPuzzle(Fixture& fixture, const std::string& label,
                     "Outline moved fixed I/O " + inst->makeName());
     };
     double anchors_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - anchors_started).count();
+        scalepnr::ElapsedClock::now() - anchors_started).count();
     std::cout << "OUTLINE_PUZZLE_PHASE case=" << label
               << " phase=anchors elapsed_s=" << anchors_seconds << std::endl;
     outline.optimizeOutline(estimate.data_outs);

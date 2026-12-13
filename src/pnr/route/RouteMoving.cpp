@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "FastSearch.h"
 #include "RouteMoving.h"
@@ -113,7 +114,7 @@ static bool enclosingMoveUsesPlacementFrom(const RouteDesign &router,
 // Enable source diagnostics within the configured window before the Moving Trunks deadline.
 // Called by RouteDesign::routeOutTry(), RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::refresh().
 bool sourceTimeoutTraceEnabled(const RouteDesign &router,
-                               std::chrono::steady_clock::time_point now)
+                               scalepnr::ElapsedClock::time_point now)
 {
     static const auto window = []
     {
@@ -1770,7 +1771,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     {
         const bool profile_anchors =
             routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
-        const std::clock_t started = profile_anchors ? std::clock() : 0;
+        const std::int64_t started = profile_anchors ? scalepnr::processCpuMicroseconds() : 0;
         MovingPrefixOwnerProofs owner_proofs;
         auto append_route = [&](rtl::NetRouteBinding &binding)
         {
@@ -1818,7 +1819,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (profile_anchors)
         {
             const auto &work = owner_proofs.registered_owners.work();
-            const auto stopped = std::clock();
+            const auto stopped = scalepnr::processCpuMicroseconds();
             std::cout << std::format(
                 "MOVING_ANCHORS net=\"{}\" driver=({},{})/{} sink=({},{})/{} "
                 "revision={} anchors={} process_cpu_ms={:.1f} owner_queries={} "
@@ -1826,8 +1827,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 task.net_name, task.from->coord.x, task.from->coord.y, task.from->pos,
                 task.to->coord.x, task.to->coord.y, task.to->pos,
                 fpga::routeMutationRevision(), anchors.size(),
-                started == std::clock_t(-1) || stopped == std::clock_t(-1)
-                    ? -1.0 : (static_cast<double>(stopped) - started) * 1000.0 / CLOCKS_PER_SEC,
+                started == -1 || stopped == -1
+                    ? -1.0 : (static_cast<double>(stopped) - started) / 1000.0,
                 work.queries, work.tile_builds, work.binding_resolutions, work.fragment_visits);
         }
     }
@@ -2229,7 +2230,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     {
         terminal_probes = docking_calls = forward_join = backward_join = typed_grounding =
             0;
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = scalepnr::ElapsedClock::now();
         connection_event(std::format(
             "CONNECTION_BEGIN phase={} net=\"{}\" anchors={} "
             "allow_complete_victim={} "
@@ -2477,7 +2478,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             "accepted_anchor={} snapshot_lookups={}",
             phase, task.net_name,
             std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - started)
+                scalepnr::ElapsedClock::now() - started)
                 .count(),
             starts.size(), traced.expanded, traced.edge_checks, traced.expansions_used,
             forward_expansions_left,
@@ -2820,7 +2821,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                      bool incoming_busy)
                     {
                         const bool profile = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
-                        const auto started = std::chrono::steady_clock::now();
+                        const auto started = scalepnr::ElapsedClock::now();
                         if (stop_trace() || RouteSearchBudget::expired(&budget))
                             return false;
                         const RouteSearchBudget::Pause pause{&budget};
@@ -2852,7 +2853,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                       << incoming_cut.node << " terminal=" << entry.dst
                                       << " releases=" << releases.size() << " preview_ms="
                                       << std::chrono::duration_cast<std::chrono::milliseconds>(
-                                             std::chrono::steady_clock::now() - started).count()
+                                             scalepnr::ElapsedClock::now() - started).count()
                                       << std::endl;
                         const bool completed = commitPreparedRouteWithPreemption(fragments, releases,
                             [&] { return release_grounding(nullptr); });
@@ -2861,7 +2862,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                       << " anchor=" << anchor << " completed=" << completed
                                       << " elapsed_ms="
                                       << std::chrono::duration_cast<std::chrono::milliseconds>(
-                                             std::chrono::steady_clock::now() - started).count()
+                                             scalepnr::ElapsedClock::now() - started).count()
                                       << std::endl;
                         if (!completed)
                             return false;
@@ -6932,7 +6933,7 @@ bool RouteDesign::sinkMoving(
         // Prove exact Grounding, check the packed inputs together, and check connected outputs.
         // Called by place_move_cluster on each packed leaf.
 
-        auto move_progress_time = std::chrono::steady_clock::now();
+        auto move_progress_time = scalepnr::ElapsedClock::now();
         size_t packing_previews = 0;
         RouteDiagnostic::DeadendReplay replay_deadends;
         auto scan_move_candidate = [&](bool fixed_sink = false,
@@ -7031,7 +7032,7 @@ bool RouteDesign::sinkMoving(
                          resource->coord.y != forced_move_y))
                         continue;
                     ++move_candidates;
-                    const auto progress_now = std::chrono::steady_clock::now();
+                    const auto progress_now = scalepnr::ElapsedClock::now();
                     if (!replaying && progress_now - move_progress_time >=
                                           std::chrono::seconds(5))
                     {
@@ -7291,12 +7292,12 @@ bool RouteDesign::sinkMoving(
                     }
 
                     std::vector<rtl::Inst *> placed;
-                    const auto begin = std::chrono::steady_clock::now();
+                    const auto begin = scalepnr::ElapsedClock::now();
                     const bool packed = place_move_cluster(*resource, &placed, true, takeoff, tile,
                         reachable_inputs ? &*reachable_inputs : nullptr);
                     move_scan_place_ns +=
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::steady_clock::now() - begin)
+                            scalepnr::ElapsedClock::now() - begin)
                             .count();
                     if (!packed)
                     {
@@ -11086,15 +11087,15 @@ bool RouteDesign::driverMoving(
                                       std::span<rtl::Inst *const> detached_cluster = {},
                                       bool local_grounding_only = false)
         {
-            const auto started = profile_source ? std::chrono::steady_clock::now()
-                                                : std::chrono::steady_clock::time_point{};
+            const auto started = profile_source ? scalepnr::ElapsedClock::now()
+                                                : scalepnr::ElapsedClock::time_point{};
             const on_return report_time([&]
             {
                 if (profile_source && !route_stage_failed)
                     PNR_LOG1("ROUT", "MOVING_TRUNK_SEARCH net='{}' fixed_placement={} local_only={} elapsed_us={} success={}",
                         task.net_name, fixed_placement, local_grounding_only,
                         std::chrono::duration_cast<std::chrono::microseconds>(
-                            std::chrono::steady_clock::now() - started).count(),
+                            scalepnr::ElapsedClock::now() - started).count(),
                         backward_route.success);
             });
             // Report the complete search time, including packing checks outside each reverse scan.
@@ -11780,8 +11781,8 @@ bool RouteDesign::driverMoving(
                                               size_t hop_limit = std::numeric_limits<size_t>::max(),
                                               size_t trace_work_limit = std::numeric_limits<size_t>::max())
                 {
-                    const auto scan_started = profile_source ? std::chrono::steady_clock::now()
-                                                             : std::chrono::steady_clock::time_point{};
+                    const auto scan_started = profile_source ? scalepnr::ElapsedClock::now()
+                                                             : scalepnr::ElapsedClock::time_point{};
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const bool placed_only = placed_probe_limit != 0;
                     const size_t work_limit = std::min(placed_only ? placed_probe_limit : trace_work_limit,
@@ -11861,7 +11862,7 @@ bool RouteDesign::driverMoving(
                                 ? std::string{"full"} : std::to_string(hop_limit),
                             initial_depth,
                             std::chrono::duration_cast<std::chrono::microseconds>(
-                                std::chrono::steady_clock::now() - scan_started).count());
+                                scalepnr::ElapsedClock::now() - scan_started).count());
                     if (grounding && debug_source())
                         PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
                                  "expanded={} incoming={} probes={} limit={} success={}",
@@ -12714,14 +12715,14 @@ bool RouteDesign::driverMoving(
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
         {
-            const auto started = profile_source ? std::chrono::steady_clock::now()
-                                                : std::chrono::steady_clock::time_point{};
+            const auto started = profile_source ? scalepnr::ElapsedClock::now()
+                                                : scalepnr::ElapsedClock::time_point{};
             const on_return report_time([&]
             {
                 if (profile_source && !route_stage_failed)
                     PNR_LOG1("ROUT", "MOVING_TRUNK_LEASE net='{}' elapsed_us={} replacement_rejected={}",
                         task.net_name, std::chrono::duration_cast<std::chrono::microseconds>(
-                            std::chrono::steady_clock::now() - started).count(), replacement_rejected);
+                            scalepnr::ElapsedClock::now() - started).count(), replacement_rejected);
             });
             // Measure lease validation and replacement work separately from tracing.
             // Called on return from lease_trunk().

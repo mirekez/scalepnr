@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Device.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
@@ -882,7 +883,7 @@ void tile_type_has_sixteen_fd_positions()
 
     auto* moved = fixture.insts[7].get();
     const int pos = moved->pos;
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = scalepnr::ElapsedClock::now();
     for (int trial = 0; trial < 10000; ++trial) {
         require(tile.unassign(moved) && tile.tryAddAt(moved, pos) == pos,
                 "repeated packing trial did not restore its exact slot");
@@ -891,7 +892,7 @@ void tile_type_has_sixteen_fd_positions()
     }
     std::printf("PACKING_RESTORE_BENCH cells=16 trials=10000 elapsed_ms=%.3f\n",
         std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start).count());
+            scalepnr::ElapsedClock::now() - start).count());
 }
 
 void carry_chain_refresh_still_marks_internal_nets()
@@ -2687,14 +2688,14 @@ void packing_input_demand_benchmark()
     for (unsigned limit : {0u, 64u, 64u, 0u}) {
         tile.packing_input_limit = limit;
         tile.input_joint_reservations_initialized = false;
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = scalepnr::ElapsedClock::now();
         for (int repeat = 0; repeat < 500; ++repeat) {
             fpga::ElementPackingPreview preview(tile);
             for (int c = 0; c < 8; ++c)
                 require(preview.reserveAt(cells[c], posFor(fpga::ELEMENT_LUT5, c), false) >= 0,
                     "benchmark packing unexpectedly rejected a cell");
         }
-        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        double ms = std::chrono::duration<double, std::milli>(scalepnr::ElapsedClock::now() - start).count();
         std::printf("INPUT_DEMAND_BENCH limit=%u reservations=4000 milliseconds=%.3f\n", limit, ms);
     }
 }

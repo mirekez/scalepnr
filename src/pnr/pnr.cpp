@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "pnr.h"
 #include "Tech.h"
 #include "Device.h"
@@ -22,8 +23,8 @@ void collect(rtl::Inst& inst, std::vector<rtl::Inst*>& cells) {
         !inst.cell_ref->attributes.contains("scalepnr_constant")) cells.push_back(&inst);
     for (auto& child : inst.insts) collect(child, cells);
 }
-double seconds(std::chrono::steady_clock::time_point begin) {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
+double seconds(scalepnr::ElapsedClock::time_point begin) {
+    return std::chrono::duration<double>(scalepnr::ElapsedClock::now()-begin).count();
 }
 bool complete(const rtl::NetRouteBinding& binding) {
     if (!binding.owner || binding.route_index >= binding.owner->wires.size()) return false;
@@ -304,7 +305,7 @@ bool Pnr::run(bool placement_only) {
             tech_.estimate.data_outs.splice(tech_.estimate.data_outs.end(), original);
         });
         try {
-            auto start = std::chrono::steady_clock::now();
+            auto start = scalepnr::ElapsedClock::now();
             {
                 const bool previous = tech_.place.routing.enabled;
                 on_return restore_routing_preference([&] { tech_.place.routing.enabled = previous; });
@@ -328,7 +329,7 @@ bool Pnr::run(bool placement_only) {
             }
             std::print("\nPNR_RUN placed run={} seconds={:.3f} eligible_connections={} deferred_connections={}",
                 number+1, run.placement_seconds, run.eligible_connections, run.deferred_connections);
-            start = std::chrono::steady_clock::now();
+            start = scalepnr::ElapsedClock::now();
             if (!placement_only) tech_.routeDesign();
             run.routing_seconds = seconds(start);
             // Freeze the actual admitted state, including generated helpers.

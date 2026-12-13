@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "route/RouteDiagnostic.h"
@@ -137,7 +138,7 @@ struct RecursiveMovingFixture {
     tech.route.moving_stage=true;
     tech.route.route_preemption_enabled=false; tech.route.route_suffix_depth_limit=5;
     tech.route.route_stage_deadline_enabled=true;
-    tech.route.route_stage_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    tech.route.route_stage_deadline=scalepnr::ElapsedClock::now()+std::chrono::seconds(5);
   }
 };
 }

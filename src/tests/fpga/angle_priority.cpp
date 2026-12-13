@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "FastSearch.h"
 #include "Crossbar.h"
 #include "RouteEndpoints.h"
@@ -603,7 +604,7 @@ void testDenseColdPriority()
     for (int local = 1; local < 256; ++local)
         cb.local_src[local] = cb.local_src[0];
     cb.rebuildOutgoingSrcs();
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = scalepnr::ElapsedClock::now();
     for (int x = -7; x <= 7; ++x)
         for (int y = -7; y <= 7; ++y)
         {
@@ -619,7 +620,7 @@ void testDenseColdPriority()
 
     std::printf("dense cold priority: %.3f ms\n",
                 std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - start)
+                    scalepnr::ElapsedClock::now() - start)
                     .count());
 }
 

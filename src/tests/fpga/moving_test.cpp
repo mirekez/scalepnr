@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteEndpoints.h"
 #include "route/RouteFanouts.h"
 #include "RoutePreemption.h"
@@ -89,7 +90,7 @@ void watchdog_runs_full_diagnostic_attempts_before_cancelling()
     pnr::RouteDesign router;
     router.watchdog_attempt_limit = 2;
     router.resetRouteProgressWatchdog(3, "Moving Trunks", 1, 1, 1);
-    router.route_progress_watchdog.reset(1, std::chrono::steady_clock::now() -
+    router.route_progress_watchdog.reset(1, scalepnr::ElapsedClock::now() -
         std::chrono::seconds(2), std::chrono::seconds(1), 1, 1);
     // Detection grants the attempt allowance without enabling verbose traces:
     // nested searches can run for minutes and must not flood stdout.
@@ -131,7 +132,7 @@ void watchdog_runs_full_diagnostic_attempts_before_cancelling()
     // The diagnostic allowance never bypasses an absolute stage deadline.
     router.watchdog_diagnostics.detect(2);
     router.route_stage_deadline_enabled = true;
-    router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
     require(router.routeStageSearchCancelled() && router.route_stage_deadline_expired &&
                 router.watchdog_diagnostics.watchdog_attempts == 2,
             "diagnostic attempts disabled the hard timeout");
@@ -142,7 +143,7 @@ void deadline_diagnostics_are_scoped_and_keep_the_deadline()
     pnr::RouteDesign router;
     router.resetRouteProgressWatchdog(5, "Moving destinations", 1, 60, 10);
     router.route_stage_deadline_enabled = true;
-    router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() + std::chrono::seconds(10);
     // Ordinary work must not allocate verbose traces outside the final window.
     require(!router.routeStageSearchCancelled() && !router.route_deadline_diagnostics,
             "deadline diagnostic started outside its 100ms window");
@@ -151,7 +152,7 @@ void deadline_diagnostics_are_scoped_and_keep_the_deadline()
         std::streambuf* old;
         ~Capture() { std::cout.rdbuf(old); }
     } capture{std::cout.rdbuf(output.rdbuf())};
-    router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(80);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() + std::chrono::milliseconds(80);
     const auto deadline = router.route_stage_deadline;
     // Detection starts logging, not cancellation or a new timeout budget.
     require(!router.routeStageSearchCancelled() && router.route_deadline_diagnostics,
@@ -165,7 +166,7 @@ void deadline_diagnostics_are_scoped_and_keep_the_deadline()
                 router.route_stage_deadline == deadline,
             "deadline trace omitted the active task or changed its deadline");
     // Expiration remains a hard cancellation; a new stage clears verbosity.
-    router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
     require(router.routeStageSearchCancelled() && router.route_stage_deadline_expired,
             "deadline diagnostics bypassed timeout");
     router.route_stage_deadline_enabled = false;

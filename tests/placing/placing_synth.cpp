@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Tech.h"
 #include "Device.h"
 #include "Element.h"
@@ -27,7 +28,7 @@ void require(bool ok, std::string_view message) {
 }
 // Reports a failed placement acceptance check.
 // Called by the fixture and main().
-using Clock = std::chrono::steady_clock;
+using Clock = scalepnr::ElapsedClock;
 struct Fixture {
     technology::Tech tech;
     fpga::TileType tile_type;

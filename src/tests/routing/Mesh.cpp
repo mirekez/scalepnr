@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 #include "MovingLimits.h"
 #include "RouteHelpers.h"
@@ -74,7 +75,7 @@ void startMovingStageTimers(pnr::RouteDesign &router)
     const auto remaining = std::max<size_t>(1, router.movingFanoutWatchdogRemainingTasks());
     router.resetRouteProgressWatchdog(router.route_progress_stage, router.route_progress_stage_name,
                                      remaining, 60, pnr::RouteProgressWatchdog::default_low_progress_windows);
-    router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() + std::chrono::minutes(10);
     router.route_stage_deadline_enabled = true;
 }
 // Start a fresh stage deadline and watchdog using routeDesign()'s defaults.

@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 #include "MovingLimits.h"
 #include "../NumericWindowReplay.h"
@@ -645,8 +646,8 @@ void case888()
     calls.reserve(16);
     completions.reserve(44);
     bool cutoff = false;
-    auto stopped_wall = std::chrono::steady_clock::time_point{};
-    std::clock_t stopped_cpu = 0;
+    auto stopped_wall = scalepnr::ElapsedClock::time_point{};
+    std::int64_t stopped_cpu = 0;
     const auto observe = [&](const RouteDesign::RouteTask &task,
                               std::string_view operation, bool entering)
     {
@@ -661,8 +662,8 @@ void case888()
                 cutoff = true;
                 require(!checkpoint.tech.route.routeStageSearchCancelled(),
                         "Moving was cancelled before reaching the captured boundary");
-                stopped_wall = std::chrono::steady_clock::now();
-                stopped_cpu = std::clock();
+                stopped_wall = scalepnr::ElapsedClock::now();
+                stopped_cpu = scalepnr::processCpuMicroseconds();
                 throw EndOfCapturedMoving{};
             }
             const auto *route = boundRoute(task);
@@ -695,8 +696,8 @@ void case888()
     // connection timer and each nested search starts its own timer.
     auto &router = checkpoint.tech.route;
     startMovingStageTimers(router);
-    const auto start_wall = std::chrono::steady_clock::now();
-    const auto start_cpu = std::clock();
+    const auto start_wall = scalepnr::ElapsedClock::now();
+    const auto start_cpu = scalepnr::processCpuMicroseconds();
     size_t fragments = 0;
     try
     {
@@ -711,7 +712,7 @@ void case888()
 
     std::cout << std::format(
         "44 completed routes, {} fragments, 17 relocated cells, cpu_ms={:.3f} wall_ms={:.3f}\n",
-        fragments, 1000.0 * (stopped_cpu - start_cpu) / CLOCKS_PER_SEC,
+        fragments, (stopped_cpu - start_cpu) / 1000.0,
         std::chrono::duration<double, std::milli>(stopped_wall - start_wall).count());
 }
 // Replay the original Example 1 move and stop before the first unfinished driver search.

@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "PlaceSorting.h"
 
 #include "Device.h"
@@ -168,7 +169,7 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(clk::Timings& timings)
 pnr::PlaceSortingResult pnr::PlaceSorting::run(
     clk::Timings& timings, const std::vector<rtl::Inst*>& cells)
 {
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = scalepnr::ElapsedClock::now();
     PlaceSortingResult result;
     const bool benchmark = std::getenv("SCALEPNR_PLACE_SORT_COMPARE_TIMING") != nullptr;
     const bool audit = std::getenv("SCALEPNR_PLACE_SORT_AUDIT") != nullptr;
@@ -178,12 +179,12 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
     struct Measure {
         bool enabled;
         double& total;
-        std::chrono::steady_clock::time_point start;
+        scalepnr::ElapsedClock::time_point start;
         Measure(bool enabled, double& total) : enabled(enabled), total(total),
-            start(enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+            start(enabled ? scalepnr::ElapsedClock::now() : scalepnr::ElapsedClock::time_point{}) {}
         ~Measure() {
             if (enabled) total += std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now()-start).count();
+                scalepnr::ElapsedClock::now()-start).count();
         }
     };
     size_t local_wires = 0, local_outputs = 0, local_endpoints = 0;
@@ -207,7 +208,7 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
     auto timedOut = [&] {
         return !audit_trial && config.maximum_runtime_seconds > 0
             && std::chrono::duration<double>(
-                   std::chrono::steady_clock::now() - started).count()
+                   scalepnr::ElapsedClock::now() - started).count()
                 >= config.maximum_runtime_seconds;
     };
 
@@ -537,8 +538,8 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
         changed.reserve(plan.size());
         for (auto& move : plan) changed.push_back(move.inst);
         ++result.timing_evaluations;
-        const auto update_started = benchmark ? std::chrono::steady_clock::now()
-            : std::chrono::steady_clock::time_point{};
+        const auto update_started = benchmark ? scalepnr::ElapsedClock::now()
+            : scalepnr::ElapsedClock::time_point{};
         incremental.updateForward(changed);
         PNR_ASSERT(endpoint->slack_ns + epsilon >= slack_before,
             "PlaceSorting predicted improvement disagrees with committed timing");
@@ -549,7 +550,7 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
             audit_wns.emplace_back(audit_before_wns, current.worst_slack_ns);
         if (benchmark) {
             local_update_ms += std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - update_started).count();
+                scalepnr::ElapsedClock::now() - update_started).count();
             local_wires += incremental.updated_wires;
             local_outputs += incremental.updated_outputs;
             local_endpoints += incremental.updated_endpoints;
@@ -1013,7 +1014,7 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
                         std::print("PLACE_SORTING_CHECKPOINT accepted={} attempts={} elapsed_ms={:.3f}\n",
                             result.accepted_moves, result.shift_attempts,
                             std::chrono::duration<double, std::milli>(
-                                std::chrono::steady_clock::now()-started).count());
+                                scalepnr::ElapsedClock::now()-started).count());
                     }
                     ++accepted_directions[static_cast<size_t>(direction)-1];
                     result.shifted_cells += attempt.shifted_cells;
@@ -1206,7 +1207,7 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
             local_update_ms, local_wires, local_outputs, local_endpoints);
     }
     result.elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
+        scalepnr::ElapsedClock::now() - started).count();
     std::print("PLACE_SORTING_DIRECTIONS north={} east={} south={} west={} preference=rotating\n",
         accepted_directions[0], accepted_directions[1],
         accepted_directions[2], accepted_directions[3]);

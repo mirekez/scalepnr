@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RoutePreemption.h"
 #include "Device.h"
 #include "RegBunch.h"
@@ -265,10 +266,10 @@ class CountingBuffer : public std::streambuf {
 template<class Operation> double measure(Operation&& operation) {
     std::vector<double> samples;
     for (int repeat = 0; repeat < 5; ++repeat) {
-        auto start = std::chrono::steady_clock::now();
+        auto start = scalepnr::ElapsedClock::now();
         operation();
         samples.push_back(std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start).count());
+            scalepnr::ElapsedClock::now() - start).count());
     }
     std::sort(samples.begin(), samples.end());
     return samples[2];

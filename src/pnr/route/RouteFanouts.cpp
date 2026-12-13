@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteFanouts.h"
 #include "RouteDesign.h"
 #include "RouteHelpers.h"
@@ -1845,8 +1846,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             pnr::movingRouteMayPreempt(moving_stage,
                                        moving_focus_inst != nullptr,
                                        moving_trunks_stage);
-        const auto trace_started = profile_fanout ? std::chrono::steady_clock::now()
-                                                  : std::chrono::steady_clock::time_point{};
+        const auto trace_started = profile_fanout ? scalepnr::ElapsedClock::now()
+                                                  : scalepnr::ElapsedClock::time_point{};
         size_t branch_work = branch_limit;
         const bool traced = route_detail::traceFixedConnection(
                 *branch.tile, *to_route_tile, branch.local, *task.to,
@@ -1869,7 +1870,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                      branch.start_from_dst ? "DST" : "LOCAL", branch.local,
                      to_route_tile->coord.x, to_route_tile->coord.y,
                      std::chrono::duration_cast<std::chrono::microseconds>(
-                         std::chrono::steady_clock::now() - trace_started).count(),
+                         scalepnr::ElapsedClock::now() - trace_started).count(),
                      spent, fanout_docking_budget,
                      traced, attempt_complete);
         if (!traced)

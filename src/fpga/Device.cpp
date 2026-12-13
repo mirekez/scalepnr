@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Device.h"
 
 #include <algorithm>
@@ -1356,9 +1357,9 @@ void Device::loadFromSpec(const std::string& spec_name, const std::string& pins_
     reverse_topology_ready = false;
     // tiles specs
     PNR_LOG("FPGA", "loadFromSpec, spec_name: '{}'", spec_name);
-    auto phase_start = std::chrono::steady_clock::now();
+    auto phase_start = scalepnr::ElapsedClock::now();
     auto log_phase = [&](const char* name) {
-        auto now = std::chrono::steady_clock::now();
+        auto now = scalepnr::ElapsedClock::now();
         double seconds = std::chrono::duration<double>(now - phase_start).count();
         PNR_LOG1("FPGA", "loadFromSpec phase '{}' took {:.3f}s", name, seconds);
         phase_start = now;
@@ -1456,7 +1457,7 @@ void Device::loadFromSpec(const std::string& spec_name, const std::string& pins_
 
 void Device::applyTileConnSubtypes()
 {
-    const auto subtype_start = std::chrono::steady_clock::now();
+    const auto subtype_start = scalepnr::ElapsedClock::now();
     last_subtype_build = {};
     last_subtype_build.initial_types = cb_types.size();
     if (tile_grid.empty() || tileconn_rules.empty()) {
@@ -2155,9 +2156,9 @@ void Device::applyTileConnSubtypes()
                                        uint16_t& target_base_id, int& dst_node,
                                        Coord& target_coord_out, std::string& target_wire_out,
                                        const std::string& path) {
-            const auto target_search_start = std::chrono::steady_clock::now();
+            const auto target_search_start = scalepnr::ElapsedClock::now();
             auto finish_target_search = [&](bool result) {
-                target_search_time += std::chrono::steady_clock::now() - target_search_start;
+                target_search_time += scalepnr::ElapsedClock::now() - target_search_start;
                 return result;
             };
             (void)path;
@@ -2253,7 +2254,7 @@ void Device::applyTileConnSubtypes()
             return finish_target_search(false);
         };
 
-        const auto signature_start = std::chrono::steady_clock::now();
+        const auto signature_start = scalepnr::ElapsedClock::now();
         std::vector<uint64_t> signature;
         signature.reserve(8 + 9 * 3 + pending_rules.size() * 3);
         signature.push_back(base_id);
@@ -2282,7 +2283,7 @@ void Device::applyTileConnSubtypes()
         bool debug_this_coord = debugTileConnCoord(tile.coord) || debugTileConnCoord(source_cb_coord);
         if (auto cached = subtype_by_topology_signature.find(signature);
             cached != subtype_by_topology_signature.end() && !debug_this_coord) {
-            signature_time += std::chrono::steady_clock::now() - signature_start;
+            signature_time += scalepnr::ElapsedClock::now() - signature_start;
             ++signature_cache_hits;
             assigned_type_ids[index] = cached->second;
             if (cached->second != base_id) {
@@ -2290,14 +2291,14 @@ void Device::applyTileConnSubtypes()
             }
             continue;
         }
-        signature_time += std::chrono::steady_clock::now() - signature_start;
+        signature_time += scalepnr::ElapsedClock::now() - signature_start;
         ++signature_cache_misses;
 
-        const auto candidate_copy_start = std::chrono::steady_clock::now();
+        const auto candidate_copy_start = scalepnr::ElapsedClock::now();
         auto candidate_storage = std::make_unique<CBType>(base);
         CBType& candidate = *candidate_storage;
-        candidate_copy_time += std::chrono::steady_clock::now() - candidate_copy_start;
-        const auto mapping_start = std::chrono::steady_clock::now();
+        candidate_copy_time += scalepnr::ElapsedClock::now() - candidate_copy_start;
+        const auto mapping_start = scalepnr::ElapsedClock::now();
         std::array<bool, CB_MAX_NODES> overridden_src{};
         bool changed = false;
 
@@ -2629,14 +2630,14 @@ void Device::applyTileConnSubtypes()
             }
         }
 
-        mapping_time += std::chrono::steady_clock::now() - mapping_start;
+        mapping_time += scalepnr::ElapsedClock::now() - mapping_start;
         if (!changed) {
             assigned_type_ids[index] = base_id;
             subtype_by_topology_signature.emplace(std::move(signature), base_id);
             continue;
         }
 
-        const auto dedup_start = std::chrono::steady_clock::now();
+        const auto dedup_start = scalepnr::ElapsedClock::now();
         candidate.base_type_id = base_id;
         candidate.rebuildOutgoingSrcs();
         std::size_t candidate_hash = routingSubtypeHash(candidate);
@@ -2656,7 +2657,7 @@ void Device::applyTileConnSubtypes()
             }
         }
         if (reused_id != CB_INVALID_TYPE_ID) {
-            dedup_time += std::chrono::steady_clock::now() - dedup_start;
+            dedup_time += scalepnr::ElapsedClock::now() - dedup_start;
             assigned_type_ids[index] = reused_id;
             subtype_by_topology_signature.emplace(std::move(signature), reused_id);
             if (reused_id != base_id) {
@@ -2690,7 +2691,7 @@ void Device::applyTileConnSubtypes()
         assigned_type_ids[index] = chosen_id;
         subtype_by_topology_signature.emplace(std::move(signature), chosen_id);
         ++specialized_tiles;
-        dedup_time += std::chrono::steady_clock::now() - dedup_start;
+        dedup_time += scalepnr::ElapsedClock::now() - dedup_start;
     }
 
     std::unordered_map<AttachedCbKey, uint16_t, AttachedCbKeyHash> type_by_route_cb;
@@ -2795,7 +2796,7 @@ void Device::applyTileConnSubtypes()
     last_subtype_build.target_search_seconds = std::chrono::duration<double>(target_search_time).count();
     last_subtype_build.dedup_seconds = std::chrono::duration<double>(dedup_time).count();
     last_subtype_build.elapsed_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - subtype_start).count();
+        scalepnr::ElapsedClock::now() - subtype_start).count();
 
 }
 // Resolve physical jump links and group Tiles by their final numeric Crossbar topology.

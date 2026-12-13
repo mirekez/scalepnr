@@ -926,8 +926,8 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     bool &reached_dst, TypedSearchNodes &active,
                                     const TypedSearchNodes::Banks &banks)
 {
-    if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(&budget) ||
-        (search.depth && RouteSearchBudget::expired(search.depth->budget)))
+    if (!routeSearchHasStackRoom() ||
+        RouteSearchBudget::expired(&budget, search.depth ? search.depth->budget : nullptr))
     {
         if (search.interrupted)
             *search.interrupted = true;

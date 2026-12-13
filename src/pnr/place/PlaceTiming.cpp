@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "PlaceTiming.h"
 
 #include "Tech.h"
@@ -267,7 +268,7 @@ struct AnalysisContext
     }
 
     PlaceTimingAnalysis finish(
-        std::chrono::steady_clock::time_point started)
+        scalepnr::ElapsedClock::time_point started)
     {
         analysis.forces.reserve(force_by_inst.size());
         for (auto& [inst, accumulator] : force_by_inst) {
@@ -293,7 +294,7 @@ struct AnalysisContext
                 return left.inst != nullptr;
             });
         analysis.elapsed_ms = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - started).count();
+            scalepnr::ElapsedClock::now() - started).count();
         return std::move(analysis);
     }
 };
@@ -358,7 +359,7 @@ double PlaceTiming::placementNetWeight(const rtl::Inst& inst,
 PlaceTimingAnalysis PlaceTiming::prepareOutlinePlacementGuide(
     clk::Timings& timings, int width, int height, double strength)
 {
-    auto started = std::chrono::steady_clock::now();
+    auto started = scalepnr::ElapsedClock::now();
     auto analysis = analyze(timings, width, height);
     preparePlacementGuide(timings);
     decltype(placement_net_weights) factors;
@@ -381,7 +382,7 @@ PlaceTimingAnalysis PlaceTiming::prepareOutlinePlacementGuide(
             weight = (1.0 + weight)*factor - 1.0;
         }
     analysis.elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now()-started).count();
+        scalepnr::ElapsedClock::now()-started).count();
     return analysis;
 }
 // Rebuilds the placement guide from a projected Outline timing analysis.
@@ -436,7 +437,7 @@ PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings)
 PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings,
                                          int outline_width, int outline_height)
 {
-    auto started = std::chrono::steady_clock::now();
+    auto started = scalepnr::ElapsedClock::now();
     AnalysisContext context{*this};
     context.outline_width = outline_width;
     context.outline_height = outline_height;

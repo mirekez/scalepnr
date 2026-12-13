@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ElapsedClock.h"
 #include <iterator>
 
 #include "RouteEndpoints.h"
@@ -1407,8 +1408,8 @@ bool forEachMovingCandidateCoord(int center_x, int center_y, int radius,
 // The half-open interval lets tests check the window without sleeping.
 inline bool
 sourceTimeoutDiagnosticWindow(bool moving_trunks, bool deadline_enabled,
-                              std::chrono::steady_clock::time_point deadline,
-                              std::chrono::steady_clock::time_point now,
+                              scalepnr::ElapsedClock::time_point deadline,
+                              scalepnr::ElapsedClock::time_point now,
                               std::chrono::milliseconds window)
 {
     return moving_trunks && deadline_enabled && window.count() > 0 &&
@@ -1646,7 +1647,7 @@ namespace pnr::route_detail
 // Enable source diagnostics within the configured window before the Moving Trunks deadline.
 // Called by RouteDesign::routeOutTry(), RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::refresh().
 bool sourceTimeoutTraceEnabled(const RouteDesign &router,
-                               std::chrono::steady_clock::time_point now =
-                                   std::chrono::steady_clock::now());
+                               scalepnr::ElapsedClock::time_point now =
+                                   scalepnr::ElapsedClock::now());
 
 } // namespace pnr::route_detail

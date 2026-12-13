@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "DeviceFormat.h"
 
 #include <chrono>
@@ -19,7 +20,7 @@ void require(bool condition, const std::string& message)
 
 void package_pin_header_does_not_replace_first_pin()
 {
-    auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto stamp = scalepnr::ElapsedClock::now().time_since_epoch().count();
     std::filesystem::path path = std::filesystem::temp_directory_path()
         / ("scalepnr_package_pins_" + std::to_string(stamp) + ".csv");
     {

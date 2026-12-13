@@ -528,6 +528,11 @@ routing failure and records the active net and its enclosing request.
 Moving checks the deadline while reading affected bindings and between
 releasing routes, placing the driver and tracing from the new placement.
 Failure reporting and rendering run after the connection timer stops.
+Stage cancellation and typed Grounding share a reading between their deadline
+checks. On x86 with an invariant timestamp counter, elapsed time uses `rdtsc`.
+If CPUID omits its frequency, the process calibrates it once against
+`gettimeofday()`. The periodic reporter uses `gettimeofday()` to schedule
+its wall-clock wait.
 A branch that runs low on stack space returns to its caller, which
 can then try shorter paths. A shortened deadend proof leaves the node eligible
 for future searches.

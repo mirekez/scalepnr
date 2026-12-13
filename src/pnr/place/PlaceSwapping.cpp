@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "PlaceSwapping.h"
 
 #include "Device.h"
@@ -239,7 +240,7 @@ pnr::PlaceSwappingResult
 pnr::PlaceSwapping::run(clk::Timings &timings,
                         const std::vector<rtl::Inst *> &cells,
                         const std::unordered_map<RegBunch *, RegBunch *> &shared_reservations) {
-  auto started = std::chrono::steady_clock::now();
+  auto started = scalepnr::ElapsedClock::now();
   PlaceSwappingResult result;
   if (!tech || cells.empty())
     return result;
@@ -262,12 +263,12 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
   size_t local_timing_calls = 0;
   double local_timing_ms = 0;
   auto evaluateLocalTiming = [&](const std::vector<PlaceTimingEndpoint*>& endpoints) {
-    const auto begin = std::chrono::steady_clock::now();
+    const auto begin = scalepnr::ElapsedClock::now();
     if (reference_local_timing) timing.evaluateSetupTiming(endpoints);
     else prepared_timing.evaluate(endpoints);
     ++local_timing_calls;
     local_timing_ms += std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - begin).count();
+        scalepnr::ElapsedClock::now() - begin).count();
   };
   result.initial_temperature =
       std::max(0.0, -result.before.worst_slack_ns);
@@ -290,7 +291,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
   };
   auto timedOut = [&] {
     return config.maximum_runtime_seconds > 0.0 &&
-           std::chrono::duration<double>(std::chrono::steady_clock::now() -
+           std::chrono::duration<double>(scalepnr::ElapsedClock::now() -
                                          started)
                    .count() >= config.maximum_runtime_seconds;
   };
@@ -300,7 +301,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
       return false;
     double reserve = std::min(config.recovery_runtime_reserve_seconds,
                               0.25 * config.maximum_runtime_seconds);
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() -
+    return std::chrono::duration<double>(scalepnr::ElapsedClock::now() -
                                          started)
                .count() >= config.maximum_runtime_seconds - reserve;
   };
@@ -359,7 +360,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
     if (tech->place.routing.enabled)
       std::print("\nPLACE_SWAPPING_ROUTING_PRESSURE rejected={}", result.rejected_routing_pressure);
     result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                            std::chrono::steady_clock::now() - started)
+                            scalepnr::ElapsedClock::now() - started)
                             .count();
     std::print(
         "\nPLACE_SWAPPING_SUMMARY endpoints={} violations={}->{} "
