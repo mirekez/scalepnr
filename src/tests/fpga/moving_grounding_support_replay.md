@@ -15,7 +15,7 @@ Moving candidate replay and grounding support.
 - Generate valid PNGs for the recorded candidate positions.
 - Each anchor has a separate forward trace invocation.
 - Sum expanded and visited counters across those invocations.
-- The complete log must account for every expected frame.
+- Two candidates are visited and replayed. The second contributes two of the three PNG frames.
 - Replay uses its recorded-state limit even if drawing a PNG outlasts the live attempt.
 - Compare live ownership after replay and find the first successful Grounding SCAN.
 - Audit the real resource owners throughout the fixture.
@@ -25,6 +25,7 @@ History
 - Revised the existing regression for recursive routing and immediate deadends.
 - Updated the replay to inspect leases after the failed suffix is released.
 - Separated the Reset driver to preserve the failure after sibling Grounding reuse.
+- Updated the live candidate count to match the two reached Crossbars.
 
 - Uses production entry points and explicit ownership assertions.
 

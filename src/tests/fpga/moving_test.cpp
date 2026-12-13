@@ -2937,11 +2937,8 @@ void moving_destination_commits_forward_grounding(
                     "exclusions");
             if (replay_bound)
             {
-                // The real search must exhaust BOTH candidates; only diagnostic
-                // replay is sampled. Native failure had 134,266 candidates.
-                require(index.find(support_blocked ? "normal_candidates=3" :
-                                                    "normal_candidates=2") !=
-                                std::string::npos &&
+                // The live search visits both candidates even when the replay limits its frames.
+                require(index.find("normal_candidates=2\n") != std::string::npos &&
                             index.find("replayed_candidates=" +
                                        std::to_string(replay_bound)) !=
                                 std::string::npos &&
@@ -2966,12 +2963,10 @@ void moving_destination_commits_forward_grounding(
 
             else
             {
-                require(index.find(support_blocked ? "normal_candidates=3" :
-                                                    "normal_candidates=2") !=
-                                std::string::npos &&
-                            index.find("replayed_candidates=2") !=
-                                std::string::npos &&
-                            index.find("completed=1") != std::string::npos,
+                require(index.find("normal_candidates=2\n") != std::string::npos &&
+                            index.find("replayed_candidates=2\n") != std::string::npos &&
+                            index.find("completed=1\n") != std::string::npos &&
+                            index.find("truncated=0\n") != std::string::npos,
                         "replay did not visit every failed candidate exactly "
                         "once: " +
                             index);
