@@ -2543,6 +2543,14 @@ void moving_forward_paths_preserve_metadata()
     }
 }
 
+enum class MovingObserverMode
+{
+    unchecked,
+    disabled,
+    compact,
+    detailed,
+};
+
 // Verify Destination Moving Grounding, blocked Reset support, and candidate packing reports.
 // Called by moving_test's forward Grounding, packing diagnostics and replay cases.
 void moving_destination_commits_forward_grounding(
@@ -2551,7 +2559,7 @@ void moving_destination_commits_forward_grounding(
     bool generated_source = false, bool support_blocked = false,
     bool replay = false, bool duplicate_input = false,
     bool stale_trigger = false, int replay_bound = 0,
-    int observer_expected = -1)
+    MovingObserverMode observer_mode = MovingObserverMode::unchecked)
 {
     struct ReplayArtifacts
     {
@@ -2834,19 +2842,20 @@ void moving_destination_commits_forward_grounding(
                     parent_failure.task->net == &parent.nets[1] && parent_failure.task->to == &sink &&
                     parent_failure.task->to_port == "R",
                 "enclosing move did not retain the failed Reset input");
-    if (observer_expected >= 0)
+    if (observer_mode != MovingObserverMode::unchecked)
     {
-        require(router.route_stats.moving_observer_calls > 0,
-                "Moving fixture did not exercise the forward observer");
+        require((router.route_stats.moving_observer_calls > 0) ==
+                    (observer_mode != MovingObserverMode::disabled),
+                "Moving observer ran with packing diagnostics disabled or missed an enabled probe");
         require((router.route_stats.moving_observer_state_copies > 0) ==
-                    (observer_expected != 0),
+                    (observer_mode == MovingObserverMode::detailed),
                 "Moving observer copy count did not match diagnostics mode: "
                 "calls=" +
                     std::to_string(router.route_stats.moving_observer_calls) +
                     " copies=" +
                     std::to_string(
                         router.route_stats.moving_observer_state_copies) +
-                    " enabled=" + std::to_string(observer_expected));
+                    " mode=" + std::to_string(static_cast<int>(observer_mode)));
     }
 
     require(
@@ -3297,9 +3306,11 @@ void moving_placement_observer_work() {
             setenv("SCALEPNR_ROUTE_PACKING_TRACE", mode, 1);
         else
             unsetenv("SCALEPNR_ROUTE_PACKING_TRACE");
+        const auto observer_mode = !mode ? MovingObserverMode::compact
+            : *mode == '1' ? MovingObserverMode::detailed : MovingObserverMode::disabled;
         moving_destination_commits_forward_grounding(
             false, true, false, false, false, false, false, false,
-            false, false, 0, mode && *mode == '1');
+            false, false, 0, observer_mode);
     }
 }
 // Check placement and diagnostic snapshot copies in default, disabled, and detailed modes.

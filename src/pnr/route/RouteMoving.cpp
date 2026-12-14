@@ -7647,6 +7647,10 @@ bool RouteDesign::sinkMoving(
             // Called by RouteDiagnostic::before_probe() during each Forward placement trace.
             // A detailed snapshot requires copying each saved Tile's distinct Crossbar state.
 
+            // Avoid saving Crossbar snapshots when no placement diagnostic reads them.
+            const RouteDiagnostic::Observer placement_observer =
+                packing_trace || packing_audit || replaying
+                    ? RouteDiagnostic::Observer(observe) : RouteDiagnostic::Observer{};
             std::ostream *decisions =
                 replaying ? &replay_decisions
                 : RouteCongestionTrace::current
@@ -7760,7 +7764,7 @@ bool RouteDesign::sinkMoving(
                 {
                     const on_return clear_probe_snapshots([&] { probe_base_states = nullptr; });
                     return routeForwardToPlacement(
-                        starts, docking, expansion_limit, decisions, observe, trace_aim,
+                        starts, docking, expansion_limit, decisions, placement_observer, trace_aim,
                         nullptr, replay_failed_candidates ? &replay_deadends : nullptr,
                         [&](size_t index)
                         {
