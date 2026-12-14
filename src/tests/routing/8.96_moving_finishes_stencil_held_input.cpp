@@ -19,7 +19,7 @@ namespace
 {
 
 // Measure published driver relocations and run the outer deadline on a repeated Grounding failure.
-// Used by case894() while it calls the production Moving entry point.
+// Used by case896() while it calls the production Moving entry point.
 class ObserveStencilMoving final : public std::streambuf
 {
 public:
@@ -34,14 +34,14 @@ public:
     {
     }
     // Attach to the published Moving task timings.
-    // Called by case894().
+    // Called by case896().
 
     ~ObserveStencilMoving() override
     {
         std::cout.rdbuf(output);
     }
     // Restore the runner's output stream.
-    // Called on exit from case894().
+    // Called on exit from case896().
 
     unsigned moves = 0;
     bool resumed_trace = true;
@@ -175,7 +175,7 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
         return route;
     };
     // Wire a direct connection into a chosen Grounding terminal.
-    // Called by case894() to build the original and replacement paths.
+    // Called by case896() to build the original and replacement paths.
 
     const auto trigger_route = mesh.line({source_site, {2, 3}, new_held_site});
     Route old_first{mesh.pin(old_first_site, output_local, true),
@@ -284,18 +284,18 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
     mesh.audit();
 }
 // Reconnect a held input and optionally reject the first reached site's additional fixed Fanout.
-// Called by case894().
+// Called by case896().
 // Each candidate has its own pair of physical paths, even though both Grounding terminals are shared.
 
 } // namespace
 
-void case894()
+void case896()
 {
     routeStencilHeldInput(false, 5);
     routeStencilHeldInput(true, 5);
     routeStencilHeldInput(true, 1);
 }
 // Verify the Stencil Mesh Grounding handoff and backtracking within a live backward trace.
-// Called by runRoutingEngineRegression() for 8.94_moving_finishes_stencil_held_input.
+// Called by runRoutingEngineRegression() for 8.96_moving_finishes_stencil_held_input.
 
 } // namespace routing_engines

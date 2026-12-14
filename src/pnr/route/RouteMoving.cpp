@@ -3178,7 +3178,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     {
                         if (path.empty() || std::ranges::any_of(entry_work.refused, [&](const auto &old)
                         {
-                            return std::ranges::equal(old, path, samePhysicalFragment);
+                            return samePhysicalPath(old, path);
                         }))
                             return false;
                         auto candidate = path;
@@ -11540,7 +11540,7 @@ bool RouteDesign::driverMoving(
             const bool accepted = std::ranges::none_of(rejected_routes, [&](const auto &rejected)
             {
                 return rejected.resource == resource && rejected.pos == pos &&
-                    std::ranges::equal(rejected.fragments, route, samePhysicalFragment);
+                    samePhysicalPath(rejected.fragments, route);
             });
             if (!accepted && profile_source)
                 PNR_LOG1("ROUT", "MOVING_TRUNK_SKIP_REJECTED_ROUTE net='{}' resource=({},{})/{} hops={}",
@@ -11715,10 +11715,16 @@ bool RouteDesign::driverMoving(
             }();
             // Identify a placement whose occupied Takeoff and Grounding use the same JUMP.
             // Called by search_trunk() before clearing the tentative route for a fixed retrace.
-            const auto placement_grounding = fixed_placement && fixed_retry_depth == 0 && occupied_grounding &&
-                !backward_route.takeoff_needs_preemption && placement_hops &&
-                placement_hops <= initial_moving_placement_hops
-                ? std::optional{occupied_grounding->ingress} : std::nullopt;
+            const auto placement_grounding = [&]() -> std::optional<BackwardTerminalIngress>
+            {
+                if (!fixed_placement || fixed_retry_depth || !occupied_grounding ||
+                    !placement_hops || placement_hops > initial_moving_placement_hops)
+                    return std::nullopt;
+                const auto &ingress = occupied_grounding->ingress;
+                return BackwardTerminalIngress{ingress.tile, ingress.dst, ingress.pin, {}, {}};
+            }();
+            // Keep the short placement arrival and pin available for the active fixed retrace.
+            // Called by search_trunk() before clearing the tentative route and its Grounding.
             prefer_free_takeoff_to_occupied_grounding |= retracing_occupied_endpoints && !shared_endpoint_jump;
             backward_route = {};
             occupied_grounding.reset();
@@ -12849,11 +12855,14 @@ bool RouteDesign::driverMoving(
                 if (!check_placed_grounding && trace_free_placement())
                     return false;
                 held_takeoff_work_left += occupied_takeoff_reserve;
-                // Bound route refinement after the fixed driver already has a complete path.
-                if (fixed_placement && !retrace_placement_grounding &&
-                    (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
-                    can_trace_free())
+                const bool retrying_refused_grounding = fixed_placement && !rejected_grounding_cuts.empty();
+                const bool check_short_replacements_first = retrying_refused_grounding &&
+                    !backward_route.success && route_preemption_enabled && occupied_scan_work;
+                const auto try_original_heading = [&]
                 {
+                    if (!fixed_placement || retrace_placement_grounding || !can_trace_free() ||
+                        (backward_route.success && backward_route.fragments.size() <= placement_fragments))
+                        return;
                     const bool refining = backward_route.success;
                     auto alternate = refining
                         ? run_backward(std::move(blocked_current), nullptr, true, false,
@@ -12866,7 +12875,11 @@ bool RouteDesign::driverMoving(
                         PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction: net='{}'",
                                  task.net_name);
                     }
-                }
+                };
+                // Keep the original heading available after trying short alternatives to a refused Grounding.
+                // Called by search_trunk() and search_grounding() before deeper occupied searches.
+                if (!check_short_replacements_first)
+                    try_original_heading();
                 if (!fixed_placement && !backward_route.success && try_local_driver(false))
                     return true;
 
@@ -13008,7 +13021,7 @@ bool RouteDesign::driverMoving(
                         // Check one occupied Grounding within the requested hop and state limits.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
-                        if (retrace_placement_grounding)
+                        const auto verify_placement_grounding = [&](const BackwardBlockedTakeoffProbe &takeoff_probe)
                         {
                             // Revalidate the short placement Grounding against current leases before a deep Takeoff trace.
                             const auto selected_arrival = [&](int dst)
@@ -13023,7 +13036,7 @@ bool RouteDesign::driverMoving(
                                 if (grounding.ingress.pin != placement_grounding->pin)
                                     return false;
                                 return trace_occupied_grounding(grounding, fixed_trace_budget,
-                                    placement_hops, needs_deeper_scan, {});
+                                    placement_hops, needs_deeper_scan, takeoff_probe);
                             };
                             // Find a fixed route within the placement depth to the same input pin.
                             // Called by visitTrunkGrounding() for compact entries and paired incoming cuts.
@@ -13032,15 +13045,14 @@ bool RouteDesign::driverMoving(
                             if (!backward_route.success && occupied_scan_work && !stop_backward())
                                 visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
                                                    verify_grounding, &backward_index, selected_arrival);
-                        }
-
-                        if (retrace_placement_grounding && !backward_route.success && can_trace_free())
+                        };
+                        // Recheck the placement arrival and pin with the allowed Takeoff choices.
+                        // Called by search_trunk() before a deep free search or after single-endpoint proofs.
+                        if (retrace_placement_grounding && (!retracing_occupied_endpoints || shared_endpoint_jump))
                         {
-                            const bool short_free_ingress = backward_route.free_terminal_ingress;
-                            backward_route = run_backward(blocked_current);
-                            backward_route.free_terminal_ingress |= short_free_ingress;
-                            if (!backward_route.success && can_trace_free())
-                                backward_route = run_backward(blocked_current, nullptr, true);
+                            // For one shared JUMP the departure and arrival need the same replacement.
+                            // Check that SRC directly before trying any other Grounding predecessor.
+                            verify_placement_grounding(shared_endpoint_jump ? blocked_takeoff : BackwardBlockedTakeoffProbe{});
                         }
 
                         if (check_placed_grounding)
@@ -13083,13 +13095,19 @@ bool RouteDesign::driverMoving(
                             continue;
                         }
 
-                        if (!backward_route.success && occupied_scan_work && !stop_backward() &&
-                            backward_route.free_terminal_ingress)
+                        const auto try_occupied_takeoff = [&]
                         {
+                            if (backward_route.success ||
+                                !occupied_scan_work || stop_backward() || !backward_route.free_terminal_ingress)
+                                return;
                             auto endpoint = run_backward(blocked_takeoff, nullptr, false, true);
                             if (endpoint.success)
                                 backward_route = std::move(endpoint);
-                        }
+                        };
+                        // Check a replaceable Takeoff toward a free sink arrival after the free trace.
+                        // Called by search_trunk() once the short placement checks have finished.
+                        if (!retrace_placement_grounding)
+                            try_occupied_takeoff();
 
                         std::optional<absl::flat_hash_set<const Tile *>> short_takeoff_tiles;
                         const auto short_takeoff_can_feed = [&](int dst)
@@ -13126,6 +13144,15 @@ bool RouteDesign::driverMoving(
                                                           const BackwardBlockedTakeoffProbe &takeoff_probe,
                                                           bool single_replacement_after_refusal = false)
                         {
+                            // Every new driver site found through an occupied Grounding must
+                            // retrace it after packing. Keep free arrivals and in-place proofs
+                            // available when only the fixed occupied scan has run out of work.
+                            if (!fixed_driver && !fixed_placement && !fixed_scan.occupied &&
+                                !occupied_grounding_probe_work)
+                            {
+                                trunk_scan_limit_reached = true;
+                                return;
+                            }
                             constexpr size_t short_placement_work = 32;
                             const size_t first_full_allowance = held_trunk_input && !fixed_placement &&
                                     fixed_takeoffs.empty() ? fixed_trace_budget : full_search_states_per_hop;
@@ -13163,6 +13190,9 @@ bool RouteDesign::driverMoving(
                                 if (!backward_route.success && occupied_scan_work && !stop_backward())
                                     visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
                                         try_grounding, &backward_index, eligible_arrival);
+                                if (check_short_replacements_first && short_placement && !single_replacement_only &&
+                                    !retry_rejected && !backward_route.success)
+                                    try_original_heading();
                                 if (backward_route.success || (!short_placement && !needs_deeper_scan) ||
                                     !occupied_scan_work || stop_backward())
                                     break;
@@ -13171,7 +13201,6 @@ bool RouteDesign::driverMoving(
                         // Check short Grounding paths, then give each held input's relocation entry a bounded full-depth check.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
                         // The deeper passes follow the results of earlier traces through individual lease masks.
-                        const bool retrying_refused_grounding = fixed_placement && !rejected_grounding_cuts.empty();
                         if (!backward_route.success && occupied_scan_work && !stop_backward() &&
                             (prefer_free_takeoff_to_occupied_grounding || retrying_refused_grounding) &&
                             single_endpoint_work_left)
@@ -13187,6 +13216,23 @@ bool RouteDesign::driverMoving(
                             held_takeoff_work_left += combined_takeoff_work;
                             occupied_scan_work += combined_work;
                         }
+                        // Prefer one replacement before retracing a placement that needed both ends.
+                        if (retrace_placement_grounding && retracing_occupied_endpoints && !shared_endpoint_jump &&
+                            !backward_route.success && occupied_scan_work && !stop_backward())
+                        {
+                            verify_placement_grounding(blocked_takeoff);
+                        }
+                        if (retrace_placement_grounding && !backward_route.success && can_trace_free())
+                        {
+                            const bool short_free_ingress = backward_route.free_terminal_ingress;
+                            backward_route = run_backward(blocked_current);
+                            backward_route.free_terminal_ingress |= short_free_ingress;
+                            if (!backward_route.success && can_trace_free())
+                                backward_route = run_backward(blocked_current, nullptr, true);
+                        }
+                        if (retrace_placement_grounding)
+                            try_occupied_takeoff();
+
                         if (!backward_route.success && occupied_scan_work && !stop_backward())
                             search_grounding(false, blocked_takeoff);
                         if (!rejected_grounding_cuts.empty() && !backward_route.success &&

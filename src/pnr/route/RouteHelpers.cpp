@@ -1284,6 +1284,62 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
 // Compare physical step identity across route construction, storage and retry.
 // Called by route ownership and shared-prefix helpers, Moving retries and preemption replacement.
 
+// Match one compact JUMP to its ordered local arcs and resolved SRC-to-DST edge.
+// Called by samePhysicalPath() when a retrace switches between compact and typed storage.
+static bool consumeTypedJump(const Wire &hop, std::span<const Wire> &edges)
+{
+    if (hop.type != Wire::WIRE_CROSSBAR || hop.jump < 0 || hop.dst < 0 || hop.local < 0)
+        return false;
+    auto type = hop.pos == route_detail::ROUTE_POS_SOURCE ? CB_NODE_LOCAL : CB_NODE_DST;
+    int node = hop.local;
+    const auto consume = [&](CBNodeNameType next_type, int next, Coord to, int jump = -1)
+    {
+        if (edges.empty())
+            return false;
+        const auto &edge = edges.front();
+        if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.from != hop.from || edge.to != to ||
+            edge.from_node_type != type || edge.from_node != node ||
+            edge.to_node_type != next_type || edge.to_node != next || edge.route_jump != jump)
+            return false;
+        edges = edges.subspan(1);
+        type = next_type;
+        node = next;
+        return true;
+    };
+    // Match and advance exactly one directed edge, retaining the resolved JUMP identifier.
+    // Called by consumeTypedJump() for each JOINT, SRC and DST in traversal order.
+    return (hop.joint2 < 0 || consume(CB_NODE_JOINT, hop.joint2, hop.from)) &&
+           (hop.joint < 0 || consume(CB_NODE_JOINT, hop.joint, hop.from)) &&
+           consume(CB_NODE_SRC, hop.jump, hop.from) &&
+           consume(CB_NODE_DST, hop.dst, hop.to, hop.route_jump);
+}
+
+// Compare complete Moving candidates without changing fragment ownership or allocating a second route.
+// Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
+// A compact JUMP can correspond to several directed edges, so the two spans advance independently.
+bool samePhysicalPath(std::span<const Wire> left, std::span<const Wire> right)
+{
+    while (!left.empty() && !right.empty())
+    {
+        const Wire &a = left.front();
+        const Wire &b = right.front();
+        if (a.type == b.type)
+        {
+            if (!samePhysicalFragment(a, b))
+                return false;
+            left = left.subspan(1);
+            right = right.subspan(1);
+        }
+        else if (consumeTypedJump(a, right))
+            left = left.subspan(1);
+        else if (consumeTypedJump(b, left))
+            right = right.subspan(1);
+        else
+            return false;
+    }
+    return left.empty() && right.empty();
+}
+
 // Query surviving geometry once per Tile, preserving shared and landing leases.
 // Called by afterTileVisit() and firstTileFragment().
 //

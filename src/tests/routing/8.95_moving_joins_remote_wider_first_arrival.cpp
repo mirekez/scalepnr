@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case893()
+void case895()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -42,6 +42,6 @@ void case893()
     mesh.audit();
 }
 // Find the eight-JUMP route from the captured 50k geometry through its exact wider first arrival.
-// Called by runRoutingEngineRegression() for 8.93_moving_joins_remote_wider_first_arrival.
+// Called by runRoutingEngineRegression() for 8.95_moving_joins_remote_wider_first_arrival.
 
 } // namespace routing_engines

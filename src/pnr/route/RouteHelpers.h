@@ -311,6 +311,9 @@ bool routeHasFabricFragments(const std::vector<fpga::Wire> *route);
 // Compare only routed resource identity; ownership and annotation fields may differ.
 // Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
 bool samePhysicalFragment(const fpga::Wire &left, const fpga::Wire &right);
+// Compare rejected paths independently of how each JUMP and its local arcs were stored.
+// Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
+bool samePhysicalPath(std::span<const fpga::Wire> left, std::span<const fpga::Wire> right);
 // Query surviving geometry once per Tile, preserving shared and landing leases.
 // Called by afterTileVisit() and firstTileFragment().
 bool beginsTileVisit(const fpga::Wire &previous, const fpga::Wire &current);
