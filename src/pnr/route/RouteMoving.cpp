@@ -22,7 +22,9 @@
 #include "Visualizer.h"
 #include "on_return.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
+#include <absl/container/inlined_vector.h>
 
 #include <algorithm>
 #include <array>
@@ -1750,6 +1752,143 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
 }
 // Prove a placed path to a free first arrival within the caller's bounds and state allowance.
 // Called by try_mapped_takeoff(), try_held_partial_takeoff(), traceMovingConnectionImpl() and search_trunk().
+
+static BackwardTakeoffRoute traceWiderHeldConnection(
+    const RouteStartNodes &starts, const Tile &driver, Tile &sink, const NodeMask &pins,
+    const NodeMask &sink_joints, BackwardResolveIndex &index, size_t &work,
+    const BackwardTakeoffCancel &stop)
+{
+    BackwardTakeoffRoute route;
+    if (pins == NodeMask{})
+        return route;
+    RouteEndpoints::prepareBackwardTrace(index);
+    if (!index.completeTopology())
+        return route;
+    const RouteOvershoot corridor{.tiles = held_route_overshoot_tiles};
+    RouteSearchBudget budget{"fastSearchWiderHeldConnection"};
+    using Node = RouteStartNodes::value_type;
+    absl::flat_hash_map<Node, size_t> shallowest;
+    absl::flat_hash_map<Tile *, NodeMask> reservations{{&sink, sink_joints}};
+
+    // Use the full path length to rank alternatives. The distance term keeps
+    // a long route moving toward its driver when several free exits exist.
+    constexpr size_t edge_cost = 7;
+    constexpr size_t distance_cost = 5;
+    const auto score = [&](const Tile &tile, size_t depth)
+    {
+        return edge_cost * depth + distance_cost * routeSquareDistance(tile.coord, driver.coord);
+    };
+    // Rank the recursive suffix by its typed edges and remaining Tile distance.
+    // Called by traceWiderHeldConnection() for depth passes and incoming choices.
+    constexpr size_t score_step = 2 * edge_cost;
+    size_t score_limit = score(sink, 0);
+    const size_t last_score = score_limit + 12 * score_step;
+    size_t next_score = 0;
+    const auto search = [&](const auto &self, const Node &node, size_t depth, bool entering_tile) -> bool
+    {
+        auto [tile, number, kind] = node;
+        const size_t estimated = score(*tile, depth);
+        if (estimated > score_limit)
+        {
+            next_score = std::min(next_score, estimated);
+            return false;
+        }
+        if (!work || !routeSearchHasStackRoom() || stop() ||
+            RouteEndpoints::terminalMask(*tile, kind).testBit(number))
+            return false;
+        const RouteTileVisit visit(entering_tile ? tile : nullptr);
+        if (!visit.accepted)
+            return false;
+        if (kind == CB_NODE_LOCAL && tile == &driver)
+        {
+            const auto start = std::ranges::find(starts, node);
+            if (start != starts.end() && !tile->isPinNodeLeased(number))
+            {
+                route.anchor_id = start - starts.begin();
+                return true;
+            }
+        }
+        if (kind == CB_NODE_LOCAL && depth && blockedTransitLocals(*tile).testBit(number))
+            return false;
+        if (kind == CB_NODE_JOINT)
+        {
+            auto [reserved, added] = reservations.try_emplace(tile);
+            if (added)
+                reserved->second = packedInputJointReservations(*tile);
+            if (reserved->second.testBit(number))
+                return false;
+        }
+        const auto [seen, fresh] = shallowest.try_emplace(node, depth);
+        if ((!fresh && seen->second <= depth) || !RouteSearchBudget::enterSearch(&budget))
+            return false;
+        seen->second = depth;
+        --work;
+        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+
+        absl::InlinedVector<Node, 16> predecessors;
+        CrossbarTraversal::predecessors(*tile->cb_type, kind, number,
+            [&](CBNodeNameType before, int previous)
+            {
+                predecessors.emplace_back(tile, previous, before);
+                return false;
+            });
+        visitBackwardPhysicalSources(index, tile->coord, kind, number,
+            [&](Coord at, CBNodeNameType before, int previous)
+            {
+                auto *departure = Device::current().getTile(at.x, at.y);
+                if (departure && departure->cb_type &&
+                    !corridor.rejects(driver.coord, at, tile->coord, sink.coord))
+                    predecessors.emplace_back(departure, previous, before);
+            });
+        std::ranges::stable_sort(predecessors, {}, [&](const auto &entry)
+        { return score(*std::get<0>(entry), depth + 1); });
+        for (const auto &previous : predecessors)
+        {
+            const auto [departure, departure_node, departure_kind] = previous;
+            if (!self(self, previous, depth + 1, departure != tile))
+            {
+                if (!work || stop())
+                    break;
+                continue;
+            }
+            Wire edge;
+            edge.type = Wire::WIRE_ROUTE_EDGE;
+            edge.from = departure->coord;
+            edge.to = tile->coord;
+            edge.from_node_type = departure_kind;
+            edge.from_node = departure_node;
+            edge.to_node_type = kind;
+            edge.to_node = number;
+            route.fragments.push_back(std::move(edge));
+            return true;
+        }
+        return false;
+    };
+    // Trace free typed predecessors and write the selected path while unwinding to the sink.
+    // Called by each Grounding pin and recursively by the reached predecessor.
+
+    for (; score_limit <= last_score && work && !stop();
+         score_limit = std::max(next_score, score_limit + score_step))
+    {
+        next_score = last_score + 1;
+        shallowest.clear();
+        const bool joined = pins.for_each_set_bit([&](int pin)
+        { return search(search, Node{&sink, pin, CB_NODE_LOCAL}, 0, true); });
+        if (joined)
+            break;
+    }
+    if (route.fragments.empty() || !combinatorialRouteVisitsValid(route.fragments) || stop())
+        return {};
+
+    Wire endpoint;
+    endpoint.from = endpoint.to = sink.coord;
+    endpoint.local = route.fragments.back().to_node;
+    route.fragments.push_back(std::move(endpoint));
+    route.success = true;
+    return route;
+}
+// Find a free route between held placements using ranked recursive Grounding in the wider corridor.
+// Called by traceMovingConnectionImpl() before the remote placed output's forward scan.
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
@@ -4550,6 +4689,25 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         const bool immediate_source_probe = immediate_source_only ||
             (reconnecting_moved_input && placed_grounding == PlacedGrounding::disconnected);
+        if (!result.success && protected_endpoint && !task.fanout && anchors.empty() &&
+            single_remote_connection && forward_expansions_left && !stop_trace() &&
+            !withinSearchWindow(source_crossbar->coord, targets.front()->coord,
+                                2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+        {
+            auto &target = *targets.front();
+            auto index = router.backwardResolveIndex(target.coord, radius);
+            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+            // Share the placed allowance with the source-side trace if Grounding does not join.
+            const size_t allowance = 3 * forward_expansions_left / 4;
+            size_t remaining = allowance;
+            auto route = traceWiderHeldConnection(source_starts, *source_crossbar, target,
+                placed_input_pins(target), reserved, index, remaining, stop_trace);
+            forward_expansions_left -= allowance - remaining;
+            const bool joined = finish_placed_takeoff(target, route);
+            connection_event(std::format(
+                "CONNECTION_END phase=source_wider_held_route net=\"{}\" states_used={} success={}",
+                task.net_name, allowance - remaining, joined));
+        }
         if (!result.success && (!free_forward_disconnected || immediate_source_probe) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",

@@ -717,10 +717,14 @@ wider first arrivals when the placed Forward trace fails.
 If this fails, Moving can relocate the sink in the same call. Do not repeat
 the same placed search after a failed relocation.
 A recursive input with a protected driver and a displaced output with a
-protected sink use the bounded
-placed forward allowance so the parent can try another placement. A bounded
-Fanout reserves Forward work for the driver Takeoff before trying the retained tree. Moving can
-skip deeper retained branch searches
+protected sink use the bounded placed Forward allowance so the parent can
+try another placement. A remote trunk with a held sink can spend that same
+allowance on a free recursive Grounding proof within seven Tiles of
+overshoot. The proof ranks typed paths by length and remaining distance to
+the driver. It leaves one quarter of the available work for the source-side
+trace and leases a selected path through the ordinary placed route commit.
+A bounded Fanout reserves Forward work for the driver Takeoff before trying
+the retained tree. Moving can skip deeper retained branch searches
 after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 With preemption disabled, a completed component that reaches neither a
