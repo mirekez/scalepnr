@@ -9084,6 +9084,14 @@ bool RouteDesign::sinkMoving(
                                       affected);
             }
             collectMovedConnections(move_cluster, route_task, connections);
+            // Feedback must return to the driver held by this move. Cut and
+            // pending outputs can bypass moved_tasks or clear its prepared
+            // flag during merging. Preserve the checked Takeoff for that return.
+            const auto *held_driver = routeSourceEndpoint(route_task.from, route_task.from_port).first;
+            if (held_driver)
+                for (auto &output : connections.outputs)
+                    if (moved_endpoint(output.from) && movingPlacementTarget(output.to) == held_driver)
+                        output.endpoints_prepared = true;
             connections.cell = inst;
             connections.trigger_net = route_task.net;
             connections.trigger_route_id = trigger_route_id;
