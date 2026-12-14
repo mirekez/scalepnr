@@ -11419,9 +11419,9 @@ bool RouteDesign::driverMoving(
             return member->outline.fixed;
         });
         const bool fixed_driver = keep_driver_placement || fixed_cluster_member;
-        if (probe_existing_site && !active_driver && !fixed_io_driver &&
-            !required_by_enclosing_move && !fixed_cluster_member)
+        if (probe_existing_site)
         {
+            // The full search follows a failed current-site probe even when the driver must stay placed.
             placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
             placement_scan.occupied = std::min(placement_scan.occupied, initial_moving_placement_states);
         }
@@ -14359,7 +14359,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Prove routes from placed and relocated drivers, retaining rejected routes until the sink moves.
+// Prove placed and relocated Takeoffs, bounding the optional current-site probe before the full search.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

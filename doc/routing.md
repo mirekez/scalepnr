@@ -941,8 +941,9 @@ new driver sites that would require it for a retrace. Free arrivals, fixed-drive
 proofs and separate occupied Grounding probes can use their own allowances.
 Moving the sink starts a new search at its new Grounding.
 For a driver with a complete source exit, the trunk request first gives the
-current site a bounded proof. If that proof exhausts, the request opens the
-relocation search. After a published sink fails to connect its incident
+current site the initial placement allowance, including when the driver is
+held or fixed. If that proof exhausts, the request starts the full driver
+search. After a published sink fails to connect its incident
 routes, the same request selects a different sink placement and continues
 from that Grounding with its remaining driver placement allowance.
 A driver rollback keeps exact refused routes for their slots while the sink
