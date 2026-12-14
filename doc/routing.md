@@ -701,6 +701,8 @@ When a moved driver has no routed exit and preemption is enabled, try
 the occupied Takeoff before moving the sink. Keep the 32,768-state Forward
 limit for this search at the current placements. Prove
 every displaced route under a shared limit of 65,536 replacement states.
+For a remote displaced trunk, use the remaining Grounding allowance for
+wider first arrivals when the placed Forward trace fails.
 If this fails, Moving can relocate the sink in the same call. Do not repeat
 the same placed search after a failed relocation.
 A recursive input with a protected driver and a displaced output with a
