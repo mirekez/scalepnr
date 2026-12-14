@@ -104,13 +104,49 @@ static void checkLongerPlacedArrival(bool remote)
 // Connect a held input through a LOCAL relay after its shallow first-arrival proof exhausts.
 // Called by case871() for nearby and remote six-JUMP routes.
 
+static void checkRemoteLongerSuffix()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(18, 58);
+    constexpr Coord driver{11, 55}, sink{11, 2};
+    auto request = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, {11, 54}, {11, 48}, {15, 44},
+        {11, 40}, {11, 34}, {4, 29}, {11, 25}, {11, 19}, {11, 13},
+        {11, 7}, {4, 2}, {5, 3}, sink});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = false;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_input_cells.insert(request.to);
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    pnr::RouteDesign::MovingConnectionFailure failure;
+    std::string reason;
+    const bool connected = router.routeWithDriverMoving(request, nullptr, &reason, nullptr, nullptr,
+                                                       nullptr, &failure);
+    require(active.finish(connected), reason);
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=source_wider_held_arrivals") && event.contains("success=true");
+    }), "the wider held-input proof stopped before the twelve-JUMP suffix");
+    require(request.from->coord == driver && request.to->coord == sink,
+            "the wider held-input proof moved an endpoint");
+    expectPath(mesh.route(request), expected);
+    mesh.audit();
+}
+// Connect a remote held input whose free first Takeoff needs twelve further JUMPs.
+// Called by case871() after the shallow placed proofs.
+
 void case871()
 {
     checkShortPlacedArrival();
     checkLongerPlacedArrival(false);
     checkLongerPlacedArrival(true);
+    checkRemoteLongerSuffix();
 }
-// Check short and longer routes from a placed driver's first arrivals.
+// Check short and longer routes from a placed driver's first arrivals within the held-input corridors.
 // Called by runRoutingEngineRegression() for 8.71_moving_joins_short_placed_takeoff_arrivals.
 
 } // namespace routing_engines

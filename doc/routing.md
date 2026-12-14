@@ -64,8 +64,9 @@ allowance before tracing forward or moving the driver.
 For a remote input held by Moving Trunks, check longer first arrivals
 after the shallow driver placement scan fails and the earlier narrow
 proof saw a free predecessor outside its five-Tile corridor. Use the
-same free state allowance for the seven-Tile proof. Check whether the
-physical JUMP spans can cover the distance before retrying.
+same free state allowance for up to twelve suffix JUMPs in the seven-Tile
+proof. Check whether the physical JUMP spans can cover that distance
+before retrying.
 A moved input trunk with a retained prefix can use remaining Forward work
 for the mapped Takeoff when retained Grounding reaches its limit. The same
 Forward allowance can try wider bounds after a narrow Takeoff sees a wider
