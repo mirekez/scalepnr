@@ -12599,7 +12599,7 @@ bool RouteDesign::driverMoving(
                 // Collect the mapped driver LOCALs for reverse traces to exact first arrivals.
                 // Called by the fixed-driver and nearby-sink proofs in search_trunk().
                 // Each mapped Crossbar can contribute a different set of outputs.
-                constexpr size_t remote_held_suffix_hops = 3 * initial_moving_placement_hops / 2;
+                constexpr size_t remote_wider_suffix_hops = 3 * initial_moving_placement_hops / 2;
                 bool retry_remote_held_arrivals = false;
                 // A held input can reach its existing driver through an exact first
                 // arrival even when other nearby joins obscure this short path.
@@ -12645,7 +12645,7 @@ bool RouteDesign::driverMoving(
                     const std::array target_crossbars{target_tile};
                     retry_remote_held_arrivals = !nearby_held_driver && held_trunk_input &&
                         wider_held_landing_seen && shortTakeoffCanReachGrounding(*this, starts, target_crossbars,
-                            remote_held_suffix_hops + 1);
+                            remote_wider_suffix_hops + 1);
                     if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {
                         const size_t later_work_before = free_scan_work;
@@ -12715,13 +12715,15 @@ bool RouteDesign::driverMoving(
                             !withinSearchWindow(placed_takeoffs.front().tile->coord,
                                 target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
                         {
-                            // Join the exact mapped first arrivals before spending work on deep
-                            // backward traces. Leave half the wider allowance for other approaches.
+                            // Check the known wider Takeoff before other first arrivals spend its work.
                             const auto starts = mapped_output_starts();
                             const size_t arrival_allowance = std::min(wider_work_left / 2, free_scan_work);
                             size_t arrival_work = arrival_allowance;
-                            auto from_arrival = trace_placed_arrivals(starts, arrival_work, PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops,
-                                arrival_allowance);
+                            auto from_arrival = trace_placed_arrivals(starts, arrival_work,
+                                PlacedTakeoffArrivalPass::wider_first_jump, remote_wider_suffix_hops, arrival_work);
+                            if (!from_arrival.success && arrival_work && !stop_backward())
+                                from_arrival = trace_placed_arrivals(starts, arrival_work,
+                                    PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops, arrival_work);
                             const size_t used = arrival_allowance - arrival_work;
                             free_scan_work -= used;
                             wider_work_left -= used;
@@ -12809,7 +12811,7 @@ bool RouteDesign::driverMoving(
                         const auto starts = mapped_output_starts();
                         const size_t before = free_scan_work;
                         auto wider_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::wider_corridor,
-                            remote_held_suffix_hops);
+                            remote_wider_suffix_hops);
                         proved_placed_takeoff = wider_route.success;
                         if (wider_route.success)
                             backward_route = std::move(wider_route);

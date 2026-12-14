@@ -271,6 +271,7 @@ set(routing_engine_cases
     8.94_moving_skips_exhausted_occupied_placements
     8.95_moving_joins_remote_wider_first_arrival
     8.96_moving_finishes_stencil_held_input
+    8.97_moving_replays_fixed_driver_budget
     8.99_moving_preserves_checked_feedback_source
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const

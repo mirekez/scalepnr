@@ -2,8 +2,35 @@
 
 #include "NumericWindowReplay.h"
 
+#include <algorithm>
+
 namespace fpga::numeric_window_replay
 {
+inline void restoreLocalPredecessorOrder(Device &device, const Json::Value &rows)
+{
+    for (const auto &row : rows)
+    {
+        const auto at = coord(row);
+        const BackwardLocalKey key{at.x, at.y, CBNodeNameType(number(row, 2)), number(row, 3)};
+        auto &sources = device.incoming_local_sources.at(key);
+        const auto &ordered = row[4];
+        require(sources.size() == ordered.size(), "captured LOCAL predecessor count changed");
+        for (Json::ArrayIndex i = 0; i < ordered.size(); ++i)
+        {
+            const auto from = coord(ordered[i]);
+            const int local = number(ordered[i], 2);
+            const auto match = std::ranges::find_if(sources.begin() + i, sources.end(),
+                [&](const BackwardLocalSource &source)
+                { return source.tile->coord == from && source.local == local; });
+            require(match != sources.end(), "captured LOCAL predecessor is absent from the replay");
+            std::iter_swap(sources.begin() + i, match);
+        }
+    }
+}
+// Restore and verify the captured visitation order of the physical LOCAL predecessors.
+// Called by the fixed-driver routing replays after populating reverse topology.
+// Each landing has an ordered list of source Tiles and node IDs that a mask cannot represent.
+
 inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord grid_size, Coord offset)
 {
     const auto &tiles = capture["tiles"];
@@ -114,5 +141,5 @@ inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord g
     }
 }
 // Restore the numeric Crossbars, leases and resolved links between captured Tiles.
-// Called by case887() to restore the Example 1 fixed-driver capture.
+// Called by case887() and case897() to restore the fixed-driver captures.
 } // namespace fpga::numeric_window_replay

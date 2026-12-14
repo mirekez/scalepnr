@@ -61,6 +61,9 @@ Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
 JUMP may need the wider bounds even when the first arrival fits within five
 Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Grounding
 allowance before tracing forward or moving the driver.
+In Moving Trunks, check free first JUMPs outside five Tiles first when a
+mapped Takeoff has such a landing. Allow up to twelve suffix JUMPs for
+those arrivals. Other arrivals can use the remaining states.
 For a remote input held by Moving Trunks, check longer first arrivals
 after the shallow driver placement scan fails and the earlier narrow
 proof saw a free predecessor outside its five-Tile corridor. Use the
