@@ -13,7 +13,7 @@ void case844()
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(20, 18);
-    constexpr Coord source{10, 3}, sink{10, 14}, decoy{11, 4};
+    constexpr Coord source{10, 3}, sink{10, 13}, decoy{11, 4};
     constexpr int decoy_arrival = 70, lane_dst = 80, lanes = 14;
     auto task = connection(mesh, source, sink);
     task.to->outline.fixed = true;

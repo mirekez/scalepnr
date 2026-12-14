@@ -4462,9 +4462,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result = {};
         // Check short detours only when the sink's Grounding range is within reach.
         constexpr int short_trunk_hops = 4;
-        const bool distant_placed_trunk = routing_trunk && !task.fanout && anchors.empty() &&
+        const bool displaced_output_trunk = forward_probe == MovingForwardProbe::displaced_output_trunk;
+        const bool distant_placed_trunk = (routing_trunk || displaced_output_trunk) &&
+            !task.fanout && anchors.empty() &&
             has_relocation_fallback && !protected_endpoint && single_remote_connection &&
-            (!router.active_route_request || !router.active_route_request->previous) &&
+            (displaced_output_trunk || !router.active_route_request || !router.active_route_request->previous) &&
             !withinSearchWindow(source_crossbar->coord, targets.front()->coord,
                                 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
         if (distant_placed_trunk && !free_source_disconnected && !stop_trace() &&
@@ -4662,7 +4664,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection using bounded Takeoff and Grounding probes before relocation.
+// Finish a placed Moving connection with bounded probes, including wider arrivals for remote displaced trunks.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

@@ -2,19 +2,28 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace routing_engines
 {
 
-void case882()
+static void checkWiderRemoteTrunk(bool displaced_output)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(18, 44);
     constexpr Coord driver{10, 3}, sink{10, 40};
+    constexpr Coord parent_tile{11, 3};
     constexpr std::array detour{Coord{4, 5}, Coord{4, 9}, Coord{4, 13}, Coord{4, 17}, Coord{4, 21},
                                 Coord{10, 24}, Coord{10, 28}, Coord{10, 32}, Coord{10, 36}, sink};
-    auto request = connection(mesh, driver, sink);
+    auto &source = mesh.cell(driver, "driver", {{"I0", false}, {"O", true}});
+    auto &load = mesh.cell(sink, "sink", {{"I0", false}});
+    auto &parent_driver = mesh.cell(parent_tile, "parent", {{"O", true}});
+    auto &signal = mesh.net(source, "O", load, "I0", "request");
+    auto &trigger = mesh.net(parent_driver, "O", source, "I0", "enclosing_move");
+    auto request = mesh.task(signal, source, load);
+    const auto parent = mesh.task(trigger, parent_driver, source);
+    const auto parent_route = mesh.line({parent_tile, driver});
     Route expected{mesh.pin(driver, output_local, true),
         mesh.jump(driver, detour.front(), output_local, landing_node, 0, true)};
     for (size_t hop = 1; hop < detour.size(); ++hop)
@@ -42,13 +51,28 @@ void case882()
     mesh.ground(decoy, sink, first_decoy.dst);
     mesh.ground(decoy, sink, second_decoy.dst);
     mesh.finalize();
+    mesh.store(parent, parent_route);
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
-    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    const bool complete = traceMovingConnection(router, request);
-    require(complete && active.finish(complete), "the placed trunk missed the free wider corridor");
+    router.moving_stage = true;
+    router.moving_trunks_stage = !displaced_output;
+    router.route_progress_stage = displaced_output ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
+    std::optional<pnr::RouteDesign::ActiveRouteRequest> enclosing_move;
+    if (displaced_output)
+    {
+        router.moving_input_cells.insert(&source);
+        enclosing_move.emplace(router, parent, true);
+    }
+    {
+        pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+        const auto probe = displaced_output ? MovingForwardProbe::displaced_output_trunk : MovingForwardProbe::normal;
+        const bool complete = traceMovingConnection(router, request, true, probe);
+        require(complete && active.finish(complete), displaced_output
+            ? "the displaced output missed the free wider corridor"
+            : "the placed trunk missed the free wider corridor");
+    }
+    if (enclosing_move)
+        require(enclosing_move->finish(true), "the enclosing move lost its completed input");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_remote_wider_arrivals") && event.contains("success=true");
@@ -57,9 +81,18 @@ void case882()
             router.route_stats.preempt_success == 0,
             "the placed trunk moved an endpoint or displaced another route");
     expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Complete a remote placed trunk beyond shallow JUMP limits while sharing work across ingress alternatives.
+// Complete a remote trunk beyond shallow JUMP limits at the top level and for a displaced output.
+// Called by case882() for Moving Trunks and Moving Destinations.
+
+void case882()
+{
+    checkWiderRemoteTrunk(false);
+    checkWiderRemoteTrunk(true);
+}
+// Verify the wider placed proof in both Moving stages.
 // Called by runRoutingEngineRegression() for 8.82_moving_checks_wider_remote_trunk_after_forward_trace.
 
 } // namespace routing_engines
