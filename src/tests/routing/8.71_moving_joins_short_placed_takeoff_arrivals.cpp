@@ -139,12 +139,43 @@ static void checkRemoteLongerSuffix()
 // Connect a remote held input whose free first Takeoff needs twelve further JUMPs.
 // Called by case871() after the shallow placed proofs.
 
+static void checkNearbyWiderFirstArrival()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(16, 14);
+    constexpr Coord driver{9, 8}, sink{9, 9};
+    auto request = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, {3, 4}, {3, 10}, {8, 11}, {3, 11}, {3, 9}, sink});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = false;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    std::string reason;
+    const bool connected = router.routeWithDriverMoving(request, nullptr, &reason, nullptr, nullptr,
+                                                       nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(connected && router.routeTaskIsComplete(request), reason);
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=source_nearby_wider_first_arrivals") && event.contains("success=true");
+    }), "the nearby driver missed the proof from its free wider first arrival");
+    require(request.from->coord == driver && request.to->coord == sink,
+            "the wider first-arrival proof moved an endpoint");
+    expectPath(mesh.route(request), expected);
+    mesh.audit();
+}
+// Find the six-JUMP route from a nearby driver through its wider first arrival.
+// Called by case871() for the free route around the congested sink Crossbar.
+
 void case871()
 {
     checkShortPlacedArrival();
     checkLongerPlacedArrival(false);
     checkLongerPlacedArrival(true);
     checkRemoteLongerSuffix();
+    checkNearbyWiderFirstArrival();
 }
 // Check short and longer routes from a placed driver's first arrivals within the held-input corridors.
 // Called by runRoutingEngineRegression() for 8.71_moving_joins_short_placed_takeoff_arrivals.

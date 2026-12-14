@@ -1601,7 +1601,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
     size_t full_suffix_hops = initial_moving_placement_hops - 1,
     size_t full_suffix_states = full_search_states_per_hop / 2,
-    size_t ingress_states = full_search_states_per_hop,
+    size_t ingress_states = 0,
     bool *wider_landing_seen = nullptr,
     const TraceRouteBackward::ReachedDriver *finish_driver = nullptr)
 {
@@ -1737,8 +1737,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const size_t suffix_hops = short_in_corridor ? 3 : full_suffix_hops;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
-    backward.max_expansions = std::min(work_limit,
-        full_corridor ? ingress_states : fixed_trace_budget / 4);
+    const size_t default_ingress_states = full_corridor ? full_search_states_per_hop : fixed_trace_budget / 4;
+    backward.max_expansions = std::min(work_limit, ingress_states ? ingress_states : default_ingress_states);
     auto route = backward.run(target, available_pins, closest->first.first->coord, index,
         nullptr, nullptr, reserved, nullptr, suffix_hops);
     remaining -= work_limit - work_left;
@@ -12614,7 +12614,7 @@ bool RouteDesign::driverMoving(
                 const TraceRouteBackward::ReachedDriver reached_placed_driver = finish_placed_driver;
                 const auto trace_placed_arrivals = [&](const RouteStartNodes &starts, size_t &remaining,
                     PlacedTakeoffArrivalPass pass, size_t hops = initial_moving_placement_hops - 1,
-                    size_t states = full_search_states_per_hop / 2, size_t ingress = full_search_states_per_hop,
+                    size_t states = full_search_states_per_hop / 2, size_t ingress = 0,
                     bool *wider_landing = nullptr)
                 {
                     const bool finish_placed = !fixed_placement && finish_candidate && reconnect_driver_inputs;
@@ -12634,8 +12634,7 @@ bool RouteDesign::driverMoving(
                     const size_t before = free_scan_work;
                     bool wider_held_landing_seen = false;
                     backward_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::short_in_corridor,
-                        initial_moving_placement_hops - 1, full_search_states_per_hop / 2,
-                        full_search_states_per_hop, &wider_held_landing_seen);
+                        initial_moving_placement_hops - 1, full_search_states_per_hop / 2, 0, &wider_held_landing_seen);
                     proved_placed_takeoff = backward_route.success;
                     trunk_scan_limit_reached |= free_scan_work == 0;
                     if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
@@ -12713,17 +12712,20 @@ bool RouteDesign::driverMoving(
                                 : 0;
                         size_t wider_work_left = fixed_driver
                             ? 2 * initial_moving_placement_states : wider_limit + unused_narrow_work;
-                        if (direct_wider_takeoff && placed_takeoffs.size() == 1 &&
-                            !withinSearchWindow(placed_takeoffs.front().tile->coord,
-                                target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+                        constexpr size_t short_reverse_hops = 6;
+                        if (direct_wider_takeoff && placed_takeoffs.size() == 1)
                         {
                             // Check the known wider Takeoff before other first arrivals spend its work.
+                            const bool remote = !withinSearchWindow(placed_takeoffs.front().tile->coord,
+                                target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
                             const auto starts = mapped_output_starts();
                             const size_t arrival_allowance = std::min(wider_work_left / 2, free_scan_work);
                             size_t arrival_work = arrival_allowance;
+                            const size_t suffix_hops = remote ? remote_wider_suffix_hops : short_reverse_hops - 1;
                             auto from_arrival = trace_placed_arrivals(starts, arrival_work,
-                                PlacedTakeoffArrivalPass::wider_first_jump, remote_wider_suffix_hops, arrival_work);
-                            if (!from_arrival.success && arrival_work && !stop_backward())
+                                PlacedTakeoffArrivalPass::wider_first_jump, suffix_hops, arrival_allowance,
+                                remote ? 0 : arrival_allowance);
+                            if (remote && !from_arrival.success && arrival_work && !stop_backward())
                                 from_arrival = trace_placed_arrivals(starts, arrival_work,
                                     PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops, arrival_work);
                             const size_t used = arrival_allowance - arrival_work;
@@ -12731,7 +12733,8 @@ bool RouteDesign::driverMoving(
                             wider_work_left -= used;
                             trunk_scan_limit_reached |= free_scan_work == 0;
                             auto arrival_summary = std::format(
-                                "CONNECTION_END phase=source_remote_wider_first_arrivals net=\"{}\" states_used={} success={}",
+                                "CONNECTION_END phase={} net=\"{}\" states_used={} success={}",
+                                remote ? "source_remote_wider_first_arrivals" : "source_nearby_wider_first_arrivals",
                                 task.net_name, used, from_arrival.success);
                             if (profile_source)
                                 std::cout << arrival_summary << '\n';
@@ -12744,7 +12747,6 @@ bool RouteDesign::driverMoving(
                             : wider_limit / 4 + unused_narrow_work;
                         if (!fixed_driver && !backward_route.success && can_trace_free())
                         {
-                            constexpr size_t short_reverse_hops = 6;
                             backward_route = run_backward({}, nullptr, false, false, wider_limit / 4,
                                                           true, wider_limit / 2, true, short_reverse_hops);
                             wider_work_left -= backward_route.expansions_used;
