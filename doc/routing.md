@@ -1160,6 +1160,10 @@ scheduler removes their queue entries.
 Fixed-endpoint Moving forward traces poll the stage deadline during transit.
 Stage cancellation ends the remaining anchors and records the active connection.
 Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
+Automatic Moving packing traces record every candidate and its result. Full
+Crossbar snapshots and per-slot packing diagnostics are included until the
+trace reaches 1 MiB. Set `SCALEPNR_ROUTE_PACKING_TRACE=1` or use candidate
+replay to keep full details throughout the scan.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
 Report the active output connection and its enclosing Moving request when the
 deadline interrupts a fixed-endpoint trace of a relocated cell's cut output.

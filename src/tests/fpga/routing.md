@@ -30,4 +30,5 @@ Changed unrelated masks indicate an incorrect lease restoration.
 History: updated for symmetric persistent SRC and DST deadends.
 History: full Docking remains a reader of both directional masks.
 History: aligned backstep and cut checks with whole-Tile unrouting.
-Scope: focused regression; excludes the generated 50K routing run.
+Packing diagnostics retain candidate decisions after the automatic 1 MiB detail limit.
+Explicit detail mode still records slot checks and Crossbar masks beyond that limit.

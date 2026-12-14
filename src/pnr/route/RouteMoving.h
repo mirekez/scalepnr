@@ -166,6 +166,14 @@ inline bool movingPackingTraceEnabled(bool detailed, long bytes)
     return detailed || bytes >= 0;
 }
 
+inline bool movingPackingDetailsEnabled(bool detailed, long bytes)
+{
+    constexpr long automatic_detail_bytes = 1024 * 1024;
+    return detailed || (bytes >= 0 && bytes < automatic_detail_bytes);
+}
+// Limit automatic snapshots and per-slot packing output while retaining candidate decisions.
+// Called by RouteDesign::sinkMoving() and the packing trace check in routing_test.cpp.
+
 // Basic hands only unresolved trunks to Moving Trunks.
 // Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
 // Each trunk task carries its own retry flags and source endpoint.

@@ -5789,8 +5789,8 @@ bool RouteDesign::sinkMoving(
     // Stop live placement on routing cancellation and bound replay by its recorded state allowance.
     // Called by the packing probes, candidate enumeration and forward trace in sinkMoving().
 
-    // Full candidate dumps can exhaust a tmpfs; disabling them leaves search
-    // and the ordinary per-net congestion diagnostics unchanged.
+    // Automatic traces retain candidate decisions and limit bulky detail.
+    // Explicit tracing and replay retain full packing diagnostics.
     const char *packing_trace_setting =
         std::getenv("SCALEPNR_ROUTE_PACKING_TRACE");
     std::shared_ptr<std::FILE> packing_trace(
@@ -5815,6 +5815,16 @@ bool RouteDesign::sinkMoving(
                                               std::ftell(packing_trace.get()));
     };
 
+    const auto packing_details_enabled = [&]()
+    {
+        return audit_candidate || (packing_trace &&
+            pnr::movingPackingDetailsEnabled(replaying || detailed_packing_trace,
+                                            std::ftell(packing_trace.get()))) ||
+            (replaying && replay_report.is_open());
+    };
+    // Keep full packing snapshots within the automatic detail allowance or for explicit diagnostics.
+    // Called by packing detail notes, slot packing and the Forward placement trace in sinkMoving().
+
     auto packing_note = [&](auto &&message)
     {
         if (audit_candidate)
@@ -5829,6 +5839,14 @@ bool RouteDesign::sinkMoving(
             PackingTrace(packing_trace.get(), replay_report)(
                 std::forward<decltype(message)>(message));
     };
+
+    const auto packing_detail = [&](auto &&message)
+    {
+        if (packing_details_enabled())
+            packing_note(std::forward<decltype(message)>(message));
+    };
+    // Write a packing detail entry while its diagnostic allowance is active.
+    // Called by the cluster's recursive slot packing in sinkMoving().
 
     // Retain forwarding choices independently of verbose congestion audits.
     // An outer congestion trace also traces millions of internal input-proof
@@ -6434,9 +6452,9 @@ bool RouteDesign::sinkMoving(
 
             auto try_order = [&](const std::vector<rtl::Inst *> &order)
             {
-                packing_note("PACKING_ORDER");
+                packing_detail("PACKING_ORDER");
                 for (rtl::Inst *member : order)
-                    packing_note(
+                    packing_detail(
                         [&] { return "  member=" + instNameForDump(member); });
                 auto place_member = [&](auto &&self, size_t index) -> bool
                 {
@@ -6516,7 +6534,7 @@ bool RouteDesign::sinkMoving(
                         if (move_search_cancelled())
                             return false;
                         ++attempted_positions;
-                        packing_note(
+                        packing_detail(
                             [&]
                             {
                                 return std::format(
@@ -6536,17 +6554,17 @@ bool RouteDesign::sinkMoving(
                             if (pins != NodeMask{} && (pins & *reachable_inputs) == NodeMask{})
                             {
                                 ++unreachable_grounding_positions;
-                                packing_note("PACK_POSITION_SKIP no reachable Grounding input");
+                                packing_detail("PACK_POSITION_SKIP no reachable Grounding input");
                                 continue;
                             }
                         }
                         if (tile.tryAddAt(member, pos, true,
                                           audit_candidate ? stdout
-                                          : packing_trace_enabled()
+                                          : packing_details_enabled()
                                               ? packing_trace.get()
                                               : nullptr) < 0)
                         {
-                            packing_note("PACK_POSITION_REJECT");
+                            packing_detail("PACK_POSITION_REJECT");
                             if (replaying)
                                 replay_picture(std::format(
                                     "packing rejected member={} pos={}",
@@ -6564,7 +6582,7 @@ bool RouteDesign::sinkMoving(
                             return true;
                         }
 
-                        packing_note(
+                        packing_detail(
                             [&]
                             {
                                 return std::format(
@@ -6604,7 +6622,7 @@ bool RouteDesign::sinkMoving(
                         });
                     return false;
                 };
-                // Report each candidate position, then pack and recurse for positions with reachable Grounding.
+                // Check each physical slot and recurse for positions with reachable Grounding.
                 // Called by try_order() and recursively for each eligible position.
 
                 bool ok = place_member(place_member, 0);
@@ -7302,7 +7320,7 @@ bool RouteDesign::sinkMoving(
                         reachable_inputs = seen[CB_NODE_LOCAL];
                 }
 
-                if (packing_trace_enabled())
+                if (packing_details_enabled())
                 {
                     std::ostringstream details;
                     printMovingCandidateState(details, tile,
@@ -7639,7 +7657,7 @@ bool RouteDesign::sinkMoving(
                 // The detailed diagnostics also use the last copy in later probes.
                 if (!replaying && !packing_audit)
                 {
-                    if (!packing_trace_enabled())
+                    if (!packing_details_enabled())
                         return;
                     if (!detailed_packing_trace)
                     {
