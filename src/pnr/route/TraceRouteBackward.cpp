@@ -362,7 +362,7 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
         return false;
     const bool accepted = trace_leases->withLiveLeases([&] { return (*try_reached_driver)(route); });
     retry_position = !accepted && trace_leases->available && !docking->searchStopped();
-    if (!accepted)
+    if (!accepted && !fixed_driver_retrace)
     {
         // An attempted placement can move the driver away from its original Takeoff.
         fixed_driver_tiles = {};
@@ -371,7 +371,7 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
 
     return accepted;
 }
-// Attempt the placement on a proved path and release its original mapping if the placement fails.
+// Finish a reached route and discard the old Takeoff if a rejected relocation may have moved the driver.
 // Called by next() and tryBlockedTakeoff().
 
 bool TraceRouteBackward::tryBlockedTakeoff(
@@ -1714,7 +1714,8 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left,
     std::optional<fpga::Coord> fixed_driver_position, RouteOvershoot overshoot,
     size_t nearby_takeoff_limit, size_t hop_limit, bool prefer_shallow_placement,
-    size_t initial_moving_depth, const TraceRouteBackward::ReachedDriver *try_reached_driver)
+    size_t initial_moving_depth, const TraceRouteBackward::ReachedDriver *try_reached_driver,
+    bool fixed_driver_retrace)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -1729,6 +1730,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.docking = &docking;
     trace.fixed_driver_tiles = fixed_driver_tiles;
     trace.fixed_driver_position = fixed_driver_position;
+    trace.fixed_driver_retrace = fixed_driver_retrace;
     trace.overshoot = overshoot;
     trace.accept_route = accept_route ? &accept_route : nullptr;
     trace.try_reached_driver = try_reached_driver;

@@ -149,10 +149,32 @@ static void checkRejectedTakeoffKeepsFixedDriver()
             "the blocked Takeoff must reach the path filter and be rejected");
     require(trace.fixed_driver_position == driver && trace.fixed_driver_tiles.size() == starts.size(),
             "rejecting the path discarded the fixed driver before a placement attempt");
+
+    unsigned refused_replacements = 0;
+    const auto refuse_replacement = [&](const pnr::BackwardTakeoffRoute &route)
+    {
+        require(route.source_tile == &mesh.tile(driver) && route.takeoff_needs_preemption,
+                "the reached path must require a replacement at the fixed driver");
+        ++refused_replacements;
+        return false;
+    };
+    const pnr::TraceRouteBackward::ReachedDriver refuse_driver{refuse_replacement};
+    const pnr::BackwardTakeoffCancel stop_after_refusal = [&] { return refused_replacements != 0; };
+    const pnr::TracePathLeases leases{nullptr, [] {}, [] { return true; }};
+    endpoints.search_cancel = &stop_after_refusal;
+    trace.accept_route = nullptr;
+    trace.try_reached_driver = &refuse_driver;
+    trace.fixed_driver_retrace = true;
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), landing_node, driver, index, result,
+                                    ingress, nullptr, nullptr, &incoming.front(), &leases) &&
+                refused_replacements == 1,
+            "the fixed Takeoff must reach its replacement proof and be rejected");
+    require(trace.fixed_driver_position == driver && trace.fixed_driver_tiles.size() == starts.size(),
+            "rejecting the fixed driver's replacement discarded its placement and corridor");
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Check that rejecting a complete path preserves the mapped Takeoff for later branches.
+// Check that rejecting a path or its fixed driver replacement preserves the mapped Takeoff.
 // Called by case12() after the reverse transit cases.
 
 // Verify angle-ranked ingress and bounded handling of busy reverse arrivals.

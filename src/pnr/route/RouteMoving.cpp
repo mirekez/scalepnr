@@ -12523,7 +12523,7 @@ bool RouteDesign::driverMoving(
                         accept_candidate_path,
                         &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit,
                         prefer_shallow_placement, initial_depth,
-                        install_reached ? &reached_driver : nullptr);
+                        install_reached ? &reached_driver : nullptr, fixed_placement);
                     free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;

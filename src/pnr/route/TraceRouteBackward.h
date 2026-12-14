@@ -34,6 +34,7 @@ struct TraceRouteBackward
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
     std::optional<fpga::Coord> fixed_driver_position;
+    bool fixed_driver_retrace = false;
     RouteOvershoot overshoot;
     const RouteLandingOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
@@ -315,6 +316,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop,
     size_t hop_limit = std::numeric_limits<size_t>::max(),
     bool prefer_shallow_placement = false, size_t initial_moving_depth = 0,
-    const TraceRouteBackward::ReachedDriver *try_reached_driver = nullptr);
+    const TraceRouteBackward::ReachedDriver *try_reached_driver = nullptr,
+    bool fixed_driver_retrace = false);
 
 } // namespace pnr
