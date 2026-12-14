@@ -849,6 +849,12 @@ share the allowance. A single-binding proof has up to 4,000 states.
 An enclosing replacement allowance still applies to nested probes.
 A refused candidate leaves its owners in place and the next candidate
 keeps the enclosing connection deadline.
+When a short driver placement trace uses a free Takeoff and occupied
+Grounding, the first fixed retrace checks that arrival and input pin
+against the live placement before searching deeper for occupied Takeoffs.
+The short retrace uses the placement trace's JUMP depth. The router must
+prove all replacement routes before committing the result. A refused
+replacement returns to the usual search for a different Grounding.
 When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
 first check for one bounded replacement between the existing prefix and
 the shared downstream DST. This check uses part of the candidate's
