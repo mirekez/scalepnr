@@ -16,32 +16,6 @@ namespace
 using namespace fpga;
 namespace numeric = fpga::numeric_window_replay;
 
-void restoreLocalPredecessorOrder(Device &device, const Json::Value &capture)
-{
-    for (const auto &row : capture["incoming_locals"])
-    {
-        const auto at = numeric::coord(row);
-        const BackwardLocalKey key{at.x, at.y, CBNodeNameType(numeric::number(row, 2)),
-                                   numeric::number(row, 3)};
-        auto &sources = device.incoming_local_sources.at(key);
-        const auto &ordered = row[4];
-        require(sources.size() == ordered.size(), "captured LOCAL predecessor count changed");
-        for (Json::ArrayIndex i = 0; i < ordered.size(); ++i)
-        {
-            const auto from = numeric::coord(ordered[i]);
-            const int local = numeric::number(ordered[i], 2);
-            const auto match = std::ranges::find_if(sources.begin() + i, sources.end(),
-                [&](const BackwardLocalSource &source)
-                { return source.tile->coord == from && source.local == local; });
-            require(match != sources.end(), "captured LOCAL predecessor is absent from the replay");
-            std::iter_swap(sources.begin() + i, match);
-        }
-    }
-}
-// Restore the captured visitation order while checking each LOCAL predecessor against the rebuilt fabric.
-// Called by case887() after Device::populateReverseRoutingTopology().
-// Each destination owns an ordered list of predecessors that a bitmask cannot represent.
-
 void checkTileNeighbors(Device &device)
 {
     for (const Tile &source : device.tile_grid)
@@ -98,7 +72,7 @@ void case887()
     auto &device = Device::current();
     numeric::loadFabricWindow(device, capture, numeric::coord(capture["size"]), {0, 0});
     device.populateReverseRoutingTopology();
-    restoreLocalPredecessorOrder(device, capture);
+    numeric::restoreLocalPredecessorOrder(device, capture["incoming_locals"]);
     checkTileNeighbors(device);
     const auto &layout = capture["jump_layout"];
     device.jumps_stay_on_routing_tiles = numeric::number(layout, 0) != 0;
