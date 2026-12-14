@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -78,7 +79,7 @@ void checkRemoteTrunkBeforeDriverMove(bool recursive_input)
         router.moving_trunks_stage = true;
         router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
         const auto before = work(Engine::moving_destination);
-        require(!traceMovingConnection(router, task),
+        require(!tracePlacedMovingFixture(router, task),
                 "the original driver unexpectedly reached the sink");
         const auto expanded = work(Engine::moving_destination) - before;
         require(expanded > fixed_trace_budget && expanded <= initial_moving_placement_states + 40,

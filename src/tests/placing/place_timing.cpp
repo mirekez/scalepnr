@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Device.h"
 #include "PlaceDesign.h"
 #include "PlaceSwapping.h"
@@ -706,14 +707,14 @@ void combinational_critical_path_uses_cell_and_wire_delays()
         }
     }
     auto benchmark = [&](bool reuse) {
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = scalepnr::ElapsedClock::now();
         for (int trial = 0; trial < 10000; ++trial) {
             near_source->coord.x = (trial * 7) % 12;
             if (reuse) prepared.evaluate(targets);
             else estimator.evaluateSetupTiming(targets);
         }
         return std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start).count();
+            scalepnr::ElapsedClock::now() - start).count();
     };
     const double reference_ms = benchmark(false);
     const double prepared_ms = benchmark(true);
@@ -1624,10 +1625,10 @@ void oversized_pre_smearing_scales_with_bunch_size()
     placer.aspect_x = 1;
     placer.aspect_y = 1;
 
-    auto started = std::chrono::steady_clock::now();
+    auto started = scalepnr::ElapsedClock::now();
     pnr::PlacePreSmearResult result = placer.preSmearBunches(cells);
     double elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
+        scalepnr::ElapsedClock::now() - started).count();
     require(result.failed_bunches == 0
                 && result.reserved_cells == cell_count,
             "large pre-smear bunch was not reserved");
@@ -1929,10 +1930,10 @@ void traversal_work_is_near_linear()
     }
 
     pnr::PlaceTiming estimator;
-    auto started = std::chrono::steady_clock::now();
+    auto started = scalepnr::ElapsedClock::now();
     pnr::PlaceTimingAnalysis analysis = estimator.analyze(timings);
     double elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
+        scalepnr::ElapsedClock::now() - started).count();
     require(analysis.endpoints == endpoint_count,
             "performance traversal lost timing endpoints");
     require(analysis.evaluated_edges == endpoint_count,
@@ -1965,7 +1966,7 @@ void timing_search_defers_to_sparse_region_fallback()
     placer.fpga_height = placer.fpga->size_height;
     placer.aspect_x = 1;
     placer.aspect_y = 1;
-    placer.place_started = std::chrono::steady_clock::now();
+    placer.place_started = scalepnr::ElapsedClock::now();
     placer.place_next_report = placer.place_started + std::chrono::hours(1);
     placer.preparePlaceCandidates();
 
@@ -2014,7 +2015,7 @@ void shared_input_tile_reuse_is_independent_of_fanout_size()
     placer.fpga_height = placer.fpga->size_height;
     placer.aspect_x = 1;
     placer.aspect_y = 1;
-    placer.place_started = std::chrono::steady_clock::now();
+    placer.place_started = scalepnr::ElapsedClock::now();
     placer.place_next_report = placer.place_started + std::chrono::hours(1);
     placer.rebuildSharedInputTileIndex(sinks);
     placer.place_tile_trials = 0;

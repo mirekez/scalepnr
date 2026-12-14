@@ -103,22 +103,36 @@ namespace pnr
 bool appendLocalGrounding(Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
-    const auto busy_locals = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
-    if (busy_locals.testBit(pin))
+    if (pin < 0 || pin >= CB_MAX_NODES)
         return false;
-    if (start == pin)
+    return appendLocalGrounding(tile, CB_NODE_LOCAL, start, NodeMask{0, 1} << pin,
+                                reserved_joints, path);
+}
+// Materialize an ordinary LOCAL-to-LOCAL path inside one Crossbar.
+// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
+
+bool appendLocalGrounding(Tile &tile, CBNodeNameType kind, int start,
+                          const NodeMask &pins, const NodeMask &reserved_joints, std::vector<Wire> &path)
+{
+    if (start < 0 || start >= CB_MAX_NODES)
+        return false;
+    const auto busy_locals = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
+    const auto free_pins = pins & ~busy_locals;
+    if (free_pins == NodeMask{})
+        return false;
+    if (kind == CB_NODE_LOCAL && free_pins.testBit(start))
         return true;
-    if (tile.input_local_reservations.contains(start))
+    if (kind == CB_NODE_LOCAL && tile.input_local_reservations.contains(start))
         return false;
 
     const auto busy_joints = tile.cb.joint_busy.nodes | reserved_joints;
-    const auto nodes = searchLocalEndpointPath(tile, pin, NodeMask{0, 1} << start,
+    const auto nodes = localSearch(tile, kind, NodeMask{0, 1} << start, free_pins,
         [&](const LocalEndpointNode &node)
         {
             if (node.type == CB_NODE_JOINT)
                 return !busy_joints.testBit(node.value);
             return !busy_locals.testBit(node.value) &&
-                   (node.value == pin || !tile.input_local_reservations.contains(node.value));
+                   (free_pins.testBit(node.value) || !tile.input_local_reservations.contains(node.value));
         });
     if (nodes.empty())
         return false;
@@ -134,14 +148,14 @@ bool appendLocalGrounding(Tile &tile, int start, int pin,
         edge.from_node = from.value;
         edge.to_node_type = to.type;
         edge.to_node = to.value;
-        if (index == 1)
+        if (index == 1 && kind == CB_NODE_LOCAL)
             edge.local = start;
     }
 
     return true;
 }
-// Materialize a free path from a reached LOCAL to a mapped input in the same Crossbar.
-// Called by traceFixedConnection() and traceMovingConnection().
+// Materialize the free LOCAL and JOINT suffix returned by localSearch().
+// Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
 // Each arc must record its two typed nodes in route order.
 namespace
 {
@@ -1269,6 +1283,62 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
 }
 // Compare physical step identity across route construction, storage and retry.
 // Called by route ownership and shared-prefix helpers, Moving retries and preemption replacement.
+
+// Match one compact JUMP to its ordered local arcs and resolved SRC-to-DST edge.
+// Called by samePhysicalPath() when a retrace switches between compact and typed storage.
+static bool consumeTypedJump(const Wire &hop, std::span<const Wire> &edges)
+{
+    if (hop.type != Wire::WIRE_CROSSBAR || hop.jump < 0 || hop.dst < 0 || hop.local < 0)
+        return false;
+    auto type = hop.pos == route_detail::ROUTE_POS_SOURCE ? CB_NODE_LOCAL : CB_NODE_DST;
+    int node = hop.local;
+    const auto consume = [&](CBNodeNameType next_type, int next, Coord to, int jump = -1)
+    {
+        if (edges.empty())
+            return false;
+        const auto &edge = edges.front();
+        if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.from != hop.from || edge.to != to ||
+            edge.from_node_type != type || edge.from_node != node ||
+            edge.to_node_type != next_type || edge.to_node != next || edge.route_jump != jump)
+            return false;
+        edges = edges.subspan(1);
+        type = next_type;
+        node = next;
+        return true;
+    };
+    // Match and advance exactly one directed edge, retaining the resolved JUMP identifier.
+    // Called by consumeTypedJump() for each JOINT, SRC and DST in traversal order.
+    return (hop.joint2 < 0 || consume(CB_NODE_JOINT, hop.joint2, hop.from)) &&
+           (hop.joint < 0 || consume(CB_NODE_JOINT, hop.joint, hop.from)) &&
+           consume(CB_NODE_SRC, hop.jump, hop.from) &&
+           consume(CB_NODE_DST, hop.dst, hop.to, hop.route_jump);
+}
+
+// Compare complete Moving candidates without changing fragment ownership or allocating a second route.
+// Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
+// A compact JUMP can correspond to several directed edges, so the two spans advance independently.
+bool samePhysicalPath(std::span<const Wire> left, std::span<const Wire> right)
+{
+    while (!left.empty() && !right.empty())
+    {
+        const Wire &a = left.front();
+        const Wire &b = right.front();
+        if (a.type == b.type)
+        {
+            if (!samePhysicalFragment(a, b))
+                return false;
+            left = left.subspan(1);
+            right = right.subspan(1);
+        }
+        else if (consumeTypedJump(a, right))
+            left = left.subspan(1);
+        else if (consumeTypedJump(b, left))
+            right = right.subspan(1);
+        else
+            return false;
+    }
+    return left.empty() && right.empty();
+}
 
 // Query surviving geometry once per Tile, preserving shared and landing leases.
 // Called by afterTileVisit() and firstTileFragment().

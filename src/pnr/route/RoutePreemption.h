@@ -578,6 +578,13 @@ tryGroundingReplacement(const GroundingReplacement &request);
 namespace pnr
 {
 
+struct RouteDesign;
+
+// Identify occupants protected by the current routing transaction or any enclosing request.
+// Called by Moving's input Grounding allocation and by endpoint preemption checks.
+bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
+                                const rtl::NetRouteBinding &binding);
+
 // Validate and lease physical resources without applying directional search marks.
 // Called by commitPreparedRoute().
 bool leasePreparedJump(fpga::CBState &cb, int dst, int src, int joint,

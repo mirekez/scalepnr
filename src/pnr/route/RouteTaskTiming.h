@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ElapsedClock.h"
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -92,7 +93,7 @@ class RouteTaskTiming
     size_t forward_expanded = 0;
 
   private:
-    using Clock = std::chrono::steady_clock;
+    using Clock = scalepnr::ElapsedClock;
     inline static thread_local size_t sequence = 0;
     RouteTaskTiming *parent;
     std::string_view phase, route;
@@ -167,7 +168,7 @@ struct RouteWatchdogDiagnostics
 class RouteProgressWatchdog
 {
   public:
-    using Clock = std::chrono::steady_clock;
+    using Clock = scalepnr::ElapsedClock;
     static constexpr unsigned default_low_progress_windows = 10;
 
     // Initialize the progress window for a routing stage.
@@ -286,7 +287,7 @@ class RouteStageTimeCharge
     // Start charging scheduler time to the current stage.
     // Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
     explicit RouteStageTimeCharge(double &stage_seconds)
-        : stage_seconds(stage_seconds), start(std::chrono::steady_clock::now())
+        : stage_seconds(stage_seconds), start(scalepnr::ElapsedClock::now())
     {
     }
 
@@ -307,7 +308,7 @@ class RouteStageTimeCharge
         }
 
         elapsed = std::chrono::duration<double>(
-                      std::chrono::steady_clock::now() - start)
+                      scalepnr::ElapsedClock::now() - start)
                       .count();
         stage_seconds += elapsed;
         active = false;
@@ -316,7 +317,7 @@ class RouteStageTimeCharge
 
   private:
     double &stage_seconds;
-    std::chrono::steady_clock::time_point start;
+    scalepnr::ElapsedClock::time_point start;
     double elapsed = 0.0;
     bool active = true;
 };

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -20,16 +21,20 @@ static void checkHeldPlacementCorridor(fpga::Coord relocated, std::optional<fpga
     const pnr::RouteOvershoot overshoot{
         .tiles = overshoot_tiles,
         .held_sink = bounded ? std::optional{sink} : std::nullopt};
-    const auto route = pnr::traceBackwardToTakeoff(
-        mesh.tile(sink), NodeMask{0, 1} << input_local, original, index,
-        [&](Tile &, int, pnr::BackwardTakeoffChoice &choice)
-        {
-            ++probes;
-            choice.local = output_local;
-            return true;
-        }, {}, nullptr, nullptr, work_left,
-        [&](Tile &tile) { return tile.coord == relocated; },
-        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &work_left, {}, overshoot);
+    const auto route = runIsolatedMovingTrace(mesh.router, request.net_name, [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(
+            mesh.tile(sink), NodeMask{0, 1} << input_local, original, index,
+            [&](Tile &, int, pnr::BackwardTakeoffChoice &choice)
+            {
+                ++probes;
+                choice.local = output_local;
+                return true;
+            }, stop, nullptr, nullptr, work_left,
+            [&](Tile &tile) { return tile.coord == relocated; },
+            Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &work_left, {}, overshoot);
+    });
     require(route.success == should_connect, "the held relocation used the wrong search corridor");
     require(probes == (should_connect ? 1u : 0u), "the relocation probe ran outside its corridor");
     if (should_connect)
@@ -71,16 +76,20 @@ void case878()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     constexpr size_t allowance = full_search_states_per_hop;
     size_t remaining = allowance;
-    const auto route = pnr::traceBackwardToTakeoff(
-        mesh.tile(sink), NodeMask{0, 1} << input_local, origin, index,
-        [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
-        {
-            choice.local = output_local;
-            return tile.coord == relocated && src == expected[1].jump;
-        }, {}, nullptr, nullptr, allowance,
-        [&](Tile &tile) { return tile.coord == relocated; },
-        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &remaining, {}, {},
-        full_search_states_per_hop, std::numeric_limits<size_t>::max(), true);
+    const auto route = runIsolatedMovingTrace(mesh.router, request.net_name, [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(
+            mesh.tile(sink), NodeMask{0, 1} << input_local, origin, index,
+            [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+            {
+                choice.local = output_local;
+                return tile.coord == relocated && src == expected[1].jump;
+            }, stop, nullptr, nullptr, allowance,
+            [&](Tile &tile) { return tile.coord == relocated; },
+            Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &remaining, {}, {},
+            full_search_states_per_hop, std::numeric_limits<size_t>::max(), true);
+    });
     require(route.success, "the angle-favored detour spent the allowance before the short driver placement");
     require(allowance - remaining == route.expansions_used && remaining != 0,
             "the relocation passes did not share the state allowance");

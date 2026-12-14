@@ -1,11 +1,111 @@
 #include "LocalSearch.h"
 
+#include <algorithm>
+
 #include "Tile.h"
 #include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
 #include "SearchNodeMask.h"
 
 namespace pnr
 {
+
+// Search one Crossbar from a retained terminal or a set of mapped LOCAL roots.
+// Called by appendLocalGrounding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
+std::vector<LocalEndpointNode> localSearch(
+    const fpga::Tile &tile, fpga::CBNodeNameType root_type, const NodeMask &roots,
+    const NodeMask &pins, absl::FunctionRef<bool(const LocalEndpointNode &)> available,
+    size_t *root_count, size_t *visited_count)
+{
+    using namespace fpga;
+    if (!tile.cb_type || roots == NodeMask{} || pins == NodeMask{} ||
+        (root_type != CB_NODE_LOCAL && root_type != CB_NODE_JOINT && root_type != CB_NODE_DST))
+        return {};
+
+    RouteSearchBudget budget{"localSearch"};
+    RouteSearchBudget::enterSearch(&budget);
+    const auto &cb = *tile.cb_type;
+    std::vector<LocalEndpointNode> path;
+    NodeMask explored_locals, explored_joints;
+    // Build only the successful path, in reverse order as the recursive calls return.
+    // Called by localSearch() at each root and recursively at free intermediate nodes.
+    const auto walk = [&](const auto &self, LocalEndpointNode node, int remaining) -> bool
+    {
+        if (RouteSearchBudget::expired(&budget) || !routeSearchHasStackRoom())
+            return false;
+        if (visited_count)
+            ++*visited_count;
+        if (node.type == CB_NODE_LOCAL && pins.testBit(node.value))
+        {
+            path.push_back(node);
+            return true;
+        }
+        const auto &locals = node.type == CB_NODE_LOCAL ? cb.local_local.get(node.value).nodes :
+                             node.type == CB_NODE_JOINT ? cb.joint_local.get(node.value).nodes :
+                                                         cb.dst_local.get(node.value).nodes;
+        if (forEachSearchNode(cb, CB_NODE_LOCAL, locals & pins, [&](int pin)
+        {
+            const LocalEndpointNode target{CB_NODE_LOCAL, pin};
+            if (!available(target))
+                return false;
+            path.push_back(target);
+            path.push_back(node);
+            return true;
+        }))
+            return true;
+        if (remaining == 1)
+            return false;
+
+        // A shorter prefix can leave more depth for the same node on a bounded pass.
+        // Called by walk() for the LOCAL and JOINT successor masks.
+        const auto visit = [&](CBNodeNameType kind, const NodeMask &nodes, NodeMask &explored)
+        {
+            return forEachSearchNode(cb, kind, nodes & ~explored, [&](int id)
+            {
+                const LocalEndpointNode next{kind, id};
+                if (explored.testBit(id) || !available(next))
+                    return false;
+                explored.setBit(id);
+                if (self(self, next, remaining > 0 ? remaining - 1 : -1))
+                {
+                    path.push_back(node);
+                    return true;
+                }
+                if (remaining > 0)
+                    explored.clearBit(id);
+                return false;
+            });
+        };
+        const auto &joints = node.type == CB_NODE_LOCAL ? cb.local_joint.get(node.value).nodes :
+                             node.type == CB_NODE_JOINT ? cb.joint_joint.get(node.value).nodes :
+                                                         cb.dst_joint.get(node.value).nodes;
+        return visit(CB_NODE_LOCAL, locals, explored_locals) ||
+               visit(CB_NODE_JOINT, joints, explored_joints);
+    };
+
+    if (root_count)
+        roots.for_each_set_bit([&](int) { ++*root_count; return false; });
+    // Try compact connections across all roots before the exhaustive pass.
+    for (int limit : {1, 2, 3, -1})
+    {
+        explored_locals = {};
+        explored_joints = {};
+        if (forEachSearchNode(cb, root_type, roots, [&](int root)
+        {
+            if (root_type != CB_NODE_DST)
+            {
+                auto &seen = root_type == CB_NODE_LOCAL ? explored_locals : explored_joints;
+                if (seen.testBit(root))
+                    return false;
+                seen.setBit(root);
+            }
+            return walk(walk, {root_type, root}, limit);
+        }))
+            break;
+    }
+    std::ranges::reverse(path);
+    return path;
+}
 
 // Enumerate the compact paths for an exact LOCAL and SRC or DST.
 // Called by localSearch() and localSearchEntries().

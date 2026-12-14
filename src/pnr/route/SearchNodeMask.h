@@ -16,6 +16,15 @@ bool packSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
 {
     if (!type.node_banks_valid)
         return false;
+    if (begin == 0 && end >= NodeMask::bit_count)
+        return !source.for_each_set_bit([&](int node)
+        {
+            const int bit = type.bankNodeNumber(kind, node);
+            if (bit < 0)
+                return true;
+            packed.setBit(bit);
+            return false;
+        });
     for (int node = source.nextSetBit(begin); node >= 0 && node < end;
          node = source.nextSetBit(node + 1))
     {

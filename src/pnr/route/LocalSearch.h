@@ -14,6 +14,19 @@ struct Tile;
 namespace pnr
 {
 
+struct LocalEndpointNode
+{
+    fpga::CBNodeNameType type = fpga::CB_NODE_LOCAL;
+    int value = -1;
+};
+
+// Find a path from an existing LOCAL, JOINT or DST to an input through free LOCALs and JOINTs.
+// Called by appendLocalGrounding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
+std::vector<LocalEndpointNode> localSearch(
+    const fpga::Tile &tile, fpga::CBNodeNameType root_type, const NodeMask &roots,
+    const NodeMask &pins, absl::FunctionRef<bool(const LocalEndpointNode &)> available,
+    size_t *root_count = nullptr, size_t *visited_count = nullptr);
+
 enum class LocalSearchDirection
 {
     output,

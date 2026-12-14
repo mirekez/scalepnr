@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "SourceInputFixture.h"
 #include "RouteMoving.h"
 
@@ -63,7 +64,7 @@ void source_input_preflight_regression(bool connect_second) {
     router.route_preemption_enabled = false;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
     router.route_stage_deadline_enabled = true;
-    router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() + std::chrono::seconds(10);
     pnr::RouteDesign::RouteTask task{source,f.sink,output,"Q","I0","output_signal"};
     task.endpoints_prepared = true;
     std::ostringstream log;

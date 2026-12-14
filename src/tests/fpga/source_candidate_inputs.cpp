@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
@@ -676,7 +677,7 @@ void moving_fixed_sink_task_relocation_regression() {
     if (mode == 3) f.source->outline.fixed = f.source->pnr_completed = true;
     if (mode == 4) {
       router.route_stage_deadline_enabled = true;
-      router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+      router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
     }
     bool done = false;
     std::string failure;
@@ -774,7 +775,7 @@ void moving_fixed_sink_source_relocation_regression() {
     if(mode==2) f.source->outline.fixed=f.source->pnr_completed=true;
     if(mode==3) {
       router.route_stage_deadline_enabled=true;
-      router.route_stage_deadline=std::chrono::steady_clock::now()-std::chrono::seconds(1);
+      router.route_stage_deadline=scalepnr::ElapsedClock::now()-std::chrono::seconds(1);
     }
     bool moved=false;std::string reason;
     const bool done=mode==0 ? router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved)
@@ -908,7 +909,7 @@ void moving_source_timeout_diagnostics_regression() {
   // No sleep, shortened search budget, or altered clock is needed to check
   // the half-open last-100-ms window and the real source-input diagnostic.
   using namespace std::chrono;
-  const auto deadline=steady_clock::time_point{}+seconds(10);
+  const auto deadline=scalepnr::ElapsedClock::time_point{}+seconds(10);
   require(!pnr::sourceTimeoutDiagnosticWindow(true,true,deadline,deadline-milliseconds(101),milliseconds(100)) &&
       pnr::sourceTimeoutDiagnosticWindow(true,true,deadline,deadline-milliseconds(100),milliseconds(100)) &&
       pnr::sourceTimeoutDiagnosticWindow(true,true,deadline,deadline-milliseconds(1),milliseconds(100)) &&
@@ -928,7 +929,7 @@ void moving_source_timeout_diagnostics_regression() {
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   router.route_stage_deadline_enabled=true;
-  router.route_stage_deadline=steady_clock::now()+seconds(10);
+  router.route_stage_deadline=scalepnr::ElapsedClock::now()+seconds(10);
   std::ostringstream out;
   struct Capture {
     std::streambuf *old;

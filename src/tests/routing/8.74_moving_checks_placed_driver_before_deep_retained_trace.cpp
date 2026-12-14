@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -23,7 +24,7 @@ static void checkPlacedDriverBeforeDeepTrace(bool free_takeoff)
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
-    require(traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation),
+    require(tracePlacedMovingFixture(router, task, true, MovingForwardProbe::before_endpoint_relocation),
             "the held input could not reach its placed driver");
     const auto &path = mesh.route(task);
     if (free_takeoff)

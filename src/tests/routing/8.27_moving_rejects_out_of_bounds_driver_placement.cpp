@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -28,12 +29,16 @@ void case827()
     // Supply two valid placements whose traced suffixes have different physical bounds.
     // Called by traceBackwardToTakeoff() at an eligible Takeoff.
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    auto result = pnr::traceBackwardToTakeoff(
-        mesh.tile(sink), NodeMask{0, 1} << input_local, old_heading, index,
-        place_driver, {}, nullptr, nullptr, 2000, [&](Tile &tile)
-        {
-            return tile.coord == legal_driver || tile.coord == illegal_driver;
-        }, Engine::moving_trunk);
+    auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+        return pnr::traceBackwardToTakeoff(
+            mesh.tile(sink), NodeMask{0, 1} << input_local, old_heading, index,
+            place_driver, stop, nullptr, nullptr, 2000, [&](Tile &tile)
+            {
+                return tile.coord == legal_driver || tile.coord == illegal_driver;
+            }, Engine::moving_trunk);
+    });
     require(result.success && !offered_illegal_driver,
             "Moving offered a driver whose traced route would fail the fixed JUMP bounds");
     expectPath(result.fragments, expected);

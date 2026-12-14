@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 
@@ -56,7 +57,7 @@ static void checkLaterTakeoff(bool direct_corridor)
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     const auto before = work(Engine::backward_join);
     const auto before_forward = work(Engine::moving_destination);
-    require(traceMovingConnection(router, task), "earlier Takeoffs spent all of the later Takeoff's Grounding work");
+    require(tracePlacedMovingFixture(router, task), "earlier Takeoffs spent all of the later Takeoff's Grounding work");
     const auto expanded = work(Engine::backward_join) - before;
     require(expanded <= 5 * full_search_states_per_hop,
             "the placed driver exceeded its shared Grounding allowance");

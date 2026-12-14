@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include "../routing/Mesh.h"
@@ -87,7 +88,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
   router.route_progress_remaining_tasks = peer_required ? 2 : 1;
   router.route_stage_deadline_enabled = true;
   router.route_stage_deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      scalepnr::ElapsedClock::now() + std::chrono::seconds(2);
   router.indexSourceRoute(net_a, a, "O");
   router.indexSourceRoute(net_b, b, "O");
   pnr::RouteDesign::RouteTask task_a{a, a_sink, net_a, "O", "CE",

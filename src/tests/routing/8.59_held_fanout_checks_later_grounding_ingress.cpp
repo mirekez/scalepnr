@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 
@@ -53,7 +54,7 @@ void case859()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
     const auto before = work(Engine::backward_join);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(tracePlacedMovingFixture(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the first Grounding ingress hid the later route to the retained branch");
     require(work(Engine::backward_join) - before < full_search_states_per_hop / 2,
             "the nearby pass spent its remaining allowance before joining the branch");

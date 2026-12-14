@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Device.h"
 #include "Element.h"
 #include "EstimateDesign.h"
@@ -2252,7 +2253,7 @@ struct PlacementPuzzle
 
 void runPuzzle(PuzzleParameters parameters)
 {
-    auto generated_started = std::chrono::steady_clock::now();
+    auto generated_started = scalepnr::ElapsedClock::now();
     PlacementPuzzle puzzle(parameters);
     pnr::PlaceTimingAnalysis generated = puzzle.closeGeneratedTiming();
     require(generated.endpoints > 0,
@@ -2262,7 +2263,7 @@ void runPuzzle(PuzzleParameters parameters)
     puzzle.printRequestedMarkerTiming("Generated", generated);
     puzzle.reportClockDomains("Generated", generated);
     double generated_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - generated_started).count();
+        scalepnr::ElapsedClock::now() - generated_started).count();
 
     size_t capacity = static_cast<size_t>(parameters.size*parameters.size)
         * kCellsPerTile;
@@ -2285,10 +2286,10 @@ void runPuzzle(PuzzleParameters parameters)
 
     puzzle.clearPlacement();
 
-    auto estimate_started = std::chrono::steady_clock::now();
+    auto estimate_started = scalepnr::ElapsedClock::now();
     puzzle.tech.estimate.estimateDesign(puzzle.tech.design);
     double estimate_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - estimate_started).count();
+        scalepnr::ElapsedClock::now() - estimate_started).count();
     require(!puzzle.tech.estimate.data_outs.empty(),
             "Estimate produced no placing bunches");
     puzzle.printEstimateStats();
@@ -2412,7 +2413,7 @@ void runPuzzle(PuzzleParameters parameters)
                     : "SCALEPNR_OUTLINE_REFERENCE_UNCLIPPED_PROPAGATION";
                 if(reference) setenv(control,"1",1);
                 else unsetenv(control);
-                auto started=std::chrono::steady_clock::now();
+                auto started=scalepnr::ElapsedClock::now();
                 auto analysis=run_outline();
                 puzzle.validateFixedIobs();
                 require(analysis.endpoints==generated.endpoints && analysis.unplaced_edges==0,
@@ -2423,7 +2424,7 @@ void runPuzzle(PuzzleParameters parameters)
                           << " WNS=" << analysis.worst_slack_ns
                           << " TNS=" << analysis.total_negative_slack_ns
                           << " violations=" << analysis.violated_endpoints
-                          << " elapsed_s=" << std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count()
+                          << " elapsed_s=" << std::chrono::duration<double>(scalepnr::ElapsedClock::now()-started).count()
                           << '\n';
                 auto worst=std::ranges::min_element(analysis.endpoint_details,{},&pnr::PlaceTimingEndpoint::slack_ns);
                 if(worst!=analysis.endpoint_details.end())
@@ -2455,10 +2456,10 @@ void runPuzzle(PuzzleParameters parameters)
         require(false,"Outline comparison requires fork support");
 #endif
     }
-    auto outline_started = std::chrono::steady_clock::now();
+    auto outline_started = scalepnr::ElapsedClock::now();
     auto outline_timing = run_outline();
     double outline_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - outline_started).count();
+        scalepnr::ElapsedClock::now() - outline_started).count();
     std::cout << "\nPLACING_PUZZLE_STAGE stage=Outline elapsed_s="
               << outline_seconds
               << " worst_slack_ns=" << outline_timing.worst_slack_ns
@@ -2581,11 +2582,11 @@ void runPuzzle(PuzzleParameters parameters)
     }
     outline_timing = {}; // Do not retain the diagnostic timing graph in normal runs.
 
-    auto place_started = std::chrono::steady_clock::now();
+    auto place_started = scalepnr::ElapsedClock::now();
     puzzle.tech.place.record_timing_history = true;
     puzzle.tech.place.placeDesign(puzzle.tech.estimate.data_outs);
     double place_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - place_started).count();
+        scalepnr::ElapsedClock::now() - place_started).count();
     puzzle.checkFinalPlacement();
     puzzle.capturePlacedCells();
     pnr::PlaceTiming place_design_timing;
@@ -2602,7 +2603,7 @@ void runPuzzle(PuzzleParameters parameters)
 
     pnr::PlaceTiming final_timing;
     final_timing.tech = &puzzle.tech;
-    auto timing_started = std::chrono::steady_clock::now();
+    auto timing_started = scalepnr::ElapsedClock::now();
     puzzle.tech.timings.calculateTimings();
     pnr::PlaceTimingAnalysis final = final_timing.analyze(puzzle.tech.timings);
     if (final.violated_endpoints != 0) {
@@ -2622,7 +2623,7 @@ void runPuzzle(PuzzleParameters parameters)
             puzzle.tech.place.movement_snapshot_cells, filename);
     }
     double timing_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - timing_started).count();
+        scalepnr::ElapsedClock::now() - timing_started).count();
     std::cout << "PLACING_PUZZLE_STAGE stage=PlaceTiming elapsed_s="
               << timing_seconds
               << " endpoints=" << final.endpoints
@@ -2792,7 +2793,7 @@ void runPuzzle(PuzzleParameters parameters)
         require(false, "Sorting center comparison requires fork support");
 #endif
     }
-    auto sorting_started = std::chrono::steady_clock::now();
+    auto sorting_started = scalepnr::ElapsedClock::now();
     pnr::PlaceSortingResult sorting = puzzle.tech.sorting.run(
         puzzle.tech.timings);
     final = sorting.after;
@@ -2806,7 +2807,7 @@ void runPuzzle(PuzzleParameters parameters)
             puzzle.tech.place.movement_snapshot_cells, filename);
     }
     double sorting_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - sorting_started).count();
+        scalepnr::ElapsedClock::now() - sorting_started).count();
     std::cout << "PLACING_PUZZLE_STAGE stage=PlaceSorting elapsed_s="
               << sorting_seconds
               << " violations=" << sorting.before.violated_endpoints
@@ -2910,7 +2911,7 @@ void runPuzzle(PuzzleParameters parameters)
     // their five-minute limit. PlaceSwapping exits cleanly with the remaining
     // time after generation, Outline, PlaceDesign, and PlaceTiming.
     double elapsed_before_swapping = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - generated_started).count();
+        scalepnr::ElapsedClock::now() - generated_started).count();
     double test_budget_seconds = parameters.size >= 100 ? 595.0 : 295.0;
     swap_config.maximum_runtime_seconds =
         std::max(1.0, test_budget_seconds - elapsed_before_swapping);
@@ -3125,7 +3126,7 @@ void runPuzzle(PuzzleParameters parameters)
             if (child == 0) {
                 puzzle.tech.swapping.config = baseline_config;
                 variant.apply(puzzle.tech.swapping.config);
-                auto variant_started = std::chrono::steady_clock::now();
+                auto variant_started = scalepnr::ElapsedClock::now();
                 pnr::PlaceSwappingResult result =
                     puzzle.tech.swapping.run(puzzle.tech.timings);
                 puzzle.checkFinalPlacement();
@@ -3140,7 +3141,7 @@ void runPuzzle(PuzzleParameters parameters)
                     }
                 }
                 double elapsed = std::chrono::duration<double>(
-                    std::chrono::steady_clock::now()
+                    scalepnr::ElapsedClock::now()
                         - variant_started).count();
                 std::cout
                     << "PLACING_PUZZLE_SWAP_SWEEP_RESULT"
@@ -3189,7 +3190,7 @@ void runPuzzle(PuzzleParameters parameters)
 #endif
     }
 
-    auto swapping_started = std::chrono::steady_clock::now();
+    auto swapping_started = scalepnr::ElapsedClock::now();
     pnr::PlaceSwappingResult swapping =
         puzzle.tech.swapping.run(puzzle.tech.timings);
     final = swapping.after;
@@ -3204,7 +3205,7 @@ void runPuzzle(PuzzleParameters parameters)
             puzzle.tech.place.movement_snapshot_cells, filename);
     }
     double swapping_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - swapping_started).count();
+        scalepnr::ElapsedClock::now() - swapping_started).count();
     std::cout << "\nPLACING_PUZZLE_STAGE stage=PlaceSwapping elapsed_s="
               << swapping_seconds
               << " violations=" << swapping.before.violated_endpoints

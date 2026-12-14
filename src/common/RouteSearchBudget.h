@@ -1,16 +1,12 @@
 #pragma once
 
+#include "ElapsedClock.h"
+
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-
-#if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
-#include <cpuid.h>
-#include <x86intrin.h>
-#endif
 
 namespace pnr
 {
@@ -23,7 +19,7 @@ struct RouteSearchTimeout : std::runtime_error
 // Bound one search root and the recursive calls that use its budget.
 struct RouteSearchBudget
 {
-    using SteadyClock = std::chrono::steady_clock;
+    using Clock = scalepnr::ElapsedClock;
     using TimeoutHandler = void (*)(std::string_view);
     inline static thread_local TimeoutHandler report_timeout = nullptr;
 
@@ -38,8 +34,7 @@ struct RouteSearchBudget
         {
             if (!active)
             {
-                const auto &configuration = clock();
-                deadline = ticks(configuration) + timeout_seconds * configuration.ticks_per_second;
+                deadline = Clock::now() + std::chrono::seconds(timeout_seconds);
                 active = this;
             }
         }
@@ -60,7 +55,7 @@ struct RouteSearchBudget
         static void stop()
         {
             if (active)
-                active->deadline = 0;
+                active->deadline = {};
         }
         // Stop charging elapsed time once routing has entered failure reporting.
         // Called by RouteDesign::failRouting().
@@ -70,7 +65,7 @@ struct RouteSearchBudget
         inline static thread_local Connection *active = nullptr;
         TimeoutHandler report;
         void *request;
-        uint64_t deadline = 0;
+        Clock::time_point deadline{};
     };
 
     explicit RouteSearchBudget(std::string_view engine)
@@ -86,7 +81,7 @@ struct RouteSearchBudget
     {
         if (!budget || budget->started)
             return !expired(budget);
-        const auto now = ticks(clock());
+        const auto now = Clock::now();
         checkConnection(now);
         budget->start = now;
         budget->started = true;
@@ -95,21 +90,34 @@ struct RouteSearchBudget
     // Start the individual search clock and check the enclosing connection deadline.
     // Called by the recursive search engines at an expansion.
 
-    static bool expired(RouteSearchBudget *budget)
+    static bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
     {
-        if ((!Connection::active || !Connection::active->deadline) &&
-            (!budget || !budget->started))
+        if ((!Connection::active || Connection::active->deadline == Clock::time_point{}) &&
+            (!budget || !budget->started) && (!other || !other->started))
             return false;
-        const auto &configuration = clock();
-        const auto now = ticks(configuration);
+        const auto now = Clock::now();
+        return expiredAt(now, budget) || (other != budget && checkSearch(other, now));
+    }
+    // Check the enclosing connection and up to two search budgets with one clock reading.
+    // Called by the recursive engines, their root result checks and failure handling.
+
+    static bool expiredAt(Clock::time_point now, RouteSearchBudget *budget = nullptr)
+    {
         checkConnection(now);
+        return checkSearch(budget, now);
+    }
+    // Apply the connection and search deadlines to the caller's current timestamp.
+    // Called by expired(), Pause and RouteDesign::routeStageSearchCancelled().
+
+private:
+    static bool checkSearch(RouteSearchBudget *budget, Clock::time_point now)
+    {
         if (!budget || !budget->started)
             return false;
         if (!budget->timed_out)
         {
-            const auto search_now = budget->paused_at ? budget->paused_at : now;
-            budget->timed_out = search_now >= budget->start &&
-                search_now - budget->start >= configuration.ticks_per_second;
+            const auto search_now = budget->paused_at != Clock::time_point{} ? budget->paused_at : now;
+            budget->timed_out = search_now - budget->start >= std::chrono::seconds(1);
             if (budget->timed_out)
             {
                 std::fprintf(stderr, "ROUTE_SEARCH_TIMEOUT engine=%.*s limit_ms=1000\n",
@@ -123,21 +131,23 @@ struct RouteSearchBudget
 
         return budget->timed_out;
     }
-    // Throw when the connection or individual search first reaches its deadline.
-    // Called by the recursive engines, their root result checks and RouteDesign::routeStageSearchCancelled().
+    // Report the first expiration of an individual search, excluding paused time.
+    // Called by expired() and expiredAt().
 
+public:
     // Suspend the parent timer while a nested search or placement probe owns the call stack.
     // Called by the forward and backward traces and the occupied Grounding proof.
     class Pause
     {
     public:
         explicit Pause(RouteSearchBudget *parent)
-            : budget(parent && parent->started && !parent->paused_at ? parent : nullptr)
+            : budget(parent && parent->started && parent->paused_at == Clock::time_point{} ? parent : nullptr)
         {
             if (budget)
             {
-                expired(budget);
-                budget->paused_at = ticks(clock());
+                const auto now = Clock::now();
+                expiredAt(now, budget);
+                budget->paused_at = now;
             }
         }
         // Stop the caller's timer after checking its deadline at the direction change.
@@ -150,10 +160,10 @@ struct RouteSearchBudget
         {
             if (budget)
             {
-                const auto now = ticks(clock());
+                const auto now = Clock::now();
                 if (now >= budget->paused_at)
                     budget->start += now - budget->paused_at;
-                budget->paused_at = 0;
+                budget->paused_at = {};
             }
         }
         // Resume charging only the parent search once control returns to it.
@@ -171,63 +181,24 @@ struct RouteSearchBudget
     }
 
 private:
-    static void checkConnection(uint64_t now)
+    static void checkConnection(Clock::time_point now)
     {
         auto *connection = Connection::active;
-        if (!connection || !connection->deadline || now < connection->deadline)
+        if (!connection || connection->deadline == Clock::time_point{} || now < connection->deadline)
             return;
-        connection->deadline = 0;
+        connection->deadline = {};
         connection->report(connection->request);
         throw RouteSearchTimeout("routing failed: connection timeout after " +
                                  std::to_string(Connection::timeout_seconds) + " seconds");
     }
     // Report the expired connection once, before failure diagnostics run their own searches.
-    // Called by enterSearch() and expired().
+    // Called by enterSearch() and expiredAt().
 
     bool started = false;
     bool timed_out = false;
-    uint64_t start = 0;
-    uint64_t paused_at = 0;
+    Clock::time_point start{};
+    Clock::time_point paused_at{};
     std::string_view engine;
-
-    struct Clock
-    {
-        uint64_t ticks_per_second;
-        bool use_tsc;
-    };
-
-    // Read the configured elapsed-time counter.
-    // Called by enterSearch() and expired().
-    static uint64_t ticks(const Clock &configuration)
-    {
-#if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
-        if (configuration.use_tsc)
-            return __rdtsc();
-#else
-        (void)configuration;
-#endif
-        return std::chrono::duration_cast<std::chrono::nanoseconds>(
-            SteadyClock::now().time_since_epoch()).count();
-    }
-
-    // Use the invariant TSC when the CPU reports its frequency, otherwise use the steady clock.
-    // Called the first time enterSearch() starts a search.
-    static const Clock &clock()
-    {
-        static const Clock configuration = []
-        {
-#if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
-            unsigned eax, ebx, ecx, edx;
-            if (__get_cpuid(0x80000007, &eax, &ebx, &ecx, &edx) && (edx & (1U << 8)))
-            {
-                if (__get_cpuid(0x15, &eax, &ebx, &ecx, &edx) && eax && ebx && ecx)
-                    return Clock{static_cast<uint64_t>(ecx) * ebx / eax, true};
-            }
-#endif
-            return Clock{1'000'000'000, false};
-        }();
-        return configuration;
-    }
 };
 
 } // namespace pnr

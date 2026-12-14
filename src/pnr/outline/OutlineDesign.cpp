@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "OutlineDesign.h"
 #include "DepthFirstTask.h"
 #include "OutlineGrid.h"
@@ -21,7 +22,7 @@ namespace {
 
 size_t package_assignment_count = 0;
 size_t package_assignment_fallback_count = 0;
-std::chrono::steady_clock::time_point package_assignment_start;
+scalepnr::ElapsedClock::time_point package_assignment_start;
 
 bool siteCoordinate(const std::string& name, int& x, int& y)
 {
@@ -140,7 +141,7 @@ bool assignToPackagePin(rtl::Inst& inst, const std::string& port_name,
         ++package_assignment_count;
         if (package_assignment_count%4096 == 0) {
             double elapsed = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - package_assignment_start).count();
+                scalepnr::ElapsedClock::now() - package_assignment_start).count();
             std::print("\nOUTLINE_IO_PROGRESS assigned={} fallback={} elapsed_s={:.3f}",
                        package_assignment_count, package_assignment_fallback_count,
                        elapsed);
@@ -294,7 +295,7 @@ void OutlineDesign::preparePackageLookup()
     auto& device = fpga::Device::current();
     package_assignment_count = 0;
     package_assignment_fallback_count = 0;
-    package_assignment_start = std::chrono::steady_clock::now();
+    package_assignment_start = scalepnr::ElapsedClock::now();
     package_pins.clear();
     package_pins.reserve(device.pins.size());
     for (fpga::Pin& pin : device.pins) {
@@ -830,7 +831,7 @@ avg_comb_in_bunch = 0;
     int bunch_iteration_limit = uniform_unanchored_allocation
         ? 0 : iteration_limit;
     int bunch_capacity_iterations = 0;
-    auto bunch_phase_start = std::chrono::steady_clock::now();
+    auto bunch_phase_start = scalepnr::ElapsedClock::now();
     for (int i=0; i < bunch_iteration_limit; ++i) {
 //std::print("---- {}\n", i);
 //        recurseDrawOutline(bunch_list, i);
@@ -911,7 +912,7 @@ avg_comb_in_bunch = 0;
         }
         if ((i + 1) % 25 == 0 || i + 1 == bunch_iteration_limit) {
             double elapsed = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - bunch_phase_start).count();
+                scalepnr::ElapsedClock::now() - bunch_phase_start).count();
             std::print("\nOUTLINE_PROGRESS phase=bunch iteration={}/{} distance={} elapsed_s={:.3f}",
                 i + 1, iteration_limit, sum_distance, elapsed);
             fflush(stdout);
@@ -923,7 +924,7 @@ avg_comb_in_bunch = 0;
 //        std::print(std::cerr, "i: {}, sum_distance: {}\n", i, sum_distance);
     }
     double bunch_phase_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - bunch_phase_start).count();
+        scalepnr::ElapsedClock::now() - bunch_phase_start).count();
 
     ////////////////////////////////////////// design
 
@@ -1127,7 +1128,7 @@ avg_comb_in_bunch = 0;
     timing_attraction_roots = 0;
     timing_attraction_zero_force_roots = 0;
     timing_attraction_moved_cells = 0;
-    auto instance_phase_start = std::chrono::steady_clock::now();
+    auto instance_phase_start = scalepnr::ElapsedClock::now();
     constexpr double slack_strength = 2.0;
     for (int i=0; i < instance_iteration_limit; ++i) {
 //        image.init(mesh_width*aspect_x*image_zoom, mesh_height*aspect_y*image_zoom);
@@ -1182,7 +1183,7 @@ avg_comb_in_bunch = 0;
         }
         if ((i + 1) % 25 == 0 || i + 1 == instance_iteration_limit) {
             double elapsed = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - instance_phase_start).count();
+                scalepnr::ElapsedClock::now() - instance_phase_start).count();
             std::print("\nOUTLINE_PROGRESS phase=instance iteration={}/{} elapsed_s={:.3f}",
                 i + 1, instance_iteration_limit, elapsed);
             fflush(stdout);
@@ -1205,7 +1206,7 @@ avg_comb_in_bunch = 0;
     }
     if (debug_snapshot) debug_snapshot("outline_final");
     double instance_phase_seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - instance_phase_start).count();
+        scalepnr::ElapsedClock::now() - instance_phase_start).count();
     std::print("\nOUTLINE_SUMMARY cells={} bunch_iterations={} bunch_capacity_iterations={} instance_iterations={} timing_attraction_roots={} timing_attraction_zero_force_roots={} timing_attraction_moved_cells={} timing_attraction_rejected=0 directed_edges={} bunch_s={:.3f} instance_s={:.3f}",
         design_cells, bunch_iteration_limit, bunch_capacity_iterations, instance_iteration_limit,
         timing_attraction_roots, timing_attraction_zero_force_roots,

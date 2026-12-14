@@ -93,6 +93,9 @@ can use a free Takeoff and reserves the rest for proofs covering both ends.
 The single-endpoint allowance is shared across retries at the same placement.
 After a refused Grounding, use the same allowance to check free Takeoffs
 that can reach an entry requiring only one route binding to be replaced.
+If this attempt also fails, check other arrivals within two JUMPs before
+the deep search in the original direction. A failed short search still
+allows that deeper search within the remaining budget.
 An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
@@ -528,6 +531,11 @@ routing failure and records the active net and its enclosing request.
 Moving checks the deadline while reading affected bindings and between
 releasing routes, placing the driver and tracing from the new placement.
 Failure reporting and rendering run after the connection timer stops.
+Stage cancellation and typed Grounding share a reading between their deadline
+checks. On x86 with an invariant timestamp counter, elapsed time uses `rdtsc`.
+If CPUID omits its frequency, the process calibrates it once against
+`gettimeofday()`. The periodic reporter uses `gettimeofday()` to schedule
+its wall-clock wait.
 A branch that runs low on stack space returns to its caller, which
 can then try shorter paths. A shortened deadend proof leaves the node eligible
 for future searches.
@@ -571,9 +579,24 @@ candidate first arrivals. Record a busy DST as a possible first arrival
 and require free transit after it. A complete component rules out
 unconnected first arrivals before their occupied leases are evaluated.
 
-`localSearch()` supplies compact endpoint connections. Reverse Grounding
-screens short sink arrivals before the broader search. Inside the direction
-switch window, the screen can follow up to three physical JUMPs within the
+`localSearch()` handles connections inside one Crossbar. Compact endpoint
+paths store up to two JOINTs. For a typed path, `localSearch()` starts at a
+LOCAL, JOINT or DST and recursively follows available LOCALs and JOINTs to
+a mapped input. It tries short paths first and uses visited masks to avoid
+cycles. Constants and ordinary local connections use the same traversal.
+
+For a shared fanout, the router checks that the existing branch point belongs
+to the same driver. It asks `localSearch()` for the remaining path and commits
+only the new arcs and input pin. If a lease fails, the sibling keeps its route.
+
+When several fanout branches compete for search time, `fastSearch()` can
+walk backward from the mapped sink pins to check whether any branch can
+reach them through free nodes. It shares the predecessor traversal with
+the occupied Takeoff check. Only an exhaustive result can rule out every
+free connection. Hitting a limit leaves the branches eligible.
+
+Reverse Grounding screens short sink arrivals before the broader search.
+Inside the direction switch window, the screen can follow up to three JUMPs within the
 caller's depth limit. Compact-only requests cap the screen at two. The reverse
 proof checks each connected node's live lease.
 The broader search starts at STEP. Each pass tries compact entries, then typed
@@ -827,9 +850,12 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 **Takeoff** leaves a mapped driver LOCAL or an existing branch point.
 **Grounding** connects the reached routing node to the mapped input LOCAL.
 Search stays in the same connection attempt when changing direction.
-`FastSearch.cpp` supplies ordered numeric Crossbar enumeration and
-`FastSearchEndpoints.cpp` supplies the typed endpoint search and reads the loaded
-reverse topology.
+`LocalSearch.cpp` handles compact and recursive paths within one Crossbar.
+`FastSearch.cpp` supplies ordered numeric Crossbar enumeration.
+`FastSearchEndpoints.cpp` uses the loaded reverse topology for endpoint
+traces and for checking connectivity across Tiles. Fanout routing selects
+eligible branch points and commits the resulting connections. It delegates
+path selection to `localSearch()` and `fastSearch()`.
 
 Ordinary routing may preempt eligible transit at Takeoff or Grounding.
 `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
@@ -838,10 +864,22 @@ suffixes from surviving source-connected prefixes. Each additional
 replacement respects the previous proofs. Start with the longest usable
 prefix and try earlier source-connected arrivals if needed. The replacement
 trace uses the same STEP schedule and spends one shared state allowance.
-Backward Moving gives each complete endpoint candidate up to 4,000
-replacement states, shared across every affected binding. A refused
-candidate leaves its owners in place and the next candidate starts with a
-fresh allowance under the enclosing connection deadline.
+Moving Trunks gives a complete endpoint candidate up to 32,768 replacement
+states when the proof has to reconnect multiple bindings. Those bindings
+share the allowance. A single-binding proof has up to 4,000 states.
+An enclosing replacement allowance still applies to nested probes.
+A refused candidate leaves its owners in place and the next candidate
+keeps the enclosing connection deadline.
+When a short driver placement trace uses an occupied Grounding, the first
+fixed retrace checks that arrival and input pin against the live placement.
+If one JUMP connects the driver directly to that Grounding and both ends
+belong to the same transit, check its exact SRC and DST together. Otherwise
+try a free Takeoff within the placement trace's JUMP depth. If the placement
+needed independent replacements at both ends, give other Groundings their
+bounded chance to use a free Takeoff. A failed replacement at another
+Grounding leaves the original arrival and pin available for this driver
+slot. Recheck them with a replaceable Takeoff at the placement depth before
+searching deeper. The router must prove every replacement before committing.
 When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
 first check for one bounded replacement between the existing prefix and
 the shared downstream DST. This check uses part of the candidate's
@@ -868,7 +906,9 @@ If an owner cannot be reconnected during a held trunk search, keep its route
 and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance. Compare
 typed arcs by their directed nodes and resolved JUMP. Takeoff can record the
-same arc with extra compact fragment fields.
+same arc with extra compact fragment fields. A compact transit and its
+sequence of directed arcs also describe the same path when the ordered
+nodes, Tiles and resolved JUMP match. A different continuation stays eligible.
 If an in-place candidate fails its replacement proof and the sink cannot
 repack, keep the sink and search the remaining Takeoffs. The same active
 request can still reach that sink from an alternate driver site.
@@ -877,8 +917,13 @@ other paths from its selected placement before trying another placement. A
 failed fixed retrace rejects that driver position and leaves any remaining
 placement search work available to the same Moving call. The
 placement scan and fixed retrace each keep their own free and occupied
-search allowances across driver placements for the same sink. A new sink
-placement starts new allowances because it exposes different Grounding.
+search allowances across driver placements for the same sink. Once the
+fixed occupied Grounding allowance is spent, stop looking for new driver
+sites through occupied Groundings. Such sites would need that same
+allowance to retrace after packing. Free arrivals, fixed-driver proofs
+and separate occupied Grounding probes retain their own allowances.
+A new sink placement starts new allowances because it exposes different
+Grounding.
 The Moving call keeps the last placement trace when either endpoint's
 candidate fails. The next open placement scan starts with a depth that can
 extend that trace by another JUMP. Other eligible branches can still finish
@@ -1005,12 +1050,19 @@ Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
 Moving checks that the packed inputs have compatible local Grounding paths
 with the selected Grounding or Takeoff in place. Inputs of different drivers
-need separate Crossbar nodes. The later routes can still fail if an input
-chooses a different path and blocks another input.
-During a Moving Trunks driver placement, this check can use a cuttable transit
-DST for an input. The recursive input route still has to prove and repair the cut.
-After packing the driver, check the inputs against the live reservations
-before leasing the trunk.
+need separate Crossbar nodes. During the placement search, a cuttable transit
+DST can be considered as a possible input arrival. After installing the
+placement and its triggering route, finish local Const inputs and select
+compatible Grounding paths from the live Crossbar state for the remaining
+inputs. Claim their DST, JOINT and LOCAL nodes and pin leases together before
+reconnecting any of these inputs. If a selected path needs a transit DST,
+claim the free nodes first and prove every affected replacement before
+acquiring that DST. If the paths cannot be claimed, continue with the next
+placement in the same call.
+Only the current input can take over its Grounding leases. The other inputs'
+resources stay occupied during routing and preemption, including while proving
+replacement paths. Release unused claims when the input recursion returns or
+abandons the placement.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers

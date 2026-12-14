@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ElapsedClock.h"
 #include "Design.h"
 #include "Device.h"
 #include "RegBunch.h"
@@ -187,8 +188,8 @@ struct PlaceDesign
     uint64_t place_calls = 0;
     uint64_t place_tile_trials = 0;
     uint64_t place_commits = 0;
-    std::chrono::steady_clock::time_point place_started;
-    std::chrono::steady_clock::time_point place_next_report;
+    scalepnr::ElapsedClock::time_point place_started;
+    scalepnr::ElapsedClock::time_point place_next_report;
     static constexpr int place_region_count = mesh_width * mesh_height;
     using CandidateList = std::vector<uint32_t>;
     std::array<std::array<CandidateList, place_region_count>, fpga::ELEMENT_TYPE_COUNT> place_candidates;

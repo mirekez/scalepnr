@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteFanouts.h"
 #include "RouteDesign.h"
 #include "RouteHelpers.h"
@@ -7,14 +8,11 @@
 #include "FastSearch.h"
 #include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
-#include "RouteSearchBudget.h"
-#include "RouteSearchStack.h"
 #include "RouteSource.h"
 #include "Tech.h"
 #include "TraceRouteForward.h"
 #include "Wire.h"
 
-#include <absl/container/flat_hash_set.h>
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
@@ -441,84 +439,6 @@ bool rotateFanoutBranch(RouteDesign::RouteTask &task,
 }
 
 constexpr unsigned fanout_branch_retry_limit = 4;
-
-static bool freeFanoutGroundingDisconnected(RouteDesign &router, Tile &sink,
-                                             const NodeMask &pins, const RouteStartNodes &starts,
-                                             size_t &work_left)
-{
-    auto &fabric = Device::current();
-    auto index = router.backwardResolveIndex(sink.coord, std::max(fabric.size_width, fabric.size_height));
-    RouteEndpoints::prepareBackwardTrace(index);
-    if (!index.completeTopology())
-        return false;
-
-    using Node = std::tuple<Tile *, int, CBNodeNameType>;
-    const absl::flat_hash_set<Node> origins(starts.begin(), starts.end());
-    RoutePlacementBounds corridor{sink.coord, sink.coord};
-    bool retained_return = false;
-    for (const auto &[tile, node, type] : starts)
-    {
-        const auto at = tile->coord;
-        corridor.minimum.x = std::min(corridor.minimum.x, at.x);
-        corridor.minimum.y = std::min(corridor.minimum.y, at.y);
-        corridor.maximum.x = std::max(corridor.maximum.x, at.x);
-        corridor.maximum.y = std::max(corridor.maximum.y, at.y);
-        retained_return |= tile == &sink && type == CB_NODE_DST;
-    }
-    const int overshoot = retained_return ? held_route_overshoot_tiles : route_overshoot_tiles;
-    corridor.minimum = corridor.minimum - Coord{overshoot, overshoot};
-    corridor.maximum = corridor.maximum + Coord{overshoot, overshoot};
-    absl::flat_hash_set<Node> visited;
-    const size_t limit = std::min(work_left, full_search_states_per_hop);
-    RouteSearchBudget budget{"fanoutFreeGroundingComponent"};
-    const auto reaches_start = [&](const auto &self, Tile &tile, int node, CBNodeNameType type) -> bool
-    {
-        if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
-            return false;
-        const Node key{&tile, node, type};
-        if (origins.contains(key))
-            return true;
-        if (fpga::congestionNodeMask(tile.cb, type).testBit(node) ||
-            (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(key))
-            return false;
-        if (visited.size() >= limit || router.routeStageSearchCancelled() ||
-            !routeSearchHasStackRoom() || !RouteSearchBudget::enterSearch(&budget))
-            return true;
-
-        visited.insert(key);
-        countRouteSearchExpansion(RouteSearchEngine::backward_join);
-        if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
-            [&](CBNodeNameType predecessor, int input) { return self(self, tile, input, predecessor); }))
-            return true;
-        bool reached = false;
-        visitBackwardPhysicalSources(index, tile.coord, type, node,
-            [&](Coord at, CBNodeNameType predecessor, int input)
-            {
-                if (reached)
-                    return;
-                // A dedicated LOCAL can move the start of a backward return to another Crossbar.
-                if (retained_return && predecessor == CB_NODE_LOCAL && at != tile.coord)
-                {
-                    reached = true;
-                    return;
-                }
-                if (!corridor.contains(at) || jumpOvershootsTarget(at, tile.coord, sink.coord, overshoot))
-                    return;
-                if (auto *before = fabric.getTile(at.x, at.y))
-                    reached = self(self, *before, input, predecessor);
-            });
-        return reached;
-    };
-    // Walk free predecessors in the widest corridor available to the fixed branch searches.
-    // Called for each mapped sink LOCAL and recursively for each predecessor.
-
-    const bool connected_or_unknown = pins.for_each_set_bit(
-        [&](int pin) { return reaches_start(reaches_start, sink, pin, CB_NODE_LOCAL); });
-    work_left -= visited.size();
-    return !connected_or_unknown && !router.routeStageSearchCancelled() && !RouteSearchBudget::expired(&budget);
-}
-// Prove that the current Fanout starts cannot reach a free sink input within their routing bounds.
-// Called by RouteDesign::routeFanoutConnection() before sharing work across branches.
 
 } // namespace pnr::route_detail
 
@@ -1763,7 +1683,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
     // Share the first Grounding pass and keep work for branches that reach their limit.
     int fanout_attempt_budget = fanout_attempt_limit;
-    size_t fanout_docking_budget = route_detail::full_search_states_per_hop *
+    size_t fanout_grounding_budget = route_detail::full_search_states_per_hop *
         searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
     const bool share_grounding_work = inFanoutRoutingStage() && complete_routes_only &&
                                      fanout_attempt_limit > 1;
@@ -1777,21 +1697,23 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         for (const auto &branch : branches)
             starts.emplace_back(branch.tile, branch.local, branch.start_from_dst ? CB_NODE_DST : CB_NODE_LOCAL);
         const auto pins = routeTileInputNodes(*sink_crossbar, *task.to, task.to_port);
-        const size_t before = fanout_docking_budget;
-        const bool disconnected = freeFanoutGroundingDisconnected(*this, *sink_crossbar,
-            pins, starts, fanout_docking_budget);
-        const size_t component_work = before - fanout_docking_budget;
+        const size_t before = fanout_grounding_budget;
+        const auto &fabric = Device::current();
+        auto index = backwardResolveIndex(sink_crossbar->coord, std::max(fabric.size_width, fabric.size_height));
+        const bool disconnected = !fastSearch(index, *sink_crossbar, pins, starts, fanout_grounding_budget,
+                                               [&] { return routeStageSearchCancelled(); });
+        const size_t component_work = before - fanout_grounding_budget;
         if (disconnected)
         {
             // Leave a bounded pass for occupied endpoints before the caller can move the sink.
-            fanout_docking_budget = std::min(fanout_docking_budget,
+            fanout_grounding_budget = std::min(fanout_grounding_budget,
                 disconnected_grounding_budget - component_work);
         }
         if (profile_fanout)
             PNR_LOG1("ROUT", "FANOUT_FREE_COMPONENT net='{}' states={} disconnected={} grounding_left={}",
-                     task.net_name, component_work, disconnected, fanout_docking_budget);
+                     task.net_name, component_work, disconnected, fanout_grounding_budget);
     }
-    size_t first_pass_work = share_grounding_work ? fanout_docking_budget / 2 : 0;
+    size_t first_pass_work = share_grounding_work ? fanout_grounding_budget / 2 : 0;
     std::vector<std::pair<size_t, size_t>> deeper_branches;
     const auto try_branch = [&](size_t branch_index, size_t target_index, bool deeper)
         -> std::optional<bool>
@@ -1808,7 +1730,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         const size_t first_pass_share = std::max(size_t{1}, first_pass_work / pairs_left);
         const size_t branch_limit = short_pass
             ? std::min({first_pass_work, route_detail::full_search_states_per_hop, first_pass_share})
-            : fanout_docking_budget;
+            : fanout_grounding_budget;
         std::vector<Wire> wire;
         bool attempt_complete = false;
         const auto pin_nodes = routeTileInputNodes(*to_route_tile, *task.to, task.to_port);
@@ -1845,8 +1767,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             pnr::movingRouteMayPreempt(moving_stage,
                                        moving_focus_inst != nullptr,
                                        moving_trunks_stage);
-        const auto trace_started = profile_fanout ? std::chrono::steady_clock::now()
-                                                  : std::chrono::steady_clock::time_point{};
+        const auto trace_started = profile_fanout ? scalepnr::ElapsedClock::now()
+                                                  : scalepnr::ElapsedClock::time_point{};
         size_t branch_work = branch_limit;
         const bool traced = route_detail::traceFixedConnection(
                 *branch.tile, *to_route_tile, branch.local, *task.to,
@@ -1859,7 +1781,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 std::span<const Wire>(*retained).first(
                     branch.prefix_size), &branch_work);
         const size_t spent = branch_limit - branch_work;
-        fanout_docking_budget -= spent;
+        fanout_grounding_budget -= spent;
         if (short_pass)
             first_pass_work -= spent;
         if (profile_fanout)
@@ -1869,8 +1791,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                      branch.start_from_dst ? "DST" : "LOCAL", branch.local,
                      to_route_tile->coord.x, to_route_tile->coord.y,
                      std::chrono::duration_cast<std::chrono::microseconds>(
-                         std::chrono::steady_clock::now() - trace_started).count(),
-                     spent, fanout_docking_budget,
+                         scalepnr::ElapsedClock::now() - trace_started).count(),
+                     spent, fanout_grounding_budget,
                      traced, attempt_complete);
         if (!traced)
         {
@@ -1929,7 +1851,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
     for (const auto &[branch_index, target_index] : deeper_branches)
     {
-        if (!fanout_docking_budget || routeStageSearchCancelled())
+        if (!fanout_grounding_budget || routeStageSearchCancelled())
             break;
         if (const auto result = try_branch(branch_index, target_index, true))
             return *result;
@@ -2039,6 +1961,8 @@ bool pnr::hasRetainedFanoutPrefix(const std::vector<Wire> *route)
 
 namespace pnr
 {
+// Reuse an owned fanout prefix and commit its localSearch connection to the new pin.
+// Called by RouteDesign::routeFanoutConnection().
 bool attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
     const RouteDesign::FanoutBranchIndex &branch_index,
@@ -2046,9 +1970,6 @@ bool attachSharedDestinationLocalFanout(
 {
     using namespace route_detail;
 
-    // Complete a fanout at an endpoint already reached by the same source tree.
-    // Reuse either its exact local or its terminal dst/joints and lease only a
-    // new local.
     if (!task.net || !task.to || !task.to->tile.peer)
     {
         return false;
@@ -2102,6 +2023,7 @@ bool attachSharedDestinationLocalFanout(
             int selected_pin = -1;
             size_t shared_end = fragment_index;
             std::optional<Wire> terminal_extension;
+            std::vector<Wire> typed_extension;
             int new_terminal_joint = -1;
             bool maps_to_target =
                 (pin_nodes & (NodeMask{0, 1} << fragment.local)) != NodeMask{};
@@ -2137,6 +2059,15 @@ bool attachSharedDestinationLocalFanout(
 
             else if (fragment_index > 0 && to_route_tile->cb_type)
             {
+                const auto same_source = [&](const NetRouteRef &owner)
+                {
+                    if (!owner.net || owner.binding_index >= owner.net->routes.size())
+                        return false;
+                    const auto &binding = owner.net->routes[owner.binding_index];
+                    return samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port);
+                };
+                // Check that each lease belongs to the driver of this fanout.
+                // Called by allNetOwnersMatch() for compact and typed branch points.
                 const Wire &terminal = base[fragment_index - 1];
                 bool terminal_on_target =
                     terminal.type == Wire::WIRE_CROSSBAR && terminal.jump < 0 &&
@@ -2176,13 +2107,6 @@ bool attachSharedDestinationLocalFanout(
                 if (selected_pin < 0 && terminal_on_target)
                 {
                     const int first_joint = terminal.joint2 >= 0 ? terminal.joint2 : terminal.joint;
-                    const auto same_source = [&](const NetRouteRef &owner)
-                    {
-                        if (!owner.net || owner.binding_index >= owner.net->routes.size())
-                            return false;
-                        const auto &binding = owner.net->routes[owner.binding_index];
-                        return samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port);
-                    };
                     // Keep partial Grounding reuse on the requesting driver's live tree.
                     // Called for the shared DST and its first JOINT.
                     if (first_joint >= 0 &&
@@ -2223,13 +2147,12 @@ bool attachSharedDestinationLocalFanout(
                     }
                 }
 
-                // A numeric repair can end in an arbitrary JOINT chain. Reuse
-                // its connected prefix up to the node feeding the new pin, not
-                // its old pin.
-                if (selected_pin < 0 && terminal.type == Wire::WIRE_ROUTE_EDGE)
+                if (terminal.type == Wire::WIRE_ROUTE_EDGE)
                 {
-                    for (size_t end = fragment_index;
-                         end > 0 && selected_pin < 0; --end)
+                    const NodeMask reserved = fpga::packedInputJointReservations(
+                        *to_route_tile, task.to, task.to_port);
+                    // Enumerate retained prefixes only. localSearch chooses every new arc.
+                    for (size_t end = fragment_index; end > 1; --end)
                     {
                         const Wire &edge = base[end - 1];
                         if (edge.type != Wire::WIRE_ROUTE_EDGE ||
@@ -2237,65 +2160,22 @@ bool attachSharedDestinationLocalFanout(
                             !sameCoord(edge.to, to_route_tile->coord))
                             break;
                         const int node = edge.from_node;
-                        if (node < 0 || node >= CB_MAX_NODES)
+                        const auto kind = static_cast<fpga::CBNodeNameType>(edge.from_node_type);
+                        if (node < 0 || node >= CB_MAX_NODES ||
+                            (kind != fpga::CB_NODE_DST && kind != fpga::CB_NODE_JOINT &&
+                             kind != fpga::CB_NODE_LOCAL) ||
+                            !fpga::congestionNodeMask(to_route_tile->cb, kind).testBit(node) ||
+                            !fpga::allNetOwnersMatch(*to_route_tile, kind, node, same_source))
                             continue;
-                        const auto kind = static_cast<fpga::CBNodeNameType>(
-                            edge.from_node_type);
-                        const CBType &cb = *to_route_tile->cb_type;
-                        NodeMask reachable;
-                        if (kind == fpga::CB_NODE_DST)
-                            reachable = cb.dst_local.get(node).nodes;
-                        else if (kind == fpga::CB_NODE_JOINT)
-                            reachable = cb.joint_local.get(node).nodes;
-                        else if (kind == fpga::CB_NODE_LOCAL)
-                            reachable = cb.local_local.get(node).nodes;
-                        else
+                        if (!appendLocalGrounding(*to_route_tile, kind, node, pin_nodes,
+                                                  reserved, typed_extension) ||
+                            typed_extension.empty())
                             continue;
-                        NodeMask free_pins =
-                            reachable & pin_nodes &
-                            ~to_route_tile->cb.local_busy.nodes &
-                            ~to_route_tile->pin_state.leased_nodes;
-                        if (free_pins == NodeMask{} ||
-                            !fpga::congestionNodeMask(to_route_tile->cb, kind)
-                                 .testBit(node))
-                            continue;
-                        const auto owners = findNetOwnersByNode(
-                            *to_route_tile, kind, node, false);
-                        if (owners.empty() ||
-                            std::any_of(
-                                owners.begin(), owners.end(),
-                                [&](const NetRouteRef &owner)
-                                {
-                                    if (!owner.net ||
-                                        owner.binding_index >=
-                                            owner.net->routes.size())
-                                        return true;
-                                    const auto &binding =
-                                        owner.net->routes[owner.binding_index];
-                                    return !samePhysicalSource(
-                                        binding.from, binding.from_port,
-                                        task.from, task.from_port);
-                                }))
-                            continue;
-                        selected_pin = free_pins.firstSetBit();
+                        selected_pin = typed_extension.back().to_node;
                         shared_end = end - 1;
-                        auto &numeric_terminal = terminal_extension.emplace();
-                        numeric_terminal.type = Wire::WIRE_ROUTE_EDGE;
-                        numeric_terminal.from = numeric_terminal.to =
-                            to_route_tile->coord;
-                        numeric_terminal.from_node_type = kind;
-                        numeric_terminal.from_node = node;
-                        numeric_terminal.to_node_type = fpga::CB_NODE_LOCAL;
-                        numeric_terminal.to_node = selected_pin;
-                        if (const auto *name = cb.nodeName(kind, node))
-                            numeric_terminal.from_wire_name = *name;
-                        if (const auto *name =
-                                cb.nodeName(fpga::CB_NODE_LOCAL, selected_pin))
-                            numeric_terminal.dst_wire_name = *name;
+                        break;
                     }
-
                 }
-
             }
 
             if (selected_pin < 0)
@@ -2316,7 +2196,7 @@ bool attachSharedDestinationLocalFanout(
                 shared_fragment.shared = true;
             }
 
-            if (!reuse_exact_local)
+            if (!reuse_exact_local && typed_extension.empty())
             {
                 if (!to_route_tile->leasePinNode(selected_pin))
                 {
@@ -2341,7 +2221,18 @@ bool attachSharedDestinationLocalFanout(
             pin.shared = reuse_exact_local;
             fillTilePinEndpoint(pin, *task.to, task.to_port,
                                    fpga::TILE_PIN_INPUT);
-            shared_route.push_back(std::move(pin));
+            if (typed_extension.empty())
+                shared_route.push_back(std::move(pin));
+            else
+            {
+                // Only the new suffix needs leases. Leave the sibling intact on failure.
+                typed_extension.push_back(std::move(pin));
+                if (!commitPreparedRoute(typed_extension))
+                    continue;
+                shared_route.insert(shared_route.end(),
+                                    std::make_move_iterator(typed_extension.begin()),
+                                    std::make_move_iterator(typed_extension.end()));
+            }
             task.to->wires.emplace_back(std::move(shared_route));
             size_t binding_index = fpga::attachNetRoute(
                 *task.net, *task.to, task.to->wires.size() - 1, task.from,

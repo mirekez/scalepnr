@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 #include "LocalSearch.h"
 #include "FastSearch.h"
@@ -16,8 +17,8 @@ void case22AttemptBudget()
     using namespace std::chrono_literals;
     const auto wait_past_deadline = [](std::chrono::milliseconds allowance = 1s)
     {
-        const auto deadline = std::chrono::steady_clock::now() + allowance + 100ms;
-        while (std::chrono::steady_clock::now() < deadline)
+        const auto deadline = scalepnr::ElapsedClock::now() + allowance + 100ms;
+        while (scalepnr::ElapsedClock::now() < deadline)
             std::this_thread::yield();
     };
     // Keep the caller active beyond the deadline under test.

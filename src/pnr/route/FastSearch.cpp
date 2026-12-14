@@ -4,6 +4,7 @@
 #include "LocalSearch.h"
 #include "RouteSearchStack.h"
 
+#include <absl/container/inlined_vector.h>
 #include <algorithm>
 #include <numeric>
 #include <limits>
@@ -371,12 +372,47 @@ struct TransitShortcuts
     NodeMask joints;
 };
 
+// Bound the sparse scan using the largest saved ID in either internal node range.
+// Called by fastSearch(), visitBackwardTransit() and freeTransitSources().
+int transitWordCount(const CBType &type)
+{
+    const auto &internal = type.bank_node_ids[0];
+    if (!type.derived_masks_valid || !type.node_banks_valid || internal.empty() ||
+        (type.size != 0 && (type.first_joint_num == 0 || internal.size() == NodeMask1024::bit_count)))
+        return NodeMask::words_count;
+    // Bank IDs are sorted within each type. A small bank with a zero split
+    // contains only one type, including the case of exactly 256 LOCALs.
+    int last = internal.back();
+    if (type.first_joint_num != 0)
+        last = std::max(last, int(internal[type.first_joint_num - 1]));
+    return last / 128 + 1;
+}
+
+// Visit an internal adjacency row using the range populated by its Crossbar.
+// Called by both modes of tryJoint().
+// A callback can accept one candidate and terminate the scan.
+template<typename Visit>
+bool forEachTransitNode(const NodeMask &row, const NodeMask &blocked,
+                        const NodeMask &seen, const NodeMask *bypass, int words, Visit &&visit)
+{
+    for (int word = 0; word < words; ++word)
+    {
+        auto eligible = row.words[word] & ~(blocked.words[word] | seen.words[word]);
+        if (bypass)
+            eligible &= ~bypass->words[word];
+        if (row.for_each_set_bit128(eligible, word * 128, visit))
+            return true;
+    }
+    return false;
+}
+
 // Explore free internal paths and omit chains with a directed shortcut from an earlier node.
 // Called by visitTransitPaths() and recursively by tryJoint().
-bool tryJoint(const CBType &type, const ForwardSearchMasks &links,
+template<bool Discover>
+bool tryJoint(const ForwardSearchMasks &links, int words,
               const NodeMask &blocked_locals, const NodeMask &blocked_joints,
               NodeMask &seen_locals, NodeMask &seen_joints,
-              const CrossbarPath *path, const TransitShortcuts &shortcuts,
+              const CrossbarPath *path, TransitShortcuts *shortcuts,
               absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
               absl::FunctionRef<bool(const NodeMask &, const CrossbarPath *)> visit,
               absl::FunctionRef<bool()> stopped, int exact_exit)
@@ -385,50 +421,83 @@ bool tryJoint(const CBType &type, const ForwardSearchMasks &links,
         return false;
     if (stopped())
         return true;
-    const bool discover = exact_exit < 0;
-    if (discover)
+    if constexpr (Discover)
         visit(links.sources, path);
     else if (links.sources.testBit(exact_exit))
         return visit(links.sources, path);
 
-    // Any arc from an ancestor to a later node would skip the intervening leases.
-    // Include the current node's arcs only when descending to its children.
-    const TransitShortcuts next_shortcuts{
-        discover ? NodeMask{} : shortcuts.locals | links.locals,
-        discover ? NodeMask{} : shortcuts.joints | links.joints};
-    const auto walk = [&](CBNodeNameType kind, const NodeMask &edges,
-                          const NodeMask &blocked, NodeMask &seen, const NodeMask &bypass)
+    if constexpr (Discover)
     {
-        return forEachSearchNode(type, kind, edges & ~(blocked | seen | bypass), [&](int node)
+        const auto discover = [&](CBNodeNameType kind, const NodeMask &edges,
+                                  const NodeMask &blocked, NodeMask &seen)
         {
-            if (seen.testBit(node))
+            return forEachTransitNode(edges, blocked, seen, nullptr, words, [&](int node)
+            {
+                // Visiting an earlier candidate can discover another node in this word.
+                if (seen.testBit(node))
+                    return false;
+                seen.setBit(node);
+                return tryJoint<true>(adjacency(kind, node), words, blocked_locals, blocked_joints,
+                                      seen_locals, seen_joints, nullptr, nullptr,
+                                      adjacency, visit, stopped, exact_exit);
+            });
+        };
+        return discover(CB_NODE_LOCAL, links.locals, blocked_locals, seen_locals) ||
+               discover(CB_NODE_JOINT, links.joints, blocked_joints, seen_joints);
+    }
+    else
+    {
+        using Candidates = absl::InlinedVector<int, 16>;
+        const auto collect = [words](const NodeMask &edges, const NodeMask &blocked,
+                                const NodeMask &seen, NodeMask &bypass, Candidates &candidates)
+        {
+            forEachTransitNode(edges, blocked, seen, &bypass, words, [&](int node)
+            {
+                candidates.push_back(node);
+                bypass.setBit(node);
                 return false;
-            seen.setBit(node);
-            const CrossbarPath next{{kind, node}, path};
-            const auto outgoing = adjacency(kind, node);
-            const bool done = tryJoint(type, outgoing, blocked_locals, blocked_joints,
-                                       seen_locals, seen_joints, &next, next_shortcuts,
-                                       adjacency, visit, stopped, exact_exit);
-            if (!discover)
+            });
+        };
+        // Each candidate is also a shortcut from this frame for all its
+        // children. Record just the bits that this frame must undo on return.
+        Candidates locals, joints;
+        collect(links.locals, blocked_locals, seen_locals, shortcuts->locals, locals);
+        collect(links.joints, blocked_joints, seen_joints, shortcuts->joints, joints);
+        const auto trace = [&](CBNodeNameType kind, const Candidates &candidates, NodeMask &seen)
+        {
+            for (int node : candidates)
+            {
+                seen.setBit(node);
+                const CrossbarPath next{{kind, node}, path};
+                const bool done = tryJoint<false>(adjacency(kind, node), words, blocked_locals, blocked_joints,
+                                                  seen_locals, seen_joints, &next, shortcuts,
+                                                  adjacency, visit, stopped, exact_exit);
                 seen.clearBit(node);
-            return done;
-        });
-    };
-    return walk(CB_NODE_LOCAL, links.locals, blocked_locals, seen_locals, shortcuts.locals) ||
-           walk(CB_NODE_JOINT, links.joints, blocked_joints, seen_joints, shortcuts.joints);
+                if (done)
+                    return true;
+            }
+            return false;
+        };
+        const bool done = trace(CB_NODE_LOCAL, locals, seen_locals) ||
+                          trace(CB_NODE_JOINT, joints, seen_joints);
+        for (int node : locals)
+            shortcuts->locals.clearBit(node);
+        for (int node : joints)
+            shortcuts->joints.clearBit(node);
+        return done;
+    }
 }
 
 // Collect the set of exits with one visit to each eligible internal node.
 // Called by visitTransitPaths() and freeTransitSources().
-NodeMask reachableTransitExits(const CBType &type, const ForwardSearchMasks &links,
+NodeMask reachableTransitExits(const ForwardSearchMasks &links, int words,
                                const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                                absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
                                absl::FunctionRef<bool()> stopped)
 {
-    static const TransitShortcuts no_shortcuts;
     NodeMask endpoints, seen_locals, seen_joints;
-    tryJoint(type, links, blocked_locals, blocked_joints, seen_locals, seen_joints, nullptr,
-             no_shortcuts, adjacency, [&](const NodeMask &found, const CrossbarPath *)
+    tryJoint<true>(links, words, blocked_locals, blocked_joints, seen_locals, seen_joints, nullptr,
+             nullptr, adjacency, [&](const NodeMask &found, const CrossbarPath *)
              {
                  endpoints |= found;
                  return false;
@@ -436,10 +505,21 @@ NodeMask reachableTransitExits(const CBType &type, const ForwardSearchMasks &lin
     return endpoints;
 }
 
+// Test whether a Crossbar row contains an unblocked internal node.
+// Called by visitTransitPaths() before scanning internal chains.
+// Each word covers a separate range of node IDs and can end the scan early.
+bool hasUnblockedTransit(const NodeMask &links, const NodeMask &blocked, int words)
+{
+    for (int word = 0; word < words; ++word)
+        if (links.words[word] & ~blocked.words[word])
+            return true;
+    return false;
+}
+
 // Try all direct exits first, then walk the internal chains to remaining exits.
 // Called by the forward fastSearch() selector and visitBackwardTransit().
 // Each exit has its own downstream routing attempt, whose result controls backtracking.
-bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
+bool visitTransitPaths(const ForwardSearchMasks &links, int words,
                        const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                        absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
                        absl::FunctionRef<int(const NodeMask &, bool)> next,
@@ -453,21 +533,21 @@ bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
             if (visit(node, nullptr))
                 return true;
     if (transit == CrossbarTransit::direct || stopped() ||
-        ((links.locals & ~blocked_locals) == NodeMask{} &&
-         (links.joints & ~blocked_joints) == NodeMask{}))
+        !(hasUnblockedTransit(links.locals, blocked_locals, words) ||
+          hasUnblockedTransit(links.joints, blocked_joints, words)))
         return false;
 
-    const NodeMask endpoints = reachableTransitExits(type, links, blocked_locals, blocked_joints,
+    const NodeMask endpoints = reachableTransitExits(links, words, blocked_locals, blocked_joints,
                                                     adjacency, stopped) & ~links.sources;
-    static const TransitShortcuts no_shortcuts;
+    TransitShortcuts shortcuts;
     NodeMask seen_locals, seen_joints;
     bool joined = false;
     for (int node; !stopped() && (node = next(endpoints, true)) >= 0;)
     {
         if (allow_bridged_exit && !(*allow_bridged_exit)(node))
             continue;
-        tryJoint(type, links, blocked_locals, blocked_joints, seen_locals, seen_joints, nullptr,
-                 no_shortcuts, adjacency, [&](const NodeMask &, const CrossbarPath *path)
+        tryJoint<false>(links, words, blocked_locals, blocked_joints, seen_locals, seen_joints, nullptr,
+                 &shortcuts, adjacency, [&](const NodeMask &, const CrossbarPath *path)
                  {
                      joined = visit(node, path);
                      return joined || !retry_bridge();
@@ -500,7 +580,8 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
         joints.setBit(arrival);
 
     std::array<FastSearchCursor, 2> order;
-    return visitTransitPaths(type, forwardSearchMasks(type, arrival_type, arrival), locals, joints,
+    return visitTransitPaths(forwardSearchMasks(type, arrival_type, arrival), transitWordCount(type),
+        locals, joints,
         [&](CBNodeNameType kind, int node) { return forwardSearchMasks(type, kind, node); },
         [&](const NodeMask &endpoints, bool bridged)
         {
@@ -529,9 +610,10 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
                           absl::FunctionRef<bool()> retry_bridge)
 {
     std::array<BackwardDstCursor, 2> order;
-    return visitTransitPaths(type,
+    const int words = &masks == type.backward_masks.get() ? transitWordCount(type) : NodeMask::words_count;
+    return visitTransitPaths(
         {masks.source_dsts.get(src).nodes, masks.source_locals.get(src).nodes,
-         masks.source_joints.get(src).nodes}, blocked_locals, blocked_joints,
+         masks.source_joints.get(src).nodes}, words, blocked_locals, blocked_joints,
         [&](CBNodeNameType kind, int node) -> ForwardSearchMasks
         {
             if (kind == CB_NODE_LOCAL)
@@ -632,7 +714,7 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst)
     auto &type = *tile.cb_type;
     type.ensureDerivedMasks();
     const auto reserved_joints = fpga::packedInputJointReservations(tile);
-    return reachableTransitExits(type, forwardSearchMasks(type, fpga::CB_NODE_DST, dst),
+    return reachableTransitExits(forwardSearchMasks(type, fpga::CB_NODE_DST, dst), transitWordCount(type),
         blockedTransitLocals(tile), tile.cb.joint_busy.nodes | reserved_joints,
         [&](fpga::CBNodeNameType kind, int node) { return forwardSearchMasks(type, kind, node); },
         [] { return false; }) & ~tile.cb.src_busy.nodes;
@@ -844,8 +926,8 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     bool &reached_dst, TypedSearchNodes &active,
                                     const TypedSearchNodes::Banks &banks)
 {
-    if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(&budget) ||
-        (search.depth && RouteSearchBudget::expired(search.depth->budget)))
+    if (!routeSearchHasStackRoom() ||
+        RouteSearchBudget::expired(&budget, search.depth ? search.depth->budget : nullptr))
     {
         if (search.interrupted)
             *search.interrupted = true;
@@ -1274,12 +1356,30 @@ bool isRoutableOutputLocal(const fpga::Tile &tile, int local)
 
 // Visit every directed predecessor inside the Crossbar, stopping on acceptance.
 // Called by typed Grounding, reverse RouteEndpoints, Moving reachability and input support checks.
-// Reverse lookup must inspect the source rows containing this destination bit.
+// Each ordered predecessor carries a distinct typed node and has its own lease.
 bool CrossbarTraversal::predecessors(
     const CBType &cb, CBNodeNameType kind, int id,
-    const std::function<bool(CBNodeNameType, int)> &visit,
+    absl::FunctionRef<bool(CBNodeNameType, int)> visit,
     const NodeMask &excluded_joints)
 {
+    if (id < 0 || id >= CB_MAX_NODES)
+        return false;
+    if (const auto &backward = cb.backward_masks; backward && cb.derived_masks_valid)
+    {
+        const auto &rows = backward->ordered_predecessors;
+        const auto found = rows.find((int(kind) << 12) | id);
+        if (found == rows.end())
+            return false;
+        for (const uint16_t entry : found->second)
+        {
+            const auto type = static_cast<CBNodeNameType>(entry >> 12);
+            const int node = entry & (CB_MAX_NODES - 1);
+            if ((type != CB_NODE_JOINT || !excluded_joints.testBit(node)) && visit(type, node))
+                return true;
+        }
+        return false;
+    }
+
     auto from = [&](const CBType::StateTable &table, CBNodeNameType type)
     {
         for (const auto &[node, row] : table.values)

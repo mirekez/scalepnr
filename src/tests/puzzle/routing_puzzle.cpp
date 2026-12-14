@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RoutePreemption.h"
 #include "RouteDesign.h"
 #include "TimingPath.h"
@@ -398,10 +399,10 @@ std::vector<fpga::Tile*> resetPuzzleDevice(const PuzzleParameters& parameters)
         }
     }
     device.rebuildIncomingDstMasks();
-    const auto connectivity_started = std::chrono::steady_clock::now();
+    const auto connectivity_started = scalepnr::ElapsedClock::now();
     device.populateReverseRoutingTopology();
     std::fprintf(stdout, "routing_puzzle connectivity_seconds=%.3f\n",
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - connectivity_started).count());
+        std::chrono::duration<double>(scalepnr::ElapsedClock::now() - connectivity_started).count());
     return tiles;
 }
 // Build the puzzle Tiles and their forward and reverse routing topology.
@@ -1702,10 +1703,10 @@ void printPassResult(const char* stage, size_t pass,
                      const pnr::RouteDesign::RouteStats& before,
                      const pnr::RouteDesign::RouteStats& after,
                      size_t generic_queued, size_t fanout_queued,
-                     std::chrono::steady_clock::time_point started)
+                     scalepnr::ElapsedClock::time_point started)
 {
     double seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - started).count();
+        scalepnr::ElapsedClock::now() - started).count();
     std::fprintf(stdout,
         "routing_puzzle pass_result: stage=%s pass=%zu attempted=%zu "
         "completed=%zu active=%zu advanced=%zu changed=%zu deferred=%zu "
@@ -1822,7 +1823,7 @@ void reroutePuzzle(GeneratedPuzzle& puzzle)
     router.iteration_limit = 64;
     router.route_suffix_depth_limit = 5;
     router.move_attempt_limit = 32;
-    router.route_stage_deadline = std::chrono::steady_clock::now()
+    router.route_stage_deadline = scalepnr::ElapsedClock::now()
         + std::chrono::seconds(270);
     router.route_stage_deadline_enabled = true;
     router.route_stage_deadline_expired = false;
@@ -1845,7 +1846,7 @@ void reroutePuzzle(GeneratedPuzzle& puzzle)
         router.route_progress_stage = stage_index;
         router.route_progress_stage_name = stage;
         printPassStart(stage, 1, basic.size(), fanouts.size());
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = scalepnr::ElapsedClock::now();
         const auto stats_before = router.route_stats;
         const auto result = router.routeTaskBatch(mode, tasks, tasks.size(), 5);
         compactCompleted(tasks);
@@ -1889,11 +1890,11 @@ void routes_puzzle_case(PuzzleParameters parameters)
         parameters.fullness_percent, parameters.fanout_merge_percent,
         parameters.fanout_tree_count);
     std::fflush(stdout);
-    auto started = std::chrono::steady_clock::now();
+    auto started = scalepnr::ElapsedClock::now();
     GeneratedPuzzle puzzle = generatePerfectPuzzle(parameters);
     std::fprintf(stdout, "routing_puzzle generation_seconds=%.3f\n",
         std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - started).count());
+            scalepnr::ElapsedClock::now() - started).count());
     std::fflush(stdout);
     require(puzzle.design.insts.size() == parameters.design_cells,
         "routing-puzzle fixture contains the wrong number of cells");
@@ -1907,7 +1908,7 @@ void routes_puzzle_case(PuzzleParameters parameters)
     auditReroutedPuzzle(puzzle);
 
     double seconds = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - started).count();
+        scalepnr::ElapsedClock::now() - started).count();
     std::fprintf(stdout,
         "routing_puzzle: cells=%zu tiles=%dx%d generated_fullness=%d%% "
         "resources=%zu/%zu tile_fullness=%zu..%zu%% "

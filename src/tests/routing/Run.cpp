@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 #include <array>
@@ -268,6 +269,13 @@ void case884();
 void case885();
 void case886();
 void case887();
+void case888();
+void case889();
+void case890();
+void case891();
+void case892();
+void case893();
+void case894();
 void case91();
 void case92();
 void case101();
@@ -550,6 +558,13 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.85_recursive_moving_performance", case885},
         Test{"8.86_moving_retraces_captured_displaced_fanout", case886},
         Test{"8.87_moving_replays_fixed_driver_retrace", case887},
+        Test{"8.88_moving_replays_recursive_relocation", case888},
+        Test{"8.89_moving_replays_blocked_sibling_grounding", case889},
+        Test{"8.90_moving_proves_captured_shared_takeoff_replacements", case890},
+        Test{"8.91_moving_retraces_short_occupied_grounding", case891},
+        Test{"8.92_very_high_fanout_driver_moving_reroute_must_be_successful", case892},
+        Test{"8.93_moving_retraces_two_occupied_endpoints", case893},
+        Test{"8.94_moving_skips_exhausted_occupied_placements", case894},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
@@ -557,7 +572,10 @@ void runRoutingEngineRegression(std::string_view name)
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");
-    entry->run();
+    if (name.starts_with("8."))
+        runMovingRegression(entry->run);
+    else
+        entry->run();
 }
 // Dispatch exactly one numbered routing regression by matching its CTest name.
 // Called by the grounding_preemption executable's routing_engine mode.

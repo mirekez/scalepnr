@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "RouteDesign.h"
 #include "RouteSearchBudget.h"
@@ -15,6 +16,7 @@
 #include "RoutePreemption.h"
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
+#include "RouteTaskObserver.h"
 #include "RouteVCC.h"
 #include "SearchNodeMask.h"
 #include "Tech.h"
@@ -32,6 +34,9 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -308,22 +313,40 @@ class RouteSearchStageReport
     std::span<const double> stage_timeout_seconds;
 
   private:
-    using Clock = std::chrono::steady_clock;
+    using Clock = scalepnr::ElapsedClock;
 
     // Report search activity periodically until the stage reporter is stopped.
     // Called by RouteSearchStageReport::RouteSearchStageReport().
     // Each reporting interval waits for new activity or a stop request.
     void monitor(std::stop_token stop)
     {
+        const std::stop_callback wake_on_stop(stop, [this]
+        {
+            std::lock_guard lock(mutex);
+            interval.notify_all();
+        });
         std::unique_lock lock(mutex);
         const auto period = std::chrono::seconds(5);
         auto deadline = Clock::now() + period;
         while (!stop.stop_requested())
         {
-            interval.wait_until(lock, stop, deadline, [] { return false; });
-            if (!stop.stop_requested() && !stage.empty())
-                print("periodic", routeSearchCounts(), Clock::now());
-            deadline = std::max(deadline + period, Clock::now());
+            const auto now = Clock::now();
+            if (now < deadline)
+            {
+#ifndef _WIN32
+                const auto wall = scalepnr::wallTimeMicroseconds() +
+                    std::chrono::ceil<std::chrono::microseconds>(deadline - now).count();
+                const timespec wake_at{static_cast<time_t>(wall / 1'000'000),
+                                       static_cast<long>((wall % 1'000'000) * 1'000)};
+                pthread_cond_timedwait(interval.native_handle(), mutex.native_handle(), &wake_at);
+#else
+                interval.wait_for(lock, deadline - now);
+#endif
+                continue;
+            }
+            if (!stage.empty())
+                print("periodic", routeSearchCounts(), now);
+            deadline = std::max(deadline + period, now);
         }
 
     }
@@ -353,7 +376,7 @@ class RouteSearchStageReport
     RouteSearchCounts stage_start{}, last_report{};
     Clock::time_point last_report_time{};
     std::mutex mutex;
-    std::condition_variable_any interval;
+    std::condition_variable interval;
     std::jthread reporter;
 };
 
@@ -379,8 +402,8 @@ struct RouteSearchReport
 
 // Convert the interval between two clock readings to seconds.
 // Called by RouteDesign::routeDesign().
-double elapsedSeconds(std::chrono::steady_clock::time_point start,
-                      std::chrono::steady_clock::time_point end)
+double elapsedSeconds(scalepnr::ElapsedClock::time_point start,
+                      scalepnr::ElapsedClock::time_point end)
 {
     return std::chrono::duration<double>(end - start).count();
 }
@@ -3908,8 +3931,10 @@ std::vector<LocalRouteNode> findDistributedLocalPath(
     size_t *root_count = nullptr,
     size_t *visited_count = nullptr)
 {
-    return pnr::searchLocalEndpointPath(
-        tile, target_local, root_nodes,
+    NodeMask pins;
+    pins.setBit(target_local);
+    return pnr::localSearch(
+        tile, fpga::CB_NODE_LOCAL, root_nodes, pins,
         [&](const LocalRouteNode &node)
         {
             return distributedLocalNodeAvailable(tile, node, net);
@@ -3979,7 +4004,7 @@ bool RouteDesign::routePlacedConnection(
 
     bool trace_route_net =
         routeDebugMatches("SCALEPNR_ROUTE_NET_TRACE", trace_net);
-    auto candidates_start = std::chrono::steady_clock::now();
+    auto candidates_start = scalepnr::ElapsedClock::now();
     Coord to_coord = to.tile->coord;
     Coord from_coord = from.tile->coord;
     std::vector<Tile *> from_route_tiles =
@@ -3988,7 +4013,7 @@ bool RouteDesign::routePlacedConnection(
         routeTileCandidates(to, to_port, false, &from_coord);
     route_stats.task_candidate_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - candidates_start)
+            scalepnr::ElapsedClock::now() - candidates_start)
             .count());
     if (trace_route_net)
     {
@@ -4007,12 +4032,12 @@ bool RouteDesign::routePlacedConnection(
     {
         // Packed same-tile resources should be connected locally before trying
         // global routing.
-        auto direct_start = std::chrono::steady_clock::now();
+        auto direct_start = scalepnr::ElapsedClock::now();
         if (tryDirectResourceRoute(from, from_port, to, to_port, wire, net))
         {
             route_stats.task_direct_ns += static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - direct_start)
+                    scalepnr::ElapsedClock::now() - direct_start)
                     .count());
             complete = true;
             return true;
@@ -4020,7 +4045,7 @@ bool RouteDesign::routePlacedConnection(
 
         route_stats.task_direct_ns += static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - direct_start)
+                scalepnr::ElapsedClock::now() - direct_start)
                 .count());
     }
 
@@ -4063,7 +4088,7 @@ bool RouteDesign::routePlacedConnection(
                 continue;
             }
 
-            auto endpoint_start = std::chrono::steady_clock::now();
+            auto endpoint_start = scalepnr::ElapsedClock::now();
             NodeMask route_nodes =
                 routeTileEndpointNodes(*from_route_tile, from, from_port, true);
             bool same_coord = from.tile->coord.x == from_route_tile->coord.x &&
@@ -4076,7 +4101,7 @@ bool RouteDesign::routePlacedConnection(
 
             route_stats.task_endpoint_ns += static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - endpoint_start)
+                    scalepnr::ElapsedClock::now() - endpoint_start)
                     .count());
             bool routed = route_nodes.for_each_set_bit(
                 [&](int local)
@@ -4099,13 +4124,13 @@ bool RouteDesign::routePlacedConnection(
                         }
 
                         auto input_endpoint_start =
-                            std::chrono::steady_clock::now();
+                            scalepnr::ElapsedClock::now();
                         NodeMask pin_nodes =
                             routeTileInputNodes(*to_route_tile, to, to_port);
                         route_stats.task_endpoint_ns += static_cast<uint64_t>(
                             std::chrono::duration_cast<
                                 std::chrono::nanoseconds>(
-                                std::chrono::steady_clock::now() -
+                                scalepnr::ElapsedClock::now() -
                                 input_endpoint_start)
                                 .count());
                         if (trace_route_net)
@@ -4123,7 +4148,7 @@ bool RouteDesign::routePlacedConnection(
                         }
 
                         auto trace_start =
-                            std::chrono::steady_clock::now();
+                            scalepnr::ElapsedClock::now();
                         bool allow_preempt =
                             route_preemption_enabled &&
                             pnr::movingRouteMayPreempt(
@@ -4139,7 +4164,7 @@ bool RouteDesign::routePlacedConnection(
                         route_stats.task_best_first_ns += static_cast<uint64_t>(
                             std::chrono::duration_cast<
                                 std::chrono::nanoseconds>(
-                                std::chrono::steady_clock::now() -
+                                scalepnr::ElapsedClock::now() -
                                 trace_start)
                                 .count());
                         if (trace_route_net)
@@ -4222,6 +4247,17 @@ bool RouteDesign::routePlacedConnection(
 
 namespace pnr::route_detail
 {
+// Notify the observer before the task changes its watchdog or routing state.
+// Called by TaskCongestionDiagnostic::TaskCongestionDiagnostic().
+static bool beginObservedRouteTask(RouteDesign &router,
+                                   const RouteDesign::RouteTask &task,
+                                   std::string_view operation)
+{
+    if (const auto *observer = RouteTaskObserver::current)
+        (*observer)(task, operation, true);
+    return router.watchdog_diagnostics.beginAttempt();
+}
+
 // One outer task invocation is a diagnostic work cycle; nested input proofs
 // retain their own net identity in the trace without consuming another cycle.
 // Used by ordinary routing, Fanouts, Moving, and blocking route repair.
@@ -4231,7 +4267,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
                          const char *operation,
                          bool sample_source_input)
     : router(router), task(task), operation(operation), previous(current),
-      counted(router.watchdog_diagnostics.beginAttempt()),
+      counted(beginObservedRouteTask(router, task, operation)),
       history(task.net, operation, task.net_name),
       timing(operation, task.net_name),
       sampled_source_input(sample_source_input)
@@ -4242,8 +4278,8 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     record_attempt = router.moving_stage || router.moving_trunks_stage ||
                      router.moving_focus_inst ||
                      routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
-    started = std::chrono::steady_clock::now();
-    cpu_started = std::clock();
+    started = scalepnr::ElapsedClock::now();
+    cpu_started = scalepnr::processCpuMicroseconds();
     searches_before = router.route_stats.route_searches;
     pops_before = router.route_stats.search_pops;
     cuts_before = router.route_stats.preempt_success;
@@ -4263,7 +4299,7 @@ void TaskCongestionDiagnostic::refresh()
 {
     const bool automatic = router.route_stage_deadline_enabled &&
                            router.route_deadline_diagnostics &&
-                           std::chrono::steady_clock::now() < router.route_stage_deadline;
+                           scalepnr::ElapsedClock::now() < router.route_stage_deadline;
     const bool near_timeout = sourceTimeoutTraceEnabled(router);
     if (trace || (!automatic && !near_timeout && !sampled_source_input &&
                   !RouteCongestionTrace::matches(task.net_name)))
@@ -4306,7 +4342,7 @@ void TaskCongestionDiagnostic::refresh()
         << " deadline_remaining_us="
         << std::chrono::duration_cast<std::chrono::microseconds>(
                router.route_stage_deadline -
-               std::chrono::steady_clock::now())
+               scalepnr::ElapsedClock::now())
                .count()
         << " watchdog_attempts="
         << router.watchdog_diagnostics.watchdog_attempts
@@ -4359,11 +4395,11 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
 
 // Convert a task's process CPU clock readings to milliseconds.
 // Called by TaskCongestionDiagnostic::reportActiveTasks(), its destructor and ActiveRouteRequest::failConnectionTimeout().
-static double attemptCpuMilliseconds(std::clock_t start, std::clock_t finish)
+static double attemptCpuMilliseconds(std::int64_t start, std::int64_t finish)
 {
-    if (start == std::clock_t(-1) || finish == std::clock_t(-1))
+    if (start == -1 || finish == -1)
         return -1.0;
-    return (static_cast<double>(finish) - start) * 1000.0 / CLOCKS_PER_SEC;
+    return (static_cast<double>(finish) - start) / 1000.0;
 }
 
 void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
@@ -4371,8 +4407,8 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
     if (!current)
         PNR_LOG("ROUT", "{}_TASK active=false\n", event);
 
-    const auto now = std::chrono::steady_clock::now();
-    const auto cpu_now = std::clock();
+    const auto now = scalepnr::ElapsedClock::now();
+    const auto cpu_now = scalepnr::processCpuMicroseconds();
     const auto engine_expansions = routeSearchCounts();
     for (auto *scope = current; scope; scope = scope->previous)
     {
@@ -4431,6 +4467,8 @@ void TaskCongestionDiagnostic::failSearchTimeout(std::string_view engine)
 // Used when TaskCongestionDiagnostic leaves scope in routing and Moving.
 TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
 {
+    if (const auto *observer = RouteTaskObserver::current)
+        (*observer)(task, operation, false);
     if (record_attempt)
     {
         auto summary = std::format(
@@ -4438,9 +4476,9 @@ TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
             "process_cpu_ms={:.1f} searches={} pops={} cuts={} stage_failed={}",
             parent_attempt, operation, task.net_name, router.route_progress_stage_name,
             std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - started)
+                scalepnr::ElapsedClock::now() - started)
                 .count(),
-            attemptCpuMilliseconds(cpu_started, std::clock()),
+            attemptCpuMilliseconds(cpu_started, scalepnr::processCpuMicroseconds()),
             router.route_stats.route_searches - searches_before,
             router.route_stats.search_pops - pops_before,
             router.route_stats.preempt_success - cuts_before,
@@ -4794,7 +4832,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
                                     : tile.cb_type->constant_zero_nodes;
     };
 
-    auto lookup_start = std::chrono::steady_clock::now();
+    auto lookup_start = scalepnr::ElapsedClock::now();
     rtl::NetRouteBinding *existing_binding =
         findNetRouteBinding(*task.net, *task.from, *task.to, task.from_port,
                             task.to_port, task.net_name);
@@ -4804,7 +4842,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
     {
         route_stats.distributed_lookup_ns += static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - lookup_start)
+                scalepnr::ElapsedClock::now() - lookup_start)
                 .count());
         ++route_stats.already_complete;
         return true;
@@ -4824,7 +4862,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
 
     route_stats.distributed_lookup_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - lookup_start)
+            scalepnr::ElapsedClock::now() - lookup_start)
             .count());
     if (!task.to->tile.peer || !task.to->cell_ref.peer)
     {
@@ -4850,20 +4888,20 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
     bool pin_shared = false;
     std::vector<LocalRouteNode> path;
     size_t route_candidate_count = 0;
-    auto endpoint_start = std::chrono::steady_clock::now();
+    auto endpoint_start = scalepnr::ElapsedClock::now();
     auto find_local_path =
         [&](Tile &candidate_tile, int candidate)
     {
         size_t roots = 0;
         size_t visited = 0;
-        auto path_start = std::chrono::steady_clock::now();
+        auto path_start = scalepnr::ElapsedClock::now();
         std::vector<LocalRouteNode> result =
             findDistributedLocalPath(candidate_tile, candidate, *task.net,
                                      distributed_roots(candidate_tile),
                                      &roots, &visited);
         route_stats.distributed_path_ns += static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - path_start)
+                scalepnr::ElapsedClock::now() - path_start)
                 .count());
         ++route_stats.distributed_path_calls;
         route_stats.distributed_path_roots += roots;
@@ -4965,7 +5003,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
     {
         route_stats.distributed_endpoint_ns += static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - endpoint_start)
+                scalepnr::ElapsedClock::now() - endpoint_start)
                 .count());
         if (debug_task)
         {
@@ -4999,7 +5037,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
 
     route_stats.distributed_endpoint_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - endpoint_start)
+            scalepnr::ElapsedClock::now() - endpoint_start)
             .count());
     if (path.empty())
     {
@@ -5018,7 +5056,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
         return false;
     }
 
-    auto commit_start = std::chrono::steady_clock::now();
+    auto commit_start = scalepnr::ElapsedClock::now();
     std::vector<LocalRouteNode> newly_leased;
     std::vector<bool> shared(path.size(), false);
     for (size_t index = 1; index < path.size(); ++index)
@@ -5095,7 +5133,7 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
 
     task.to->wires.push_back(std::move(route));
     size_t route_index = task.to->wires.size() - 1;
-    auto attach_start = std::chrono::steady_clock::now();
+    auto attach_start = scalepnr::ElapsedClock::now();
     size_t binding_index = fpga::attachNetRoute(
         *task.net, *task.to, route_index, task.from, task.to, task.from_port,
         task.to_port, task.net_name);
@@ -5103,11 +5141,11 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
                                 binding_index);
     route_stats.task_attach_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - attach_start)
+            scalepnr::ElapsedClock::now() - attach_start)
             .count());
     route_stats.distributed_commit_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - commit_start)
+            scalepnr::ElapsedClock::now() - commit_start)
             .count());
     route_changed = true;
     route_progress = true;
@@ -5367,7 +5405,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         return complete;
     }
 
-    auto passthrough_start = std::chrono::steady_clock::now();
+    auto passthrough_start = scalepnr::ElapsedClock::now();
     if (!task.endpoints_prepared)
     {
         if (prepareRouteTaskEndpoints(task, !task.fanout, displaced))
@@ -5386,7 +5424,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     indexSourceRoute(task.net, task.from, task.from_port);
     route_stats.task_passthrough_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - passthrough_start)
+            scalepnr::ElapsedClock::now() - passthrough_start)
             .count());
     if (task.net && netEndpointIsVoid(*task.net, task.to, task.to_port))
     {
@@ -5415,20 +5453,20 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         task.net_name, task.from->makeName(), task.from_port,
         task.to->makeName(), task.to_port);
 
-    auto find_start = std::chrono::steady_clock::now();
+    auto find_start = scalepnr::ElapsedClock::now();
     std::vector<Wire> *existing_route =
         findBoundRoute(task.net, task.from, task.to, task.from_port,
                        task.to_port, task.net_name);
     bool existing_complete = existing_route && routeIsComplete(*existing_route);
     route_stats.task_find_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - find_start)
+            scalepnr::ElapsedClock::now() - find_start)
             .count());
     if (existing_complete)
     {
         if (task.net)
         {
-            auto attach_start = std::chrono::steady_clock::now();
+            auto attach_start = scalepnr::ElapsedClock::now();
             size_t route_index = findRouteIndex(*task.to, existing_route);
             if (route_index != std::numeric_limits<size_t>::max())
             {
@@ -5441,7 +5479,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
 
             route_stats.task_attach_ns += static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - attach_start)
+                    scalepnr::ElapsedClock::now() - attach_start)
                     .count());
         }
 
@@ -5484,7 +5522,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         bool root_blocked = false;
         int route_depth_limit =
             routeDepthLimitForAttempt(task.attempt, iteration_limit);
-        auto route_start = std::chrono::steady_clock::now();
+        auto route_start = scalepnr::ElapsedClock::now();
         // A retained continuation can preempt only its final Grounding.
         bool allow_preempt = route_preemption_enabled &&
                              pnr::movingRouteMayPreempt(
@@ -5496,13 +5534,13 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
             task.from_port, task.net_name, &root_blocked, allow_preempt);
         route_stats.task_route_ns += static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - route_start)
+                scalepnr::ElapsedClock::now() - route_start)
                 .count());
         if (continued)
         {
             if (task.net)
             {
-                auto attach_start = std::chrono::steady_clock::now();
+                auto attach_start = scalepnr::ElapsedClock::now();
                 size_t route_index = findRouteIndex(*task.to, existing_route);
                 if (route_index != std::numeric_limits<size_t>::max())
                 {
@@ -5515,7 +5553,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
 
                 route_stats.task_attach_ns += static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - attach_start)
+                        scalepnr::ElapsedClock::now() - attach_start)
                         .count());
             }
 
@@ -5710,7 +5748,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     iteration_limit =
         routeDepthLimitForAttempt(task.attempt, saved_iteration_limit);
     route_iteration_budget = iteration_limit;
-    auto route_start = std::chrono::steady_clock::now();
+    auto route_start = scalepnr::ElapsedClock::now();
     bool routed =
         routePlacedConnection(*task.from, task.from_port, *task.to, task.to_port,
                               wire, route_complete, task.attempt, task.net,
@@ -5718,7 +5756,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     iteration_limit = saved_iteration_limit;
     route_stats.task_route_ns += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - route_start)
+            scalepnr::ElapsedClock::now() - route_start)
             .count());
     if (routed)
     {
@@ -5727,7 +5765,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
             task.to->wires.emplace_back(std::move(wire));
             if (task.net)
             {
-                auto attach_start = std::chrono::steady_clock::now();
+                auto attach_start = scalepnr::ElapsedClock::now();
                 size_t binding_index = fpga::attachNetRoute(
                     *task.net, *task.to, task.to->wires.size() - 1, task.from,
                     task.to, task.from_port, task.to_port, task.net_name);
@@ -5735,7 +5773,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                                             binding_index);
                 route_stats.task_attach_ns += static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - attach_start)
+                        scalepnr::ElapsedClock::now() - attach_start)
                         .count());
             }
 
@@ -5920,8 +5958,8 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
     const auto summary = std::format(
         "ROUTE_CONNECTION_TIMEOUT_ROOT net=\"{}\" elapsed_ms={} process_cpu_ms={:.1f}",
         outer.request.net_name, std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - outer.connection_started).count(),
-        attemptCpuMilliseconds(outer.connection_cpu_started, std::clock()));
+            scalepnr::ElapsedClock::now() - outer.connection_started).count(),
+        attemptCpuMilliseconds(outer.connection_cpu_started, scalepnr::processCpuMicroseconds()));
     PNR_LOG("ROUT", "{}\n", summary);
     outer.router.rememberFailureDecision(summary);
     TaskCongestionDiagnostic::reportActiveTasks("ROUTE_CONNECTION_TIMEOUT");
@@ -5951,7 +5989,8 @@ bool RouteDesign::routeStageSearchCancelled()
 {
     if (route_stage_failed)
         return true;
-    RouteSearchBudget::expired(nullptr);
+    auto now = scalepnr::ElapsedClock::now();
+    RouteSearchBudget::expiredAt(now);
     // A scoped input budget interrupts only the nested proof, not this stage.
     if (InputRepairBudget::stopped())
         return true;
@@ -5964,7 +6003,6 @@ bool RouteDesign::routeStageSearchCancelled()
         route_stage_watchdog_expired = false;
     }
 
-    auto now = std::chrono::steady_clock::now();
     if (route_stage_deadline_enabled && now < route_stage_deadline)
     {
         if (!route_deadline_diagnostics &&
@@ -5984,7 +6022,7 @@ bool RouteDesign::routeStageSearchCancelled()
             if (TaskCongestionDiagnostic::current)
                 TaskCongestionDiagnostic::current->refresh();
             // Diagnostic output consumes wall time too.
-            now = std::chrono::steady_clock::now();
+            now = scalepnr::ElapsedClock::now();
         }
     }
     if (route_stage_deadline_enabled && now >= route_stage_deadline)
@@ -6085,7 +6123,7 @@ void RouteDesign::resetRouteProgressWatchdog(size_t stage,
     watchdog_diagnostics = {};
     route_deadline_diagnostics = false;
     route_progress_watchdog.reset(
-        remaining_tasks, std::chrono::steady_clock::now(),
+        remaining_tasks, scalepnr::ElapsedClock::now(),
         std::chrono::seconds(std::max(1, window_seconds)), 1,
         std::max(1U, low_progress_windows));
 }
@@ -6799,7 +6837,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         const auto saved_deadline = route_stage_deadline;
         const bool saved_deadline_diagnostics = route_deadline_diagnostics;
         const auto moving_index = ordinary_fanout ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = scalepnr::ElapsedClock::now();
         auto *reporter = RouteSearchStageReport::current;
         auto *report = reporter && !reporter->stage_reports.empty()
             ? &reporter->stage_reports[moving_index] : nullptr;
@@ -6814,14 +6852,14 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 const auto available = std::chrono::duration<double>(
                     reporter->stage_timeout_seconds[moving_index] - report->seconds);
                 route_stage_deadline = std::min(saved_deadline, started +
-                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(available));
+                    std::chrono::duration_cast<scalepnr::ElapsedClock::duration>(available));
             }
         }
         const on_return restore([&]
         {
             if (report)
             {
-                report->seconds += elapsedSeconds(started, std::chrono::steady_clock::now());
+                report->seconds += elapsedSeconds(started, scalepnr::ElapsedClock::now());
                 report->completed += task_complete;
                 report->remaining_tasks -= task_complete;
                 report->timed_out |= route_stage_deadline_expired;
@@ -8570,11 +8608,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     if (tech)
     {
         PNR_LOG1("ROUT", "routeDesign stage: Clock routing");
-        auto clock_start = std::chrono::steady_clock::now();
+        auto clock_start = scalepnr::ElapsedClock::now();
         RouteClocks clock_router(*tech, *fpga);
         bool clocks_routed = clock_router.routeDesign(tech->clocks);
         clock_stage_seconds =
-            elapsedSeconds(clock_start, std::chrono::steady_clock::now());
+            elapsedSeconds(clock_start, scalepnr::ElapsedClock::now());
         clock_stage_stats = clock_router.stats();
         if (!clocks_routed)
         {
@@ -8721,7 +8759,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
              route_todo.size(), distributed_tasks, fanout_route_todo.size(),
              nearest_seed_replacements);
 
-    auto route_start_time = std::chrono::steady_clock::now();
+    auto route_start_time = scalepnr::ElapsedClock::now();
     double default_route_stage_timeout_seconds = 600.0;
     if (const char *timeout = std::getenv("SCALEPNR_ROUTE_STAGE_TIMEOUT"))
     {
@@ -8807,7 +8845,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     std::array<RouteStageReport, ROUTE_STAGE_COUNT> stage_reports{};
     search_report.stage_reports = stage_reports;
     search_report.stage_timeout_seconds = route_stage_timeout_seconds;
-    std::array<std::chrono::steady_clock::time_point, ROUTE_STAGE_COUNT>
+    std::array<scalepnr::ElapsedClock::time_point, ROUTE_STAGE_COUNT>
         stage_wall_starts{};
     RouteStageReport &clock_report = stage_reports[CLOCK_STAGE_INDEX];
     clock_report.started = true;
@@ -9051,11 +9089,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         constant_report.started = true;
         constant_report.start_tasks = distributed_route_tasks.size();
         std::vector<RouteTask> constant_work = distributed_route_tasks;
-        auto constant_start = std::chrono::steady_clock::now();
+        auto constant_start = scalepnr::ElapsedClock::now();
         stage_wall_starts[CONSTANT_STAGE_INDEX] = constant_start;
         route_stage_deadline =
             constant_start +
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration_cast<scalepnr::ElapsedClock::duration>(
                 std::chrono::duration<double>(
                     route_stage_timeout_seconds[CONSTANT_STAGE_INDEX]));
         route_stage_deadline_enabled = true;
@@ -9135,7 +9173,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         route_stage_deadline_enabled = false;
         constant_report.seconds =
-            elapsedSeconds(constant_start, std::chrono::steady_clock::now());
+            elapsedSeconds(constant_start, scalepnr::ElapsedClock::now());
         PNR_LOG1("ROUT",
                  "routeDesign stage complete: Const routing, tasks={} -> 0, "
                  "passes={}, time={:.3f}s",
@@ -9156,7 +9194,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     for (int pass = 0; pass < max_route_passes && scheduler_has_work(); ++pass)
     {
         ++stage_pass;
-        auto epoch_start_time = std::chrono::steady_clock::now();
+        auto epoch_start_time = scalepnr::ElapsedClock::now();
         size_t pass_stage_index =
             moving_trunks_stage
                 ? MOVING_TRUNKS_STAGE_INDEX
@@ -9167,7 +9205,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         search_report.enter(routeStageName(pass_stage_index));
         RouteStageReport &pass_stage_report = stage_reports[pass_stage_index];
         if (stage_wall_starts[pass_stage_index] ==
-            std::chrono::steady_clock::time_point{})
+            scalepnr::ElapsedClock::time_point{})
         {
             stage_wall_starts[pass_stage_index] = epoch_start_time;
         }
@@ -9197,7 +9235,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             stage_wall_seconds, pass_stage_timeout_seconds);
         route_stage_deadline =
             stage_wall_starts[pass_stage_index] +
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration_cast<scalepnr::ElapsedClock::duration>(
                 std::chrono::duration<double>(pass_stage_timeout_seconds));
         route_stage_deadline_enabled = true;
         route_stage_deadline_expired = stage_seconds_left <= 0.0;
@@ -9226,12 +9264,12 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         {
             bool route_pass_detail =
                 envFlagEnabled("SCALEPNR_ROUTE_PASS_DETAIL");
-            auto normalize_start = std::chrono::steady_clock::time_point{};
+            auto normalize_start = scalepnr::ElapsedClock::time_point{};
             size_t before_normalize = 0;
             size_t before_fanout_deferred = 0;
             if (route_pass_detail)
             {
-                normalize_start = std::chrono::steady_clock::now();
+                normalize_start = scalepnr::ElapsedClock::now();
                 before_normalize = route_todo.size();
                 before_fanout_deferred = fanout_route_todo.size();
             }
@@ -9265,7 +9303,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
             if (route_pass_detail)
             {
-                auto normalize_end = std::chrono::steady_clock::now();
+                auto normalize_end = scalepnr::ElapsedClock::now();
                 PNR_LOG1("ROUT",
                          "routeDesign normalize: stage=Basic, in={}, out={}, "
                          "fanout_deferred {}->{}, time={:.3f}s",
@@ -9443,7 +9481,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 }
 
                 bool heartbeat_sample = false;
-                auto heartbeat_now = std::chrono::steady_clock::now();
+                auto heartbeat_now = scalepnr::ElapsedClock::now();
                 if (heartbeat_enabled &&
                     elapsedSeconds(last_heartbeat_time, heartbeat_now) >=
                         heartbeat_seconds)
@@ -9497,7 +9535,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                              it->to_port, it->fanout, it->attempt);
                 }
 
-                auto invoke_start = std::chrono::steady_clock::now();
+                auto invoke_start = scalepnr::ElapsedClock::now();
                 task_complete = routeTaskOrFail(
                     *it,
                     moving_stage
@@ -9510,7 +9548,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 task_changed = task_complete || route_changed;
                 route_stats.task_invoke_ns += static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - invoke_start)
+                        scalepnr::ElapsedClock::now() - invoke_start)
                         .count());
                 if (!task_complete)
                 {
@@ -9685,7 +9723,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         route_stats.distributed_path_calls,
                         route_stats.distributed_path_roots,
                         route_stats.distributed_path_nodes);
-                    last_heartbeat_time = std::chrono::steady_clock::now();
+                    last_heartbeat_time = scalepnr::ElapsedClock::now();
                 }
 
                 if (task_complete)
@@ -9781,7 +9819,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         const bool start_fanout_after_pass = basic_mode && route_todo.empty() &&
                                              !fanout_route_todo.empty();
 
-        auto route_end_time = std::chrono::steady_clock::now();
+        auto route_end_time = scalepnr::ElapsedClock::now();
         double route_seconds = elapsedSeconds(epoch_start_time, route_end_time);
         double epoch_seconds = stage_time_charge.finish();
         double total_seconds = elapsedSeconds(route_start_time, route_end_time);
@@ -10225,7 +10263,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             route_stage_deadline_expired ||
             pnr::routeStageTimeoutIsFatal(
                 std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() -
+                    scalepnr::ElapsedClock::now() -
                     stage_wall_starts[pass_stage_index])
                     .count(),
                 pass_stage_timeout_seconds,
@@ -10303,13 +10341,13 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             "ROUT",
             "routeDesign Clock routing repair: rebuilding moved endpoints");
         RouteClocks clock_repair(*tech, *fpga);
-        const auto cleanup_start = std::chrono::steady_clock::now();
+        const auto cleanup_start = scalepnr::ElapsedClock::now();
         clock_repair.releaseDirtyRoutes(preserve_routes);
-        const auto repair_start = std::chrono::steady_clock::now();
+        const auto repair_start = scalepnr::ElapsedClock::now();
         const double cleanup_seconds = elapsedSeconds(cleanup_start, repair_start);
         bool repaired = clock_repair.routeDesign(tech->clocks);
         double repair_seconds =
-            elapsedSeconds(repair_start, std::chrono::steady_clock::now());
+            elapsedSeconds(repair_start, scalepnr::ElapsedClock::now());
         const RouteClocks::Stats &repair_stats = clock_repair.stats();
         if (!repaired)
         {

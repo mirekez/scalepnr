@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 #include "TraceRouteForward.h"
 
@@ -63,7 +64,7 @@ static void checkForwardDeadline()
         if (++arrivals == 1)
         {
             mesh.router.route_stage_deadline_enabled = true;
-            mesh.router.route_stage_deadline = std::chrono::steady_clock::now();
+            mesh.router.route_stage_deadline = scalepnr::ElapsedClock::now();
         }
         if (tile.coord != sink)
             return false;

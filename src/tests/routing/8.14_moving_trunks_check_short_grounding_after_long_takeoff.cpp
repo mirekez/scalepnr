@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <array>
 
@@ -39,7 +40,7 @@ void case814()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(router, task),
+    require(tracePlacedMovingFixture(router, task),
             "Moving Trunks missed the long Takeoff with a two-JUMP Grounding");
     require(work(Engine::moving_destination) - before <= 12,
             "Moving Trunks explored the corridor before checking the long Takeoff");

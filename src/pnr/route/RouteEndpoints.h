@@ -339,21 +339,6 @@ struct BackwardTakeoffRoute
 bool combinatorialRouteVisitsValid(const std::vector<fpga::Wire> &route,
                                    unsigned max_visits = COMBINATORIAL_TILE_VISIT_LIMIT);
 
-struct LocalEndpointNode
-{
-    fpga::CBNodeNameType type = fpga::CB_NODE_LOCAL;
-    int value = -1;
-};
-
-// Search one crossbar's numeric LOCAL/JOINT graph from its declared roots.
-// Called by findDistributedLocalPath() and proveConstCanUseOtherWay().
-//
-// The path-local node index rejects repeats; the search never changes Tile.
-std::vector<LocalEndpointNode> searchLocalEndpointPath(
-    fpga::Tile &tile, int target_local, const NodeMask &root_nodes,
-    const std::function<bool(const LocalEndpointNode &)> &available,
-    size_t *root_count = nullptr, size_t *visited_count = nullptr);
-
 using BackwardTakeoffProbe =
     std::function<bool(fpga::Tile &, int, BackwardTakeoffChoice &)>;
 using BackwardBlockedTakeoffProbe =

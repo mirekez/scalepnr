@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 #include "RegBunch.h"
 #include "RouteTaskTiming.h"
@@ -63,7 +64,7 @@ private:
         {
             expired = true;
             router.route_stage_deadline_enabled = true;
-            router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+            router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
         }
     }
 
@@ -297,7 +298,7 @@ void checkDeadlineBeforePlacement()
     router.moving_focus_inst = &sink;
     router.route_todo.push_back(task);
     router.route_stage_deadline_enabled = true;
-    router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
     const bool complete = router.routeMovingConnections(reports);
 

@@ -247,10 +247,24 @@ public:
         return routes[index].route_id;
     }
 
-    // Resolve a tile-local stable binding identity in expected constant time.
+    // Resolve a stable binding ID, using the hash index for larger or reordered trees.
+    // Called by the Tile ownership index, routing changes and Moving.
+    // Small reordered trees need to compare the binding IDs before the index is built.
     size_t findRouteBindingById(uint64_t route_id) const
     {
         if (route_id == 0) {
+            return std::numeric_limits<size_t>::max();
+        }
+        const auto sequential_index = route_id - 1;
+        if (sequential_index < routes.size() && routes[sequential_index].route_id == route_id) {
+            return sequential_index;
+        }
+        if (routes.size() <= 8) {
+            for (size_t index = 0; index < routes.size(); ++index) {
+                if (routes[index].route_id == route_id) {
+                    return index;
+                }
+            }
             return std::numeric_limits<size_t>::max();
         }
         if (route_id_lookup_size != routes.size()

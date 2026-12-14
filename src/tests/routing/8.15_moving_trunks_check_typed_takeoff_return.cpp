@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 #include <algorithm>
 #include <array>
@@ -39,7 +40,7 @@ void case815()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(router, task),
+    require(tracePlacedMovingFixture(router, task),
             "Moving Trunks missed a LOCAL bridge that returns to the driver Tile");
     require(work(Engine::moving_destination) - before <= 20,
             "Moving Trunks followed the corridor before checking the typed return");

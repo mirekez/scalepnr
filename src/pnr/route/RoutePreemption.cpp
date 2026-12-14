@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "RoutePreemption.h"
 #include "FastSearch.h"
@@ -20,6 +21,7 @@
 #include "on_return.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/inlined_vector.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -64,35 +66,41 @@ namespace
 
 thread_local uint64_t route_mutation_revision = 0;
 
+// Visit indexed Tile bindings or fall back to the Tile's registered nets.
+// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeRoutes().
+// Each registration must be resolved before asking whether it satisfies the query.
 template <class Visit>
 bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
 {
     if (tile.routed_bindings_authoritative)
-        return firstRouteMatch(0, tile.routed_bindings.size(), [&](size_t i)
-        {
-            const auto &ref = tile.routed_bindings[i];
-            if (!ref.net)
-                return false;
-            if (work)
-                ++work->binding_resolutions;
-            return stop(*ref.net, ref.net->findRouteBindingById(ref.route_id), &ref);
-        }) != tile.routed_bindings.size();
-
-    return firstRouteMatch(0, tile.routedNets.size(), [&](size_t i)
     {
-        rtl::Net *net = tile.routedNets[i].peer;
+        for (const auto &ref : tile.routed_bindings)
+        {
+            if (!ref.net)
+                continue;
+            if (work)
+                ++work->binding_resolutions;
+            if (stop(*ref.net, ref.net->findRouteBindingById(ref.route_id), &ref))
+                return true;
+        }
+        return false;
+    }
+
+    for (const auto &ref : tile.routedNets)
+    {
+        rtl::Net *net = ref.peer;
         if (!net)
-            return false;
-        return firstRouteMatch(0, net->routes.size(), [&](size_t index)
+            continue;
+        for (size_t index = 0; index < net->routes.size(); ++index)
         {
             if (work)
                 ++work->binding_resolutions;
-            return stop(*net, index, nullptr);
-        }) != net->routes.size();
-    }) != tile.routedNets.size();
+            if (stop(*net, index, nullptr))
+                return true;
+        }
+    }
+    return false;
 }
-// Visit the Tile's indexed bindings or fall back to its registered nets.
-// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeRoutes().
 
 // Return the prefix that is physically shared with another live binding from the same source port; stale Wire::shared flags alone do not prove ownership.
 // Called by detachNetRouteDestinationImpl().
@@ -2485,6 +2493,7 @@ bool fpga::truncateNetRoute(rtl::Net &net, size_t route_binding_index,
 // Include the incoming hop of a contested DST, not just its outgoing fragment.
 // Called by canPreemptNetRouteFromNodes(), findNetRouteCutVictims(), firstCutTileFragment(),
 // previewNetRouteCuts(), transitCutEnd() and unrouteNetRouteFromNodes().
+// Each ordered fragment must be checked against the requested typed nodes.
 static size_t routeNodeCut(std::span<const Wire> route,
                            std::span<const fpga::RouteCutNode> nodes,
                            OwnershipQueryWork *work = nullptr)
@@ -2496,8 +2505,10 @@ static size_t routeNodeCut(std::span<const Wire> route,
             return false;
         }
 
-        bool from_tile = sameCoord(fragment.from, cut.tile);
-        bool to_tile = sameCoord(fragment.to, cut.tile);
+        const bool from_tile = fragment.from == cut.tile;
+        const bool to_tile = fragment.to == cut.tile;
+        if (!from_tile && !to_tile)
+            return false;
         if (fragment.type == Wire::WIRE_ROUTE_EDGE)
         {
             return (from_tile && fragment.from_node_type == cut.type &&
@@ -2539,15 +2550,18 @@ static size_t routeNodeCut(std::span<const Wire> route,
                (fragment.joint == cut.node || fragment.joint2 == cut.node);
     };
 
-    return firstRouteMatch(0, route.size(), [&](size_t index)
+    for (size_t index = 0; index < route.size(); ++index)
     {
-        return firstRouteMatch(0, nodes.size(), [&](size_t cut)
+        const Wire &fragment = route[index];
+        for (const auto &cut : nodes)
         {
             if (work)
                 ++work->fragment_visits;
-            return fragment_uses_node(route[index], nodes[cut]);
-        }) != nodes.size();
-    });
+            if (fragment_uses_node(fragment, cut))
+                return index;
+        }
+    }
+    return route.size();
 }
 
 // Find the start of the Tile visit affected by a requested node cut.
@@ -2576,6 +2590,78 @@ static size_t firstCutTileFragment(std::span<const Wire> route,
     return firstTileFragment(route, first);
 }
 
+namespace
+{
+struct CutTile
+{
+    Tile *tile;
+    absl::InlinedVector<RouteCutNode, 4> nodes;
+};
+
+// Find cuts inside each registered Tile range and preserve first-registration order.
+// Called by findNetRouteCutVictims() for cuts that span several indexed Tiles.
+std::vector<NetRouteRef> indexedCutVictims(std::span<const CutTile> groups, OwnershipQueryWork *work)
+{
+    struct Match
+    {
+        NetRouteRef binding;
+        size_t tile_order;
+        size_t binding_order;
+    };
+    absl::InlinedVector<Match, 8> matches;
+    for (size_t group_index = 0; group_index < groups.size(); ++group_index)
+    {
+        const auto &group = groups[group_index];
+        const auto &registrations = group.tile->routed_bindings;
+        for (size_t registration_index = 0; registration_index < registrations.size(); ++registration_index)
+        {
+            const auto &ref = registrations[registration_index];
+            if (!ref.net)
+                continue;
+            if (work)
+                ++work->binding_resolutions;
+            const auto index = ref.net->findRouteBindingById(ref.route_id);
+            if (index >= ref.net->routes.size())
+                continue;
+            const auto *route = routeBindingStorage(ref.net->routes[index]);
+            if (!route)
+                continue;
+            const auto fragments = registeredTileFragments(*route, &ref);
+            if (routeNodeCut(fragments, group.nodes, work) == fragments.size())
+                continue;
+            const NetRouteRef binding{ref.net, index};
+            if (std::ranges::any_of(matches, [&](const Match &match)
+                { return match.binding.net == binding.net && match.binding.binding_index == index; }))
+                continue;
+
+            // The first Tile registering a binding need not contain the cut.
+            // Preserve the original ordering of victims used by replacement proofs.
+            Match match{binding, group_index, registration_index};
+            for (size_t earlier = 0; earlier < group_index; ++earlier)
+            {
+                const auto &registered = groups[earlier].tile->routed_bindings;
+                const auto found = std::ranges::find_if(registered, [&](const auto &candidate)
+                { return candidate.net == ref.net && candidate.route_id == ref.route_id; });
+                if (found != registered.end())
+                {
+                    match.tile_order = earlier;
+                    match.binding_order = found - registered.begin();
+                    break;
+                }
+            }
+            matches.push_back(match);
+        }
+    }
+    std::ranges::sort(matches, {}, [](const Match &match)
+    { return std::pair(match.tile_order, match.binding_order); });
+    std::vector<NetRouteRef> result;
+    result.reserve(matches.size());
+    for (const auto &match : matches)
+        result.push_back(match.binding);
+    return result;
+}
+} // namespace
+
 // Physical dependencies, including shared replicas and fork arrivals whose owns_dst flag is false.
 // Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptLocalConstBranch(),
 // RouteDesign::preemptTakeoff(), RouteRepair::repairFromSource() and unrouteNetRoutesFromNodes(), with calls in
@@ -2592,6 +2678,28 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
     if (work)
         ++work->queries;
     std::vector<NetRouteRef> result;
+    if (cuts.empty())
+        return result;
+    const bool single_tile = std::ranges::all_of(cuts, [&](const RouteCutNode &node)
+    { return node.tile == cuts.front().tile; });
+    if (!single_tile)
+    {
+        absl::InlinedVector<CutTile, 4> groups;
+        for (const auto &node : cuts)
+        {
+            auto *tile = Device::current().getTile(node.tile.x, node.tile.y);
+            if (!tile || node.node < 0)
+                continue;
+            auto found = std::ranges::find(groups, tile, &CutTile::tile);
+            if (found == groups.end())
+                groups.push_back({tile, {node}});
+            else
+                found->nodes.push_back(node);
+        }
+        if (std::ranges::all_of(groups, [](const CutTile &group)
+            { return group.tile->routed_bindings_authoritative; }))
+            return indexedCutVictims(groups, work);
+    }
     auto inspect = [&](rtl::Net *net, size_t index, const Tile::RoutedBinding *registration)
     {
         if (!net || index >= net->routes.size())
@@ -2603,31 +2711,32 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
         const auto *route = routeBindingStorage(net->routes[index]);
         if (!route)
             return;
-        // A single node belongs to this Tile. A group of cuts can span several Tiles.
-        const auto fragments = cuts.size() == 1 ? registeredTileFragments(*route, registration)
-                                                : std::span<const Wire>{*route};
+        const auto fragments = single_tile ? registeredTileFragments(*route, registration)
+                                           : std::span<const Wire>{*route};
         if (routeNodeCut(fragments, cuts, work) < fragments.size())
             result.push_back({net, index});
     };
     // Match one binding against the cut using the published fragment range when it applies.
     // Called for each binding touching a contested Tile in findNetRouteCutVictims().
 
-    firstRouteMatch(0, cuts.size(), [&](size_t index)
+    for (const auto &node : cuts)
     {
-        const auto &node = cuts[index];
         auto *tile = Device::current().getTile(node.tile.x, node.tile.y);
         if (tile && node.node >= 0)
+        {
             visitTileBindings(*tile, work, [&](rtl::Net &net, size_t binding, const Tile::RoutedBinding *registration)
             {
                 inspect(&net, binding, registration);
                 return false;
             });
-        return false;
-    });
+            if (single_tile)
+                break;
+        }
+    }
 
     return result;
 }
-// Collect bindings affected by typed cuts, using the Tile's registered fragments for single nodes.
+// Collect bindings affected by typed cuts, using the registered fragment range for cuts on one Tile.
 // Called by preemptTakeoff(), preemptGroundingTerminal() and the preemption fixtures.
 // Each requested Tile has its own registrations and a distinct set of candidate bindings.
 
@@ -2730,20 +2839,26 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
     }
 
     std::vector<RouteCutNode> released;
+    const auto by_coordinate = [](const Coord &left, const Coord &right)
+    { return std::tie(left.x, left.y) < std::tie(right.x, right.y); };
+    std::map<Coord, std::array<NodeMask, CB_NODE_DST + 1>, decltype(by_coordinate)>
+        pending_by_tile(by_coordinate);
     auto add = [&](Coord coord, CBNodeNameType type, int node)
     {
-        Tile *tile = Device::current().getTile(coord.x, coord.y);
-        if (!tile || node < 0)
+        if (node < 0 || !Device::current().getTile(coord.x, coord.y))
             return;
-        const RouteCutNode candidate{coord, type, node};
-        if (std::any_of(released.begin(), released.end(),
-                        [&](const auto &old)
-                        {
-                            return sameCoord(old.tile, coord) &&
-                                   old.type == type && old.node == node;
-                        }))
+        auto &masks = pending_by_tile[coord];
+        if (unsigned(type) < masks.size() && node < CB_MAX_NODES)
+        {
+            auto &pending = masks[type];
+            if (pending.testBit(node))
+                return;
+            pending.setBit(node);
+        }
+        else if (std::ranges::any_of(released, [&](const auto &old)
+                 { return old.tile == coord && old.type == type && old.node == node; }))
             return;
-        released.push_back(candidate);
+        released.push_back({coord, type, node});
     };
 
     for (const auto &suffix : suffixes)
@@ -2796,59 +2911,51 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
 
     }
 
-    // Check all proposed releases together. The old per-node query rescanned
-    // the same Tile registrations and complete routes for every released SRC,
-    // DST and JOINT. Only surviving fragments can prevent release: inspect each
-    // live binding once, omitting precisely its selected cut interval.
-    // This is a read-only, invocation-local calculation, never a cached policy.
-    using Key = std::tuple<int, int, int, int>;
-    auto key = [](Coord at, CBNodeNameType type, int node)
-    { return Key{at.x, at.y, int(type), node}; };
-    std::map<Key, size_t> candidates;
-    std::array<NodeMask, 5> requested;
-    for (size_t i = 0; i < released.size(); ++i)
-    {
-        const auto &n = released[i];
-        candidates.emplace(key(n.tile, n.type, n.node), i);
-        if (unsigned(n.type) < requested.size())
-            requested[n.type].setBit(n.node);
-    }
-
-    std::vector<bool> retained(released.size());
-    auto mark = [&](Coord at, CBNodeNameType type, int node)
-    {
-        if (node < 0 || unsigned(type) >= requested.size() ||
-            !requested[type].testBit(node))
-            return;
-        const auto found = candidates.find(key(at, type, node));
-        if (found != candidates.end())
-            retained[found->second] = true;
-    };
-
-    std::unordered_set<const rtl::NetRouteBinding *> inspected;
-    auto inspect = [&](rtl::Net *net, size_t index)
+    // A surviving use clears that candidate from the Tile's release mask.
+    // Only legacy bindings without exact Tile ranges need a whole-route scan.
+    std::unordered_set<const rtl::NetRouteBinding *> fully_inspected;
+    auto inspect = [&](rtl::Net *net, size_t index,
+                       const Tile::RoutedBinding *registration, const Coord &tile_coord)
     {
         if (!net || index >= net->routes.size())
             return;
         auto &binding = net->routes[index];
-        if (!inspected.insert(&binding).second)
+        if (fully_inspected.contains(&binding))
             return;
         const auto *route = routeBindingStorage(binding);
-        if (!route)
+        if (!route || route->empty())
             return;
+        auto fragments = registeredTileFragments(*route, registration);
+        const bool whole_route = fragments.size() == route->size();
+        if (whole_route)
+            fully_inspected.insert(&binding);
+        auto &local = pending_by_tile.at(tile_coord);
+        const auto mark = [&](Coord at, CBNodeNameType type, int node)
+        {
+            if (node < 0 || unsigned(type) >= local.size())
+                return;
+            if (at == tile_coord)
+                local[type].clearBit(node);
+            else if (whole_route)
+                if (auto other = pending_by_tile.find(at); other != pending_by_tile.end())
+                    other->second[type].clearBit(node);
+        };
+        // Record survival for each physical endpoint contributed by this fragment.
+        // Called while scanning a registered Tile range or an unindexed route.
         const auto selected = std::find_if(
             suffixes.begin(), suffixes.end(), [&](const auto &s)
             { return s.ref.net == net && s.ref.binding_index == index; });
-        for (size_t i = 0; i < route->size(); ++i)
+        size_t i = fragments.data() - route->data();
+        for (const auto &w : fragments)
         {
-            if (selected != suffixes.end() && i >= selected->cut &&
-                i < selected->end)
+            const size_t fragment_index = i++;
+            if (selected != suffixes.end() && fragment_index >= selected->cut &&
+                fragment_index < selected->end)
                 continue;
             if (work)
                 ++work->fragment_visits;
-            const auto &w = (*route)[i];
             const bool detached_arrival =
-                selected != suffixes.end() && i + 1 == selected->cut;
+                selected != suffixes.end() && fragment_index + 1 == selected->cut;
             // Match routeNodeCut's physical dependencies, including shared
             // replicas, non-owning landings and both endpoints of explicit
             // graph edges.
@@ -2880,13 +2987,10 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
 
     };
 
-    std::unordered_set<Tile *> visited_tiles;
     std::unordered_set<rtl::Net *> visited_fallback_nets;
-    for (const auto &node : released)
+    for (const auto &[at, masks] : pending_by_tile)
     {
-        auto *tile = Device::current().getTile(node.tile.x, node.tile.y);
-        if (!visited_tiles.insert(tile).second)
-            continue;
+        const auto *tile = Device::current().getTile(at.x, at.y);
         if (work)
             ++work->queries;
         if (tile->routed_bindings_authoritative)
@@ -2896,8 +3000,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                 {
                     if (work)
                         ++work->binding_resolutions;
-                    inspect(ref.net,
-                            ref.net->findRouteBindingById(ref.route_id));
+                    inspect(ref.net, ref.net->findRouteBindingById(ref.route_id), &ref, at);
                 }
 
         }
@@ -2910,18 +3013,18 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     {
                         if (work)
                             ++work->binding_resolutions;
-                        inspect(ref.peer, i);
+                        inspect(ref.peer, i, nullptr, at);
                     }
 
         }
 
     }
 
-    size_t next = 0;
-    for (size_t i = 0; i < released.size(); ++i)
-        if (!retained[i])
-            released[next++] = released[i];
-    released.resize(next);
+    std::erase_if(released, [&](const RouteCutNode &node)
+    {
+        return unsigned(node.type) <= CB_NODE_DST && node.node < CB_MAX_NODES &&
+               !pending_by_tile.at(node.tile)[node.type].testBit(node.node);
+    });
     return released;
 }
 
@@ -4042,8 +4145,8 @@ namespace pnr
 RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_request),
-      connection_started(previous ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now()),
-      connection_cpu_started(previous ? std::clock_t(-1) : std::clock()),
+      connection_started(previous ? scalepnr::ElapsedClock::time_point{} : scalepnr::ElapsedClock::now()),
+      connection_cpu_started(previous ? -1 : scalepnr::processCpuMicroseconds()),
       connection_deadline(failConnectionTimeout, this),
       route_visit_attempt(request.net),
       hard_failure(hard_failure)
@@ -4212,16 +4315,8 @@ bool RouteDesign::ActiveRouteRequest::finish(bool completed)
 static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester);
 
-namespace
-{
-
-constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
-using route_detail::ROUTE_POS_FORK;
-using route_detail::ROUTE_POS_SOURCE;
-using route_detail::ROUTE_POS_TRANSIT;
-
 // Protect the nets and physical source trees of every enclosing requesting connection.
-// Used by Takeoff and Grounding preemption when checking transit owners.
+// Called by preemptTakeoff(), preemptGroundingTerminal(), and placementInputsCanGround().
 // Nested repairs have different active nets and endpoints, which cannot be compared by a node mask.
 bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
                                 const rtl::NetRouteBinding &binding)
@@ -4237,6 +4332,14 @@ bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
         router->preemption_protected_source_keys,
         sourceRouteKey(binding.from, binding.from_port));
 }
+
+namespace
+{
+
+constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
+using route_detail::ROUTE_POS_FORK;
+using route_detail::ROUTE_POS_SOURCE;
+using route_detail::ROUTE_POS_TRANSIT;
 
 using TakeoffVictim = fpga::NetRouteRef;
 
@@ -5225,7 +5328,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
     bool diagnose = false, bool publish_replacements = true, bool preserve_transit_tail = false)
 {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const auto deadline = scalepnr::ElapsedClock::now() + std::chrono::seconds(1);
     const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
         router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
     const bool use_origin_corridor = ordinary_fanouts ||
@@ -5237,7 +5340,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         return false;
     const auto interrupted = [&]
     {
-        return !routeSearchHasStackRoom() || cancelled() || std::chrono::steady_clock::now() >= deadline;
+        return !routeSearchHasStackRoom() || cancelled() || scalepnr::ElapsedClock::now() >= deadline;
     };
     // Leave room for the active typed hop and its lease cleanup before the stack guard.
     // Called by the replacement work guard and before publishing completed replacements.
@@ -5460,8 +5563,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                  binding.route_name, kept, start.tile.x, start.tile.y,
                                  static_cast<int>(start.type), start.node, max_hops,
                                  depth_progress ? depth_progress->next_hops : 0, bounds.overshoot_tiles);
-                    const auto begin = diagnose ? std::chrono::steady_clock::now()
-                                                : std::chrono::steady_clock::time_point{};
+                    const auto begin = diagnose ? scalepnr::ElapsedClock::now()
+                                                : scalepnr::ElapsedClock::time_point{};
                     constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
                     const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
                     ReplacementProofWork diagnostic_work;
@@ -5475,7 +5578,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                  kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                  bounds.explored, bounds.complete_layers, bounds.exhausted,
                                  std::chrono::duration_cast<std::chrono::microseconds>(
-                                     std::chrono::steady_clock::now() - begin).count(),
+                                     scalepnr::ElapsedClock::now() - begin).count(),
                                  diagnostic_work.transit_checks, diagnostic_work.jump_targets,
                                  diagnostic_work.grounding_arcs, diagnostic_work.skipped_bridged_exits);
                     if (!found)
@@ -5584,8 +5687,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                 continue;
                             ++tried_prefixes;
                             proof.route.assign(prefix.begin(), prefix.end());
-                            const auto begin = diagnose ? std::chrono::steady_clock::now()
-                                                        : std::chrono::steady_clock::time_point{};
+                            const auto begin = diagnose ? scalepnr::ElapsedClock::now()
+                                                        : scalepnr::ElapsedClock::time_point{};
                             constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
                             const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
                             if (diagnose)
@@ -5601,7 +5704,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                          size, found, routeSearchCounts()[replacement_engine] - states_before,
                                          sibling_distances.explored, sibling_distances.complete_layers, sibling_distances.exhausted,
                                          std::chrono::duration_cast<std::chrono::microseconds>(
-                                             std::chrono::steady_clock::now() - begin).count());
+                                             scalepnr::ElapsedClock::now() - begin).count());
                             if (!found)
                                 continue;
                             for (auto &wire : std::span(proof.route).first(size))
@@ -5666,7 +5769,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
                             first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
                             last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted, work_left,
-                            std::chrono::steady_clock::now() >= deadline);
+                            scalepnr::ElapsedClock::now() >= deadline);
                     return false;
                 }
             }
@@ -5756,8 +5859,10 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
         PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} cuts={}",
                  task.net_name, victims.size(), nodes);
     }
+    const bool shared_moving_proof = moving_trunks_stage && victims.size() > 1;
     const route_detail::RouteReplacementBudget replacement_budget(
-        2 * route_detail::full_search_states_per_hop);
+        shared_moving_proof ? route_detail::moving_trace_budget
+                            : 2 * route_detail::full_search_states_per_hop);
     if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
             /*preserve_transit_tail=*/moving_trunks_stage))
@@ -5773,8 +5878,8 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Prove all endpoint replacements within one candidate's allowance, preserving transit tails during nested Moving Trunks.
-// Called by driverMoving() after validating the complete requester.
+// Prove all endpoint replacements within one candidate's shared allowance and the existing deadline.
+// Called by driverMoving() and MovingInputGroundings::allocate() after validating a candidate.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
 // Called by RouteDesign::preemptTakeoff() and continuedTakeoffRoot().
@@ -6331,7 +6436,7 @@ groundingTerminalCuts(Tile &tile, const GroundingTerminalPath &entry)
 }
 
 // Prove a replacement for one Const load from its original root in this CB.
-// Called by RouteDesign::preemptLocalConstBranch().
+// Called by RouteDesign::preemptLocalConstBranch() and replacePreemptionVictims().
 static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester)
 {
@@ -6359,7 +6464,9 @@ static std::vector<Wire> proveConstCanUseOtherWay(
 
     const NodeMask reserved = packedInputJointReservations(tile, binding.to,
                                                           binding.to_port);
-    const auto nodes = searchLocalEndpointPath(tile, pin, NodeMask{0, 1} << root,
+    NodeMask pins;
+    pins.setBit(pin);
+    const auto nodes = localSearch(tile, fpga::CB_NODE_LOCAL, NodeMask{0, 1} << root, pins,
         [&](const LocalEndpointNode &node)
         {
             if ((node.type == fpga::CB_NODE_JOINT && reserved.testBit(node.value)) ||
@@ -6398,12 +6505,19 @@ static std::vector<Wire> proveConstCanUseOtherWay(
 
 // Release a privately owned local Const branch for a proven endpoint path.
 // Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
+// Every contested JOINT must belong to the requested local path.
 bool RouteDesign::preemptLocalConstBranch(
     Tile &tile, const std::vector<fpga::RouteCutNode> &cuts,
     std::span<const Wire> requester, std::vector<fpga::RouteCutNode> *preview_releases,
     std::vector<fpga::RouteCutNode> *planned_cuts)
 {
-    if (cuts.empty())
+    // Local Const rerouting can provide only JOINTs on the requester's Tile.
+    // Takeoff and Grounding often also require a SRC or DST lease.
+    if (cuts.empty() || !std::ranges::all_of(cuts, [&](const auto &cut)
+        {
+            return cut.tile == tile.coord && cut.type == fpga::CB_NODE_JOINT &&
+                   routeUsesNode(requester, tile, cut.type, cut.node, false, false);
+        }))
         return false;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
     if (victims.size() != 1 || !victims.front().net->distributed_source)
@@ -6412,9 +6526,7 @@ bool RouteDesign::preemptLocalConstBranch(
     const auto *route = fpga::routeBindingStorage(victim.net->routes[victim.binding_index]);
     if (!route || !std::ranges::all_of(cuts, [&](const auto &cut)
         {
-            return cut.tile == tile.coord && cut.type == fpga::CB_NODE_JOINT &&
-                   routeUsesNode(*route, tile, cut.type, cut.node, false, true) &&
-                   routeUsesNode(requester, tile, cut.type, cut.node, false, false);
+            return routeUsesNode(*route, tile, cut.type, cut.node, false, true);
         }))
         return false;
 

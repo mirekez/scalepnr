@@ -80,7 +80,6 @@ static void checkUnboundOutputAfterMove(bool during_moving_destinations)
     router.moving_stage = router.moving_trunks_stage = false;
     router.fanout_stage = true;
     router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
-    router.route_recursion_budget = 80;
     require(router.routeNetTask(waiting_fanout, 0), "Fanouts could not route from the moved driver");
     expectPath(mesh.route(waiting_fanout), future_fanout);
     mesh.audit();

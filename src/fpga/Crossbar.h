@@ -289,6 +289,9 @@ struct CBType
         StateTable source_dsts, source_locals, source_joints;
         StateTable local_dsts, joint_dsts;
         StateTable local_locals, local_joints, joint_locals, joint_joints, joint_sources;
+        // The high four bits hold the node type. Keep each table's original
+        // order so that an exact replay chooses the same route when paths tie.
+        std::unordered_map<uint16_t, std::vector<uint16_t>> ordered_predecessors;
     };
 
     BackwardMasks buildBackwardMasks() const;

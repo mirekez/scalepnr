@@ -40,8 +40,13 @@ struct Design;
 namespace pnr
 {
 
+// Materialize a free extension of a live typed terminal without leasing its shared root again.
+// Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
+bool appendLocalGrounding(fpga::Tile &tile, fpga::CBNodeNameType kind, int start,
+                          const NodeMask &pins, const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
+
 // Append the available LOCAL/JOINT arcs between two LOCALs of one Crossbar.
-// Called by traceFixedConnection() and traceMovingConnection() before leaving a sink Crossbar.
+// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
 bool appendLocalGrounding(fpga::Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
 
@@ -306,6 +311,9 @@ bool routeHasFabricFragments(const std::vector<fpga::Wire> *route);
 // Compare only routed resource identity; ownership and annotation fields may differ.
 // Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
 bool samePhysicalFragment(const fpga::Wire &left, const fpga::Wire &right);
+// Compare rejected paths independently of how each JUMP and its local arcs were stored.
+// Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
+bool samePhysicalPath(std::span<const fpga::Wire> left, std::span<const fpga::Wire> right);
 // Query surviving geometry once per Tile, preserving shared and landing leases.
 // Called by afterTileVisit() and firstTileFragment().
 bool beginsTileVisit(const fpga::Wire &previous, const fpga::Wire &current);

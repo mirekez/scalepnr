@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 
 #include <algorithm>
@@ -311,10 +312,10 @@ void case886()
     sibling_pin.setBit(sibling_local);
     mesh.ground(capture.sibling_prefix, sibling, sibling_dst, sibling_local);
     mesh.finalize(false);
-    const auto table_start = std::chrono::steady_clock::now();
+    const auto table_start = scalepnr::ElapsedClock::now();
     mesh.device.populateReverseRoutingTopology();
     std::cout << "captured reverse table " << std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - table_start).count() << " ms wall\n";
+        scalepnr::ElapsedClock::now() - table_start).count() << " ms wall\n";
     mesh.store(seed, capture.sibling_prefix);
     restoreMasks(mesh, capture, task);
     checkFreePath(mesh);
@@ -326,14 +327,14 @@ void case886()
     router.moving_input_cells.insert(&driver);
     // The earlier Example 1 connections have already initialized these direction orders.
     fpga::CBType::angleOrder(sink - source);
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = scalepnr::ElapsedClock::now();
     const auto before = pnr::routeSearchCounts();
-    const auto cpu_start = std::clock();
+    const auto cpu_start = scalepnr::processCpuMicroseconds();
     const bool connected = router.routeNetTask(task, 0, MovingForwardProbe::before_endpoint_relocation);
-    const auto cpu_ms = 1000.0 * (std::clock() - cpu_start) / CLOCKS_PER_SEC;
+    const auto cpu_ms = (scalepnr::processCpuMicroseconds() - cpu_start) / 1000.0;
     const auto after = pnr::routeSearchCounts();
     std::cout << "captured fanout " << std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - start).count() << " ms wall " << cpu_ms << " ms CPU";
+        scalepnr::ElapsedClock::now() - start).count() << " ms wall " << cpu_ms << " ms CPU";
     for (size_t i = 0; i < before.size(); ++i)
         std::cout << ' ' << pnr::route_search_engine_names[i] << '=' << after[i] - before[i];
     std::cout << '\n';

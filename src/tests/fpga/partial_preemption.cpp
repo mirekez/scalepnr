@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "RoutePreemption.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
@@ -269,17 +270,17 @@ void route_owner_query_regressions() {
         [](const auto &) { return true; },true), "Takeoff counted as a transit owner");
   // Report, but do not assert, elapsed time. Correctness and short-circuiting
   // above are deterministic; performance thresholds would depend on the host.
-  const auto begin = std::chrono::steady_clock::now();
+  const auto begin = scalepnr::ElapsedClock::now();
   for (int i = 0; i < 20000; ++i) {
     const auto owners = fpga::findNetOwnersByNode(tile,fpga::CB_NODE_SRC,120);
     check(!owners.empty() && !std::all_of(owners.begin(),owners.end(),
           [](const auto &) { return false; }), "exhaustive control accepted rejection");
   }
-  const auto middle = std::chrono::steady_clock::now();
+  const auto middle = scalepnr::ElapsedClock::now();
   for (int i = 0; i < 20000; ++i)
     check(!fpga::allNetOwnersMatch(tile,fpga::CB_NODE_SRC,120,
           [](const auto &) { return false; }), "short-circuit control accepted rejection");
-  const auto end = std::chrono::steady_clock::now();
+  const auto end = scalepnr::ElapsedClock::now();
   std::printf("owner query 20000 rejects: exhaustive_ms=%.3f short_circuit_ms=%.3f\n",
       std::chrono::duration<double,std::milli>(middle-begin).count(),
       std::chrono::duration<double,std::milli>(end-middle).count());

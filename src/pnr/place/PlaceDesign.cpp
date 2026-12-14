@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "PlaceDesign.h"
 #include <stdexcept>
 #include "Device.h"
@@ -523,7 +524,7 @@ int PlaceDesign::tryAddNear(rtl::Inst& inst, fpga::ElementType type, const Coord
                     size_t position = cursor % candidates.size();
                     fpga::Tile& tile = (*tile_grid)[candidates[position]];
                     ++place_tile_trials;
-                    auto now = std::chrono::steady_clock::now();
+                    auto now = scalepnr::ElapsedClock::now();
                     if (now >= place_next_report) {
                         double elapsed = std::chrono::duration<double>(
                             now - place_started).count();
@@ -1005,14 +1006,14 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
     struct SearchTimer {
         bool enabled;
         double& seconds;
-        std::chrono::steady_clock::time_point started;
+        scalepnr::ElapsedClock::time_point started;
         SearchTimer(bool enabled, double& seconds)
             : enabled(enabled), seconds(seconds),
-              started(enabled ? std::chrono::steady_clock::now()
-                              : std::chrono::steady_clock::time_point{}) {}
+              started(enabled ? scalepnr::ElapsedClock::now()
+                              : scalepnr::ElapsedClock::time_point{}) {}
         ~SearchTimer() {
             if (enabled) seconds += std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - started).count();
+                scalepnr::ElapsedClock::now() - started).count();
         }
     };
     double links_seconds = 0, scan_seconds = 0, sort_seconds = 0, pack_seconds = 0;
@@ -1212,7 +1213,7 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
     };
 
 
-    auto reservation_started = std::chrono::steady_clock::now();
+    auto reservation_started = scalepnr::ElapsedClock::now();
     auto next_reservation_report = reservation_started;
     constexpr int extra_rings = 2;
     for (AtomicBunch& group : groups) {
@@ -1357,7 +1358,7 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
                             && tryOrigin(tile->coord.x, tile->coord.y)) return;
                     }
                 }
-                auto now = std::chrono::steady_clock::now();
+                auto now = scalepnr::ElapsedClock::now();
                 if (now >= next_reservation_report) {
                     std::print("\nPLACE_PRE_SMEAR_PROGRESS bunch={}/{} cells={} radius={} "
                                "previews={} preview_peak={} empty_released={} rss_kib={} elapsed_s={:.1f}\n",
@@ -3181,7 +3182,7 @@ void PlaceDesign::recursivePackBunch(rtl::Inst& inst, RegBunch* bunch, int depth
                 : radialSearchCoverageSteps(search_origin, fpga_width, fpga_height);
             for (i=0; i < max_place_search_steps; ++i) {
                 ++place_tile_trials;
-                auto now = std::chrono::steady_clock::now();
+                auto now = scalepnr::ElapsedClock::now();
                 if (now >= place_next_report) {
                     double elapsed = std::chrono::duration<double>(now - place_started).count();
                     std::print("\nPLACE_PROGRESS elapsed_s={:.1f} calls={} tile_trials={} commits={} current='{}' trial={}/{} origin=({}, {})",
@@ -3300,7 +3301,7 @@ void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list,
     bunch_reservations.clear();
     bunch_reservation_order.clear();
     timing_refinement_runs = 0;
-    place_started = std::chrono::steady_clock::now();
+    place_started = scalepnr::ElapsedClock::now();
     place_next_report = place_started + std::chrono::minutes(1);
     place_timing.tech = tech;
     if (tech) {
@@ -3458,7 +3459,7 @@ PlaceTimingRefinement PlaceDesign::refineTiming(
     clk::Timings& timings, size_t max_passes,
     size_t max_anchor_cells_per_pass)
 {
-    auto started = std::chrono::steady_clock::now();
+    auto started = scalepnr::ElapsedClock::now();
     size_t refinement_run = ++timing_refinement_runs;
     fpga = &fpga::Device::current();
     tile_grid = &fpga->tile_grid;
@@ -3713,7 +3714,7 @@ PlaceTimingRefinement PlaceDesign::refineTiming(
 
     refinement.after = std::move(current);
     refinement.elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
+        scalepnr::ElapsedClock::now() - started).count();
     std::print(
         "\nPLACE_TIMING_SUMMARY endpoints={} nodes={} edges={} violations={}->{} worst_slack_ns={:.3f}->{:.3f} tns_ns={:.3f}->{:.3f} passes={} attempted={} moved={} reverted={} elapsed_ms={:.3f}\n",
         refinement.after.endpoints, refinement.after.evaluated_nodes,

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -51,8 +52,10 @@ static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe 
     // Count both routes that a moved input can take through the Forward search.
     // Called before and after the placed attempt.
     const auto before = forward_work();
-    const bool routed = continue_prefix ? router.reconnectPlacedConnection(task, probe)
-                                       : traceMovingConnection(router, task, false, probe);
+    const bool routed = continue_prefix ? runIsolatedMovingTrace(router, task.net_name, [&]
+    {
+        return router.reconnectPlacedConnection(task, probe);
+    }) : tracePlacedMovingFixture(router, task, false, probe);
     require(!routed, "the old driver reached the moved input");
     const auto states = forward_work() - before;
     require(states < 100, "the moved input retraced a disconnected placed driver for " +
@@ -83,8 +86,11 @@ static void checkConnectedPlacedPrefix()
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
-    require(router.reconnectPlacedConnection(task, MovingForwardProbe::before_endpoint_relocation),
-            "the placed check prevented a valid continuation");
+    const bool connected = runIsolatedMovingTrace(router, task.net_name, [&]
+    {
+        return router.reconnectPlacedConnection(task, MovingForwardProbe::before_endpoint_relocation);
+    });
+    require(connected, "the placed check prevented a valid continuation");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
@@ -137,7 +143,10 @@ void case834()
     const auto before = work(Engine::moving_destination);
     std::string reason;
     std::vector<Task> inputs{task};
-    const bool complete = router.moveInputSources(inputs, &reason);
+    const bool complete = runIsolatedMovingTrace(router, task.net_name, [&]
+    {
+        return router.moveInputSources(inputs, &reason);
+    });
     const auto expanded = work(Engine::moving_destination) - before;
     require(complete, reason);
     require(expanded > fixed_trace_budget && expanded <= initial_moving_placement_states + 40,
