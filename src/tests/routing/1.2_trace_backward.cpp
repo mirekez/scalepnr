@@ -1,5 +1,8 @@
 #include "Mesh.h"
 
+#include <array>
+#include <stdexcept>
+
 namespace routing_engines
 {
 
@@ -90,6 +93,68 @@ static void checkEarlierIngressLimit()
 // Report incomplete work when an early ingress hits its limit and a later ingress exhausts naturally.
 // Called by case12().
 
+static void checkRejectedTakeoffKeepsFixedDriver()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{2, 4}, sink{3, 4};
+    const auto owner = connection(mesh, driver, sink);
+    const auto takeoff = mesh.jump(driver, sink, output_local, landing_node, 0, true);
+    Route grounding;
+    mesh.ground(grounding, sink, landing_node);
+    mesh.finalize();
+    Route owner_route{mesh.pin(driver, output_local, true), takeoff};
+    owner_route.insert(owner_route.end(), grounding.begin(), grounding.end());
+    mesh.store(owner, owner_route);
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    pnr::RouteEndpoints endpoints;
+    endpoints.blocked_driver_probe = [&](Tile &site, int src, Tile &arrival, int dst,
+                                         pnr::BackwardTakeoffChoice &choice)
+    {
+        if (site.coord != driver || src != takeoff.jump || arrival.coord != sink || dst != landing_node)
+            return false;
+        choice.local = output_local;
+        return true;
+    };
+    const std::array starts{pnr::FixedDriverTakeoff{&mesh.tile(driver), NodeMask{0, 1} << output_local}};
+    pnr::TraceRouteBackward trace;
+    trace.docking = &endpoints;
+    trace.fixed_driver_tiles = starts;
+    trace.fixed_driver_position = driver;
+
+    unsigned checked_paths = 0;
+    const pnr::TakeoffPathAccept reject = [&](std::span<const Wire> route)
+    {
+        ++checked_paths;
+        require(!route.empty() && route.front().jump == takeoff.jump, "expected the exact first JUMP");
+        return false;
+    };
+    const auto finish = [](const pnr::BackwardTakeoffRoute &) -> bool
+    {
+        throw std::runtime_error("a rejected path reached the placement callback");
+    };
+    const pnr::TraceRouteBackward::ReachedDriver finish_driver{finish};
+    trace.accept_route = &reject;
+    trace.try_reached_driver = &finish_driver;
+    const pnr::BackwardTerminalIngress ingress{&mesh.tile(sink), landing_node, input_local, {}, grounding};
+    const auto incoming = pnr::resolveBackwardSources(index, {sink.x, sink.y, landing_node}, true);
+    require(incoming && !incoming->empty() && incoming.front().tile == &mesh.tile(driver) &&
+                incoming.front().src == takeoff.jump,
+            "the test must resolve the modeled first JUMP");
+    pnr::BackwardTakeoffRoute result;
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), landing_node, driver, index, result,
+                                    ingress, nullptr, nullptr, &incoming.front(), nullptr) &&
+                checked_paths == 1,
+            "the blocked Takeoff must reach the path filter and be rejected");
+    require(trace.fixed_driver_position == driver && trace.fixed_driver_tiles.size() == starts.size(),
+            "rejecting the path discarded the fixed driver before a placement attempt");
+    expectPath(mesh.route(owner), owner_route);
+    mesh.audit();
+}
+// Check that rejecting a complete path preserves the mapped Takeoff for later branches.
+// Called by case12() after the reverse transit cases.
+
 // Verify angle-ranked ingress and bounded handling of busy reverse arrivals.
 // Used by 1.2_trace_backward.
 void case12()
@@ -130,6 +195,7 @@ void case12()
     m.audit();
     checkOccupiedReverseArrival();
     checkEarlierIngressLimit();
+    checkRejectedTakeoffKeepsFixedDriver();
 }
 
 } // namespace routing_engines

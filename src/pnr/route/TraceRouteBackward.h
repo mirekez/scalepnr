@@ -241,7 +241,7 @@ struct TraceRouteBackward
               const TracePathLeases *trace_leases = nullptr);
 
     bool acceptReachedDriver(const BackwardTakeoffRoute &route, RouteSearchBudget *budget,
-                             const TracePathLeases *trace_leases, bool &retry_position) const;
+                             const TracePathLeases *trace_leases, bool &retry_position);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().

@@ -350,7 +350,7 @@ bool TraceRouteBackward::HopLeases::reacquire()
 bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
                                             RouteSearchBudget *budget,
                                             const TracePathLeases *trace_leases,
-                                            bool &retry_position) const
+                                            bool &retry_position)
 {
     retry_position = false;
     if (accept_route && !(*accept_route)(route.fragments))
@@ -362,9 +362,16 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
         return false;
     const bool accepted = trace_leases->withLiveLeases([&] { return (*try_reached_driver)(route); });
     retry_position = !accepted && trace_leases->available && !docking->searchStopped();
+    if (!accepted)
+    {
+        // An attempted placement can move the driver away from its original Takeoff.
+        fixed_driver_tiles = {};
+        fixed_driver_position.reset();
+    }
+
     return accepted;
 }
-// Attempt a real placement with the proved path while the backward search frame is still active.
+// Attempt the placement on a proved path and release its original mapping if the placement fails.
 // Called by next() and tryBlockedTakeoff().
 
 bool TraceRouteBackward::tryBlockedTakeoff(
@@ -418,11 +425,6 @@ bool TraceRouteBackward::tryBlockedTakeoff(
             result.takeoff_needs_preemption = true;
             if (!acceptReachedDriver(result, probe_parent_budget, trace_leases, retry_position))
             {
-                if (try_reached_driver)
-                {
-                    fixed_driver_tiles = {};
-                    fixed_driver_position.reset();
-                }
                 result.fragments.clear();
                 result.takeoff_needs_preemption = false;
                 continue;
@@ -1046,12 +1048,6 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     {
                         result.success = true;
                         return true;
-                    }
-                    if (try_reached_driver)
-                    {
-                        // Recursive routing may have moved the driver away from its original Takeoff.
-                        fixed_driver_tiles = {};
-                        fixed_driver_position.reset();
                     }
                     result.fragments.clear();
                     if (search_stopped())
