@@ -12639,6 +12639,15 @@ bool RouteDesign::driverMoving(
                                                           const BackwardBlockedTakeoffProbe &takeoff_probe,
                                                           bool single_replacement_only = false)
                         {
+                            // Every new driver site found through an occupied Grounding must
+                            // retrace it after packing. Keep free arrivals and in-place proofs
+                            // available when only the fixed occupied scan has run out of work.
+                            if (!fixed_driver && !fixed_placement && !fixed_scan.occupied &&
+                                !occupied_grounding_probe_work)
+                            {
+                                trunk_scan_limit_reached = true;
+                                return;
+                            }
                             constexpr size_t short_placement_work = 32;
                             const size_t first_full_allowance = held_trunk_input && !fixed_placement &&
                                     fixed_takeoffs.empty() ? fixed_trace_budget : full_search_states_per_hop;

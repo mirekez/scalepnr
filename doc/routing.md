@@ -917,8 +917,13 @@ other paths from its selected placement before trying another placement. A
 failed fixed retrace rejects that driver position and leaves any remaining
 placement search work available to the same Moving call. The
 placement scan and fixed retrace each keep their own free and occupied
-search allowances across driver placements for the same sink. A new sink
-placement starts new allowances because it exposes different Grounding.
+search allowances across driver placements for the same sink. Once the
+fixed occupied Grounding allowance is spent, stop looking for new driver
+sites through occupied Groundings. Such sites would need that same
+allowance to retrace after packing. Free arrivals, fixed-driver proofs
+and separate occupied Grounding probes retain their own allowances.
+A new sink placement starts new allowances because it exposes different
+Grounding.
 The Moving call keeps the last placement trace when either endpoint's
 candidate fails. The next open placement scan starts with a depth that can
 extend that trace by another JUMP. Other eligible branches can still finish
