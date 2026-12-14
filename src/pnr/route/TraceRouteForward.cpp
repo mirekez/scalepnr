@@ -374,10 +374,11 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         const size_t remaining = max_expansions - expansions_used;
         size_t examined = 0;
         // Leave part of the current state allowance for validating the path forward.
+        RouteSearchBudget::ProbeTimer timer;
         distances.measure(*join_incoming, {join_tile->coord.x, join_tile->coord.y, join_dst},
                           *tile, node, limit, remaining - remaining / 8, examined,
                           overshoot,
-                          [&] { return RouteSearchBudget::expired(&budget); });
+                          [&] { return timer.expired(&budget); });
         expansions_used += examined;
         if (examined != 0)
             takeoff_distances = &distances;

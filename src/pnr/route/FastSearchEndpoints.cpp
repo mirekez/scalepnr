@@ -117,16 +117,16 @@ struct ReverseJoinOptions
     // Check work limits on every probe and sample the clock between expansions.
     // Called by expand(), reverseFastSearchToAnchor(), visitTypedGroundingEntries() and fastSearchToGroundingAnchor().
 
-    // Charge one RouteEndpoints expansion against the active repair and search budgets.
-    // Called by reverseFastSearchToAnchor() and visitTypedGroundingEntries().
     bool expand() const
     {
-        if (stopped() || !RouteSearchBudget::enterSearch(net_budget) || !InputRepairBudget::expand())
+        if (stopped() || !InputRepairBudget::expand())
             return false;
         if (expansions_left)
             --*expansions_left;
         return true;
     }
+    // Charge every ingress state. Both roots start the clock before constructing these options.
+    // Called by reverseFastSearchToAnchor() and visitTypedGroundingEntries().
 };
 
 // Lease one typed node while its outgoing edges are being searched.
