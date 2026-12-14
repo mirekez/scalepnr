@@ -121,6 +121,22 @@ struct RouteSearchBudget
     // Check the enclosing connection and up to two search budgets with one clock reading.
     // Called by the recursive engines, their root result checks and failure handling.
 
+    // enterSearch() checks each expansion. While scanning its candidate nodes,
+    // sample the clock every 16 probes. Result and callback checks stay exact.
+    class ProbeTimer
+    {
+    public:
+        bool expired(RouteSearchBudget *budget)
+        {
+            return (++probes & 15u) == 0 && RouteSearchBudget::expired(budget);
+        }
+        // Bound time between checks inside a node scan without reading the clock for every bit.
+        // Called by both trace next() methods, ReverseJoinOptions::stopped() and ForwardJoinSearch::stopped().
+
+    private:
+        unsigned probes = 0;
+    };
+
     static bool expiredAt(Clock::time_point now, RouteSearchBudget *budget = nullptr)
     {
         checkConnection(now);

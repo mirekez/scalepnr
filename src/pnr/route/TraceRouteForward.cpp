@@ -644,11 +644,12 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     const bool check_overshoot = fixed_target &&
         !(root && type == fpga::CB_NODE_LOCAL && depth_limit == 1 && docking->allow_long_takeoff);
     const fpga::Coord angle = has_aim ? aim - tile.coord : fpga::Coord{0, 0};
+    RouteSearchBudget::ProbeTimer probe_timer;
     const auto stopped = [&]
     {
         return cancelled || (trace_leases && !trace_leases->available) ||
                (expansion_end < max_expansions && expansions_used >= expansion_end) ||
-               RouteSearchBudget::expired(net_budget);
+               probe_timer.expired(net_budget);
     };
     const bool probe_local_terminal = terminal_within_bounds && docking->hasLocalTerminal() &&
         (docking->terminal_tiles.empty() ||

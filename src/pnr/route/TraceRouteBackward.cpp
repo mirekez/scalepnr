@@ -856,10 +856,11 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         return false;
     }
 
+    RouteSearchBudget::ProbeTimer probe_timer;
     const auto search_stopped = [&]
     {
         return stopped || (trace_leases && !trace_leases->available) ||
-               RouteSearchBudget::expired(root_budget);
+               probe_timer.expired(root_budget);
     };
     const fpga::Coord destination = fixed_driver_position.value_or(source_hint);
     // A typed Grounding ingress can start away from the held sink Crossbar.

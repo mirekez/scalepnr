@@ -89,6 +89,7 @@ struct ReverseJoinOptions
     bool compact_pass = false;
     const fpga::Coord *forward_origin = nullptr;
     GroundingDepartureCheck *departure_check = nullptr;
+    mutable RouteSearchBudget::ProbeTimer probe_timer{};
 
     // Record when Grounding can observe leases from the previous Forward hop.
     // Called by visitTypedGroundingEntries() and reverseFastSearchToAnchor().
@@ -108,13 +109,13 @@ struct ReverseJoinOptions
     // Apply the forward trace's original corridor and per-JUMP limit to a reverse proof.
     // Called by visitTypedGroundingEntries(), admit_from() and mark_short_arrivals().
 
-    // Stop RouteEndpoints when a local, input Repair or net-attempt budget expires.
-    // Called by ReverseJoinOptions::expand(), reverseFastSearchToAnchor() and visitTypedGroundingEntries().
     bool stopped() const
     {
         return (expansions_left && *expansions_left == 0) ||
-               InputRepairBudget::stopped() || RouteSearchBudget::expired(net_budget);
+               InputRepairBudget::stopped() || probe_timer.expired(net_budget);
     }
+    // Check work limits on every probe and sample the clock between expansions.
+    // Called by expand(), reverseFastSearchToAnchor(), visitTypedGroundingEntries() and fastSearchToGroundingAnchor().
 
     // Charge one RouteEndpoints expansion against the active repair and search budgets.
     // Called by reverseFastSearchToAnchor() and visitTypedGroundingEntries().
@@ -1312,15 +1313,15 @@ struct ForwardJoinSearch
     size_t max_hops;
     bool &depth_cutoff;
     absl::FunctionRef<bool(fpga::Tile &, int)> may_reach_anchor;
+    mutable RouteSearchBudget::ProbeTimer probe_timer{};
 
-    // Check the time and state allowances shared with the backward trace.
-    // Called by ForwardJoinSearch::blockedStart(), ForwardJoinSearch::next(),
-    // ForwardJoinSearch::visitBlockedJumps(), ForwardJoinSearch::visitJumps() and fastSearchToTakeoffAnchor().
     bool stopped(const TracePathLeases *leases = nullptr) const
     {
-        return (leases && !leases->available) || expansions_left == 0 || InputRepairBudget::stopped() || RouteSearchBudget::expired(net_budget) ||
-               (cancel && *cancel && (*cancel)());
+        return (leases && !leases->available) || expansions_left == 0 || InputRepairBudget::stopped() ||
+               probe_timer.expired(net_budget) || (cancel && *cancel && (*cancel)());
     }
+    // Sample the deadline between expansions while checking leases and cancellation on every probe.
+    // Called by blockedStart(), next(), visitBlockedJumps(), visitJumps() and fastSearchToTakeoffAnchor().
 
     // Match the exact traced DST, including its Tile and node namespace.
     // Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitBlockedJumps() and ForwardJoinSearch::visitJumps().
