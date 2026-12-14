@@ -4055,7 +4055,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             backward.overshoot = {.tiles = held_route_overshoot_tiles};
             backward.max_expansions = remaining;
-            route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr, reserved, nullptr);
+            // The wider corridor admits additional arrivals. Give each forward
+            // join the short probe allowance so later DSTs can still be tried.
+            route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr, reserved, nullptr,
+                                 hop_limit, full_search_states_per_hop / 8);
         }
         wider_takeoff_untried = !route.success && wider_landing_seen &&
             ((!retry_with_overshoot && (short_trunk_probe || !remaining)) ||

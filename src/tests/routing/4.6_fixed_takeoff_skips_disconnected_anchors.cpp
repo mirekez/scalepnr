@@ -329,8 +329,10 @@ static void checkBridgeTakeoffAllowance()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh;
-    constexpr Coord driver{1, 4}, anchor{6, 4}, relay{8, 4}, sink{9, 4};
+    // The first STEP must reach the fourth visit so the decoy spends its
+    // allowance before the independent two-state Takeoff is tried.
+    Mesh mesh(16, 12);
+    constexpr Coord driver{1, 4}, anchor{6, 4}, relay{13, 4}, sink{14, 4};
     constexpr int decoy_dst = 2, incoming = 88, first_joint = 60, last_joint = 66;
     Route expected{mesh.jump(driver, anchor, output_local, landing_node, 0, true),
         mesh.jump(anchor, relay, landing_node, landing_node, 0, false, last_joint),
