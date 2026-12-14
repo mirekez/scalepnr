@@ -1375,7 +1375,7 @@ target_include_directories(place_timing_test
 
 add_test(NAME placing.timing COMMAND place_timing_test)
 add_test(NAME placing.input_routing_pressure COMMAND place_timing_test routing_pressure)
-set_tests_properties(placing.input_routing_pressure PROPERTIES TIMEOUT 60 LABELS "placing;regression")
+set_tests_properties(placing.input_routing_pressure PROPERTIES TIMEOUT 60 LABELS placing)
 target_link_libraries(place_timing_test PUBLIC PNG::PNG)
 
 # Exercise the real Tcl clock commands and the same engines used by placement
@@ -1877,3 +1877,11 @@ add_test(NAME fpga.backward_dst_deadends COMMAND grounding_preemption backward_d
 set_tests_properties(fpga.backward_dst_deadends PROPERTIES TIMEOUT 120)
 add_test(NAME fpga.takeoff_dst_deadends COMMAND grounding_preemption takeoff_dst_deadends)
 set_tests_properties(fpga.takeoff_dst_deadends PROPERTIES TIMEOUT 120)
+
+# Root test registrations use src/tests except for the backend script suite.
+# Child directories register and label their own tests.
+get_property(src_regression_tests DIRECTORY PROPERTY TESTS)
+list(REMOVE_ITEM src_regression_tests backend.scripts)
+if(src_regression_tests)
+    set_property(TEST ${src_regression_tests} APPEND PROPERTY LABELS regression)
+endif()

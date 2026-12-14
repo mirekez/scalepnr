@@ -272,7 +272,7 @@ foreach(case IN LISTS routing_engine_cases)
     target_sources(grounding_preemption PRIVATE ${case}.cpp)
     add_test(NAME ${case} COMMAND grounding_preemption routing_engine ${case})
     set_tests_properties(${case} PROPERTIES
-        LABELS routing_engines
+        LABELS "routing_engines;regression"
         TIMEOUT 30
         ENVIRONMENT "SCALEPNR_FAILURE_ARTIFACT_DIR=${CMAKE_CURRENT_BINARY_DIR}/${case}"
     )
