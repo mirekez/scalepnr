@@ -5342,9 +5342,18 @@ static bool replacePreemptionVictims(RouteDesign &router,
     };
     // Leave room for the active typed hop and its lease cleanup before the stack guard.
     // Called by the replacement work guard and before publishing completed replacements.
-    const auto stopped = [&] { return work_left == 0 || interrupted(); };
-    // Charge reverse measurements and every victim prefix to the same replacement allowance.
-    // Called while proving replacement routes and before starting the next victim.
+    RouteSearchBudget::ProbeTimer proof_timer;
+    bool proof_interrupted = false;
+    const auto stopped = [&]
+    {
+        if (!work_left || proof_interrupted || !routeSearchHasStackRoom() || InputRepairBudget::stopped())
+            return true;
+        if (proof_timer.due())
+            proof_interrupted = interrupted();
+        return proof_interrupted;
+    };
+    // Keep work and stack checks exact and remember a deadline reached during a replacement proof.
+    // Called by the victim, pin and prefix scans and proveReplacementSuffix().
     if (preserve_transit_tail &&
         proveTransitReturn(router, victims, cuts, requester, work_left,
                            interrupted, diagnose, publish_replacements))

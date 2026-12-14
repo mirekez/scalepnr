@@ -923,11 +923,12 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
 
 static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     const TypedGroundingPath &path, RouteSearchBudget &budget,
+                                    RouteSearchBudget::ProbeTimer &timer,
                                     bool &reached_dst, TypedSearchNodes &active,
                                     const TypedSearchNodes::Banks &banks)
 {
     if (!routeSearchHasStackRoom() ||
-        RouteSearchBudget::expired(&budget, search.depth ? search.depth->budget : nullptr))
+        timer.expired(&budget, search.depth ? search.depth->budget : nullptr))
     {
         if (search.interrupted)
             *search.interrupted = true;
@@ -982,7 +983,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                     return false;
                 }
             }
-            return visitTypedGroundingPath(search, {previous, &path}, budget,
+            return visitTypedGroundingPath(search, {previous, &path}, budget, timer,
                                           found_dst, active, next_banks);
         });
     };
@@ -1042,13 +1043,12 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
 // Follow typed Grounding arcs with live leases and the caller's reverse dead-end policy.
 // Called by fastSearch() and recursively by visitTypedGroundingPath().
 
-// Start a typed search at a mapped LOCAL with the caller's endpoint depth and search timer.
-// Called by fastSearch(), RouteEndpoints::visitLocalEndpoint(), RouteEndpoints::TerminalSearch::run() and visitTypedGroundingEntries().
 bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
 {
     RouteSearchBudget budget{search.forward ? "fastSearchLocalForward" : "fastSearchLocalBackward"};
     RouteSearchBudget::enterSearch(&budget);
     bool reached_dst = false;
+    RouteSearchBudget::ProbeTimer timer;
     TypedSearchNodes active;
     const auto with_prefix = [&](const auto &self, const TypedGroundingPath &prefix,
                                  absl::FunctionRef<bool()> next) -> bool
@@ -1064,15 +1064,17 @@ bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     {
         return active.visit(path.node, banks, [&]
         {
-            return visitTypedGroundingPath(search, path, budget, reached_dst, active, banks);
+            return visitTypedGroundingPath(search, path, budget, timer, reached_dst, active, banks);
         });
     };
     const bool joined = path.parent ? with_prefix(with_prefix, *path.parent, start) : start();
-    const bool expired = RouteSearchBudget::expired(&budget);
+    const bool expired = RouteSearchBudget::expired(&budget, search.depth ? search.depth->budget : nullptr);
     if (expired && search.interrupted)
         *search.interrupted = true;
     return !expired && joined;
 }
+// Start a typed search at a mapped LOCAL with the caller's endpoint depth and search timer.
+// Called by fastSearch(), RouteEndpoints::visitLocalEndpoint(), RouteEndpoints::TerminalSearch::run() and visitTypedGroundingEntries().
 
 // Enumerate direct and bridged departures, with an optional already-owned exact SRC.
 // Called by fastSearch(), visitReverseRoute() and RouteRepair's GAP searches.
