@@ -2965,6 +2965,8 @@ void moving_destination_commits_forward_grounding(
             {
                 require(index.find("normal_candidates=2\n") != std::string::npos &&
                             index.find("replayed_candidates=2\n") != std::string::npos &&
+                            (!support_blocked || index.find("normal_candidate_probes=4\n") !=
+                                                     std::string::npos) &&
                             index.find("completed=1\n") != std::string::npos &&
                             index.find("truncated=0\n") != std::string::npos,
                         "replay did not visit every failed candidate exactly "

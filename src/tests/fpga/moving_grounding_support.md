@@ -21,7 +21,7 @@ Preserve the new placement and shared prefix. Release the unworkable trigger suf
 Preserve the reset binding and keep its route unfinished.
 Check that the reset never becomes deferred routing work.
 Find the successful Grounding SCAN in the decisions and the retry in the final snapshot.
-Verify the diagnostics show the live CB and cell position.
+Verify the failure reports the restored CB and cell position after recursive search.
 Audit the preserved route owners after failure.
 Run the replay variant separately to check its exported reports.
 

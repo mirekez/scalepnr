@@ -6857,6 +6857,7 @@ bool RouteDesign::sinkMoving(
         Tile *new_tile = nullptr;
         int new_pos = -1;
         int move_candidates = 0;
+        absl::flat_hash_set<std::tuple<const Tile *, int, const Tile *>> reached_replay_candidates;
         int move_reject_no_tile = 0;
         int move_reject_place = 0, move_reject_tried = 0;
         int move_reject_support = 0, move_reject_route = 0;
@@ -7305,6 +7306,8 @@ bool RouteDesign::sinkMoving(
                          resource->coord.y != forced_move_y))
                         continue;
                     ++move_candidates;
+                    if (replay_failed_candidates && !replaying)
+                        reached_replay_candidates.emplace(&tile, dst, resource);
                     const auto progress_now = scalepnr::ElapsedClock::now();
                     if (!replaying && progress_now - move_progress_time >=
                                           std::chrono::seconds(5))
@@ -8081,6 +8084,10 @@ bool RouteDesign::sinkMoving(
             }
 
             move_failed_scans[inst_key] = failed_scans + 1;
+            const auto restored = std::ranges::find(old_placements, inst, &MovedPlacement::inst);
+            const Coord restored_coord = restored != old_placements.end() && restored->tile
+                ? restored->tile->coord : old_coord;
+            const int restored_pos = restored != old_placements.end() ? restored->pos : old_pos;
             // Failed placement scans are common while congestion is being
             // moved; only print the full grid-scan breakdown for a selected
             // debug route.
@@ -8093,7 +8100,7 @@ bool RouteDesign::sinkMoving(
                          "cannot_place={}, already_tried={}, unsupported={}, "
                          "unroutable={}",
                          inst->makeName(FULL_NAME_LIMIT), inst->cell_ref->type,
-                         route_task.net_name, old_coord.x, old_coord.y, old_pos,
+                         route_task.net_name, restored_coord.x, restored_coord.y, restored_pos,
                          move_candidates, move_reject_no_tile,
                          move_reject_place,
                          move_reject_tried, move_reject_support,
@@ -8103,9 +8110,9 @@ bool RouteDesign::sinkMoving(
             if (placements_left == 0)
                 set_fail("reached sink placement allowance exhausted");
             else
-                set_fail("no candidate old=(" + std::to_string(old_coord.x) + "," +
-                     std::to_string(old_coord.y) + ")/" +
-                     std::to_string(old_pos) +
+                set_fail("no candidate old=(" + std::to_string(restored_coord.x) + "," +
+                     std::to_string(restored_coord.y) + ")/" +
+                     std::to_string(restored_pos) +
                      " scanned=" + std::to_string(move_candidates) +
                      " no_tile=" + std::to_string(move_reject_no_tile) +
                      " cannot_place=" + std::to_string(move_reject_place) +
@@ -8119,7 +8126,7 @@ bool RouteDesign::sinkMoving(
             {
                 const auto normal_forward = forward;
                 const auto normal_reason = placement_reject_reason;
-                const int normal_candidates = move_candidates;
+                const int normal_candidate_probes = move_candidates;
                 try
                 {
                     // Opt-in larger samples still have an explicit output
@@ -8165,7 +8172,8 @@ bool RouteDesign::sinkMoving(
                     replay_manifest
                         << "net=" << route_task.net_name
                         << "\nnormal_reached=" << forward.expanded
-                        << "\nnormal_candidates=" << normal_candidates
+                        << "\nnormal_candidates=" << reached_replay_candidates.size()
+                        << "\nnormal_candidate_probes=" << normal_candidate_probes
                         << "\nmode=diagnostic-only\n"
                         << "replay_limit=" << replay_output_limit << '\n';
                     std::unordered_set<rtl::Net *> registry;
@@ -8443,7 +8451,7 @@ bool RouteDesign::sinkMoving(
                 replay_decisions.close();
                 replay_manifest.close();
                 forward = normal_forward;
-                move_candidates = normal_candidates;
+                move_candidates = normal_candidate_probes;
                 placement_reject_reason = normal_reason;
             }
 
@@ -8451,7 +8459,7 @@ bool RouteDesign::sinkMoving(
             restore_detached_passthroughs();
             return false;
         };
-        // Restore the last live placement and report why the Forward search exhausted its candidates.
+        // Report why the Forward search exhausted its candidates and restore the last live placement.
         // Called by sinkMoving() after the open search unwinds.
 
         const auto publish_move = [&](bool &published)
@@ -13190,7 +13198,8 @@ bool RouteDesign::driverMoving(
                                 if (!backward_route.success && occupied_scan_work && !stop_backward())
                                     visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
                                         try_grounding, &backward_index, eligible_arrival);
-                                if (check_short_replacements_first && short_placement && !single_replacement_only &&
+                                if (check_short_replacements_first && short_placement &&
+                                    !single_replacement_after_refusal &&
                                     !retry_rejected && !backward_route.success)
                                     try_original_heading();
                                 if (backward_route.success || (!short_placement && !needs_deeper_scan) ||
