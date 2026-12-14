@@ -39,7 +39,7 @@ void checkOpenPlacement()
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(work(Engine::moving_destination) - before <= pnr::route_detail::full_search_states_per_hop + 40,
             "the placement scan spent more than one landing's allowance before trying the usable Takeoff");
@@ -92,7 +92,7 @@ void checkFixedPlacement()
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(complete, reason);
     constexpr auto landing_allowance = pnr::route_detail::full_search_states_per_hop;
@@ -137,7 +137,7 @@ void checkExhaustedLandingDoesNotDeepen()
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(complete, reason);
     constexpr auto allowance = pnr::route_detail::full_search_states_per_hop;

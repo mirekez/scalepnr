@@ -4136,7 +4136,7 @@ namespace pnr
 {
 
 // Associate cuts and Tile visit ownership with the routing request.
-// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+// Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect(),
 // RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedDestination(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
 // RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and
@@ -4165,7 +4165,7 @@ RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
 // Called by the connection dispatch, relocation and preemption entry points.
 
 // Close the watchdog attempt after the requester and its cut repairs have finished.
-// Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+// Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect(),
 // RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedDestination(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
 // RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch(),
@@ -4307,7 +4307,7 @@ bool RouteDesign::ActiveRouteRequest::finish(bool completed)
            router.routeTaskIsComplete(request);
 }
 // Complete displaced bindings before releasing the current request's deadline.
-// Called by RouteDesign::moveInputSources(), moveUnfinishedCell(), sinkMoving(), moveUnfinishedDestination(),
+// Called by RouteDesign::moveInputSources(), moveSinkAndReconnect(), sinkMoving(), moveUnfinishedDestination(),
 // moveUnfinishedTrunk(), driverMoving(), repairCutRoute(), repairTaskGaps(), routeFanoutTask(), routeNetTask(),
 // routeTaskBatch() and routeTaskOrFail(), with calls in 8.49_moving_reconnects_displaced_basic_trunk.cpp, 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp and partial_preemption.cpp.
 // Each displaced binding can have a separate sink and must complete individually.
@@ -4533,16 +4533,11 @@ struct ReplacementDistances
         auto *tile = device.getTile(finish.tile.x, finish.tile.y);
         if (!tile || !tile->cb_type || visit(visit, *tile, finish.type, finish.node, 0))
             return;
-        for (;;)
+        while (!next_layer.empty())
         {
             ++complete_layers;
             layer.swap(next_layer);
             next_layer.clear();
-            if (layer.empty())
-            {
-                exhausted = true;
-                return;
-            }
             for (const auto &arrival : layer)
             {
                 if (hops.size() == discovery_limit || stopped())
@@ -4571,6 +4566,9 @@ struct ReplacementDistances
                     }
             }
         }
+        // Count the first empty layer beyond the reachable frontier.
+        ++complete_layers;
+        exhausted = true;
     }
     // Measure reverse reachability within half the remaining work and track corridor exclusions.
     // Called by proveReplacementSuffix() after a failed local Grounding or a shallow trace.
@@ -5727,14 +5725,21 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 {
                     if (stopped())
                         return false;
+                    const bool returns_to_cut_grounding = first.type == CB_NODE_DST &&
+                        first.tile == last.tile && victims.size() == 1 && has_original_sink &&
+                        std::ranges::any_of(cuts, [&](const auto &cut)
+                        {
+                            return cut.tile == last.tile && cut.type == CB_NODE_JOINT;
+                        });
+                    // The retained route already reached this Crossbar. Try its surviving sibling
+                    // before widening the work spent searching earlier parts of the cut route.
+                    const bool try_wider_sibling_first = returns_to_cut_grounding && sibling_wider_landing_seen;
+                    if (try_wider_sibling_first && try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles))
+                        return true;
                     if (first.type == CB_NODE_DST && distances.wider_landing_seen)
                     {
                         size_t minimum_return_prefix = std::numeric_limits<size_t>::max();
-                        if (first.tile == last.tile && victims.size() == 1 && has_original_sink &&
-                            std::ranges::any_of(cuts, [&](const auto &cut)
-                            {
-                                return cut.tile == last.tile && cut.type == CB_NODE_JOINT;
-                            }))
+                        if (returns_to_cut_grounding)
                         {
                             const auto prefix = std::span(original).first(keep);
                             const auto departure = std::ranges::find_if(prefix, [&](const Wire &wire)
@@ -5748,7 +5753,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         if (try_retained_origins(full_replacement_hops, minimum_return_prefix))
                             return true;
                     }
-                    return sibling_wider_landing_seen && !stopped() &&
+                    return !try_wider_sibling_first && sibling_wider_landing_seen && !stopped() &&
                         try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
                 // Retry wider JUMPs from eligible retained or sibling prefixes, including a proved return to Grounding.

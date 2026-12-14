@@ -29,7 +29,7 @@ void case755()
     auto &router = mesh.router;
     router.moving_stage = true;
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(router.routeTaskIsComplete(task) && driver.coord == source && sink.coord == new_sink,
             "Moving did not install the connection at the new sink placement");

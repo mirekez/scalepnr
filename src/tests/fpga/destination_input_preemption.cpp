@@ -187,7 +187,7 @@ void destination_input_preemption_regression(int mode) {
   {
     pnr::RouteCongestionTrace trace(task.net_name, "preemption_preview",
                                    {other, trigger, onward, victim}, &decisions);
-    moved = r.moveUnfinishedCell(task, &affected, &task, &reason,
+    moved = r.moveSinkAndReconnect(task, &affected, &task, &reason,
                                  false, nullptr, disconnected ? &parent_failure : nullptr);
   }
   size_t expanded=0;std::istringstream lines(decisions.str());

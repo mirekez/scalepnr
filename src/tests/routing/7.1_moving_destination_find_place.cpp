@@ -29,7 +29,7 @@ static void checkFullSinkGrounding()
     mesh.finalize();
     mesh.router.moving_stage = true;
     std::string reason;
-    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     const auto &route = mesh.route(task);
     expectPath(route, proposed);
     require(sink.coord == selected && route.size() >= 7 &&
@@ -71,7 +71,7 @@ static void checkGroundingThroughReconvergingCrossbar()
     mesh.router.moving_stage = true;
     const auto before = work(Engine::backward_join);
     std::string reason;
-    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     const auto expanded = work(Engine::backward_join) - before;
     require(expanded > 2 * layers && expanded <= 96,
             "Grounding visited " + std::to_string(expanded) + " nodes on the reconverging input");
@@ -100,7 +100,7 @@ static void checkPlacedSinkReroutesTrigger()
 
     mesh.router.moving_stage = true;
     std::string reason;
-    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     require(sink.coord == selected, "the fixed sink search changed the selected placement");
     expectPath(mesh.route(task), shorter);
     require(!mesh.tile(source).cb.src_busy.nodes.testBit(detour[1].jump) &&
@@ -139,7 +139,7 @@ static void checkPlacedSinkTriesOtherExitsBeforeDeepening()
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     require(sink.coord == selected, "the fixed trace changed the selected sink placement");
     require(work(Engine::moving_destination) - before <= 128,
             "the fixed search explored the first exit's deep detours before trying the short route");
@@ -177,7 +177,7 @@ static void checkPlacementTriesOtherExitsBeforeDeepening()
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     require(task.to->coord == selected, "Moving skipped the placeable sink on the later exit");
     require(work(Engine::moving_destination) - before <= 128,
             "the placement search exhausted the first exit before trying the short alternative");
@@ -210,7 +210,7 @@ static void checkMovingTriesAnotherPositionOnOriginalTile()
 
     mesh.router.moving_stage = true;
     std::string reason;
-    const bool moved = mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool moved = mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(moved, reason);
     require(sink.coord == target && sink.pos == other_position,
             "Moving lost the reachable position on the original resource Tile");
@@ -246,7 +246,7 @@ static void checkFixedSinkBoundsRetrace()
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool routed = mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool routed = mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(routed, reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= 80, "fixed sink retrace explored " + std::to_string(expanded) +

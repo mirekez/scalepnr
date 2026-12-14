@@ -1602,7 +1602,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     size_t full_suffix_hops = initial_moving_placement_hops - 1,
     size_t full_suffix_states = full_search_states_per_hop / 2,
     size_t ingress_states = full_search_states_per_hop,
-    bool *wider_landing_seen = nullptr)
+    bool *wider_landing_seen = nullptr,
+    const TraceRouteBackward::ReachedDriver *finish_driver = nullptr)
 {
     if (!remaining)
         return {};
@@ -1694,6 +1695,42 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     // Called by TraceRouteBackward::next() when a suffix reaches a first Takeoff arrival.
     // Each physical JUMP has its own corridor bounds and can add a visit to the driver Tile.
     backward.accept_route = &accept_suffix;
+    const auto append_takeoff = [&](BackwardTakeoffRoute &route, size_t index)
+    {
+        const auto &chosen = takeoffs[index];
+        const auto [source, local, type] = starts[chosen.start_index];
+        auto &first = route.fragments.front();
+        if (first.type == Wire::WIRE_CROSSBAR)
+        {
+            first.pos = route_detail::ROUTE_POS_TRANSIT;
+            first.owns_dst = true;
+        }
+        route.fragments.insert(route.fragments.begin(), chosen.jump);
+        markGraphArrivals(route.fragments);
+        route.anchor_id = chosen.start_index;
+        route.source_tile = source;
+        route.source_src = chosen.jump.jump;
+        route.takeoff.local = local;
+        route.used_fixed_takeoff = true;
+        return combinatorialRouteVisitsValid(route.fragments);
+    };
+    // Complete the exact suffix with the JUMP from the mapped driver LOCAL.
+    // Called for each reached candidate and for the selected route returned to the caller.
+    const auto finish_suffix = [&](size_t anchor, std::span<const Wire> suffix)
+    {
+        BackwardTakeoffRoute route;
+        route.fragments.assign(suffix.begin(), suffix.end());
+        route.success = append_takeoff(route, anchor);
+        return route.success && (*finish_driver)(route);
+    };
+    // Finish the placed driver when Backward reaches its source-connected first Takeoff.
+    // Called by TraceRouteBackward::next() before releasing the active suffix.
+    const TraceRouteBackward::RetainedCandidate reached_suffix = finish_suffix;
+    if (finish_driver)
+    {
+        endpoints.commit_reached_driver = true;
+        backward.accept_retained_candidate = &reached_suffix;
+    }
     const bool short_in_corridor = pass == PlacedTakeoffArrivalPass::short_in_corridor;
     const size_t phase_limit = short_in_corridor ? full_search_states_per_hop : full_suffix_states;
     const size_t work_limit = std::min(remaining, phase_limit);
@@ -1707,24 +1744,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     remaining -= work_limit - work_left;
     if (!route.success || !route.completed_from_anchor || route.fragments.empty() || route.anchor_id >= takeoffs.size())
         return {};
-    const auto &chosen = takeoffs[route.anchor_id];
-    const auto [source, local, type] = starts[chosen.start_index];
-    // The arrival belongs to this route when the Takeoff starts at a free driver LOCAL.
-    auto &first = route.fragments.front();
-    if (first.type == Wire::WIRE_CROSSBAR)
-    {
-        first.pos = route_detail::ROUTE_POS_TRANSIT;
-        first.owns_dst = true;
-    }
-    route.fragments.insert(route.fragments.begin(), chosen.jump);
-    markGraphArrivals(route.fragments);
-    if (!combinatorialRouteVisitsValid(route.fragments))
+    if (!append_takeoff(route, route.anchor_id))
         return {};
-    route.anchor_id = chosen.start_index;
-    route.source_tile = source;
-    route.source_src = chosen.jump.jump;
-    route.takeoff.local = local;
-    route.used_fixed_takeoff = true;
     return route;
 }
 // Prove a placed path to a free first arrival within the caller's bounds and state allowance.
@@ -5021,7 +5042,7 @@ static void keepUnfinishedMovedConnections(
     }
 }
 // Carry unfinished bindings and the deepest failure across placement attempts.
-// Called by RouteDesign::moveUnfinishedCell() and RouteDesign::routeWithDriverMoving().
+// Called by RouteDesign::moveSinkAndReconnect() and RouteDesign::routeWithDriverMoving().
 
 static bool finishUnfinishedMovedConnections(
     RouteDesign &router, RouteDesign::MovingConnectionFailure &prior, std::string *reason,
@@ -5036,7 +5057,7 @@ static bool finishUnfinishedMovedConnections(
     return router.rerouteMovedOutputs(prior.unfinished_outputs, reason, current);
 }
 // Finish retained child connections once the new placement's incident connections are routed.
-// Called by RouteDesign::moveUnfinishedCell() and RouteDesign::routeWithDriverMoving().
+// Called by RouteDesign::moveSinkAndReconnect() and RouteDesign::routeWithDriverMoving().
 
 using PlacementGroundingNodes = std::array<NodeMask, CB_NODE_DST + 1>;
 
@@ -5363,7 +5384,12 @@ class MovingInputGroundings
         InputGroundingAllocation path;
         PlacementGroundingNodes leased;
         bool pin_leased = false;
+        bool handed_to_nested_route = false;
     };
+    // Every claim remains in its owning moveInputSources() stack frame.
+    inline static thread_local MovingInputGroundings *current = nullptr;
+    RouteDesign &router;
+    MovingInputGroundings *previous;
     std::vector<Claim> claims;
     static constexpr std::array types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
 
@@ -5397,18 +5423,49 @@ class MovingInputGroundings
             claim.pin_leased = claim.path.tile->leasePinNode(claim.path.pin);
     }
 
+    void releaseOverlappingLeases(const InputGroundingAllocation &path)
+    {
+        for (auto &claim : claims)
+        {
+            if (claim.path.tile != path.tile)
+                continue;
+            for (const auto type : types)
+            {
+                const auto overlap = claim.leased[type] & path.nodes[type];
+                RouteEndpoints::terminalMask(*claim.path.tile, type) &= ~overlap;
+                claim.leased[type] &= ~overlap;
+            }
+            if (claim.pin_leased && claim.path.pin == path.pin)
+            {
+                claim.path.tile->pin_state.leased_nodes.clearBit(claim.path.pin);
+                claim.pin_leased = false;
+            }
+        }
+    }
+    // Release this path's provisional leases, including any owned by a same-signal sibling.
+    // Called by handoff() and HeldInputHandoff().
+    // A shared path can intersect leases acquired by several packed inputs.
+
 public:
+    explicit MovingInputGroundings(RouteDesign &router) : router(router), previous(current)
+    {
+        current = this;
+    }
+    // Make this call's reservations visible to its recursive descendants.
+    // Called by RouteDesign::moveInputSources().
+
     // Release claims remaining after the input recursion returns or aborts.
     // Called on exit from RouteDesign::moveInputSources().
     ~MovingInputGroundings()
     {
+        current = previous;
         for (auto &claim : claims)
             release(claim);
     }
 
     // Lease simultaneous Groundings, proving replacements before taking any occupied transit DSTs.
     // Called by RouteDesign::moveInputSources() after Const inputs have been committed.
-    bool allocate(RouteDesign &router, std::span<const RouteDesign::RouteTask> inputs)
+    bool allocate(std::span<const RouteDesign::RouteTask> inputs)
     {
         std::vector<Tile *> resources;
         std::vector<fpga::RouteCutNode> cuts;
@@ -5466,32 +5523,73 @@ public:
         { return claim.path.input == &input; });
         if (mine == claims.end())
             return;
-        for (auto &claim : claims)
-        {
-            if (claim.path.tile != mine->path.tile)
-                continue;
-            for (const auto type : types)
-            {
-                const auto overlap = claim.leased[type] & mine->path.nodes[type];
-                RouteEndpoints::terminalMask(*claim.path.tile, type) &= ~overlap;
-                claim.leased[type] &= ~overlap;
-            }
-            if (claim.pin_leased && claim.path.pin == mine->path.pin)
-            {
-                claim.path.tile->pin_state.leased_nodes.clearBit(claim.path.pin);
-                claim.pin_leased = false;
-            }
-        }
+        releaseOverlappingLeases(mine->path);
         claims.erase(mine);
     }
 
     // Reclaim the unconsumed parts of shared Groundings before another input starts.
-    // Called by RouteDesign::moveInputSources() after successfully attaching an input.
+    // Called by allocate(), HeldInputHandoff and RouteDesign::moveInputSources().
+    // Each pending input can hold different leases.
     void reclaimShared()
     {
+        if (std::ranges::any_of(claims, &Claim::handed_to_nested_route))
+            return;
         for (auto &claim : claims)
             lease(claim);
     }
+
+    class HeldInputHandoff
+    {
+        MovingInputGroundings *owner = nullptr;
+        const RouteDesign::RouteTask *input = nullptr;
+
+    public:
+        HeldInputHandoff(RouteDesign &router, const RouteDesign::RouteTask &output, bool held_sink)
+        {
+            if (!held_sink)
+                return;
+            for (auto *scope = current; scope && &scope->router == &router; scope = scope->previous)
+            {
+                const auto claim = std::ranges::find_if(scope->claims, [&](const Claim &candidate)
+                {
+                    const auto &pending = *candidate.path.input;
+                    return !candidate.handed_to_nested_route && pending.net == output.net &&
+                           pending.to == output.to && pending.to_port == output.to_port &&
+                           pending.net_name == output.net_name;
+                });
+                if (claim == scope->claims.end())
+                    continue;
+                owner = scope;
+                input = claim->path.input;
+                claim->handed_to_nested_route = true;
+                owner->releaseOverlappingLeases(claim->path);
+                router.rememberFailureDecision(std::format(
+                    "MOVING_HELD_INPUT_HANDOFF net=\"{}\"", output.net_name));
+                break;
+            }
+        }
+        // Lend a pending input's reserved Grounding to a recursive reconnect of that same binding.
+        // Called by RouteDesign::rerouteMovedOutputs() while the enclosing input loop is still active.
+        // Each enclosing call owns a distinct set of reservations that must be searched in stack order.
+
+        HeldInputHandoff(const HeldInputHandoff &) = delete;
+        HeldInputHandoff &operator=(const HeldInputHandoff &) = delete;
+
+        ~HeldInputHandoff()
+        {
+            if (!owner)
+                return;
+            const auto claim = std::ranges::find_if(owner->claims, [&](const Claim &candidate)
+            { return candidate.path.input == input; });
+            if (owner->router.routeTaskIsComplete(*input))
+                owner->claims.erase(claim);
+            else
+                claim->handed_to_nested_route = false;
+            owner->reclaimShared();
+        }
+        // Return unused leases or keep the route just attached by the nested call.
+        // Called on scope exit in RouteDesign::rerouteMovedOutputs().
+    };
 };
 
 static size_t movingTraceHops(std::span<const Wire> trace)
@@ -5502,61 +5600,43 @@ static size_t movingTraceHops(std::span<const Wire> trace)
 // Called by sinkMoving() and driverMoving() to bound retracing and deepen placement retries.
 // Each fragment carries its own resolved coordinates, including arcs that stay inside a Crossbar.
 
-bool RouteDesign::moveUnfinishedCell(
+bool RouteDesign::moveSinkAndReconnect(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
     MovingConnectionFailure *parent_failure)
 {
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
-    TaskCongestionDiagnostic diagnostic(*this, repair.request, "moveUnfinishedCell");
+    TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
     MovingConnectionFailure connection_failure;
     std::string local_reason, recursive_connection_failure;
     if (!fail_reason)
         fail_reason = &local_reason;
-    bool completed = false;
     std::vector<RouteTask> displaced_outputs;
-    std::vector<Wire> last_placement_trace;
-    for (;;)
+    const auto finish_placement = [&](MovedRouteConnections &connections,
+                                      const std::vector<RouteTask> &affected)
     {
-        MovedRouteConnections connections;
-        std::vector<RouteTask> affected;
-        completed = sinkMoving(task, &affected, trigger_task, fail_reason,
-            replay_failed_candidates, already_complete, connections, recursive_connection_failure,
-            last_placement_trace);
-        if (!completed)
-            break;
-        const bool new_placement = connections.trigger_net != nullptr;
-        if (!new_placement && connection_failure.unfinished_inputs.empty() &&
-            connection_failure.unfinished_outputs.empty())
-            break;
-        connection_failure.published_move |= new_placement;
+        connection_failure.published_move = true;
         for (const auto &output : connections.outputs)
             appendUniqueRouteTask(displaced_outputs, output);
 
-        const bool protect = connections.cell && moving_input_cells.insert(connections.cell).second;
-        const on_return release([&]
-        {
-            if (protect)
-                moving_input_cells.erase(connections.cell);
-        });
         MovingConnectionFailure current_failure;
-        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure, new_placement);
+        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure, true);
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
             if (rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure) &&
-                finishUnfinishedMovedConnections(*this, connection_failure, fail_reason, current_failure))
+                finishUnfinishedMovedConnections(*this, connection_failure, fail_reason, current_failure) &&
+                !routeStageSearchCancelled())
             {
                 if (moved_tasks)
                     for (const auto &connection : affected)
                         appendUniqueRouteTask(*moved_tasks, connection);
                 fail_reason->clear();
-                break;
+                return true;
             }
         }
 
-        completed = false;
         recursive_connection_failure = fail_reason->empty()
             ? "recursive destination connection did not complete" : *fail_reason;
         logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
@@ -5564,13 +5644,19 @@ bool RouteDesign::moveUnfinishedCell(
                              trigger_task ? *trigger_task : task, recursive_connection_failure);
         keepUnfinishedMovedConnections(*this, connection_failure, std::move(current_failure),
                                        connections.inputs, displaced_outputs);
-        if (!new_placement || routeStageSearchCancelled())
-            break;
-        auto &net = *connections.trigger_net;
-        const size_t index = net.findRouteBindingById(connections.trigger_route_id);
-        if (index < net.routes.size())
-            fpga::truncateNetRoute(net, index, *connections.retained_prefix);
-    }
+        if (!routeStageSearchCancelled())
+        {
+            auto &net = *connections.trigger_net;
+            const size_t index = net.findRouteBindingById(connections.trigger_route_id);
+            if (index < net.routes.size())
+                fpga::truncateNetRoute(net, index, *connections.retained_prefix);
+        }
+        return false;
+    };
+    // Finish the reached sink's incident connections or clear its private trigger branch on rejection.
+    // Called by sinkMoving() before advancing from the reached placement.
+    const bool completed = sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
+                                      already_complete, recursive_connection_failure, finish_placement);
     if (!completed && already_complete)
         *already_complete = false;
     if (!completed && parent_failure)
@@ -5590,27 +5676,13 @@ bool RouteDesign::moveUnfinishedCell(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Route a sink and carry its placement trace and nested connections through retries in the enclosing move.
-// Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::routeMovingConnections(), with calls
-// in 7.0_moving_destination_find_branch.cpp, 7.1_moving_destination_find_place.cpp,
-// 7.2_moving_destination_preempt_place.cpp, 7.3_moving_destination_fix_other_inputs.cpp,
-// 7.13_moving_preserves_deadline_cancellation.cpp, 7.14_moving_checks_later_grounding_before_detour.cpp,
-// 7.15_moving_branches_from_inter_tile_jump.cpp, 7.17_moving_checks_single_anchor_exits.cpp,
-// 7.18_moving_rechecks_takeoff_after_packing.cpp, 7.19_moving_bounds_output_probe_before_relocation.cpp,
-// 7.22_moving_retries_from_original_branch.cpp, 7.23_moving_checks_input_through_physical_net.cpp,
-// 7.24_moving_retries_after_displaced_output.cpp, 7.44_moving_returns_nested_destination_failure.cpp,
-// 8.2_moving_source_fix_inputs.cpp,
-// destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
-// destination_output_island.cpp, destination_triangle.cpp, moving_completed_retirement.cpp,
-// moving_local_gap_routing.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
-// moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and routing_puzzle.cpp.
+// Route an input by moving its sink and reconnecting affected inputs and outputs.
+// Called by RouteDesign::moveUnfinishedDestinationImpl(), Fanout routing and the Moving regressions.
 
 bool RouteDesign::sinkMoving(
-    const RouteTask &task, std::vector<RouteTask> *moved_tasks,
-    const RouteTask *trigger_task, std::string *fail_reason,
+    const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
-    MovedRouteConnections &connections, const std::string &recursive_connection_failure,
-    std::vector<Wire> &last_placement_trace)
+    const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement)
 {
     if (route_stage_failed)
         return false;
@@ -5845,9 +5917,6 @@ bool RouteDesign::sinkMoving(
     }
 
     std::optional<fpga::Rect> packing_extent;
-    // A required connection can fail at a published position. Keep nested
-    // successful moves and advance the existing tried-position sequence.
-    for (;;)
     {
         Tile *old_tile = &*inst->tile;
         int old_pos = inst->pos;
@@ -6596,9 +6665,10 @@ bool RouteDesign::sinkMoving(
             anchor_retains_trigger.push_back(trigger);
         };
 
-        if (route_task.net && route_task.from &&
-            !moved_endpoint(route_task.from))
+        const auto add_trigger_starts = [&]
         {
+            if (!route_task.net || !route_task.from || moved_endpoint(route_task.from))
+                return;
             for (size_t i = 0; i < route_task.net->routes.size(); ++i)
             {
                 auto &binding = route_task.net->routes[i];
@@ -6611,8 +6681,7 @@ bool RouteDesign::sinkMoving(
                 const auto *route = fpga::routeBindingStorage(binding);
                 if (route && !route->empty())
                 {
-                    // After a failed input, only the trigger's retained branch
-                    // remains eligible as a starting point. A partial preemption
+                    // Read the remaining source-connected path from the live trigger binding.
                     const size_t connected = route->size();
                     if (RouteCongestionTrace::current)
                         RouteCongestionTrace::current->stream()
@@ -6627,6 +6696,13 @@ bool RouteDesign::sinkMoving(
 
             }
 
+        };
+        // Include each eligible landing retained by the current trigger binding.
+        // Called before tracing and after a folded move releases its rejected branch.
+
+        add_trigger_starts();
+        if (route_task.net && route_task.from && !moved_endpoint(route_task.from))
+        {
             for (const SourceRouteBinding &source :
                  completeIndexedFanoutSeedBindings(*this, *route_task.from,
                                                    route_task.from_port))
@@ -6727,9 +6803,11 @@ bool RouteDesign::sinkMoving(
         // exists. On exhaustion, move the branch point using authoritative
         // bindings only; never rip up a trunk, invent another takeoff, or
         // borrow a detached tail.
-        const size_t indexed_anchor_count = anchors.size();
+        bool collected_remaining_branches = false;
         auto collect_remaining_branch_points = [&]()
         {
+            const size_t first_new = anchors.size();
+            collected_remaining_branches = true;
             auto collect_module = [&](rtl::Module &module)
             {
                 for (rtl::Net &net : module.nets)
@@ -6773,7 +6851,7 @@ bool RouteDesign::sinkMoving(
                     collect_module(*module);
             }
 
-            rank_placement_branches(indexed_anchor_count);
+            rank_placement_branches(first_new);
         };
 
         Tile *new_tile = nullptr;
@@ -7108,11 +7186,23 @@ bool RouteDesign::sinkMoving(
         // Prove exact Grounding, check the packed inputs together, and check connected outputs.
         // Called by place_move_cluster on each packed leaf.
 
+        size_t placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
+        size_t rejected_placements = 0;
+        const auto discard_trial = [&]
+        {
+            unplace_detached_passthroughs("resume-moving-endpoint-scan");
+            unplace_move_cluster("resume-moving-candidate-scan");
+            new_tile = nullptr;
+            new_pos = -1;
+        };
+        // Clear a trial placement before resuming Forward candidate enumeration.
+        // Called after a refused Takeoff proof or a rejected folded placement.
+        bool cancelled_published_move = false;
+        std::function<bool(std::span<const Wire>, size_t)> finish_reached_sink;
         auto move_progress_time = scalepnr::ElapsedClock::now();
         size_t packing_previews = 0;
         RouteDiagnostic::DeadendReplay replay_deadends;
-        auto scan_move_candidate = [&](bool fixed_sink = false,
-                                       size_t hop_limit = std::numeric_limits<size_t>::max())
+        std::function<bool(bool, size_t)> scan_move_candidate = [&](bool fixed_sink, size_t hop_limit)
         {
             std::unordered_map<const Tile *, bool> resource_fits;
             const auto can_pack_at_resource = [&](Tile &resource)
@@ -7133,8 +7223,12 @@ bool RouteDesign::sinkMoving(
             // Called by the placement filter and the candidate probe in scan_move_candidate().
 
             routing_placed_sink = fixed_sink;
-            const size_t initial_depth = !fixed_sink && !last_placement_trace.empty()
-                ? movingTraceHops(last_placement_trace) + 1 : 0;
+            const std::function<bool()> scan_cancelled = [&]
+            {
+                return (!fixed_sink && !replaying && placements_left == 0) || move_search_cancelled();
+            };
+            // Stop the open search when it uses its allowance of reached placements.
+            // Called by the Forward scan and occupied Takeoff enumeration.
             const auto fixed_targets = fixed_sink
                 ? routeTileCandidates(*inst, route_task.to_port, false)
                 : std::vector<Tile *>{};
@@ -7147,6 +7241,10 @@ bool RouteDesign::sinkMoving(
                              std::vector<Wire> &terminal,
                              const LandingTakeoff *takeoff = nullptr)
             {
+                if (!fixed_sink && new_tile)
+                    discard_trial();
+                if (scan_cancelled())
+                    return false;
                 audit_candidate = false;
                 reached_tile = &tile;
                 reached_dst = dst;
@@ -7483,6 +7581,14 @@ bool RouteDesign::sinkMoving(
                         continue;
                     }
 
+                    const bool remains_placed = inst->tile.peer == resource;
+                    if (!pnr::acceptMovingPlacedCandidate(remains_placed,
+                            remains_placed && placementWasTried(tried, resource->coord, inst->pos)))
+                    {
+                        discard_trial();
+                        continue;
+                    }
+
                     trace_placement("accepted");
                     new_tile = resource;
                     new_pos = inst->pos;
@@ -7534,15 +7640,6 @@ bool RouteDesign::sinkMoving(
                     ? &std::cout
                 : forward_decisions.is_open() ? &forward_decisions
                                               : nullptr;
-            // Keep the indexed search's ordering. The fallback runs only on
-            // exhaustion, not cancellation, and visits only newly discovered
-            // source-connected nodes. Only diagnostic replay can arrive here
-            // with fallback anchors already appended. Do not duplicate every
-            // shared prefix in the ordinary search.
-            RouteStartNodes replay_indexed;
-            if (anchors.size() != indexed_anchor_count)
-                replay_indexed.assign(anchors.begin(),
-                                      anchors.begin() + indexed_anchor_count);
             active_starts = &anchors;
             // Retain phase totals, not individual expanded nodes. A
             // cut-triggered continuation stays distinguishable from a second
@@ -7553,18 +7650,17 @@ bool RouteDesign::sinkMoving(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
                     "reject_packing={} reject_no_tile={} packing_previews={} "
-                    "unreachable_grounding_positions={} recursive_connection_failure=\"{}\" initial_depth={}",
+                    "unreachable_grounding_positions={} recursive_connection_failure=\"{}\" rejected_placements={} fixed_sink={}",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
                     move_reject_place, move_reject_no_tile, packing_previews, unreachable_grounding_positions,
-                    recursive_connection_failure, initial_depth));
+                    recursive_connection_failure, rejected_placements, fixed_sink));
             };
             // Record the search and packing work for each completed placement phase.
             // Called after the retained, source, and alternate traces in scan_move_candidate().
 
             RouteEndpoints docking{probe};
-            docking.search_cancel = &move_search_cancelled;
-            docking.initial_moving_depth = initial_depth;
+            docking.search_cancel = &scan_cancelled;
             docking.inspect_ineligible_arrivals = !fixed_sink;
             docking.terminal_tiles = fixed_targets;
             if (fixed_sink)
@@ -7594,9 +7690,52 @@ bool RouteDesign::sinkMoving(
                 return false;
             };
 
-            auto trace_anchors = [&](const RouteStartNodes &starts,
-                                     size_t first = 0)
+            const auto valid_start = [&](const RouteStartNodes &starts, size_t index)
             {
+                if (rejected_placements == 0)
+                    return true;
+                const auto [tile, node, type] = starts[index];
+                if (&starts == &source_starts)
+                    return routeTileEndpointNodes(*tile, *route_task.from, route_task.from_port, true).testBit(node);
+
+                const auto &prefix = branch_prefixes[index];
+                const auto matches_prefix = [&](rtl::NetRouteBinding &binding)
+                {
+                    const auto *live = fpga::routeBindingStorage(binding);
+                    return live && live->size() >= prefix.size() &&
+                           samePhysicalSource(binding.from, binding.from_port, route_task.from, route_task.from_port) &&
+                           std::ranges::equal(prefix, std::span{*live}.first(prefix.size()), samePhysicalFragment);
+                };
+                // Compare each physical step of the saved prefix to a current source-connected binding.
+                // Called for a trigger anchor or a route user on a borrowed landing.
+                if (anchor_retains_trigger[index])
+                {
+                    auto *binding = findNetRouteBinding(*route_task.net, *route_task.from, *route_task.to,
+                        route_task.from_port, route_task.to_port, route_task.net_name);
+                    return binding && matches_prefix(*binding);
+                }
+                return std::ranges::any_of(fpga::findNetRoutesByNode(*tile, type, node),
+                    [&](const fpga::NetRouteRef &owner) { return matches_prefix(owner.net->routes[owner.binding_index]); });
+            };
+            // Keep a retained root eligible only while it is connected to the original source.
+            // Called before a resumed Forward start and before accepting an occupied Takeoff.
+
+            auto trace_anchors = [&](const RouteStartNodes &starts, size_t first = 0)
+            {
+                const on_return clear_commit([&] { docking.commit_reached_sink = {}; });
+                if (!fixed_sink && !replaying)
+                    docking.commit_reached_sink = [&](std::span<const Wire> path, size_t anchor, bool &retry)
+                    {
+                        if (!valid_start(starts, anchor))
+                        {
+                            discard_trial();
+                            return false;
+                        }
+                        retry = true;
+                        const bool finished = finish_reached_sink(path, anchor);
+                        resource_fits.clear();
+                        return finished;
+                    };
                 const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = 0,
                                      size_t first_landing_work = full_search_states_per_hop)
                 {
@@ -7607,8 +7746,12 @@ bool RouteDesign::sinkMoving(
                         [&](size_t index)
                         {
                             return &starts == &source_starts
-                                       ? 0 : branch_prefixes[first + index].size();
-                        }, RouteSearchEngine::moving_destination, hops, false, first_landing_work);
+                                       ? 0 : branch_prefixes[index].size();
+                        }, RouteSearchEngine::moving_destination, hops, false, first_landing_work,
+                        [&](size_t index, size_t allowance)
+                        {
+                            return index >= first && valid_start(starts, index) ? allowance : 0;
+                        });
                 };
                 // Trace all starts with independent root and first-landing allowances.
                 // Called by the immediate, bounded, and full scans in trace_anchors().
@@ -7629,7 +7772,7 @@ bool RouteDesign::sinkMoving(
                 TraceRouteForward nearby;
                 // A single LOCAL or retained DST can have several free exits.
                 // Check their Grounding before descending through any one exit.
-                if (!replaying && !starts.empty() && initial_depth <= 1)
+                if (!replaying && starts.size() > first)
                 {
                     docking.inspect_ineligible_arrivals = false;
                     nearby = run(std::min<size_t>(1, hop_limit), aim);
@@ -7672,53 +7815,56 @@ bool RouteDesign::sinkMoving(
             };
             // Check immediate and bounded Grounding before selecting or retracing a sink placement.
             // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
-            forward = trace_anchors(anchors.size() == indexed_anchor_count
-                                        ? anchors
-                                        : replay_indexed);
+            forward = trace_anchors(anchors);
             remember_scan("indexed_branches");
+            size_t traced_anchors = anchors.size();
+            const auto trace_added_starts = [&](const char *phase)
+            {
+                if (anchors.size() == traced_anchors || forward.success || forward.cancelled || scan_cancelled())
+                    return;
+                auto retry = trace_anchors(anchors, traced_anchors);
+                traced_anchors = anchors.size();
+                retry.expanded += forward.expanded;
+                retry.tile_visit_rejects += forward.tile_visit_rejects;
+                retry.failed_states += forward.failed_states;
+                retry.failure_cache_hits += forward.failure_cache_hits;
+                forward = std::move(retry);
+                remember_scan(phase);
+            };
+            // Give newly available source-connected landings their own Forward roots.
+            // Called for authoritative siblings and for a prefix retained by a rejected move.
             if (!forward.success && !forward.cancelled && route_task.fanout)
             {
-                if (anchors.size() == indexed_anchor_count)
+                if (!collected_remaining_branches)
                     collect_remaining_branch_points();
-                if (anchors.size() > indexed_anchor_count &&
-                    !move_search_cancelled())
+                if (anchors.size() > traced_anchors && !scan_cancelled())
                 {
                     PNR_LOG1("ROUT",
                              "Moving branching point: net='{}', exhausted={}, "
-                             "additional={}, "
-                             "trunk_preserved=1",
-                             route_task.net_name, indexed_anchor_count,
-                             anchors.size() - indexed_anchor_count);
+                             "additional={}, trunk_preserved=1",
+                             route_task.net_name, traced_anchors, anchors.size() - traced_anchors);
                     if (decisions)
-                        *decisions << "MOVE_BRANCHING_POINT exhausted="
-                                   << indexed_anchor_count << " additional="
-                                   << anchors.size() - indexed_anchor_count
+                        *decisions << "MOVE_BRANCHING_POINT exhausted=" << traced_anchors
+                                   << " additional=" << anchors.size() - traced_anchors
                                    << " trunk_preserved=1\n";
-                    RouteStartNodes remaining(
-                        anchors.begin() + indexed_anchor_count, anchors.end());
-                    auto retry = trace_anchors(remaining, indexed_anchor_count);
-                    retry.anchor += indexed_anchor_count;
-                    retry.expanded += forward.expanded;
-                    retry.tile_visit_rejects += forward.tile_visit_rejects;
-                    retry.failed_states += forward.failed_states;
-                    retry.failure_cache_hits += forward.failure_cache_hits;
-                    forward = std::move(retry);
-                    remember_scan("additional_branches");
+                    trace_added_starts("additional_branches");
                 }
 
-                if (!forward.success && move_search_cancelled())
+                if (!forward.success && scan_cancelled())
                     forward.cancelled = true;
             }
 
             auto trace_takeoff_suffix = [&](Tile &landing, const LandingTakeoff &takeoff,
-                                            size_t &work_left, std::vector<Wire> &terminal)
+                                            size_t &work_left, std::vector<Wire> &terminal,
+                                            const decltype(RouteEndpoints::commit_reached_sink) &finish_suffix)
             {
                 RouteEndpoints suffix_docking{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &path)
                 {
                     return (&tile != &landing || dst != takeoff.jump.dst) &&
                            probe(tile, dst, owned, path, &takeoff);
                 }};
-                suffix_docking.search_cancel = &move_search_cancelled;
+                suffix_docking.search_cancel = &scan_cancelled;
+                suffix_docking.commit_reached_sink = finish_suffix;
                 suffix_docking.placement_allowed = docking.placement_allowed;
                 suffix_docking.terminal_tiles = docking.terminal_tiles;
                 suffix_docking.fixed_sink_position = docking.fixed_sink_position;
@@ -7748,84 +7894,100 @@ bool RouteDesign::sinkMoving(
                     return;
                 for (size_t anchor = 0; anchor < starts.size(); ++anchor)
                 {
-                    if (move_search_cancelled() || (suffix_work_left && *suffix_work_left == 0))
+                    if (scan_cancelled() || (suffix_work_left && *suffix_work_left == 0))
                         return;
                     const auto [tile, node, type] = starts[anchor];
-                    if (!tile || (type == fpga::CB_NODE_DST && !fanout_preemption_enabled))
+                    if (!tile || !valid_start(starts, anchor) ||
+                        (type == fpga::CB_NODE_DST && !fanout_preemption_enabled))
                         continue;
                     if (!visitTakeoffJumps(*this, *tile, node, type, aim,
                         [&](const Wire &takeoff, Tile &landing)
                         {
-                            if (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(landing))
+                            if (scan_cancelled() ||
+                                (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(landing)))
                                 return false;
                             std::vector<fpga::RouteCutNode> released;
                             if (!preemptTakeoff(this, takeoff, route_task, true, &released))
                                 return false;
-                            std::vector<Wire> terminal;
                             const LandingTakeoff proof{takeoff, released};
-                            const bool grounded = suffix_work_left
-                                ? trace_takeoff_suffix(landing, proof, *suffix_work_left, terminal)
-                                : probe(landing, takeoff.dst,
-                                        landing.cb.dst_busy.nodes.testBit(takeoff.dst), terminal, &proof);
-                            if (!grounded && (fixed_sink || !new_tile))
-                                return false;
-                            if (!grounded || terminal.empty())
+                            const auto prepare_takeoff = [&](std::span<const Wire> terminal, size_t, bool &retry)
                             {
-                                if (fixed_sink)
-                                    return false;
-                                unplace_detached_passthroughs("takeoff-needs-its-own-grounding");
-                                unplace_move_cluster("takeoff-needs-its-own-grounding");
-                                new_tile = nullptr;
-                                new_pos = -1;
-                                return false;
-                            }
-
-                            if (terminal.front().type == Wire::WIRE_ROUTE_EDGE)
-                                terminal.front().owns_from = false;
-                            else
-                            {
-                                terminal.front().pos = ROUTE_POS_TRANSIT;
-                                terminal.front().owns_dst = true;
-                            }
-                            forward.fragments = {takeoff};
-                            forward.fragments.insert(forward.fragments.end(),
-                                                     terminal.begin(), terminal.end());
-                            markGraphArrivals(forward.fragments);
-                            const auto accept_takeoff = [&]
-                            {
-                                if (fixed_sink)
-                                    return commitPreparedRouteWithPreemption(forward.fragments, released,
-                                        [&] { return preemptTakeoff(this, takeoff, route_task, true,
-                                            nullptr, false, false, forward.fragments); });
-
-                                std::vector<fpga::RouteCutNode> cuts;
-                                return preemptTakeoff(this, takeoff, route_task, true, &released,
-                                           false, false, forward.fragments, {}, &cuts) &&
-                                       commitPreparedRouteWithPreemption(forward.fragments, released) &&
-                                       provePreemptionReplacements(*this, cuts, forward.fragments, decisions != nullptr);
-                            };
-                            // Prove both routes during placement and publish them only during the fixed retrace.
-                            // Called for each grounded, occupied Takeoff in find_takeoff().
-                            if (!accept_takeoff())
-                            {
-                                rememberFailureDecision(std::format(
-                                    "TAKEOFF_CANDIDATE_REJECT net=\"{}\" fixed={} from=({},{})/SRC_{} "
-                                    "to=({},{})/DST_{} sink=({},{})/{}",
-                                    route_task.net_name, fixed_sink, takeoff.from.x, takeoff.from.y,
-                                    takeoff.jump, takeoff.to.x, takeoff.to.y, takeoff.dst,
-                                    new_tile->coord.x, new_tile->coord.y, new_pos));
-                                forward.fragments.clear();
-                                if (!fixed_sink)
+                                if (terminal.empty() || !valid_start(starts, anchor))
                                 {
-                                    unplace_detached_passthroughs("takeoff-replacement-refused");
-                                    unplace_move_cluster("takeoff-replacement-refused");
-                                    new_tile = nullptr;
-                                    new_pos = -1;
+                                    if (!fixed_sink)
+                                        discard_trial();
+                                    return false;
                                 }
-                                return false;
+                                std::vector<Wire> route{takeoff};
+                                route.insert(route.end(), terminal.begin(), terminal.end());
+                                auto &arrival = route[1];
+                                if (arrival.type == Wire::WIRE_ROUTE_EDGE)
+                                    arrival.owns_from = false;
+                                else
+                                {
+                                    arrival.pos = ROUTE_POS_TRANSIT;
+                                    arrival.owns_dst = true;
+                                }
+                                markGraphArrivals(route);
+                                const auto accept_takeoff = [&]
+                                {
+                                    if (fixed_sink)
+                                        return commitPreparedRouteWithPreemption(route, released,
+                                            [&] { return preemptTakeoff(this, takeoff, route_task, true,
+                                                nullptr, false, false, route); });
+
+                                    std::vector<fpga::RouteCutNode> cuts;
+                                    return preemptTakeoff(this, takeoff, route_task, true, &released,
+                                               false, false, route, {}, &cuts) &&
+                                           commitPreparedRouteWithPreemption(route, released) &&
+                                           provePreemptionReplacements(*this, cuts, route, decisions != nullptr);
+                                };
+                                // Prove both routes in the open search and publish them in the fixed retrace.
+                                // Called for each grounded, occupied Takeoff.
+                                if (!accept_takeoff())
+                                {
+                                    rememberFailureDecision(std::format(
+                                        "TAKEOFF_CANDIDATE_REJECT net=\"{}\" fixed={} from=({},{})/SRC_{} "
+                                        "to=({},{})/DST_{} sink=({},{})/{}",
+                                        route_task.net_name, fixed_sink, takeoff.from.x, takeoff.from.y,
+                                        takeoff.jump, takeoff.to.x, takeoff.to.y, takeoff.dst,
+                                        new_tile->coord.x, new_tile->coord.y, new_pos));
+                                    if (!fixed_sink)
+                                        discard_trial();
+                                    return false;
+                                }
+                                if (fixed_sink)
+                                {
+                                    forward.fragments = std::move(route);
+                                    forward_leased = true;
+                                    return true;
+                                }
+                                retry = true;
+                                const bool finished = finish_reached_sink(route, anchor);
+                                resource_fits.clear();
+                                return finished;
+                            };
+                            // Verify the occupied departure and finish the reached sink on its proved path.
+                            // Called by direct Grounding and by the Forward suffix before its frames unwind.
+                            std::vector<Wire> terminal;
+                            bool retry = false;
+                            if (suffix_work_left)
+                            {
+                                const decltype(RouteEndpoints::commit_reached_sink) finish_suffix =
+                                    fixed_sink ? decltype(RouteEndpoints::commit_reached_sink){} : prepare_takeoff;
+                                return trace_takeoff_suffix(landing, proof, *suffix_work_left, terminal, finish_suffix) &&
+                                       (!fixed_sink || prepare_takeoff(terminal, anchor, retry));
                             }
-                            forward_leased = fixed_sink;
-                            return true;
+                            do
+                            {
+                                retry = false;
+                                if (!probe(landing, takeoff.dst,
+                                           landing.cb.dst_busy.nodes.testBit(takeoff.dst), terminal, &proof))
+                                    return false;
+                                if (prepare_takeoff(terminal, anchor, retry))
+                                    return true;
+                            } while (retry && !scan_cancelled());
+                            return false;
                         }))
                         continue;
                     active_starts = &starts;
@@ -7881,7 +8043,8 @@ bool RouteDesign::sinkMoving(
                 find_takeoff(source_starts, &suffix_work_left);
             }
 
-            move_scan_timed_out = move_scan_timed_out || forward.cancelled;
+            trace_added_starts("new_trigger_prefix");
+            move_scan_timed_out |= forward.cancelled && (fixed_sink || placements_left != 0);
             PNR_LOG1(
                 "ROUT",
                 "Moving trace: net='{}', reached={}, probes={}, complete={}",
@@ -7892,90 +8055,10 @@ bool RouteDesign::sinkMoving(
         // Find sink packing and Grounding, then improve the selected route within its proved hop count.
         // Called by the open and fixed sinkMoving() passes and the failed-candidate replay.
 
-        if (scan_move_candidate(false))
+        const auto report_failed_placement = [&]
         {
-            bool candidate_remains_placed =
-                inst->tile.peer == new_tile && inst->pos == new_pos;
-            bool final_placement_was_tried =
-                candidate_remains_placed &&
-                placementWasTried(tried, new_tile->coord, new_pos);
-            if (!pnr::acceptMovingPlacedCandidate(candidate_remains_placed,
-                                                  final_placement_was_tried))
-            {
-                if (candidate_remains_placed)
-                {
-                    unplace_detached_passthroughs(
-                        "reject-invalid-generated-endpoints");
-                    unplace_move_cluster("reject-invalid-moving-candidate");
-                }
-
-                new_tile = nullptr;
-                new_pos = -1;
-            }
-
-            else
-            {
-                last_placement_trace = std::move(forward.fragments);
-                const size_t placement_hops = movingTraceHops(last_placement_trace);
-                tried.push_back(placementKey(new_tile->coord, new_pos));
-                forward = {};
-                selected_terminal.clear();
-                selected_borrowed_terminal.clear();
-                if (!scan_move_candidate(true, placement_hops))
-                {
-                    restore_move_cluster();
-                    restore_detached_passthroughs();
-                    rememberFailureDecision(std::format(
-                        "MOVING_FIXED_RETRACE_REJECT endpoint=sink net=\"{}\" placement_hops={}",
-                        route_task.net_name, placement_hops));
-                    if (move_search_cancelled())
-                    {
-                        set_fail("routing cancelled during the fixed sink retrace");
-                        return false;
-                    }
-                    continue;
-                }
-                PNR_LOG1("ROUT",
-                         "Moving sink fixed route: net='{}', placement_fragments={}, routed_fragments={}",
-                         route_task.net_name, last_placement_trace.size(), forward.fragments.size());
-                move_failed_scans.erase(inst_key);
-                if (moving_debug)
-                {
-                    PNR_LOG1(
-                        "ROUT",
-                        "routeDesign moving scan selected: inst='{}', "
-                        "selected=({},{})/{} "
-                        "scanned={}, placed={}, "
-                        "reject(place={},tried={},support={}), "
-                        "time_ms(place={:.3f},requirements={:.3f},support={:."
-                        "3f})",
-                        inst->makeName(FULL_NAME_LIMIT), new_tile->coord.x,
-                        new_tile->coord.y, new_pos, move_candidates,
-                        move_scan_placed_candidates, move_reject_place,
-                        move_reject_tried, move_reject_support,
-                        static_cast<double>(move_scan_place_ns) / 1000000.0,
-                        static_cast<double>(move_scan_requirements_ns) /
-                            1000000.0,
-                        static_cast<double>(move_scan_support_ns) / 1000000.0);
-                }
-
-                if (moving_debug)
-                {
-                    PNR_LOG1(
-                        "ROUT",
-                        "routeDesign moving debug: selected ({},{})/{} hops={} "
-                        "cluster={} for route '{}'",
-                        new_tile->coord.x, new_tile->coord.y, new_pos,
-                        forward.fragments.size(), move_cluster.size(),
-                        route_task.net_name);
-                }
-
-            }
-
-        }
-
-        if (!new_tile)
-        {
+            if (new_tile)
+                discard_trial();
             if (move_scan_timed_out)
             {
                 PNR_LOG1("ROUT",
@@ -8017,7 +8100,10 @@ bool RouteDesign::sinkMoving(
                          move_reject_route);
             }
 
-            set_fail("no candidate old=(" + std::to_string(old_coord.x) + "," +
+            if (placements_left == 0)
+                set_fail("reached sink placement allowance exhausted");
+            else
+                set_fail("no candidate old=(" + std::to_string(old_coord.x) + "," +
                      std::to_string(old_coord.y) + ")/" +
                      std::to_string(old_pos) +
                      " scanned=" + std::to_string(move_candidates) +
@@ -8324,7 +8410,7 @@ bool RouteDesign::sinkMoving(
                             route_task.net_name,
                             "Moving destination failure replay", replay_nets,
                             &replay_decisions);
-                        scan_move_candidate();
+                        scan_move_candidate(false, std::numeric_limits<size_t>::max());
                     }
 
                     replay_manifest
@@ -8364,597 +8450,735 @@ bool RouteDesign::sinkMoving(
             restore_move_cluster();
             restore_detached_passthroughs();
             return false;
-        }
+        };
+        // Restore the last live placement and report why the Forward search exhausted its candidates.
+        // Called by sinkMoving() after the open search unwinds.
 
-        // The source-connected route is proven BEFORE accepting the placement.
-        // Commit it before invalidating other incident bindings, and exclude
-        // this now-complete trigger from the subsequent destination detachment
-        // set.
-        PNR_ASSERT(forward.success,
-                   "Moving accepted a position without forward grounding");
-        const bool starts_at_source = active_starts == &source_starts;
-        const bool retains_trigger =
-            !starts_at_source && anchor_retains_trigger[forward.anchor];
-        // A typed Takeoff needs the mapped output pin before its first arc can lease a node.
-        if (starts_at_source && !forward.fragments.empty() &&
-            forward.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
-            forward.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
+        const auto publish_move = [&](bool &published)
         {
-            prependSourceEndpoint(forward.fragments, *route_task.from, route_task.from_port);
-        }
-
-        size_t rejected_fragment = forward.fragments.size();
-        const bool leased = forward_leased || commitPreparedRoute(forward.fragments, &rejected_fragment);
-        if (!leased)
-        {
-            std::string reason = "forward grounding rejected during route lease";
-            if (rejected_fragment < forward.fragments.size())
+            MovedRouteConnections connections;
+            std::vector<RouteTask> affected;
+            auto *moved_tasks = &affected;
+            // The source-connected route is proven BEFORE accepting the placement.
+            // Commit it before invalidating other incident bindings, and exclude
+            // this now-complete trigger from the subsequent destination detachment
+            // set.
+            PNR_ASSERT(forward.success,
+                       "Moving accepted a position without forward grounding");
+            const bool starts_at_source = active_starts == &source_starts;
+            const bool retains_trigger =
+                !starts_at_source && anchor_retains_trigger[forward.anchor];
+            // A typed Takeoff needs the mapped output pin before its first arc can lease a node.
+            if (starts_at_source && !forward.fragments.empty() &&
+                forward.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
+                forward.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
             {
-                const Wire &wire = forward.fragments[rejected_fragment];
-                reason += std::format(
-                    " at fragment {} type={} pos={} from=({},{}) to=({},{}) "
-                    "local={} src={} dst={} joint={} joint2={} edge={}:{}->{}:{}",
-                    rejected_fragment, static_cast<int>(wire.type), wire.pos,
-                    wire.from.x, wire.from.y, wire.to.x, wire.to.y, wire.local,
-                    wire.jump, wire.dst, wire.joint, wire.joint2, wire.from_node_type,
-                    wire.from_node, wire.to_node_type, wire.to_node);
+                prependSourceEndpoint(forward.fragments, *route_task.from, route_task.from_port);
             }
-            restore_move_cluster();
-            restore_detached_passthroughs();
-            set_fail(std::move(reason));
-            return false;
-        }
 
-        auto *binding = findNetRouteBinding(
-            *route_task.net, *route_task.from, *route_task.to,
-            route_task.from_port, route_task.to_port, route_task.net_name);
-        if (retains_trigger)
-        {
-            auto *existing = binding ? fpga::routeBindingStorage(*binding) : nullptr;
-            const size_t keep = branch_prefixes[forward.anchor].size();
-            if (!existing || keep == 0 || keep > existing->size() ||
-                (keep < existing->size() &&
-                 !fpga::truncateNetRoute(
-                     *route_task.net, binding - route_task.net->routes.data(),
-                     keep)))
+            const auto restore_cancelled_placement = [&]
             {
-                fpga::releaseRouteLeases(forward.fragments);
+                if (forward_leased)
+                    fpga::releaseRouteLeases(forward.fragments);
                 restore_move_cluster();
                 restore_detached_passthroughs();
-                set_fail("forward grounding could not retain its selected "
-                         "private prefix");
+            };
+            // Restore the candidate placement and any provisional leases on cancellation.
+            // Called by sinkMoving() when the deadline expires before publishing its trigger.
+            try
+            {
+                if (routeStageSearchCancelled())
+                {
+                    restore_cancelled_placement();
+                    set_fail("routing cancelled before publishing the sink move");
+                    return false;
+                }
+            }
+            catch (const RouteSearchTimeout &)
+            {
+                restore_cancelled_placement();
+                throw;
+            }
+
+            size_t rejected_fragment = forward.fragments.size();
+            const bool leased = forward_leased || commitPreparedRoute(forward.fragments, &rejected_fragment);
+            if (!leased)
+            {
+                std::string reason = "forward grounding rejected during route lease";
+                if (rejected_fragment < forward.fragments.size())
+                {
+                    const Wire &wire = forward.fragments[rejected_fragment];
+                    reason += std::format(
+                        " at fragment {} type={} pos={} from=({},{}) to=({},{}) "
+                        "local={} src={} dst={} joint={} joint2={} edge={}:{}->{}:{}",
+                        rejected_fragment, static_cast<int>(wire.type), wire.pos,
+                        wire.from.x, wire.from.y, wire.to.x, wire.to.y, wire.local,
+                        wire.jump, wire.dst, wire.joint, wire.joint2, wire.from_node_type,
+                        wire.from_node, wire.to_node_type, wire.to_node);
+                }
+                restore_move_cluster();
+                restore_detached_passthroughs();
+                set_fail(std::move(reason));
                 return false;
             }
 
-        }
-
-        if (binding && !retains_trigger)
-        {
-            size_t index = binding - route_task.net->routes.data();
-            fpga::discardNetBranch(*route_task.net, index);
-        }
-
-        std::vector<Wire> grounded;
-        if (retains_trigger)
-            grounded = *fpga::routeBindingStorage(*binding);
-        else if (!starts_at_source)
-            grounded = branch_prefixes[forward.anchor];
-        size_t retry_prefix_size = grounded.size();
-        if (!retains_trigger)
-            for (auto &wire : grounded)
-                wire.shared = true;
-        if (!grounded.empty() && !forward.fragments.empty())
-            fpga::leaseRebuiltArrival(grounded.back(), forward.fragments.front());
-        grounded.insert(grounded.end(), forward.fragments.begin(),
-                        forward.fragments.end());
-        grounded.insert(grounded.end(), selected_borrowed_terminal.begin(),
-                        selected_borrowed_terminal.end());
-        if (starts_at_source)
-        {
-            prependSourceEndpoint(grounded, *route_task.from,
-                                  route_task.from_port);
-            const auto takeoff = std::ranges::find_if(grounded, [](const Wire &wire)
+            auto *binding = findNetRouteBinding(
+                *route_task.net, *route_task.from, *route_task.to,
+                route_task.from_port, route_task.to_port, route_task.net_name);
+            if (retains_trigger)
             {
-                return movingBranchLandingDst(wire) >= 0;
-            });
-            if (takeoff != grounded.end())
-                retry_prefix_size = takeoff - grounded.begin() + 1;
-        }
-        binding = findNetRouteBinding(*route_task.net, *route_task.from,
-                                      *route_task.to, route_task.from_port,
-                                      route_task.to_port, route_task.net_name);
-        auto *slot = binding ? fpga::routeBindingStorage(*binding) : nullptr;
-        if (slot)
-            *slot = std::move(grounded);
-        else
-        {
-            route_task.to->wires.push_back(std::move(grounded));
-            slot = &route_task.to->wires.back();
-        }
-
-        size_t storage = findRouteIndex(*route_task.to, slot);
-        size_t committed = fpga::attachNetRoute(
-            *route_task.net, *route_task.to, storage, route_task.from,
-            route_task.to, route_task.from_port, route_task.to_port,
-            route_task.net_name);
-        const auto trigger_route_id = route_task.net->routes[committed].route_id;
-        fpga::registerNetRouteTiles(*route_task.net, *slot, committed);
-        auto is_grounded_trigger = [&](const rtl::NetRouteBinding &candidate)
-        {
-            return candidate.from == route_task.from &&
-                   candidate.to == route_task.to &&
-                   candidate.from_port == route_task.from_port &&
-                   candidate.to_port == route_task.to_port &&
-                   candidate.route_name == route_task.net_name;
-        };
-
-        route_changed = route_progress = true;
-        for (rtl::Inst *member : move_cluster)
-        {
-            if (!member || !member->tile.peer)
-            {
-                continue;
-            }
-
-            reopenMovedPlacement(*this, *member);
-        }
-
-        size_t unrouted = 1; // The triggering connection is already repaired.
-        std::vector<RouteTask> moved_constant_tasks;
-        std::vector<RouteTask> cut_outputs;
-        auto appendMovedRouteTask = [&](const RouteTask &route_task)
-        {
-            if (routeWasCut(route_task))
-                return;
-
-            if (route_task.net && route_task.net->distributed_source)
-            {
-                appendUniqueRouteTask(moved_constant_tasks, route_task);
-                return;
-            }
-
-            for (RouteTask &old : *moved_tasks)
-            {
-                if (!sameRouteTask(old, route_task))
+                auto *existing = binding ? fpga::routeBindingStorage(*binding) : nullptr;
+                const size_t keep = branch_prefixes[forward.anchor].size();
+                if (!existing || keep == 0 || keep > existing->size() ||
+                    (keep < existing->size() &&
+                     !fpga::truncateNetRoute(
+                         *route_task.net, binding - route_task.net->routes.data(),
+                         keep)))
                 {
-                    continue;
-                }
-
-                old.fanout = old.fanout || route_task.fanout;
-                return;
-            }
-
-            moved_tasks->push_back(route_task);
-        };
-
-        RouteTask saved_debug_active_task = debug_active_route_task;
-        bool saved_debug_active_task_valid = debug_active_route_task_valid;
-        debug_active_route_task = route_task;
-        debug_active_route_task_valid = true;
-        if (!incident_route_nets.empty())
-        {
-            std::vector<fpga::NetRouteRef> moved_sink_routes;
-            for (rtl::Net *net : incident_route_nets)
-            {
-                if (!net)
-                {
-                    continue;
-                }
-
-                // A moved clock sink is repaired by its dedicated tree router
-                // after ordinary routing. Keep the old protected leases
-                // reserved until then.
-                if (pnr::movementDefersProtectedTree(net->route_protected,
-                                                     net->distributed_source))
-                {
-                    clock_routes_dirty =
-                        std::any_of(net->routes.begin(), net->routes.end(),
-                                    [&](const rtl::NetRouteBinding &binding)
-                                    {
-                                        return moved_endpoint(binding.from) ||
-                                               moved_endpoint(binding.to);
-                                    }) ||
-                        clock_routes_dirty;
-                    continue;
-                }
-
-                for (size_t route_index = 0; route_index < net->routes.size();
-                     ++route_index)
-                {
-                    rtl::NetRouteBinding &binding = net->routes[route_index];
-                    // Co-moved sinks form one atomic invalidation set; routes
-                    // starting at moved sources are handled by source-tree
-                    // invalidation below.
-                    if (!moved_endpoint(binding.from) &&
-                        moved_endpoint(binding.to) &&
-                        !is_grounded_trigger(binding))
-                    {
-                        moved_sink_routes.push_back({net, route_index});
-                        const auto *route = fpga::routeBindingStorage(binding);
-                        if (net->routeCanBePreempted() && route && !route->empty())
-                            rememberCutRoute(*net, route_index);
-                    }
-
+                    fpga::releaseRouteLeases(forward.fragments);
+                    restore_move_cluster();
+                    restore_detached_passthroughs();
+                    set_fail("forward grounding could not retain its selected "
+                             "private prefix");
+                    return false;
                 }
 
             }
 
-            fpga::invalidateMovedSinkRoutes(moved_sink_routes);
-            for (const fpga::NetRouteRef &route_ref : moved_sink_routes)
+            if (binding && !retains_trigger)
             {
-                if (!route_ref.net || route_ref.net->routeCanBePreempted() ||
-                    route_ref.net->distributed_source)
-                {
-                    continue;
-                }
-
-                // Protected infrastructure will choose a fresh branch from its
-                // live tree; an old shared-prefix replica must not bias that
-                // later search.
-                fpga::discardNetBranch(*route_ref.net, route_ref.binding_index);
+                size_t index = binding - route_task.net->routes.data();
+                fpga::discardNetBranch(*route_task.net, index);
             }
 
-            std::vector<std::pair<rtl::Inst *, std::string>> unrouted_sources;
-            auto already_unrouted_source =
-                [&](rtl::Inst *source, const std::string &port)
+            std::vector<Wire> grounded;
+            if (retains_trigger)
+                grounded = *fpga::routeBindingStorage(*binding);
+            else if (!starts_at_source)
+                grounded = branch_prefixes[forward.anchor];
+            size_t retry_prefix_size = grounded.size();
+            if (!retains_trigger)
+                for (auto &wire : grounded)
+                    wire.shared = true;
+            if (!grounded.empty() && !forward.fragments.empty())
+                fpga::leaseRebuiltArrival(grounded.back(), forward.fragments.front());
+            grounded.insert(grounded.end(), forward.fragments.begin(),
+                            forward.fragments.end());
+            grounded.insert(grounded.end(), selected_borrowed_terminal.begin(),
+                            selected_borrowed_terminal.end());
+            if (starts_at_source)
             {
-                return std::any_of(
-                    unrouted_sources.begin(), unrouted_sources.end(),
-                    [&](const auto &old)
-                    { return old.first == source && old.second == port; });
+                prependSourceEndpoint(grounded, *route_task.from,
+                                      route_task.from_port);
+                const auto takeoff = std::ranges::find_if(grounded, [](const Wire &wire)
+                {
+                    return movingBranchLandingDst(wire) >= 0;
+                });
+                if (takeoff != grounded.end())
+                    retry_prefix_size = takeoff - grounded.begin() + 1;
+            }
+            binding = findNetRouteBinding(*route_task.net, *route_task.from,
+                                          *route_task.to, route_task.from_port,
+                                          route_task.to_port, route_task.net_name);
+            auto *slot = binding ? fpga::routeBindingStorage(*binding) : nullptr;
+            if (slot)
+                *slot = std::move(grounded);
+            else
+            {
+                route_task.to->wires.push_back(std::move(grounded));
+                slot = &route_task.to->wires.back();
+            }
+
+            size_t storage = findRouteIndex(*route_task.to, slot);
+            size_t committed = fpga::attachNetRoute(
+                *route_task.net, *route_task.to, storage, route_task.from,
+                route_task.to, route_task.from_port, route_task.to_port,
+                route_task.net_name);
+            const auto trigger_route_id = route_task.net->routes[committed].route_id;
+            fpga::registerNetRouteTiles(*route_task.net, *slot, committed);
+            auto is_grounded_trigger = [&](const rtl::NetRouteBinding &candidate)
+            {
+                return candidate.from == route_task.from &&
+                       candidate.to == route_task.to &&
+                       candidate.from_port == route_task.from_port &&
+                       candidate.to_port == route_task.to_port &&
+                       candidate.route_name == route_task.net_name;
             };
 
-            for (rtl::Net *net_ptr : incident_route_nets)
+            route_changed = route_progress = true;
+            for (rtl::Inst *member : move_cluster)
             {
-                if (!net_ptr)
+                if (!member || !member->tile.peer)
                 {
                     continue;
                 }
 
-                rtl::Net &net = *net_ptr;
-                // Distributed protected sources are ordinary Moving work; only
-                // other infrastructure nets retain a separate repair owner.
-                if (!net.routeCanBePreempted() && !net.distributed_source)
+                reopenMovedPlacement(*this, *member);
+            }
+
+            size_t unrouted = 1; // The triggering connection is already repaired.
+            std::vector<RouteTask> moved_constant_tasks;
+            std::vector<RouteTask> cut_outputs;
+            auto appendMovedRouteTask = [&](const RouteTask &route_task)
+            {
+                if (routeWasCut(route_task))
+                    return;
+
+                if (route_task.net && route_task.net->distributed_source)
                 {
-                    continue;
+                    appendUniqueRouteTask(moved_constant_tasks, route_task);
+                    return;
                 }
 
-                for (size_t route_index = 0; route_index < net.routes.size();
-                     ++route_index)
+                for (RouteTask &old : *moved_tasks)
                 {
-                    rtl::NetRouteBinding binding = net.routes[route_index];
-                    if (is_grounded_trigger(binding))
-                        continue;
-                    if (!moved_endpoint(binding.from) &&
-                        !moved_endpoint(binding.to))
+                    if (!sameRouteTask(old, route_task))
                     {
                         continue;
                     }
 
-                    if (!binding.from || binding.from_port.empty())
+                    old.fanout = old.fanout || route_task.fanout;
+                    return;
+                }
+
+                moved_tasks->push_back(route_task);
+            };
+
+            RouteTask saved_debug_active_task = debug_active_route_task;
+            bool saved_debug_active_task_valid = debug_active_route_task_valid;
+            debug_active_route_task = route_task;
+            debug_active_route_task_valid = true;
+            if (!incident_route_nets.empty())
+            {
+                std::vector<fpga::NetRouteRef> moved_sink_routes;
+                for (rtl::Net *net : incident_route_nets)
+                {
+                    if (!net)
                     {
                         continue;
                     }
 
-                    // A moved cell invalidates every route touching it, even
-                    // when the opposite endpoint was already completed earlier.
-                    if (moved_endpoint(binding.from))
+                    // A moved clock sink is repaired by its dedicated tree router
+                    // after ordinary routing. Keep the old protected leases
+                    // reserved until then.
+                    if (pnr::movementDefersProtectedTree(net->route_protected,
+                                                         net->distributed_source))
                     {
-                        if (already_unrouted_source(binding.from,
-                                                    binding.from_port))
+                        clock_routes_dirty =
+                            std::any_of(net->routes.begin(), net->routes.end(),
+                                        [&](const rtl::NetRouteBinding &binding)
+                                        {
+                                            return moved_endpoint(binding.from) ||
+                                                   moved_endpoint(binding.to);
+                                        }) ||
+                            clock_routes_dirty;
+                        continue;
+                    }
+
+                    for (size_t route_index = 0; route_index < net->routes.size();
+                         ++route_index)
+                    {
+                        rtl::NetRouteBinding &binding = net->routes[route_index];
+                        // Co-moved sinks form one atomic invalidation set; routes
+                        // starting at moved sources are handled by source-tree
+                        // invalidation below.
+                        if (!moved_endpoint(binding.from) &&
+                            moved_endpoint(binding.to) &&
+                            !is_grounded_trigger(binding))
+                        {
+                            moved_sink_routes.push_back({net, route_index});
+                            const auto *route = fpga::routeBindingStorage(binding);
+                            if (net->routeCanBePreempted() && route && !route->empty())
+                                rememberCutRoute(*net, route_index);
+                        }
+
+                    }
+
+                }
+
+                fpga::invalidateMovedSinkRoutes(moved_sink_routes);
+                for (const fpga::NetRouteRef &route_ref : moved_sink_routes)
+                {
+                    if (!route_ref.net || route_ref.net->routeCanBePreempted() ||
+                        route_ref.net->distributed_source)
+                    {
+                        continue;
+                    }
+
+                    // Protected infrastructure will choose a fresh branch from its
+                    // live tree; an old shared-prefix replica must not bias that
+                    // later search.
+                    fpga::discardNetBranch(*route_ref.net, route_ref.binding_index);
+                }
+
+                std::vector<std::pair<rtl::Inst *, std::string>> unrouted_sources;
+                auto already_unrouted_source =
+                    [&](rtl::Inst *source, const std::string &port)
+                {
+                    return std::any_of(
+                        unrouted_sources.begin(), unrouted_sources.end(),
+                        [&](const auto &old)
+                        { return old.first == source && old.second == port; });
+                };
+
+                for (rtl::Net *net_ptr : incident_route_nets)
+                {
+                    if (!net_ptr)
+                    {
+                        continue;
+                    }
+
+                    rtl::Net &net = *net_ptr;
+                    // Distributed protected sources are ordinary Moving work; only
+                    // other infrastructure nets retain a separate repair owner.
+                    if (!net.routeCanBePreempted() && !net.distributed_source)
+                    {
+                        continue;
+                    }
+
+                    for (size_t route_index = 0; route_index < net.routes.size();
+                         ++route_index)
+                    {
+                        rtl::NetRouteBinding binding = net.routes[route_index];
+                        if (is_grounded_trigger(binding))
+                            continue;
+                        if (!moved_endpoint(binding.from) &&
+                            !moved_endpoint(binding.to))
                         {
                             continue;
                         }
 
-                        unrouted_sources.push_back(
-                            {binding.from, binding.from_port});
-                        if (moving_debug)
+                        if (!binding.from || binding.from_port.empty())
                         {
-                            PNR_LOG1("ROUT",
-                                     "routeDesign moving debug: unroute moved "
-                                     "source='{}' "
-                                     "port='{}' because route='{}' starts at "
-                                     "moved inst",
-                                     binding.from ? binding.from->makeName(
-                                                        FULL_NAME_LIMIT)
-                                                  : std::string{},
-                                     binding.from_port, binding.route_name);
+                            continue;
                         }
 
-                        std::vector<RouteTask> changed_source;
-                        unrouted += unrouteSourceTree(net, binding.from,
-                            binding.from_port, changed_source, false, true, true);
-                        for (const auto &changed : changed_source)
+                        // A moved cell invalidates every route touching it, even
+                        // when the opposite endpoint was already completed earlier.
+                        if (moved_endpoint(binding.from))
                         {
-                            if (routeWasCut(changed))
-                                appendUniqueRouteTask(cut_outputs, changed);
-                            else
-                                appendMovedRouteTask(changed);
+                            if (already_unrouted_source(binding.from,
+                                                        binding.from_port))
+                            {
+                                continue;
+                            }
+
+                            unrouted_sources.push_back(
+                                {binding.from, binding.from_port});
+                            if (moving_debug)
+                            {
+                                PNR_LOG1("ROUT",
+                                         "routeDesign moving debug: unroute moved "
+                                         "source='{}' "
+                                         "port='{}' because route='{}' starts at "
+                                         "moved inst",
+                                         binding.from ? binding.from->makeName(
+                                                            FULL_NAME_LIMIT)
+                                                      : std::string{},
+                                         binding.from_port, binding.route_name);
+                            }
+
+                            std::vector<RouteTask> changed_source;
+                            unrouted += unrouteSourceTree(net, binding.from,
+                                binding.from_port, changed_source, false, true, true);
+                            for (const auto &changed : changed_source)
+                            {
+                                if (routeWasCut(changed))
+                                    appendUniqueRouteTask(cut_outputs, changed);
+                                else
+                                    appendMovedRouteTask(changed);
+                            }
+
+                            continue;
                         }
 
-                        continue;
-                    }
-
-                    std::vector<Wire> *sink_route = fpga::routeBindingStorage(binding);
-                    rtl::NetRouteBinding *current_binding =
-                        &net.routes[route_index];
-                    bool has_external_seed =
-                        binding.from &&
-                        hasOtherCompleteSourceBinding(
-                            *binding.from, binding.from_port, current_binding);
-                    size_t sink_route_size_before =
-                        sink_route ? sink_route->size() : 0;
-                    bool binding_debug =
-                        moving_debug ||
-                        routeDebugMatches("SCALEPNR_DEBUG_TASK_NET",
-                                          binding.route_name);
-                    size_t shared_prefix_before = 0;
-                    if (sink_route)
-                    {
-                        while (shared_prefix_before < sink_route->size() &&
-                               (*sink_route)[shared_prefix_before].shared)
+                        std::vector<Wire> *sink_route = fpga::routeBindingStorage(binding);
+                        rtl::NetRouteBinding *current_binding =
+                            &net.routes[route_index];
+                        bool has_external_seed =
+                            binding.from &&
+                            hasOtherCompleteSourceBinding(
+                                *binding.from, binding.from_port, current_binding);
+                        size_t sink_route_size_before =
+                            sink_route ? sink_route->size() : 0;
+                        bool binding_debug =
+                            moving_debug ||
+                            routeDebugMatches("SCALEPNR_DEBUG_TASK_NET",
+                                              binding.route_name);
+                        size_t shared_prefix_before = 0;
+                        if (sink_route)
                         {
-                            ++shared_prefix_before;
+                            while (shared_prefix_before < sink_route->size() &&
+                                   (*sink_route)[shared_prefix_before].shared)
+                            {
+                                ++shared_prefix_before;
+                            }
+
                         }
 
-                    }
-
-                    std::vector<Wire> route_before_invalidation =
-                        binding_debug && sink_route ? *sink_route
-                                                    : std::vector<Wire>{};
-                    if (binding_debug)
-                    {
-                        PNR_LOG1(
-                            "ROUT",
-                            "routeDesign moving debug: unroute branch net='{}' "
-                            "from='{}'/'{}' to='{}'/'{}' because moved inst is "
-                            "sink; "
-                            "fragments={}, shared_prefix={}, "
-                            "private_or_nonprefix={}",
-                            binding.route_name,
-                            binding.from
-                                ? binding.from->makeName(FULL_NAME_LIMIT)
-                                : std::string{},
-                            binding.from_port,
-                            binding.to ? binding.to->makeName(FULL_NAME_LIMIT)
-                                       : std::string{},
-                            binding.to_port, sink_route_size_before,
-                            shared_prefix_before,
-                            sink_route_size_before - shared_prefix_before);
-                    }
-
-                    // Every moved sink invalidates its binding, including
-                    // bindings whose route is already empty. Retain only a
-                    // reusable source or shared prefix and always schedule the
-                    // new destination. Moving changes only the sink endpoint,
-                    // so retain the committed source takeoff and reroute the
-                    // invalid destination suffix. The complete moved-sink set
-                    // was detached atomically before this scheduling pass,
-                    // including bindings whose route was already empty.
-                    bool branch_removed = true;
-                    bool needs_reroute = branch_removed;
-                    if (binding_debug)
-                    {
-                        PNR_LOG1(
-                            "ROUT",
-                            "routeDesign moving debug: branch removal net='{}' "
-                            "binding_removed={} sink_route_found={} "
-                            "external_seed={} "
-                            "needs_reroute={} size_before={} size_after={}",
-                            binding.route_name, branch_removed,
-                            sink_route != nullptr, has_external_seed,
-                            needs_reroute, sink_route_size_before,
-                            sink_route ? sink_route->size() : 0);
-                        size_t retained = sink_route ? sink_route->size() : 0;
-                        if (retained < route_before_invalidation.size())
-                        {
-                            std::vector<Wire> removed(
-                                route_before_invalidation.begin() +
-                                    static_cast<std::ptrdiff_t>(retained),
-                                route_before_invalidation.end());
-                            logMovedSuffixLeaseAudit(binding.route_name,
-                                                     removed);
-                        }
-
-                    }
-
-                    if (needs_reroute)
-                    {
-                        RouteTask branch_task{.from = binding.from,
-                                              .to = binding.to,
-                                              .net = &net,
-                                              .from_port = binding.from_port,
-                                              .to_port = binding.to_port,
-                                              .net_name = binding.route_name,
-                                              .fanout =
-                                                  !net.distributed_source &&
-                                                  has_external_seed};
+                        std::vector<Wire> route_before_invalidation =
+                            binding_debug && sink_route ? *sink_route
+                                                        : std::vector<Wire>{};
                         if (binding_debug)
                         {
-                            PNR_LOG1("ROUT",
-                                     "routeDesign moving debug: schedule "
-                                     "branch task fanout={} "
-                                     "net='{}'",
-                                     branch_task.fanout, branch_task.net_name);
+                            PNR_LOG1(
+                                "ROUT",
+                                "routeDesign moving debug: unroute branch net='{}' "
+                                "from='{}'/'{}' to='{}'/'{}' because moved inst is "
+                                "sink; "
+                                "fragments={}, shared_prefix={}, "
+                                "private_or_nonprefix={}",
+                                binding.route_name,
+                                binding.from
+                                    ? binding.from->makeName(FULL_NAME_LIMIT)
+                                    : std::string{},
+                                binding.from_port,
+                                binding.to ? binding.to->makeName(FULL_NAME_LIMIT)
+                                           : std::string{},
+                                binding.to_port, sink_route_size_before,
+                                shared_prefix_before,
+                                sink_route_size_before - shared_prefix_before);
                         }
 
-                        ++unrouted;
-                        appendMovedRouteTask(branch_task);
+                        // Every moved sink invalidates its binding, including
+                        // bindings whose route is already empty. Retain only a
+                        // reusable source or shared prefix and always schedule the
+                        // new destination. Moving changes only the sink endpoint,
+                        // so retain the committed source takeoff and reroute the
+                        // invalid destination suffix. The complete moved-sink set
+                        // was detached atomically before this scheduling pass,
+                        // including bindings whose route was already empty.
+                        bool branch_removed = true;
+                        bool needs_reroute = branch_removed;
+                        if (binding_debug)
+                        {
+                            PNR_LOG1(
+                                "ROUT",
+                                "routeDesign moving debug: branch removal net='{}' "
+                                "binding_removed={} sink_route_found={} "
+                                "external_seed={} "
+                                "needs_reroute={} size_before={} size_after={}",
+                                binding.route_name, branch_removed,
+                                sink_route != nullptr, has_external_seed,
+                                needs_reroute, sink_route_size_before,
+                                sink_route ? sink_route->size() : 0);
+                            size_t retained = sink_route ? sink_route->size() : 0;
+                            if (retained < route_before_invalidation.size())
+                            {
+                                std::vector<Wire> removed(
+                                    route_before_invalidation.begin() +
+                                        static_cast<std::ptrdiff_t>(retained),
+                                    route_before_invalidation.end());
+                                logMovedSuffixLeaseAudit(binding.route_name,
+                                                         removed);
+                            }
+
+                        }
+
+                        if (needs_reroute)
+                        {
+                            RouteTask branch_task{.from = binding.from,
+                                                  .to = binding.to,
+                                                  .net = &net,
+                                                  .from_port = binding.from_port,
+                                                  .to_port = binding.to_port,
+                                                  .net_name = binding.route_name,
+                                                  .fanout =
+                                                      !net.distributed_source &&
+                                                      has_external_seed};
+                            if (binding_debug)
+                            {
+                                PNR_LOG1("ROUT",
+                                         "routeDesign moving debug: schedule "
+                                         "branch task fanout={} "
+                                         "net='{}'",
+                                         branch_task.fanout, branch_task.net_name);
+                            }
+
+                            ++unrouted;
+                            appendMovedRouteTask(branch_task);
+                        }
+
                     }
 
                 }
 
             }
 
-        }
+            debug_active_route_task = std::move(saved_debug_active_task);
+            debug_active_route_task_valid = saved_debug_active_task_valid;
 
-        debug_active_route_task = std::move(saved_debug_active_task);
-        debug_active_route_task_valid = saved_debug_active_task_valid;
-
-        if (moved_tasks)
-        {
-            // Keep the triggering route alive when it has no existing
-            // NetRouteBinding yet.
-            RouteTask live_task = route_task;
-            // A moved endpoint needs one ordinary route at the new tile before
-            // fanout branching can resume.
-            if (moved_endpoint(live_task.from) || moved_endpoint(live_task.to))
+            if (moved_tasks)
             {
-                const std::vector<Wire> *live_route = findBoundRoute(
-                    live_task.net, live_task.from, live_task.to,
-                    live_task.from_port, live_task.to_port, live_task.net_name);
-                live_task.fanout =
-                    !(live_task.net && live_task.net->distributed_source) &&
-                    (live_task.fanout ||
-                     (moved_endpoint(live_task.to) &&
-                      routeStartsWithSharedPrefix(live_route) &&
-                      live_task.from &&
-                      sourceTreeHasCompleteExit(*live_task.from,
-                                                live_task.from_port)));
-            }
-
-            bool live_task_already_scheduled =
-                std::any_of(moved_tasks->begin(), moved_tasks->end(),
-                            [&](const RouteTask &scheduled)
-                            { return sameRouteTask(scheduled, live_task); });
-            if (!live_task_already_scheduled)
-            {
-                appendUniqueRouteTask(*moved_tasks, live_task);
-                ++unrouted;
-            }
-
-            else if (unrouted == 0)
-            {
-                unrouted = 1;
-            }
-
-            // A relocation owns the complete incident task set. Bindings that
-            // were already empty still need to be routed before this focus can
-            // finish.
-            pnr::enqueueIncompleteAffectedTasks(
-                candidate_route_tasks,
-                [&](const RouteTask &candidate_task)
+                // Keep the triggering route alive when it has no existing
+                // NetRouteBinding yet.
+                RouteTask live_task = route_task;
+                // A moved endpoint needs one ordinary route at the new tile before
+                // fanout branching can resume.
+                if (moved_endpoint(live_task.from) || moved_endpoint(live_task.to))
                 {
-                    const std::vector<Wire> *candidate_route = findBoundRoute(
-                        candidate_task.net, candidate_task.from,
-                        candidate_task.to, candidate_task.from_port,
-                        candidate_task.to_port, candidate_task.net_name);
-                    return candidate_route && routeIsComplete(*candidate_route);
-                },
-                [&](const RouteTask &candidate_task)
-                {
-                    size_t before = moved_tasks->size();
-                    appendMovedRouteTask(candidate_task);
-                    return moved_tasks->size() != before;
-                });
-            // The candidate was checked against these physical output
-            // endpoints. A fresh Generic task must not insert another source
-            // passthrough here: its MUX may enter a different, disconnected
-            // routing component even though the validated LUT output reaches
-            // every unchanged load. Existing generated endpoints were already
-            // rehomed and checked with the cluster.
-            for (RouteTask &moved_task : *moved_tasks)
-            {
-                if (moved_endpoint(moved_task.from))
-                    moved_task.endpoints_prepared = true;
-            }
+                    const std::vector<Wire> *live_route = findBoundRoute(
+                        live_task.net, live_task.from, live_task.to,
+                        live_task.from_port, live_task.to_port, live_task.net_name);
+                    live_task.fanout =
+                        !(live_task.net && live_task.net->distributed_source) &&
+                        (live_task.fanout ||
+                         (moved_endpoint(live_task.to) &&
+                          routeStartsWithSharedPrefix(live_route) &&
+                          live_task.from &&
+                          sourceTreeHasCompleteExit(*live_task.from,
+                                                    live_task.from_port)));
+                }
 
-            pnr::prioritizeMovingTrigger(
-                *moved_tasks, live_task,
-                [&](const RouteTask &queued, const RouteTask &trigger)
-                { return sameRouteTask(queued, trigger); });
-            if (moving_debug)
-            {
-                PNR_LOG1("ROUT",
-                         "routeDesign moving debug: moved task list has {} "
-                         "tasks after "
-                         "moving inst='{}'",
-                         moved_tasks->size(), inst->makeName(FULL_NAME_LIMIT));
-                for (const RouteTask &moved_task : *moved_tasks)
+                bool live_task_already_scheduled =
+                    std::any_of(moved_tasks->begin(), moved_tasks->end(),
+                                [&](const RouteTask &scheduled)
+                                { return sameRouteTask(scheduled, live_task); });
+                if (!live_task_already_scheduled)
                 {
-                    PNR_LOG1(
-                        "ROUT",
-                        "routeDesign moving debug: task fanout={} net='{}' "
-                        "from='{}'/'{}' to='{}'/'{}'",
-                        moved_task.fanout, moved_task.net_name,
-                        moved_task.from
-                            ? moved_task.from->makeName(FULL_NAME_LIMIT)
-                            : std::string{},
-                        moved_task.from_port,
-                        moved_task.to ? moved_task.to->makeName(FULL_NAME_LIMIT)
-                                      : std::string{},
-                        moved_task.to_port);
+                    appendUniqueRouteTask(*moved_tasks, live_task);
+                    ++unrouted;
+                }
+
+                else if (unrouted == 0)
+                {
+                    unrouted = 1;
+                }
+
+                // A relocation owns the complete incident task set. Bindings that
+                // were already empty still need to be routed before this focus can
+                // finish.
+                pnr::enqueueIncompleteAffectedTasks(
+                    candidate_route_tasks,
+                    [&](const RouteTask &candidate_task)
+                    {
+                        const std::vector<Wire> *candidate_route = findBoundRoute(
+                            candidate_task.net, candidate_task.from,
+                            candidate_task.to, candidate_task.from_port,
+                            candidate_task.to_port, candidate_task.net_name);
+                        return candidate_route && routeIsComplete(*candidate_route);
+                    },
+                    [&](const RouteTask &candidate_task)
+                    {
+                        size_t before = moved_tasks->size();
+                        appendMovedRouteTask(candidate_task);
+                        return moved_tasks->size() != before;
+                    });
+                // The candidate was checked against these physical output
+                // endpoints. A fresh Generic task must not insert another source
+                // passthrough here: its MUX may enter a different, disconnected
+                // routing component even though the validated LUT output reaches
+                // every unchanged load. Existing generated endpoints were already
+                // rehomed and checked with the cluster.
+                for (RouteTask &moved_task : *moved_tasks)
+                {
+                    if (moved_endpoint(moved_task.from))
+                        moved_task.endpoints_prepared = true;
+                }
+
+                pnr::prioritizeMovingTrigger(
+                    *moved_tasks, live_task,
+                    [&](const RouteTask &queued, const RouteTask &trigger)
+                    { return sameRouteTask(queued, trigger); });
+                if (moving_debug)
+                {
+                    PNR_LOG1("ROUT",
+                             "routeDesign moving debug: moved task list has {} "
+                             "tasks after "
+                             "moving inst='{}'",
+                             moved_tasks->size(), inst->makeName(FULL_NAME_LIMIT));
+                    for (const RouteTask &moved_task : *moved_tasks)
+                    {
+                        PNR_LOG1(
+                            "ROUT",
+                            "routeDesign moving debug: task fanout={} net='{}' "
+                            "from='{}'/'{}' to='{}'/'{}'",
+                            moved_task.fanout, moved_task.net_name,
+                            moved_task.from
+                                ? moved_task.from->makeName(FULL_NAME_LIMIT)
+                                : std::string{},
+                            moved_task.from_port,
+                            moved_task.to ? moved_task.to->makeName(FULL_NAME_LIMIT)
+                                          : std::string{},
+                            moved_task.to_port);
+                    }
+
                 }
 
             }
 
-        }
+            std::string constant_reroute_failure;
+            if (!routeConstantTasksImmediately(moved_constant_tasks,
+                                               &constant_reroute_failure))
+            {
+                PNR_ASSERT(false, "{}", constant_reroute_failure);
+            }
 
-        std::string constant_reroute_failure;
-        if (!routeConstantTasksImmediately(moved_constant_tasks,
-                                           &constant_reroute_failure))
-        {
-            PNR_ASSERT(false, "{}", constant_reroute_failure);
-        }
+            if (unrouted == 0)
+            {
+                restore_move_cluster();
+                restore_detached_passthroughs();
+                set_fail("move produced no affected routes");
+                return false;
+            }
 
-        if (unrouted == 0)
+            if (moving_debug || envFlagEnabled("SCALEPNR_ROUTE_MOVE_DETAIL"))
+            {
+                PNR_LOG1("ROUT",
+                         "routeDesign moving: inst='{}' type='{}' ({},{})/{} -> "
+                         "({},{})/{}, tried={}, unrouted_routes={}",
+                         inst->makeName(FULL_NAME_LIMIT), inst->cell_ref->type,
+                         old_coord.x, old_coord.y, old_pos, new_tile->coord.x,
+                         new_tile->coord.y, new_pos, tried.size(), unrouted);
+            }
+
+            // Capture destination occupancy immediately after relocation and before
+            // rerouting changes it.
+            if (moved_tasks && envFlagEnabled("SCALEPNR_ROUTE_MOVE_TARGET_DUMP"))
+            {
+                for (size_t task_index = 0; task_index < moved_tasks->size();
+                     ++task_index)
+                {
+                    const RouteTask &moved_task = (*moved_tasks)[task_index];
+                    if (routeDebugMatches("SCALEPNR_DEBUG_TASK_NET",
+                                          moved_task.net_name))
+                    {
+                        dumpTargetCandidateSummaryLog(moved_task, task_index);
+                    }
+
+                }
+
+            }
+
+            for (auto *member : move_cluster)
+                for (auto &input : movingInputTasks(*member, route_task.net))
+                    appendUniqueRouteTask(connections.inputs, input);
+            connections.outputs = std::move(cut_outputs);
+            for (const auto &affected : *moved_tasks)
+            {
+                if (sameRouteTask(affected, route_task))
+                    continue;
+                appendUniqueRouteTask(moved_endpoint(affected.from) ? connections.outputs : connections.inputs,
+                                      affected);
+            }
+            collectMovedConnections(move_cluster, route_task, connections);
+            connections.cell = inst;
+            connections.trigger_net = route_task.net;
+            connections.trigger_route_id = trigger_route_id;
+            connections.retained_prefix = retry_prefix_size;
+            // Charge publication and incident-route collection to this placement search.
+            RouteSearchBudget::expired(nullptr);
+            published = true;
+            return finish_placement(connections, affected);
+        };
+        // Claim the proved trigger, reopen its incident routes, and finish them while the forward frame is live.
+        // Called by finish_reached_sink() after the fixed-site retrace.
+
+        finish_reached_sink = [&](std::span<const Wire> path, size_t anchor)
         {
-            restore_move_cluster();
-            restore_detached_passthroughs();
-            set_fail("move produced no affected routes");
+            PNR_ASSERT(new_tile && inst->tile.peer == new_tile && inst->pos == new_pos,
+                       "Moving reached a path without its packed sink");
+            PNR_ASSERT(placements_left > 0, "Moving exceeded its candidate limit");
+            --placements_left;
+            tried.push_back(placementKey(new_tile->coord, new_pos));
+            const size_t placement_hops = movingTraceHops(path);
+            const size_t placement_fragments = path.size();
+            auto saved_forward = std::move(forward);
+            const auto *saved_starts = active_starts;
+            auto saved_deadends = std::move(replay_deadends);
+            const bool saved_timeout = move_scan_timed_out;
+            const on_return restore_scan([&]
+            {
+                forward = std::move(saved_forward);
+                active_starts = saved_starts;
+                replay_deadends = std::move(saved_deadends);
+                move_scan_timed_out = saved_timeout;
+                routing_placed_sink = false;
+                forward_leased = false;
+                probe_base_states = nullptr;
+                detailed_base_states.clear();
+            });
+
+            forward = {};
+            selected_terminal.clear();
+            selected_borrowed_terminal.clear();
+            bool published = false;
+            if (scan_move_candidate(true, placement_hops))
+            {
+                PNR_LOG1("ROUT",
+                         "Moving sink fixed route: net='{}', placement_fragments={}, routed_fragments={}",
+                         route_task.net_name, placement_fragments, forward.fragments.size());
+                move_failed_scans.erase(inst_key);
+                if (publish_move(published))
+                    return true;
+            }
+            else
+            {
+                restore_move_cluster();
+                restore_detached_passthroughs();
+                rememberFailureDecision(std::format(
+                    "MOVING_FIXED_RETRACE_REJECT endpoint=sink net=\"{}\" placement_hops={}",
+                    route_task.net_name, placement_hops));
+                if (move_search_cancelled())
+                    set_fail("routing cancelled during the fixed sink retrace");
+            }
+
+            ++rejected_placements;
+            if (move_search_cancelled())
+            {
+                cancelled_published_move = published;
+                return false;
+            }
+            if (published)
+            {
+                // Completed child moves survive rejection. Restore to this live placement if the scan exhausts.
+                for (auto &old : old_placements)
+                {
+                    old.tile = old.inst->tile.peer;
+                    old.pos = old.inst->pos;
+                    packing_note([&]
+                    {
+                        return std::format("ORIGINAL_MEMBER name={} tile=({},{}) pos={}",
+                            instNameForDump(old.inst), old.tile ? old.tile->coord.x : -1,
+                            old.tile ? old.tile->coord.y : -1, old.pos);
+                    });
+                }
+                for (auto &old : detached_passthroughs)
+                {
+                    old.tile = old.inst->tile.peer;
+                    old.pos = old.inst->pos;
+                }
+                incident_route_nets = incidentRouteNets(moving_endpoint_set, route_task.net);
+                add_trigger_starts();
+            }
+            discard_trial();
+            rememberFailureDecision(std::format(
+                "MOVING_SINK_RESUME net=\"{}\" anchor={} placement_hops={}",
+                route_task.net_name, anchor, placement_hops));
+            return false;
+        };
+        // Retrace the exact packed sink and finish its move before returning to the reached Forward arrival.
+        // Called by the free and occupied searches in scan_move_candidate().
+
+        if (scan_move_candidate(false, std::numeric_limits<size_t>::max()))
+            return true;
+        if (routeStageSearchCancelled())
+        {
+            if (!cancelled_published_move)
+            {
+                restore_move_cluster();
+                restore_detached_passthroughs();
+                if (!fail_reason || fail_reason->empty())
+                    set_fail("Moving stage deadline reached during candidate scan");
+            }
             return false;
         }
 
-        if (moving_debug || envFlagEnabled("SCALEPNR_ROUTE_MOVE_DETAIL"))
-        {
-            PNR_LOG1("ROUT",
-                     "routeDesign moving: inst='{}' type='{}' ({},{})/{} -> "
-                     "({},{})/{}, tried={}, unrouted_routes={}",
-                     inst->makeName(FULL_NAME_LIMIT), inst->cell_ref->type,
-                     old_coord.x, old_coord.y, old_pos, new_tile->coord.x,
-                     new_tile->coord.y, new_pos, tried.size(), unrouted);
-        }
-
-        // Capture destination occupancy immediately after relocation and before
-        // rerouting changes it.
-        if (moved_tasks && envFlagEnabled("SCALEPNR_ROUTE_MOVE_TARGET_DUMP"))
-        {
-            for (size_t task_index = 0; task_index < moved_tasks->size();
-                 ++task_index)
-            {
-                const RouteTask &moved_task = (*moved_tasks)[task_index];
-                if (routeDebugMatches("SCALEPNR_DEBUG_TASK_NET",
-                                      moved_task.net_name))
-                {
-                    dumpTargetCandidateSummaryLog(moved_task, task_index);
-                }
-
-            }
-
-        }
-
-        for (auto *member : move_cluster)
-            for (auto &input : movingInputTasks(*member, route_task.net))
-                appendUniqueRouteTask(connections.inputs, input);
-        connections.outputs = std::move(cut_outputs);
-        for (const auto &affected : *moved_tasks)
-        {
-            if (sameRouteTask(affected, route_task))
-                continue;
-            appendUniqueRouteTask(moved_endpoint(affected.from) ? connections.outputs : connections.inputs,
-                                  affected);
-        }
-        collectMovedConnections(move_cluster, route_task, connections);
-        connections.cell = inst;
-        connections.trigger_net = route_task.net;
-        connections.trigger_route_id = trigger_route_id;
-        connections.retained_prefix = retry_prefix_size;
-        return true;
+        return report_failed_placement();
     }
-
 }
-// Check the nearby placed input's wider Takeoff, then relocate through proved Grounding if needed.
-// Called by RouteDesign::moveUnfinishedCell().
+// Route a placed input or publish a proved sink relocation while its routing budget is live.
+// Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
 // Used in moving_test.cpp, source_boundary_restarts.cpp and source_candidate_inputs.cpp.
@@ -9838,8 +10062,8 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
     InputRouteProtection protection(*this, inputs);
     if (!routeConstantTasksImmediately(inputs, reason))
         return false;
-    MovingInputGroundings groundings;
-    if (newly_placed && !groundings.allocate(*this, inputs))
+    MovingInputGroundings groundings(*this);
+    if (newly_placed && !groundings.allocate(inputs))
     {
         if (reason)
             *reason = "the new placement could not lease Grounding for all of its inputs";
@@ -9936,11 +10160,11 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
     return true;
 }
 // Lease Grounding at a new placement, finish its inputs, and report any failed connection to Moving.
-// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell()
+// Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
 // Repair each displaced output at its current sink, moving that sink on failure.
-// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::moveUnfinishedCell().
+// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::moveSinkAndReconnect().
 bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                                       MovingConnectionFailure &failure)
 {
@@ -10008,6 +10232,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             probe = MovingForwardProbe::protected_endpoint;
         else if (can_move_sink)
             probe = MovingForwardProbe::before_endpoint_relocation;
+        const MovingInputGroundings::HeldInputHandoff handoff(*this, output, protected_sink);
         if (reconnectPlacedConnection(output, probe))
         {
             ++index;
@@ -10070,7 +10295,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
     return true;
 }
 // Use the nearest output to re-establish a missing route tree and report failures to the enclosing move.
-// Called by RouteDesign::routeWithDriverMoving(), RouteDesign::moveUnfinishedCell(),
+// Called by RouteDesign::routeWithDriverMoving(), RouteDesign::moveSinkAndReconnect(),
 // RouteDesign::routeNetTask() and finishUnfinishedMovedConnections(), with calls in
 // 7.27_moving_recovers_displaced_output_in_place.cpp, 7.34_moving_checks_short_held_sink_detours.cpp,
 // and 7.35_moving_rechecks_occupied_endpoints_backward.cpp.
@@ -10092,7 +10317,7 @@ static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTa
     RouteDesign::MovedRouteConnections connections;
     std::vector<Wire> last_placement_trace;
     const bool routed = router.driverMoving(task, nullptr, nullptr, nullptr, nullptr, sink_move,
-        connections, {}, false, RouteDesign::DriverPlacementSearch::held_endpoints,
+        connections, false, RouteDesign::DriverPlacementSearch::held_endpoints,
         last_placement_trace, &work_left);
     return request.finish(routed);
 }
@@ -10204,140 +10429,176 @@ bool RouteDesign::routeWithDriverMoving(
     const bool placed_sink = task.to && task.to->tile.peer;
     TrunkSinkMove sink_move{.origin = placed_sink ? task.to->tile->coord : Coord{-1, -1}};
     MovingConnectionFailure input_failure;
-    std::string local_reason, recursive_input_failure;
+    std::string local_reason;
     if (!fail_reason)
         fail_reason = &local_reason;
-    bool completed = false;
     bool driver_moved = false;
     std::vector<RouteTask> displaced_outputs;
     std::vector<Wire> last_placement_trace;
     const bool allow_sink_move = parent_failure == nullptr && !fixed_endpoints;
-    bool try_held_takeoff = !fixed_endpoints && task.from &&
+    const bool probe_current_site = !fixed_endpoints && task.from &&
         !moving_input_cells.contains(movingSourcePlacementOwner(task.from)) &&
         sourceTreeHasCompleteExit(*task.from, task.from_port);
     if (!source_moved)
         source_moved = &driver_moved;
     *source_moved = false;
-    for (;;)
+    size_t placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
+    bool stop_candidates = false;
+    const auto reconnect_driver = [&](MovedRouteConnections &connections)
+    {
+        const bool was_moving = moving_stage, was_moving_trunks = moving_trunks_stage;
+        moving_stage = moving_trunks_stage = true;
+        const bool protect = connections.cell && moving_input_cells.insert(connections.cell).second;
+        const on_return restore([&]
+        {
+            moving_stage = was_moving;
+            moving_trunks_stage = was_moving_trunks;
+            if (protect)
+                moving_input_cells.erase(connections.cell);
+        });
+        for (const auto &output : connections.outputs)
+            if (!sameRouteTask(output, task) && !routeWasCut(output))
+                appendUniqueRouteTask(displaced_outputs, output);
+
+        MovingConnectionFailure current_failure;
+        bool connected = moveInputSources(connections.inputs, fail_reason, current_failure,
+                                          connections.trigger_net != nullptr);
+        if (connected)
+        {
+            const InputRouteProtection protected_inputs(*this, connections.inputs);
+            connected = rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure);
+            if (connected && sink_move.members.empty())
+                connected = finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure);
+        }
+        if (connected)
+        {
+            if (routeStageSearchCancelled())
+            {
+                stop_candidates = true;
+                return false;
+            }
+            fail_reason->clear();
+            return true;
+        }
+
+        keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure),
+                                       connections.inputs, displaced_outputs);
+        stop_candidates = !connections.trigger_net || routeStageSearchCancelled() ||
+                          (hasCutRoutes() && !repair.finish(true));
+        if (stop_candidates)
+            placements_left = 0;
+        if (!stop_candidates)
+        {
+            auto &net = *connections.trigger_net;
+            const size_t binding = net.findRouteBindingById(connections.trigger_route_id);
+            if (binding < net.routes.size())
+                fpga::discardNetBranch(net, binding);
+            logRouteTaskDecision("source.recursive_connection_reject", task, *fail_reason);
+        }
+        return false;
+    };
+    // Reconnect the live placement's incident routes and release its trigger on rejection.
+    // Called under a reached backward placement and for completed held-driver routes.
+    // Displaced outputs retain distinct bindings and may still require recursive routing.
+    const FinishDriverPlacement finish_candidate = reconnect_driver;
+
+    const auto trace_driver = [&](DriverPlacementSearch placement_search)
     {
         bool moved_driver = false;
         MovedRouteConnections connections;
-        const auto placement_search = fixed_endpoints ? DriverPlacementSearch::held_endpoints
-            : try_held_takeoff ? DriverPlacementSearch::current_site_probe
-                               : DriverPlacementSearch::relocation_allowed;
-        completed = driverMoving(
-            task, fail_reason, released_prefixes, &moved_driver, candidate_retryable,
-            sink_move, connections, recursive_input_failure,
-            allow_sink_move && !try_held_takeoff, placement_search, last_placement_trace);
-        if (try_held_takeoff)
-        {
-            // A new branch can reach the placed driver without disturbing its existing tree.
-            // Try relocation only after the held Takeoff search has finished.
-            try_held_takeoff = false;
-            if (!completed && !routeStageSearchCancelled())
-            {
-                fail_reason->clear();
-                continue;
-            }
-        }
+        const bool allow_sink_relocation =
+            allow_sink_move && placement_search == DriverPlacementSearch::relocation_allowed;
+        bool connected = driverMoving(task, fail_reason, released_prefixes, &moved_driver,
+            candidate_retryable, sink_move, connections, allow_sink_relocation,
+            placement_search, last_placement_trace, nullptr, &finish_candidate, &placements_left);
         *source_moved |= moved_driver;
+
         const bool has_unfinished_connections = !input_failure.unfinished_inputs.empty() ||
                                                 !input_failure.unfinished_outputs.empty();
-        if (completed && (connections.trigger_net ||
+        if (connected && (connections.trigger_net ||
                           (sink_move.members.empty() && has_unfinished_connections)))
+            connected = reconnect_driver(connections);
+        if (stop_candidates && !input_failure.reason.empty())
+            *fail_reason = input_failure.reason;
+        return connected;
+    };
+    // Run one driver search policy and finish the placed route or incident work it returns.
+    // Called by the current-site probe and by the route rooted at each sink placement.
+
+    const auto reconnect_sink = [&]
+    {
+        MovedRouteConnections incident;
+        std::vector<rtl::Inst *> protected_sinks;
+        const on_return release_sinks([&]
         {
-            const bool was_moving = moving_stage, was_moving_trunks = moving_trunks_stage;
-            moving_stage = moving_trunks_stage = true;
-            const bool protect = connections.cell && moving_input_cells.insert(connections.cell).second;
-            const on_return restore([&]
-            {
-                moving_stage = was_moving;
-                moving_trunks_stage = was_moving_trunks;
-                if (protect)
-                    moving_input_cells.erase(connections.cell);
-            });
-            for (const auto &output : connections.outputs)
-                if (!sameRouteTask(output, task) && !routeWasCut(output))
-                    appendUniqueRouteTask(displaced_outputs, output);
-            MovingConnectionFailure current_failure;
-            completed = moveInputSources(connections.inputs, fail_reason, current_failure,
-                                         connections.trigger_net != nullptr);
-            if (completed)
-            {
-                const InputRouteProtection protected_inputs(*this, connections.inputs);
-                completed = rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure);
-                if (completed && sink_move.members.empty())
-                    completed = finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure);
-            }
-            if (!completed)
-            {
-                keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure),
-                                               connections.inputs, displaced_outputs);
-                if (!connections.trigger_net || routeStageSearchCancelled() ||
-                    (hasCutRoutes() && !active_route_request->finish(true)))
-                    break;
-                auto &net = *connections.trigger_net;
-                const size_t binding = net.findRouteBindingById(connections.trigger_route_id);
-                if (binding < net.routes.size())
-                    fpga::discardNetBranch(net, binding);
-                if (connections.driver_stays_placed)
-                {
-                    auto &positions = move_tried_placements[movingClusterKey(connections.cell)];
-                    if (!placementWasTried(positions, connections.cell->coord, connections.cell->pos))
-                        positions.push_back(placementKey(connections.cell->coord, connections.cell->pos));
-                }
-
-                recursive_input_failure = fail_reason->empty() ? "recursive connection routing failed" : *fail_reason;
-                logRouteTaskDecision("source.recursive_connection_reject", task, recursive_input_failure);
-                continue;
-            }
-
-            fail_reason->clear();
-        }
-
-        if (sink_move.members.empty() || route_stage_failed)
-            break;
-
-        if (completed)
+            for (auto *member : protected_sinks)
+                moving_input_cells.erase(member);
+        });
+        for (auto *member : sink_move.members)
         {
-            MovedRouteConnections incident;
-            std::vector<rtl::Inst *> protected_sinks;
-            on_return release_sinks([&]
-            {
-                for (auto *member : protected_sinks)
-                    moving_input_cells.erase(member);
-            });
-            for (auto *member : sink_move.members)
-            {
-                if (moving_input_cells.insert(member).second)
-                    protected_sinks.push_back(member);
-                for (const auto &input : movingInputTasks(*member, task.net))
-                    appendUniqueRouteTask(incident.inputs, input);
-            }
-            collectMovedConnections(sink_move.members, task, incident);
-            for (const auto &output : incident.outputs)
-                appendUniqueRouteTask(sink_move.displaced_outputs, output);
-            MovingConnectionFailure current_failure;
-            completed = moveInputSources(incident.inputs, fail_reason, current_failure, true);
-            if (completed)
-            {
-                const InputRouteProtection protected_inputs(*this, incident.inputs);
-                completed = rerouteMovedOutputs(sink_move.displaced_outputs, fail_reason, current_failure) &&
-                    finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure);
-            }
-            if (!completed)
-                keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure),
-                                               incident.inputs, sink_move.displaced_outputs);
+            if (moving_input_cells.insert(member).second)
+                protected_sinks.push_back(member);
+            for (const auto &input : movingInputTasks(*member, task.net))
+                appendUniqueRouteTask(incident.inputs, input);
         }
+        collectMovedConnections(sink_move.members, task, incident);
+        for (const auto &output : incident.outputs)
+            appendUniqueRouteTask(sink_move.displaced_outputs, output);
 
-        if (completed || routeStageSearchCancelled())
-            break;
+        MovingConnectionFailure current_failure;
+        bool connected = moveInputSources(incident.inputs, fail_reason, current_failure, true);
+        if (connected)
+        {
+            const InputRouteProtection protected_inputs(*this, incident.inputs);
+            connected = rerouteMovedOutputs(sink_move.displaced_outputs, fail_reason, current_failure) &&
+                finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure);
+        }
+        if (!connected)
+            keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure),
+                                           incident.inputs, sink_move.displaced_outputs);
+        return connected;
+    };
+    // Finish a moved sink's incoming and outgoing connections at its published placement.
+    // Called after the backward search connects the trigger at that sink.
+    // Each moved member has its own input bindings and placement protection.
+
+    const auto route_from_grounding = [&](const auto &self) -> bool
+    {
+        const auto placement_search = fixed_endpoints ? DriverPlacementSearch::held_endpoints
+                                                     : DriverPlacementSearch::relocation_allowed;
+        const bool connected = trace_driver(placement_search);
+        if (stop_candidates || sink_move.members.empty() || route_stage_failed)
+            return connected;
+
+        if (connected && reconnect_sink())
+            return true;
+        if (!allow_sink_move || !placements_left || routeStageSearchCancelled() || !routeSearchHasStackRoom())
+            return false;
+
         canonicalizeRouteTaskSource(task);
         if (hasCutRoutes() && !repair.finish(routeTaskIsComplete(task)))
-            break;
-        if (!allow_sink_move || !moveTrunkSink(*this, task, sink_move))
-            break;
+            return false;
+        const auto previous_sink = std::pair{task.to->tile.peer, task.to->pos};
+        if (!moveTrunkSink(*this, task, sink_move) ||
+            previous_sink == std::pair{task.to->tile.peer, task.to->pos})
+            return false;
+
         last_placement_trace.clear();
+        rememberFailureDecision(std::format(
+            "MOVING_TRUNK_SINK_CONTINUE net=\"{}\" from=({},{})/{} to=({},{})/{}",
+            task.net_name, previous_sink.first->coord.x, previous_sink.first->coord.y,
+            previous_sink.second, task.to->coord.x, task.to->coord.y, task.to->pos));
+        return self(self);
+    };
+    // Continue only from a different published sink when its predecessor cannot finish the trunk.
+    // Called after the one-time driver probe and recursively for the next sink's Grounding.
+
+    bool completed = probe_current_site && trace_driver(DriverPlacementSearch::current_site_probe);
+    if (!probe_current_site || (!completed && !stop_candidates && !routeStageSearchCancelled()))
+    {
+        if (probe_current_site)
+            fail_reason->clear();
+        completed = route_from_grounding(route_from_grounding);
     }
 
     if (completed)
@@ -10376,7 +10637,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Try the existing Takeoff of a driver with a completed tree, then finish any required endpoint moves.
+// Finish driver candidates within their backward trace and complete any required sink move.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -10385,6 +10646,29 @@ struct TrunkGrounding
     BackwardTerminalIngress ingress;
     GroundingTerminalPath path;
     std::optional<fpga::RouteCutNode> incoming_cut;
+};
+
+struct TrunkScanWork
+{
+    size_t free = moving_trunk_scan_budget;
+    size_t occupied = moving_trunk_scan_budget;
+};
+
+struct RouteDesign::ReachedDriverPlacement
+{
+    Tile *resource;
+    int pos;
+    std::span<const fpga::ElementPackingChoice> placements;
+    const BackwardTakeoffRoute &trunk;
+    const TrunkGrounding *occupied_grounding;
+    TrunkScanWork &fixed_scan;
+    std::vector<std::vector<fpga::RouteCutNode>> &rejected_grounding_cuts;
+    bool local;
+    bool wider_corridor;
+    bool can_try_other_sink;
+    bool retrace_current_site = false;
+    mutable bool try_other_sink = false;
+    mutable bool replacement_refused = false;
 };
 
 static std::vector<fpga::RouteCutNode> trunkGroundingCuts(const TrunkGrounding &grounding)
@@ -10834,14 +11118,38 @@ bool RouteDesign::driverMoving(
     RouteTask &task,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
     bool *candidate_retryable, TrunkSinkMove &sink_move,
-    MovedRouteConnections &connections, const std::string &recursive_input_failure,
+    MovedRouteConnections &connections,
     bool allow_sink_move, DriverPlacementSearch placement_search,
-    std::vector<Wire> &last_placement_trace, size_t *occupied_grounding_probe_work)
+    std::vector<Wire> &last_placement_trace, size_t *occupied_grounding_probe_work,
+    const FinishDriverPlacement *finish_candidate, size_t *placements_left,
+    const ReachedDriverPlacement *reached)
 {
     const bool fixed_endpoints = placement_search != DriverPlacementSearch::relocation_allowed;
     if (route_stage_failed)
         return false;
     TaskCongestionDiagnostic diagnostic(*this, task, __func__);
+    if (const char *path = std::getenv("SCALEPNR_DRIVER_MOVE_SNAPSHOT"))
+    {
+        const char *attempt = std::getenv("SCALEPNR_DRIVER_MOVE_SNAPSHOT_ATTEMPT");
+        if (attempt && std::to_string(diagnostic.attempt) == attempt)
+        {
+            RouteSearchBudget::Connection::writeDiagnosticSnapshot([&]
+            {
+                std::ofstream snapshot(path);
+                snapshot << "DRIVER_MOVE attempt=" << diagnostic.attempt
+                         << " parent=" << diagnostic.parent_attempt
+                         << " net=" << std::quoted(task.net_name) << '\n';
+                dumpFailureTileContents(*fpga, snapshot);
+                snapshot.close();
+                if (!snapshot)
+                    throw std::runtime_error(std::string("Cannot write driver move snapshot: ") + path);
+            });
+            // Record all live Tiles before the selected attempt changes placement or leases.
+            // Called by driverMoving() for the selected diagnostic attempt.
+            diagnostic.started = scalepnr::ElapsedClock::now();
+            diagnostic.cpu_started = scalepnr::processCpuMicroseconds();
+        }
+    }
     if (released_prefixes)
     {
         *released_prefixes = 0;
@@ -10989,11 +11297,8 @@ bool RouteDesign::driverMoving(
 
     } active_input{moving_input_cells, source, active_driver};
 
-    // Input recursion can reject an already committed parent placement. Keep
-    // successful child moves and try another parent position, never an input
-    // proof.
-    const bool retrying_parent_placement = !recursive_input_failure.empty();
-    const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
+    bool can_move_sink = allow_sink_move && !active_driver && !reached;
+    bool tried_current_site = false;
     bool rejected_grounding_scan_exhausted = false;
     bool nearby_trunk_proof_tried = false;
     BackwardTakeoffRoute nearby_trunk;
@@ -11008,9 +11313,10 @@ bool RouteDesign::driverMoving(
     };
     std::vector<RejectedDriverRoute> rejected_routes;
     // The enclosing call may have just exhausted a probe of the current slot.
-    if (recursive_input_failure.empty() && !last_placement_trace.empty())
+    if (!last_placement_trace.empty())
         rejected_routes.push_back({&*source->tile, source->pos, last_placement_trace});
-    std::vector<std::vector<fpga::RouteCutNode>> rejected_grounding_cuts;
+    std::vector<std::vector<fpga::RouteCutNode>> own_rejected_grounding_cuts;
+    auto &rejected_grounding_cuts = reached ? reached->rejected_grounding_cuts : own_rejected_grounding_cuts;
     const auto grounding_cut_was_rejected = [&](const auto &cuts)
     {
         return std::ranges::any_of(rejected_grounding_cuts, [&](const auto &rejected)
@@ -11023,26 +11329,27 @@ bool RouteDesign::driverMoving(
     };
     // Compare cut resources independently of the requester path and JOINT order.
     // Called before trying or remembering an occupied Grounding in driverMoving().
-    struct TrunkScanWork
+    TrunkScanWork placement_scan, own_fixed_scan;
+    auto &fixed_scan = reached ? reached->fixed_scan : own_fixed_scan;
+    const auto route_from_sink = [&](const auto &self) -> bool
     {
-        size_t free = moving_trunk_scan_budget;
-        size_t occupied = moving_trunk_scan_budget;
-    };
-    TrunkScanWork placement_scan, fixed_scan;
-    auto sink_placement = std::pair{task.to->tile.peer, task.to->pos};
-    for (;;)
-    {
-        const auto current_sink = std::pair{task.to->tile.peer, task.to->pos};
-        if (current_sink != sink_placement)
+        const auto sink_placement = std::pair{task.to->tile.peer, task.to->pos};
+        const auto enter_moved_sink = [&]
         {
-            // A newly placed sink has new pins and Grounding approaches.
-            sink_placement = current_sink;
+            if (sink_placement == std::pair{task.to->tile.peer, task.to->pos})
+                return false;
+            if (!routeSearchHasStackRoom() || routeStageSearchCancelled())
+                return false;
+            // A moved sink changes the Grounding that roots the backward search.
             placement_scan = {};
             fixed_scan = {};
             rejected_grounding_cuts.clear();
             rejected_routes.clear();
             last_placement_trace.clear();
-        }
+            return self(self);
+        };
+        // Start at the Grounding of a genuinely different sink placement.
+        // Called after a sink candidate was installed and the old trace has ended.
         // A nested input can legalize this output through a passthrough.
         // Pack and route the live driver cluster on the next attempt.
         canonicalizeRouteTaskSource(task);
@@ -11083,9 +11390,15 @@ bool RouteDesign::driverMoving(
             placement_scan.occupied = std::min(placement_scan.occupied, initial_moving_placement_states);
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
+        bool changed_sink_in_candidate = false;
+        bool finished_reached_driver = false;
+        bool leased_retraced_path = false;
         const auto stop_backward = [&]
         {
-            return routeStageSearchCancelled() || (held_placement && held_takeoff_work_left == 0);
+            return routeStageSearchCancelled() || (held_placement && held_takeoff_work_left == 0) ||
+                   changed_sink_in_candidate || finished_reached_driver || leased_retraced_path ||
+                   (reached && reached->try_other_sink) ||
+                   (!reached && placements_left && *placements_left == 0);
         };
         // Stop an exhausted held proof so the caller can try a different enclosing placement.
         // Called by search_trunk() and the placement retries in driverMoving().
@@ -11262,6 +11575,96 @@ bool RouteDesign::driverMoving(
         size_t candidate_tiles_probed = 0;
         size_t candidate_positions_found = 0;
 
+        std::function<bool(const BackwardTakeoffRoute &, const TrunkGrounding *)> finish_fixed_occupied;
+        const auto finish_reached_position = [&](const BackwardTakeoffRoute &trunk,
+                                                  const TrunkGrounding *grounding, bool local, bool wider)
+        {
+            if (trunk.used_fixed_takeoff)
+            {
+                selected_resource = old_tile;
+                selected_pos = old_pos;
+                selected_placements.clear();
+                for (auto *member : packing_order)
+                    selected_placements.push_back({member, member->pos});
+            }
+            if (!selected_resource || stop_backward())
+                return false;
+            const bool current_site = selected_resource == source->tile.peer &&
+                std::ranges::all_of(selected_placements, [&](const auto &choice)
+                {
+                    return choice.inst->tile.peer == selected_resource && choice.inst->pos == choice.pos;
+                });
+            if (current_site && tried_current_site)
+                return false;
+            if (!current_site && placements_left)
+                --*placements_left;
+            ReachedDriverPlacement candidate{selected_resource, selected_pos, selected_placements,
+                                             trunk, grounding, fixed_scan, rejected_grounding_cuts,
+                                             local, wider, can_move_sink, current_site && !trunk.used_fixed_takeoff};
+            const auto position = placementKey(candidate.resource->coord, candidate.pos);
+            if (!routeSearchHasStackRoom())
+            {
+                move_tried_placements[source_cluster_key].push_back(position);
+                return false;
+            }
+            // Use the same driver ownership in the placement call as at the search entry.
+            moving_input_cells.erase(source);
+            const on_return restore([&] { moving_input_cells.insert(source); });
+            MovedRouteConnections incident;
+            std::vector<Wire> candidate_trace;
+            bool moved = false;
+            const bool installed = driverMoving(task, fail_reason, released_prefixes, &moved,
+                candidate_retryable, sink_move, incident, false, placement_search, candidate_trace,
+                nullptr, nullptr, nullptr, &candidate);
+            if (source_moved)
+                *source_moved |= moved;
+            if (installed && (!finish_candidate || !reconnect_driver_inputs))
+            {
+                connections = std::move(incident);
+                finished_reached_driver = true;
+                return true;
+            }
+            finished_reached_driver = installed && (*finish_candidate)(incident);
+            if (!finished_reached_driver)
+            {
+                // Once incident routing rejects a driver, keep searching from the held Grounding.
+                if (installed)
+                {
+                    can_move_sink = false;
+                    if (current_site)
+                        rememberFailureDecision(std::format("MOVING_DRIVER_RESUME net=\"{}\" current_site=true",
+                                                            task.net_name));
+                }
+                tried_current_site |= moved || (current_site && installed);
+                if (!current_site || installed)
+                {
+                    auto &positions = move_tried_placements[source_cluster_key];
+                    if (std::ranges::find(positions, position) == positions.end())
+                        positions.push_back(position);
+                }
+                else if (!trunk.fragments.empty())
+                {
+                    rejected_routes.push_back({candidate.resource, candidate.pos, trunk.fragments});
+                    if (probe_existing_site && candidate.replacement_refused)
+                        last_placement_trace = trunk.fragments;
+                }
+                if (current_site && grounding && candidate.replacement_refused)
+                {
+                    auto cuts = trunkGroundingCuts(*grounding);
+                    if (!grounding_cut_was_rejected(cuts))
+                        rejected_grounding_cuts.push_back(std::move(cuts));
+                }
+                if (candidate.try_other_sink && !rejected_grounding_scan_exhausted && !routeStageSearchCancelled())
+                {
+                    changed_sink_in_candidate = moveTrunkSink(*this, task, sink_move);
+                    rejected_grounding_scan_exhausted = !changed_sink_in_candidate;
+                }
+            }
+            return finished_reached_driver;
+        };
+        // Finish the reached driver and its incident routes before advancing the backward trace.
+        // Called by the physical Takeoff and local Grounding candidate probes.
+
         struct CandidatePosition
         {
             Tile *tile = nullptr;
@@ -11343,8 +11746,7 @@ bool RouteDesign::driverMoving(
                 pin_lookup_cache.emplace();
 
             std::vector<FixedDriverTakeoff> placed_takeoffs;
-            if ((fixed_placement || !retrying_parent_placement) &&
-                std::ranges::all_of(cluster, [&](const rtl::Inst *member)
+            if ((fixed_placement || !tried_current_site) && std::ranges::all_of(cluster, [&](const rtl::Inst *member)
                 {
                     return member->tile.peer == driver_resource && member->pos >= 0;
                 }))
@@ -11449,7 +11851,7 @@ bool RouteDesign::driverMoving(
                         BackwardTakeoffChoice &choice)
                 {
                     choice.counts_toward_probe_limit = false;
-                    if (fixed_placement || retrying_parent_placement)
+                    if (fixed_placement || tried_current_site)
                         return false;
                     bool owns_old_resource =
                         &route_tile == old_tile ||
@@ -11547,7 +11949,7 @@ bool RouteDesign::driverMoving(
                                     << "SOURCE_PACKING_PREVIEW tile=("
                                     << candidate->coord.x << ','
                                     << candidate->coord.y << ")\n";
-                            if (candidate == old_tile && !retrying_parent_placement)
+                            if (candidate == old_tile && !tried_current_site)
                             {
                                 std::vector<fpga::ElementPackingChoice>
                                     placements;
@@ -11704,6 +12106,8 @@ bool RouteDesign::driverMoving(
                 };
 
                 const BackwardTerminalIngress *projected_grounding = nullptr;
+                const TrunkGrounding *candidate_grounding = nullptr;
+                std::span<const fpga::RouteCutNode> candidate_grounding_cuts;
                 auto placement_probe =
                     [&](Tile &route_tile, int src,
                         BackwardTakeoffChoice &choice,
@@ -11735,7 +12139,10 @@ bool RouteDesign::driverMoving(
                     {
                         if (!candidate_pos.tile ||
                             candidate_pos.source_pos < 0 ||
-                            candidate_pos.endpoint_pos < 0)
+                            candidate_pos.endpoint_pos < 0 ||
+                            (!fixed_placement && placementWasTried(move_tried_placements[source_cluster_key],
+                                                                  candidate_pos.tile->coord,
+                                                                  candidate_pos.source_pos)))
                         {
                             continue;
                         }
@@ -11909,6 +12316,12 @@ bool RouteDesign::driverMoving(
                         selected_local_path = true;
                         backward_route.fragments = std::move(route);
                         backward_route.success = true;
+                        if (!fixed_placement && finish_candidate && reconnect_driver_inputs &&
+                            !finish_reached_position(backward_route, nullptr, true, false))
+                        {
+                            backward_route = {};
+                            return false;
+                        }
                         return true;
                     };
                     // Accept the exact local route at a legal driver position.
@@ -11917,7 +12330,7 @@ bool RouteDesign::driverMoving(
                         return connect(selected_resource, selected_pos, task.from->pos, selected_placements);
                     if (placed_only)
                     {
-                        if (fpga->routeTile(*old_tile) != target_tile ||
+                        if (tried_current_site || fpga->routeTile(*old_tile) != target_tile ||
                             std::ranges::none_of(placed_takeoffs, [&](const FixedDriverTakeoff &takeoff)
                             { return takeoff.tile == target_tile; }))
                             return false;
@@ -11984,6 +12397,8 @@ bool RouteDesign::driverMoving(
                     const auto stop_scan = [&]
                     {
                         return work_left == 0 ||
+                            changed_sink_in_candidate ||
+                            (placements_left && *placements_left == 0) ||
                             (wider_held_route ? routeStageSearchCancelled() : stop_backward());
                     };
                     const bool held_relocation = held_fanout_input && !fixed_driver &&
@@ -11996,8 +12411,9 @@ bool RouteDesign::driverMoving(
                         .held_sink = (wider_held_route || held_relocation)
                             ? std::optional{target_tile->coord} : std::nullopt,
                         .bound_local_grounding = bound_local_grounding};
-                    const auto mapped_takeoffs = placed_only
-                        ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;
+                    const auto mapped_takeoffs = tried_current_site && !fixed_placement
+                        ? std::span<const FixedDriverTakeoff>{}
+                        : placed_only ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;
                     const auto takeoffs = original_heading
                         ? std::span<const FixedDriverTakeoff>{} : mapped_takeoffs;
                     const size_t nearby_takeoff_limit = placed_only && wider_held_route && !fixed_driver
@@ -12016,6 +12432,52 @@ bool RouteDesign::driverMoving(
                     const bool prefer_shallow_placement = !fixed_driver && !fixed_placement && !placed_only &&
                         ((held_trunk_input && !occupied_phase) ||
                          (held_fanout_input && occupied_phase && grounding));
+                    const bool install_reached = fixed_placement ? static_cast<bool>(finish_fixed_occupied)
+                        : occupied_phase || blocked || (finish_candidate && reconnect_driver_inputs);
+                    std::vector<std::pair<Tile *, std::array<NodeMask, 4>>> released_for_trace;
+                    if (install_reached)
+                        for (const auto &[tile, view] : route_first_states)
+                            released_for_trace.push_back({tile, {
+                                tile->cb.src_busy.nodes & ~view.src_busy.nodes,
+                                tile->cb.dst_busy.nodes & ~view.dst_busy.nodes,
+                                tile->cb.local_busy.nodes & ~view.local_busy.nodes,
+                                tile->cb.joint_busy.nodes & ~view.joint_busy.nodes}});
+                    const auto try_reached_driver = [&](const BackwardTakeoffRoute &trunk)
+                    {
+                        const bool occupied = candidate_grounding || trunk.takeoff_needs_preemption;
+                        if (fixed_placement && !occupied)
+                            return true;
+                        if (!fixed_placement && !occupied && !reconnect_driver_inputs)
+                            return true;
+                        const bool finished = fixed_placement ? finish_fixed_occupied(trunk, candidate_grounding)
+                            : finish_reached_position(trunk, candidate_grounding, false, wider_held_route);
+                        if (finished)
+                            return true;
+                        if (changed_sink_in_candidate)
+                            return false;
+                        for (const auto &[tile, released] : released_for_trace)
+                        {
+                            auto &view = route_first_states.at(tile);
+                            view = tile->cb;
+                            view.src_busy.nodes &= ~released[0];
+                            view.dst_busy.nodes &= ~released[1];
+                            view.local_busy.nodes &= ~released[2];
+                            view.joint_busy.nodes &= ~released[3];
+                        }
+                        return false;
+                    };
+                    // Use current occupancy for later ingresses after a candidate leaves nested routes committed.
+                    // Called by TraceRouteBackward for each complete physical path.
+                    // Each projected Crossbar has its own release masks.
+                    const TraceRouteBackward::ReachedDriver reached_driver = try_reached_driver;
+                    const TakeoffPathAccept accept_candidate_path = [&](std::span<const Wire> route)
+                    {
+                        return (candidate_grounding_cuts.empty() || rejected_grounding_cuts.empty() ||
+                                !grounding_cut_was_rejected(candidate_grounding_cuts)) &&
+                               accept_new_route(route);
+                    };
+                    // Skip a Grounding whose replacement was refused earlier at the same sink.
+                    // Called by traceBackwardToTakeoff() before a physical Takeoff is accepted.
                     auto route = traceBackwardToTakeoff(
                         *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
                         [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
@@ -12030,9 +12492,10 @@ bool RouteDesign::driverMoving(
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
                         held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
-                        rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
+                        accept_candidate_path,
                         &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit,
-                        prefer_shallow_placement, initial_depth);
+                        prefer_shallow_placement, initial_depth,
+                        install_reached ? &reached_driver : nullptr);
                     free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
@@ -12099,6 +12562,26 @@ bool RouteDesign::driverMoving(
                 bool retry_remote_held_arrivals = false;
                 // A held input can reach its existing driver through an exact first
                 // arrival even when other nearby joins obscure this short path.
+                const auto finish_placed_driver = [&](const BackwardTakeoffRoute &trunk)
+                {
+                    return finish_reached_position(trunk, nullptr, false, false);
+                };
+                // Finish a proved placed Takeoff through the same continuation as a reached relocation.
+                // Called by tracePlacedTakeoffArrivals() for an active retained suffix.
+                const TraceRouteBackward::ReachedDriver reached_placed_driver = finish_placed_driver;
+                const auto trace_placed_arrivals = [&](const RouteStartNodes &starts, size_t &remaining,
+                    PlacedTakeoffArrivalPass pass, size_t hops = initial_moving_placement_hops - 1,
+                    size_t states = full_search_states_per_hop / 2, size_t ingress = full_search_states_per_hop,
+                    bool *wider_landing = nullptr)
+                {
+                    const bool finish_placed = !fixed_placement && finish_candidate && reconnect_driver_inputs;
+                    return tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved, backward_index,
+                        remaining, stop_backward, pass, hops, states, ingress, wider_landing,
+                        finish_placed ? &reached_placed_driver : nullptr);
+                };
+                // Reuse an exact mapped Takeoff and optionally finish it under the active search.
+                // Called by the short and wider placed Takeoff passes.
+
                 if (can_probe_mapped_driver && !can_move_sink && placed_takeoffs.size() == 1 &&
                     moving_input_cells.contains(movingPlacementTarget(task.to)) &&
                     !withinSearchWindow(placed_takeoffs.front().tile->coord, target_tile->coord,
@@ -12107,8 +12590,7 @@ bool RouteDesign::driverMoving(
                     const auto starts = mapped_output_starts();
                     const size_t before = free_scan_work;
                     bool wider_held_landing_seen = false;
-                    backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
-                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::short_in_corridor,
+                    backward_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::short_in_corridor,
                         initial_moving_placement_hops - 1, full_search_states_per_hop / 2,
                         full_search_states_per_hop, &wider_held_landing_seen);
                     proved_placed_takeoff = backward_route.success;
@@ -12126,8 +12608,7 @@ bool RouteDesign::driverMoving(
                     if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {
                         const size_t later_work_before = free_scan_work;
-                        backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
-                            backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::in_corridor,
+                        backward_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::in_corridor,
                             initial_moving_placement_hops);
                         proved_placed_takeoff = backward_route.success;
                         trunk_scan_limit_reached |= free_scan_work == 0;
@@ -12154,8 +12635,7 @@ bool RouteDesign::driverMoving(
                     const size_t before = free_scan_work;
                     // A free fixed retrace can use two more JUMPs than the placement proof.
                     const size_t suffix_hops = std::min(initial_moving_placement_hops, placement_hops + 1);
-                    backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
-                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::wider_corridor,
+                    backward_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::wider_corridor,
                         suffix_hops);
                     trunk_scan_limit_reached |= free_scan_work == 0;
                     rememberFailureDecision(std::format(
@@ -12190,17 +12670,41 @@ bool RouteDesign::driverMoving(
                                 : 0;
                         size_t wider_work_left = fixed_driver
                             ? 2 * initial_moving_placement_states : wider_limit + unused_narrow_work;
+                        if (direct_wider_takeoff && placed_takeoffs.size() == 1 &&
+                            !withinSearchWindow(placed_takeoffs.front().tile->coord,
+                                target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+                        {
+                            // Join the exact mapped first arrivals before spending work on deep
+                            // backward traces. Leave half the wider allowance for other approaches.
+                            const auto starts = mapped_output_starts();
+                            const size_t arrival_allowance = std::min(wider_work_left / 2, free_scan_work);
+                            size_t arrival_work = arrival_allowance;
+                            auto from_arrival = trace_placed_arrivals(starts, arrival_work, PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops,
+                                arrival_allowance);
+                            const size_t used = arrival_allowance - arrival_work;
+                            free_scan_work -= used;
+                            wider_work_left -= used;
+                            trunk_scan_limit_reached |= free_scan_work == 0;
+                            auto arrival_summary = std::format(
+                                "CONNECTION_END phase=source_remote_wider_first_arrivals net=\"{}\" states_used={} success={}",
+                                task.net_name, used, from_arrival.success);
+                            if (profile_source)
+                                std::cout << arrival_summary << '\n';
+                            rememberFailureDecision(std::move(arrival_summary));
+                            if (from_arrival.success)
+                                backward_route = std::move(from_arrival);
+                        }
                         // Keep the short wider attempt and use unspent narrow work for the full-depth check.
                         const size_t ingress_limit = fixed_driver ? wider_work_left
                             : wider_limit / 4 + unused_narrow_work;
-                        if (!fixed_driver)
+                        if (!fixed_driver && !backward_route.success && can_trace_free())
                         {
                             constexpr size_t short_reverse_hops = 6;
                             backward_route = run_backward({}, nullptr, false, false, wider_limit / 4,
                                                           true, wider_limit / 2, true, short_reverse_hops);
                             wider_work_left -= backward_route.expansions_used;
                         }
-                        if (!backward_route.success && can_trace_free())
+                        if (!backward_route.success && wider_work_left && can_trace_free())
                         {
                             const bool free_ingress = backward_route.free_terminal_ingress;
                             backward_route = run_backward({}, nullptr, false, false,
@@ -12220,8 +12724,7 @@ bool RouteDesign::driverMoving(
                             const auto starts = mapped_output_starts();
                             const size_t allowance = std::min(wider_work_left, free_scan_work);
                             size_t remaining = allowance;
-                            auto direct = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
-                                backward_index, remaining, stop_backward, PlacedTakeoffArrivalPass::wider_first_jump);
+                            auto direct = trace_placed_arrivals(starts, remaining, PlacedTakeoffArrivalPass::wider_first_jump);
                             free_scan_work -= allowance - remaining;
                             if (direct.success)
                                 backward_route = std::move(direct);
@@ -12264,8 +12767,7 @@ bool RouteDesign::driverMoving(
                         retry_remote_held_arrivals = false;
                         const auto starts = mapped_output_starts();
                         const size_t before = free_scan_work;
-                        auto wider_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
-                            backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::wider_corridor,
+                        auto wider_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::wider_corridor,
                             initial_moving_placement_hops);
                         proved_placed_takeoff = wider_route.success;
                         if (wider_route.success)
@@ -12397,6 +12899,8 @@ bool RouteDesign::driverMoving(
                                 int node;
                                 bool added_view;
                             };
+                            // Read the cut before the backward projection hides its occupied nodes.
+                            const auto live_grounding_cuts = trunkGroundingCuts(grounding);
                             std::array<GroundingLeaseView, 4> changed;
                             size_t changed_count = 0;
                             const auto release = [&](Tile *tile, fpga::CBNodeNameType type, int node)
@@ -12422,6 +12926,8 @@ bool RouteDesign::driverMoving(
                                 release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
                             }
                             projected_grounding = &grounding.ingress;
+                            candidate_grounding = &grounding;
+                            candidate_grounding_cuts = live_grounding_cuts;
                             wider_landing_seen = false;
                             BackwardTakeoffRoute endpoint;
                             // The short pass checks the placed Takeoff backward before starting any forward join.
@@ -12482,6 +12988,8 @@ bool RouteDesign::driverMoving(
                                 proved_placed_takeoff = endpoint.success && endpoint.used_fixed_takeoff;
                             }
                             projected_grounding = nullptr;
+                            candidate_grounding = nullptr;
+                            candidate_grounding_cuts = {};
                             while (changed_count)
                             {
                                 const auto &lease = changed[--changed_count];
@@ -12616,7 +13124,7 @@ bool RouteDesign::driverMoving(
                         // The resolved SRC mappings can reach different Tiles for each driver Crossbar.
                         const auto search_grounding = [&](bool retry_rejected,
                                                           const BackwardBlockedTakeoffProbe &takeoff_probe,
-                                                          bool single_replacement_only = false)
+                                                          bool single_replacement_after_refusal = false)
                         {
                             constexpr size_t short_placement_work = 32;
                             const size_t first_full_allowance = held_trunk_input && !fixed_placement &&
@@ -12631,12 +13139,12 @@ bool RouteDesign::driverMoving(
                                 bool needs_deeper_scan = false;
                                 const auto try_grounding = [&](TrunkGrounding &grounding)
                                 {
-                                    if (single_replacement_only || !rejected_grounding_cuts.empty())
+                                    if (!rejected_grounding_cuts.empty())
                                     {
                                         const auto cuts = trunkGroundingCuts(grounding);
-                                        if ((!rejected_grounding_cuts.empty() &&
-                                             retry_rejected != grounding_cut_was_rejected(cuts)) ||
-                                            (single_replacement_only && fpga::findNetRouteCutVictims(cuts).size() != 1))
+                                        if (retry_rejected != grounding_cut_was_rejected(cuts) ||
+                                            (single_replacement_after_refusal &&
+                                             fpga::findNetRouteCutVictims(cuts).size() != 1))
                                             return false;
                                     }
                                     return trace_occupied_grounding(grounding, limit, hop_limit,
@@ -12674,7 +13182,7 @@ bool RouteDesign::driverMoving(
                             const size_t combined_takeoff_work = held_placement ? held_takeoff_work_left / 2 : 0;
                             occupied_scan_work -= combined_work;
                             held_takeoff_work_left -= combined_takeoff_work;
-                            search_grounding(false, {}, /*single_replacement_only=*/retrying_refused_grounding);
+                            search_grounding(false, {}, /*single_replacement_after_refusal=*/fixed_placement);
                             single_endpoint_work_left -= single_endpoint_work - occupied_scan_work;
                             held_takeoff_work_left += combined_takeoff_work;
                             occupied_scan_work += combined_work;
@@ -12691,7 +13199,7 @@ bool RouteDesign::driverMoving(
                 // Give a free same-placement route a bounded alternative before using a remote LOCAL detour.
                 const bool at_placed_driver = fixed_placement || backward_route.used_fixed_takeoff ||
                     (selected_resource == old_tile && selected_pos == old_pos);
-                if (backward_route.success && at_placed_driver && placed_takeoffs.size() == 1 &&
+                if (!finished_reached_driver && !leased_retraced_path && backward_route.success && at_placed_driver && placed_takeoffs.size() == 1 &&
                     !occupied_grounding && !backward_route.takeoff_needs_preemption &&
                     free_scan_work && !routeStageSearchCancelled())
                 {
@@ -12779,7 +13287,19 @@ bool RouteDesign::driverMoving(
         // Called by driverMoving() before installing a candidate and again at its fixed position.
         const bool probe_same_tile_sink = fixed_cluster_member && can_move_sink &&
                                           old_tile == task.to->tile.peer;
-        if (nearby_trunk.success)
+        if (reached)
+        {
+            backward_route = reached->trunk;
+            backward_route.success = true;
+            selected_resource = reached->resource;
+            selected_pos = reached->pos;
+            selected_placements.assign(reached->placements.begin(), reached->placements.end());
+            selected_local_path = reached->local;
+            placement_used_wider_corridor = reached->wider_corridor;
+            if (reached->occupied_grounding)
+                occupied_grounding = *reached->occupied_grounding;
+        }
+        else if (nearby_trunk.success)
         {
             backward_route = std::exchange(nearby_trunk, {});
             selected_resource = old_tile;
@@ -12787,29 +13307,46 @@ bool RouteDesign::driverMoving(
             for (rtl::Inst *member : cluster)
                 selected_placements.push_back({member, member->pos});
             proved_placed_takeoff = true;
+            if (finish_candidate && reconnect_driver_inputs)
+            {
+                if (finish_reached_position(backward_route, nullptr, false, false))
+                    return true;
+                if (changed_sink_in_candidate)
+                    return enter_moved_sink();
+                if (stop_backward())
+                    return false;
+                existing_route = findBoundRoute(task.net, task.from, task.to, task.from_port, task.to_port, task.net_name);
+                project_existing_route();
+                search_trunk(false);
+            }
         }
         else
         {
             if (probe_same_tile_sink && !search_trunk(false, {}, true) &&
+                can_move_sink && !stop_backward() &&
                 moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::driver_crossbar))
-                continue;
+                return enter_moved_sink();
             if (!backward_route.success)
                 search_trunk(false);
             if (sink_placement != std::pair{task.to->tile.peer, task.to->pos})
-                continue;
+                return enter_moved_sink();
         }
-        if (!backward_route.success && skipped_occupied_grounding && !routeStageSearchCancelled())
+        if (can_move_sink && !backward_route.success && skipped_occupied_grounding && !stop_backward())
         {
             if (moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::free_current_tile))
-                continue;
+                return enter_moved_sink();
             search_trunk(false);
         }
+        if (changed_sink_in_candidate)
+            return enter_moved_sink();
+        if (finished_reached_driver)
+            return true;
         placement_fragments = backward_route.fragments.size();
         placement_hops = movingTraceHops(backward_route.fragments);
         if (can_move_sink && !rejected_grounding_scan_exhausted && !backward_route.success &&
-            !routeStageSearchCancelled() &&
+            !stop_backward() &&
             moveTrunkSink(*this, task, sink_move))
-            continue;
+            return enter_moved_sink();
 
         if (!backward_route.success || !selected_resource || selected_pos < 0 ||
             selected_placements.empty())
@@ -12829,14 +13366,12 @@ bool RouteDesign::driverMoving(
             }
             if (held_placement && held_takeoff_work_left == 0)
                 return fail("held trunk exhausted its shared Takeoff allowance");
+            if (placements_left && *placements_left == 0)
+                return fail("backward trunk exhausted its driver placement attempts");
             if (trunk_scan_limit_reached)
                 return fail("backward trunk exhausted its placement scan allowance");
 
             return fail(
-                (recursive_input_failure.empty()
-                     ? std::string{}
-                     : recursive_input_failure +
-                           "; no alternative parent placement; ") +
                 "backward trunk found no route-guided placement; expanded=" +
                 std::to_string(reverse_expanded) +
                 " free_sink_ingress=" + std::to_string(free_terminal_ingress) +
@@ -13030,7 +13565,10 @@ bool RouteDesign::driverMoving(
         // Publish the Takeoff at the live placement and retain incident input work.
         if (placement_unchanged)
         {
-            if (!fixed_driver && !proved_placed_takeoff && !search_trunk(true))
+            if (!reached && finish_candidate && reconnect_driver_inputs)
+                return fail("driver incident routing requires a reached Takeoff");
+            if ((!reached || reached->retrace_current_site) && !fixed_driver && !proved_placed_takeoff &&
+                !search_trunk(true))
                 return fail("fixed driver routing failed at the selected placement");
 
             if (existing_route && !existing_route->empty())
@@ -13051,22 +13589,12 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
-                if (replacement_rejected && !stop_backward())
+                if (reached)
                 {
-                    if (can_move_sink && !rejected_grounding_scan_exhausted)
-                    {
-                        if (moveTrunkSink(*this, task, sink_move))
-                            continue;
-                        rejected_grounding_scan_exhausted = true;
-                    }
-                    // Keep the incumbent leases and check other Takeoffs at this sink.
-                    reject_current_route();
-                    if (held_placement)
-                        --held_takeoff_work_left;
-                    continue;
+                    reached->replacement_refused = replacement_rejected;
+                    reached->try_other_sink = reached->can_try_other_sink && replacement_rejected;
                 }
-                return fail(
-                    "proven backward trunk could not be committed in place");
+                return fail("proven backward trunk could not be committed in place");
             }
 
             prependSourceEndpoint(backward_route.fragments, *task.from,
@@ -13140,6 +13668,9 @@ bool RouteDesign::driverMoving(
                      owner->wires[route_index].size());
             return true;
         }
+
+        if (!reached)
+            return fail("driver relocation requires a reached placement");
 
         std::vector<uint64_t> &tried =
             move_tried_placements[source_cluster_key];
@@ -13558,10 +14089,7 @@ bool RouteDesign::driverMoving(
                 logRouteTaskDecision("source.packed_inputs_reject", task,
                                      "the packed inputs cannot Ground together");
                 restore_rejected_driver_placement();
-                if (stop_backward())
-                    return fail("routing cancelled while validating packed driver inputs");
-                rejected_grounding_cuts.clear();
-                continue;
+                return fail("the reached driver's packed inputs failed Grounding");
             }
         }
 
@@ -13637,52 +14165,62 @@ bool RouteDesign::driverMoving(
         // Lease a direct JUMP and its compact or typed Grounding at the selected placement.
         // Called by driverMoving() before retracing from the selected placement.
         bool leased = lease_direct_placement_route();
-        if (!leased && !search_trunk(true, cluster))
+        BackwardTakeoffRoute committed_retrace;
+        finish_fixed_occupied = [&](const BackwardTakeoffRoute &trunk, const TrunkGrounding *grounding)
         {
-            if (!route_stage_failed)
-                restore_rejected_driver_placement();
-            if (stop_backward())
-                return fail("fixed driver routing failed after selecting placement");
-            // The rejected position is already recorded. Try the remaining
-            // positions with the search work left for this sink.
-            logRouteTaskDecision("source.fixed_retrace_reject", task,
-                                 "fixed route failed at the selected driver position");
-            rejected_grounding_cuts.clear();
-            continue;
-        }
-        while (!leased)
-        {
-            PNR_LOG1("ROUT",
-                     "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
-                     task.net_name, placement_fragments, backward_route.fragments.size());
+            auto saved_route = std::move(backward_route);
+            auto saved_grounding = std::move(occupied_grounding);
+            backward_route = trunk;
+            occupied_grounding = grounding ? std::optional{*grounding} : std::nullopt;
             if (!backward_route.fragments.empty() &&
                 backward_route.fragments.back().type == Wire::WIRE_TILE_PIN)
-                fillTilePinEndpoint(backward_route.fragments.back(), *task.to,
-                                    task.to_port, fpga::TILE_PIN_INPUT);
-            leased = lease_trunk(cluster);
-            if (leased || !replacement_rejected || stop_backward())
-                break;
-            reject_current_route();
-            if (can_move_sink || !search_trunk(true, cluster))
-                break;
+                fillTilePinEndpoint(backward_route.fragments.back(), *task.to, task.to_port,
+                                    fpga::TILE_PIN_INPUT);
+            leased_retraced_path = lease_trunk(cluster);
+            if (leased_retraced_path)
+                committed_retrace = std::move(backward_route);
+            else if (replacement_rejected)
+            {
+                reached->replacement_refused = true;
+                reached->try_other_sink = reached->can_try_other_sink && grounding;
+                reject_current_route();
+            }
+            backward_route = std::move(saved_route);
+            occupied_grounding = std::move(saved_grounding);
+            return leased_retraced_path;
+        };
+        // Lease each occupied path while the fixed-site retrace still owns its exact Takeoff and Grounding.
+        // Called by run_backward() before it advances to another path after a rejected replacement.
+        if (!leased)
+        {
+            const bool traced = search_trunk(true, cluster);
+            if (leased_retraced_path)
+            {
+                backward_route = std::move(committed_retrace);
+                leased = true;
+            }
+            else if (traced)
+            {
+                if (!backward_route.fragments.empty() &&
+                    backward_route.fragments.back().type == Wire::WIRE_TILE_PIN)
+                    fillTilePinEndpoint(backward_route.fragments.back(), *task.to, task.to_port,
+                                        fpga::TILE_PIN_INPUT);
+                leased = lease_trunk(cluster);
+            }
+            if (leased)
+                PNR_LOG1("ROUT",
+                         "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
+                         task.net_name, placement_fragments, backward_route.fragments.size());
         }
 
         if (!leased)
         {
             if (!route_stage_failed)
                 restore_rejected_driver_placement();
-            rejected_grounding_cuts.clear();
-            // A failed proof publishes no cuts. The placement is already on the tried list.
-            if (replacement_rejected && !route_stage_failed && !routeStageSearchCancelled())
-            {
-                // Another driver placement can still depend on this occupied Grounding.
-                // Try a different sink placement after restoring the driver and its leases.
-                if (occupied_grounding && can_move_sink && !rejected_grounding_scan_exhausted)
-                    rejected_grounding_scan_exhausted = !moveTrunkSink(*this, task, sink_move);
-                continue;
-            }
-            return fail(
-                "proven backward trunk could not be committed after move");
+            reached->replacement_refused |= replacement_rejected;
+            reached->try_other_sink |= reached->can_try_other_sink && replacement_rejected &&
+                                       occupied_grounding.has_value();
+            return fail("proven backward trunk could not be committed after move");
         }
 
         prependSourceEndpoint(backward_route.fragments, *task.from,
@@ -13724,8 +14262,10 @@ bool RouteDesign::driverMoving(
                  selected_resource->coord.y, selected_pos, backward_route.expanded,
                  task.to->wires.back().size(), connections.inputs.size(), connections.outputs.size());
         return true;
-    }
-
+    };
+    // Search and finish candidates from one placed Grounding at a time.
+    // Called by driverMoving() and recursively when a sink actually moves.
+    return route_from_sink(route_from_sink);
 }
 // Prove routes from placed and relocated drivers, retaining rejected routes until the sink moves.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
@@ -13794,7 +14334,7 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
         return false;
     }
 
-    return moveUnfinishedCell(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure);
+    return moveSinkAndReconnect(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure);
 }
 // Dispatch sink relocation and propagate unresolved nested outputs to its caller.
 // Called by RouteDesign::routeWithSinkMoving().

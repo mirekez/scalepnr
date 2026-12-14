@@ -115,13 +115,13 @@ void run(int mode) {
  pnr::RouteDesign::MovingConnectionFailure parent_failure;
  if (mode == 7) {
     // Exercise the dense wider-input-first case at ordinary runtime cost.
-    done = r.moveUnfinishedCell(task, &affected, &task, &reason);
+    done = r.moveSinkAndReconnect(task, &affected, &task, &reason);
  } else {
     std::ostringstream log;
     {
         pnr::RouteCongestionTrace trace(task.net_name, "recursive_order",
                                        {wi, ti, tr, output_net}, &log);
-        done = r.moveUnfinishedCell(task, &affected, &task, &reason,
+        done = r.moveSinkAndReconnect(task, &affected, &task, &reason,
                                     false, nullptr, open ? nullptr : &parent_failure);
     }
     const auto trace = log.str();

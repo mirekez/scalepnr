@@ -72,7 +72,7 @@ void case891()
     startMovingStageTimers(router);
     try
     {
-        router.moveUnfinishedCell(trigger, nullptr, &trigger);
+        router.moveSinkAndReconnect(trigger, nullptr, &trigger);
     }
     catch (const ObservedFixedRetrace &)
     {

@@ -46,7 +46,7 @@ void case758()
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(work(Engine::moving_destination) - before <= 4 * full_search_states_per_hop + 120,
             "the fixed sink retrace deepened the first branch before checking the later branch");

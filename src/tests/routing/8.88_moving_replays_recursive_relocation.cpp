@@ -29,6 +29,7 @@ struct RouteCompletion
 {
     RouteKey key;
     size_t fragments;
+    RouteDesign::RouteTask task;
 };
 
 struct RoutingCall
@@ -146,7 +147,7 @@ void case888()
         // A wrapper and its child can both return the same completed route.
         if (!std::ranges::any_of(std::span(completions).subspan(frame.first_child_completion),
                                  same_binding))
-            completions.push_back({std::move(frame.key), route->size()});
+            completions.push_back({std::move(frame.key), route->size(), task});
     };
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
@@ -160,12 +161,19 @@ void case888()
     const auto start_wall = scalepnr::ElapsedClock::now();
     const auto start_cpu = scalepnr::processCpuMicroseconds();
     std::string reason;
-    const bool completed = router.moveUnfinishedCell(checkpoint.trigger, nullptr, &checkpoint.trigger, &reason);
+    const bool completed = router.moveSinkAndReconnect(checkpoint.trigger, nullptr, &checkpoint.trigger, &reason);
     const auto stopped_wall = scalepnr::ElapsedClock::now();
     const auto stopped_cpu = scalepnr::processCpuMicroseconds();
     require(completed && router.routeTaskIsComplete(checkpoint.trigger) && !router.routeStageSearchCancelled(),
             std::format("the captured recursive move did not finish: {}", reason));
     const size_t fragments = verifyRecursiveMove(checkpoint, completions, original_sites);
+    for (const auto &completion : completions)
+    {
+        auto live = completion.task;
+        router.canonicalizeRouteTaskSource(live);
+        require(router.routeTaskIsComplete(live),
+                std::format("{} → {} was invalidated by a later recursive call", completion.key[1], completion.key[3]));
+    }
 
     std::cout << std::format(
         "24 completed routes, {} fragments, 10 relocated cells, cpu_ms={:.3f} wall_ms={:.3f}\n",

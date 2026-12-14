@@ -267,10 +267,13 @@ set(routing_engine_cases
     8.90_moving_proves_captured_shared_takeoff_replacements
     8.91_moving_retraces_short_occupied_grounding
     8.92_very_high_fanout_driver_moving_reroute_must_be_successful
+    8.93_moving_joins_remote_wider_first_arrival
+    8.94_moving_finishes_stencil_held_input
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
     11.1_clock_repair_batches_released_branches
+    12.1_incremental_placement_draws_deep_inputs
 )
 target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)

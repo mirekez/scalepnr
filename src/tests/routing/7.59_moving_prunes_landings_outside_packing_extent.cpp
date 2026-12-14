@@ -35,7 +35,7 @@ void case759()
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(work(Engine::moving_destination) - before <= 40,
             "Moving expanded landings whose bounds exclude every packing Crossbar");

@@ -76,7 +76,7 @@ void checkLaterGrounding(bool direct, bool relocate, bool typed = false)
     const auto before = work(Engine::moving_destination);
     std::string reason;
     const bool complete = relocate
-        ? mesh.router.moveUnfinishedCell(pending, nullptr, &pending, &reason)
+        ? mesh.router.moveSinkAndReconnect(pending, nullptr, &pending, &reason)
         : pnr::route_detail::traceMovingConnection(mesh.router, pending);
     require(complete, "the retained tree already reaches the input's Grounding entry: " + reason);
     require(load.coord == target, "Moving selected a different destination placement");

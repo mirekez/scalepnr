@@ -4,20 +4,20 @@
 
 [compare_exchange.sv](../../placing/10k/compare_exchange.sv) supplies the 10k design.
 A compare result controls the outputs of each exchange section.
-A completed comparator trunk can still leave a select branch at a later sink open.
-The placement calibration measured 9,995 LUT4 and register cells.
-The routing run applies `clk` at 6 ns.
-The mapped registers belong to one primary clock domain.
+The RTL takes the low byte directly and delays the high byte by one cycle.
+The calibration measured 9,995 LUT4 and register cells and applies `clk` at 6 ns.
+The Artix-7 run mapped 9,448 cells, including 6,776 single-clock registers.
+A completed comparator trunk can leave an open select branch at a later sink.
 
 ## Routing checks
 
-Yosys checks the flattened design before routing.
-The device run assigns package pins to every input and output bit.
-Clock routing must complete before the protected trees carry register clocks.
-Const routing connects constant loads from local constant resources.
-Basic establishes ordinary trunks and Moving Trunks handles remaining drivers.
-Fanouts and Moving destinations must finish the remaining branches.
-Incremental PnR checks the admitted physical connections after routing.
+Yosys checks the flattened design and the runner assigns every package pin.
+Clock and Const must finish before Basic and Moving Trunks establish trunks.
+Fanouts and Moving Destinations finish the branches in each placement chunk.
+The runner checks full cell admission, clock coverage and route completion.
+The 6 ns constraint guides placement. The check gates physical connectivity.
+Setup and hold closure would require separate acceptance checks.
+Record per-stage time and open work when a connection times out.
 
 ## Reproduction
 
@@ -27,4 +27,4 @@ ctest --test-dir build -R '^routing\.synth\.10k\.compare_exchange$' --output-on-
 
 ## History
 
-Introduced for the 10k single-clock routing tier.
+On `39c6b5cd` at `-O2`, two runs sealed 6,923 cells before timing out in chunk 8.

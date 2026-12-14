@@ -42,7 +42,7 @@ void case794()
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(request, nullptr, &request, &reason);
+    const bool complete = router.moveSinkAndReconnect(request, nullptr, &request, &reason);
     require(complete, reason);
     require(sink.coord == candidate && sink.pos == 8, "Moving chose a register pin outside the reachable component");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &entry)

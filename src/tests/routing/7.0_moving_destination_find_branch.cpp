@@ -78,7 +78,7 @@ void checkBranchSelection(BranchSelection selection)
     m.router.moving_stage = true;
     m.router.route_preemption_enabled = blocked;
     std::string reason;
-    const bool completed = m.router.moveUnfinishedCell(request, nullptr, &request, &reason);
+    const bool completed = m.router.moveSinkAndReconnect(request, nullptr, &request, &reason);
     require(completed, reason);
     require(sink.coord == selected, "Moving did not choose the proposed Fanout sink");
     const auto &result = m.route(request);

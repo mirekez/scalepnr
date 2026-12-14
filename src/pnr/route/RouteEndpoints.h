@@ -359,6 +359,26 @@ using BackwardTakeoffCancel = std::function<bool()>;
 using BackwardTakeoffStateView =
     std::unordered_map<fpga::Tile *, fpga::CBState>;
 
+// Link the temporary leases of one active forward or backward branch.
+struct TracePathLeases
+{
+    const TracePathLeases *parent;
+    absl::FunctionRef<void()> release;
+    absl::FunctionRef<bool()> reacquire;
+    mutable bool available = true;
+
+    bool withLiveLeases(absl::FunctionRef<bool()> visit) const
+    {
+        release();
+        const bool accepted = parent ? parent->withLiveLeases(visit) : visit();
+        if (!accepted)
+            available = (!parent || parent->available) && reacquire();
+        return accepted;
+    }
+    // Suspend trace leases before a real placement attempt and recover the rejected suffix if still free.
+    // Called by both directional traces and recursively by each active hop.
+};
+
 // Own endpoint decisions for forward sink docking and backward driver takeoff.
 // The trace retains route traversal, leases, and deadend proof.
 // Carry terminal nodes and the fixed suffix into the reverse source walk.
@@ -369,6 +389,7 @@ struct BackwardTerminalIngress
     int pin;
     std::vector<BackwardTerminalNode> nodes;
     std::vector<fpga::Wire> suffix;
+    const TracePathLeases *trace_leases = nullptr;
 };
 
 
@@ -491,7 +512,14 @@ struct RouteEndpoints
 
     struct DriverStateScope
     {
-        std::vector<std::pair<fpga::Tile *, fpga::CBState>> saved;
+        struct Snapshot
+        {
+            fpga::Tile *tile;
+            fpga::CBState live;
+            std::array<NodeMask, 4> released;
+        };
+        std::vector<Snapshot> saved;
+        bool active = true;
         // Present the caller's explicit driver view only at the RouteEndpoints boundary.
         // Called by RouteEndpoints::visitLeasedIngress().
         // Every saved state belongs to a different Tile whose leases must be installed.
@@ -500,6 +528,9 @@ struct RouteEndpoints
         // Called on scope exit in RouteEndpoints::visitLeasedIngress().
         // Restore operations follow the reverse order of the saved Tile states.
         ~DriverStateScope();
+
+        void release();
+        void reapply();
     };
 
     struct TerminalLeaseScope
@@ -510,6 +541,7 @@ struct RouteEndpoints
         // Called on scope exit in RouteEndpoints::visitLeasedIngress().
         // Each lease refers to a specific Tile, node type and bit.
         ~TerminalLeaseScope();
+        void release();
     };
 
     // Access the exact typed occupancy bit used by an ingress path.
@@ -619,6 +651,9 @@ struct RouteEndpoints
     std::optional<fpga::Rect> placement_extent;
     // Start a retried Moving search at a deeper pass with the same search limits.
     size_t initial_moving_depth = 0;
+    // A reached sink path can finish its whole move before the Forward search unwinds.
+    std::function<bool(std::span<const fpga::Wire>, size_t, bool &)> commit_reached_sink;
+    bool commit_reached_driver = false;
     // The Moving reporter classifies every reached candidate and checks
     // placement eligibility before trying to pack it.
     bool inspect_ineligible_arrivals = false;
@@ -782,14 +817,16 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const TakeoffPathAccept &accept_prefix = {},
                            BackwardResolveIndex *incoming = nullptr,
                            RouteOvershoot overshoot = {},
-                           size_t max_hops = std::numeric_limits<size_t>::max());
+                           size_t max_hops = std::numeric_limits<size_t>::max(),
+                           const TakeoffPathAccept &finish_prefix = {});
 
 // Prove a single free JUMP to an exact reverse DST on a distant Crossbar.
 // Called by TraceRouteBackward::tryForwardJoin() when an incoming SRC is on the mapped driver's Tile.
 bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
     fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
     size_t &expansions_left, const BackwardTakeoffCancel *cancel,
-    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot);
+    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot,
+    const TakeoffPathAccept &finish_prefix = {});
 
 // Exact physical predecessors for the numeric reverse trace.
 // Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in

@@ -29,6 +29,7 @@ struct TraceRouteBackward
 {
     using TerminalIngress = BackwardTerminalIngress;
     using RetainedCandidate = absl::FunctionRef<bool(size_t, const std::vector<fpga::Wire> &)>;
+    using ReachedDriver = absl::FunctionRef<bool(const BackwardTakeoffRoute &)>;
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
@@ -37,6 +38,7 @@ struct TraceRouteBackward
     const RouteLandingOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
     const RetainedCandidate *accept_retained_candidate = nullptr;
+    const ReachedDriver *try_reached_driver = nullptr;
     size_t *moving_work_left = nullptr;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;
     size_t max_expansions = 32768;
@@ -78,6 +80,7 @@ struct TraceRouteBackward
 
         std::array<Bit, 4> bits{};
         size_t count = 0;
+        bool leased = true;
 
         // Reserve an available node bit and remember which mask this hop changed.
         // Called by TraceRouteBackward::next().
@@ -96,14 +99,11 @@ struct TraceRouteBackward
         // The recorded bits can belong to different masks and must be cleared on their owning Tiles.
         ~HopLeases()
         {
-            while (count)
-            {
-                const auto bit = bits[--count];
-                bit.mask->clearBit(bit.node);
-            }
-
+            release();
         }
 
+        void release();
+        bool reacquire();
     };
 
     // Write the one accepted or diagnostic route into its caller-owned buffer.
@@ -213,7 +213,7 @@ struct TraceRouteBackward
                         size_t &remaining_expansions, size_t *takeoff_work_left,
                         RouteSearchBudget *root_budget, BackwardResolveIndex &index,
                         size_t nearby_takeoff_limit, size_t takeoff_hops,
-                        BridgeTakeoffWork *bridge_work);
+                        BridgeTakeoffWork *bridge_work, const TracePathLeases *trace_leases);
 
     struct RetainedBounds
     {
@@ -237,7 +237,11 @@ struct TraceRouteBackward
               size_t nearby_takeoff_limit,
               BackwardTakeoffStateView *path_states,
               BridgeTakeoffWork *bridge_work = nullptr,
-              BackwardRouteDepth *route_depth = nullptr);
+              BackwardRouteDepth *route_depth = nullptr,
+              const TracePathLeases *trace_leases = nullptr);
+
+    bool acceptReachedDriver(const BackwardTakeoffRoute &route, RouteSearchBudget *budget,
+                             const TracePathLeases *trace_leases, bool &retry_position) const;
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -248,7 +252,8 @@ struct TraceRouteBackward
                            const TerminalIngress &ingress,
                            RouteSearchBudget *probe_parent_budget,
                            const RoutePlacementBounds *placement_bounds,
-                           const BackwardResolveSource *known_source = nullptr);
+                           const BackwardResolveSource *known_source = nullptr,
+                           const TracePathLeases *trace_leases = nullptr);
 
     // Bind the attempt context once at RouteEndpoints's ingress boundary.
     struct IngressVisitor
@@ -309,6 +314,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     RouteOvershoot overshoot = {},
     size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop,
     size_t hop_limit = std::numeric_limits<size_t>::max(),
-    bool prefer_shallow_placement = false, size_t initial_moving_depth = 0);
+    bool prefer_shallow_placement = false, size_t initial_moving_depth = 0,
+    const TraceRouteBackward::ReachedDriver *try_reached_driver = nullptr);
 
 } // namespace pnr

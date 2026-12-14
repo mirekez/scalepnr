@@ -239,7 +239,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     {
         done = source_moving
             ? router.moveUnfinishedTrunk(task, &affected, &reason, nullptr, &moved)
-            : router.moveUnfinishedCell(task, &affected, &task, &reason,
+            : router.moveSinkAndReconnect(task, &affected, &task, &reason,
                                         false, nullptr, open ? nullptr : &parent_failure);
     }
 

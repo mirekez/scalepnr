@@ -48,7 +48,7 @@ static void checkOutputProbeBeforeSinkRelocation(bool admitted)
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool completed = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    const bool completed = router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason);
     require(completed, reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= 32784, "the old output placement consumed " +

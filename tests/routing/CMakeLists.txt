@@ -5,6 +5,14 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 find_program(SCALEPNR_YOSYS NAMES yosys HINTS "${CMAKE_SOURCE_DIR}/.conda/bin" REQUIRED)
 set(designs "${CMAKE_CURRENT_SOURCE_DIR}/../placing")
+add_test(NAME routing.replay.1k.map_reduce_driver_move
+    COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/replay/map_reduce_driver_move.py"
+        --scalepnr $<TARGET_FILE:scalepnr>
+        --work "${CMAKE_CURRENT_BINARY_DIR}/replay/map_reduce_driver_move")
+set_tests_properties(routing.replay.1k.map_reduce_driver_move PROPERTIES
+    TIMEOUT 600 LABELS "routing;replay;1k" RESOURCE_LOCK routing_artix7_memory)
+
 foreach(size 1k 5k 10k 30k 50k 80k 100k)
     foreach(variant "" "2clk/")
         file(READ "${designs}/${size}/${variant}manifest.json" manifest)

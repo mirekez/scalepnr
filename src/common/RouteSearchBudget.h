@@ -60,6 +60,26 @@ struct RouteSearchBudget
         // Stop charging elapsed time once routing has entered failure reporting.
         // Called by RouteDesign::failRouting().
 
+        template <typename Write>
+        static void writeDiagnosticSnapshot(Write write)
+        {
+            auto *connection = active;
+            if (!connection || connection->deadline == Clock::time_point{})
+            {
+                write();
+                return;
+            }
+
+            const auto started = Clock::now();
+            const auto deadline = connection->deadline;
+            write();
+            const auto finished = Clock::now();
+            if (started < deadline && finished >= started)
+                connection->deadline += finished - started;
+        }
+        // Exclude explicitly requested snapshot I/O from the live connection budget.
+        // Called by RouteDesign::driverMoving() before its selected diagnostic attempt.
+
     private:
         friend struct RouteSearchBudget;
         inline static thread_local Connection *active = nullptr;

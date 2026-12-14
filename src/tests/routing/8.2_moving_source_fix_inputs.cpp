@@ -2,6 +2,7 @@
 #include "MovingLimits.h"
 #include "on_return.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -256,7 +257,7 @@ void checkPublishedDriverAsSink(bool backward)
     std::string reason;
     const bool complete = backward
         ? router.moveUnfinishedTrunk(nested, nullptr, &reason)
-        : router.moveUnfinishedCell(nested, nullptr, &nested, &reason);
+        : router.moveSinkAndReconnect(nested, nullptr, &nested, &reason);
     require(!complete && driver.coord == old && !router.routeTaskIsComplete(nested),
             "a nested input moved the driver of its enclosing route: " + reason);
     expectPath(mesh.route(enclosing), published);
@@ -290,6 +291,45 @@ void checkRetargetedSource()
     mesh.audit();
 }
 
+void checkCurrentDriverThenRelocate()
+{
+    Mesh mesh;
+    const Coord current{2, 4}, selected{4, 6}, sink{7, 4}, upstream{2, 8};
+    auto &driver = mesh.cell(current, "driver", {{"I0", false}, {"O", true}}, true);
+    auto &input_driver = mesh.cell(upstream, "upstream", {{"O", true}});
+    auto &load = mesh.cell(sink, "load", {{"I0", false}});
+    input_driver.outline.fixed = load.outline.fixed = true;
+    mesh.packable(selected);
+    auto &trigger = mesh.net(driver, "O", load, "I0", "trigger");
+    auto &input = mesh.net(input_driver, "O", driver, "I0", "input");
+    auto task = mesh.task(trigger, driver, load);
+    const auto refused = mesh.line({current, sink});
+    const auto expected = mesh.line({selected, sink}, output_local, input_local, 1);
+    const auto expected_input = mesh.line({upstream, selected});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.route_suffix_depth_limit = 1;
+    std::string reason;
+    require(router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    require(driver.coord == selected && load.coord == sink,
+            "the driver did not relocate after its original input failed to reconnect");
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+    {
+        return decision.contains("MOVING_DRIVER_RESUME net=\"" + task.net_name + "\" current_site=true");
+    }), "the current driver rejection did not return to the reached-route search");
+    // Identify rejection inside the shared placement continuation.
+    // Called by any_of() to inspect the Moving decisions.
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(mesh.task(input, input_driver, driver)), expected_input);
+    require(!mesh.tile(current).cb.src_busy.nodes.testBit(refused[1].jump) &&
+            router.pending_route_todo.empty(),
+            "the rejected driver candidate kept its Takeoff or queued an input");
+    mesh.audit();
+}
+// Continue from a rejected current site to a reached replacement under one placement allowance.
+// Called by case82() to check the same continuation handles the placed and relocated driver.
+
 } // namespace
 
 // Finish recursive inputs and connect feedback to an active driver in place.
@@ -297,6 +337,7 @@ void checkRetargetedSource()
 void case82()
 {
     checkRecursiveInputs();
+    checkCurrentDriverThenRelocate();
     checkPackedInputReservations();
     checkActiveFeedbackDriver(true);
     checkActiveFeedbackDriver(false);

@@ -26,7 +26,7 @@ void case797()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, false);
     std::string reason;
-    const bool connected = router.moveUnfinishedCell(request, nullptr, nullptr, &reason);
+    const bool connected = router.moveSinkAndReconnect(request, nullptr, nullptr, &reason);
     require(connected && enclosing.finish(connected), "the destination move missed the free wider route: " + reason);
     require(request.from->coord == source && request.to->coord == sink,
             "the destination moved despite a free wider Takeoff at the existing placement");

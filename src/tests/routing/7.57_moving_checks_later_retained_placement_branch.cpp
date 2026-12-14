@@ -44,7 +44,7 @@ void case757()
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(work(Engine::moving_destination) - before <= 2 * full_search_states_per_hop + 120,
             "the first retained branch consumed the initial placement work for the later branch");

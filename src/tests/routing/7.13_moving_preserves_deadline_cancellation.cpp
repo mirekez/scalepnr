@@ -20,26 +20,27 @@ namespace
 
 // Expire the routing stage on a selected Moving trace event.
 // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
-// checkDeadlineOnPlacementAnchor().
+// and checkDeadlineDuringPlacement().
 class ExpireOnMovingTrace : public std::streambuf
 {
 public:
-    enum class Trigger { nested_task, placement_anchor };
+    enum class Trigger { nested_task, placement_anchor, fixed_retrace_end };
 
 private:
     pnr::RouteDesign &router;
     std::streambuf *previous;
     std::string_view connection_name;
     Trigger trigger;
-    bool expired = false;
-    std::string task_timing_line;
+    bool folded_sink = false;
+    std::string trace_line;
 
 public:
+    bool expired = false;
     bool transit_after_expiration = false;
 
     // Observe the existing trace stream while the regression runs.
     // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
-    // checkDeadlineOnPlacementAnchor().
+    // and checkDeadlineDuringPlacement().
     explicit ExpireOnMovingTrace(pnr::RouteDesign &route,
                                  std::string_view connection_name,
                                  Trigger trigger)
@@ -52,14 +53,17 @@ public:
 
 private:
     // Expire the stage at the selected trace line and detect transit after expiration.
-    // Called by xsputn() for connection traces and observeTaskTiming() for nested task traces.
+    // Called by xsputn() for anchors and observeTraceCharacter() for complete lines.
     void observeTrace(std::string_view line)
     {
         transit_after_expiration |= expired && line.starts_with("FORWARD_STATE ");
+        folded_sink |= line.starts_with("FORWARD_FOLD_SINK ");
         const bool expire =
             (trigger == Trigger::nested_task && line.starts_with("TASK_TIME_BEGIN ") &&
                 line.contains("phase=\"routeNetTask\"") && line.contains(connection_name)) ||
-            (trigger == Trigger::placement_anchor && line.starts_with("FORWARD_ANCHOR "));
+            (trigger == Trigger::placement_anchor && line.starts_with("FORWARD_ANCHOR ")) ||
+            (trigger == Trigger::fixed_retrace_end && line.starts_with("FORWARD_END ") &&
+                line.ends_with(" success=1") && folded_sink);
         if (expire)
         {
             expired = true;
@@ -68,28 +72,28 @@ private:
         }
     }
 
-    // Assemble the nested input timing line, which stdout writes in several pieces.
-    // Called by xsputn() and overflow() when the nested task trace is selected.
-    void observeTaskTiming(char character)
+    // Assemble a trace line that stdout writes in several pieces.
+    // Called by xsputn() and overflow() for the nested task and fixed retrace traces.
+    void observeTraceCharacter(char character)
     {
         if (character == '\n')
         {
-            observeTrace(task_timing_line);
-            task_timing_line.clear();
+            observeTrace(trace_line);
+            trace_line.clear();
         }
         else
-            task_timing_line += character;
+            trace_line += character;
     }
 
     // Observe and forward each fragment of the selected Moving trace.
     // Called by std::cout when Moving writes a string.
-    // Task timing can contain partial lines, including quoted strings, and must be assembled in arrival order.
+    // Task timing and retrace results can arrive in pieces, so read their characters in order.
     std::streamsize xsputn(const char *data, std::streamsize size) override
     {
         const std::string_view line(data, static_cast<size_t>(size));
-        if (trigger == Trigger::nested_task)
+        if (trigger != Trigger::placement_anchor)
             for (const char character : line)
-                observeTaskTiming(character);
+                observeTraceCharacter(character);
         else
             observeTrace(line);
         return previous->sputn(data, size);
@@ -102,8 +106,8 @@ private:
         if (traits_type::eq_int_type(value, traits_type::eof()))
             return traits_type::not_eof(value);
         const char character = traits_type::to_char_type(value);
-        if (trigger == Trigger::nested_task)
-            observeTaskTiming(character);
+        if (trigger != Trigger::placement_anchor)
+            observeTraceCharacter(character);
         return previous->sputc(character);
     }
 };
@@ -155,7 +159,7 @@ void checkDeadlineAfterPublishedMove()
     router.moving_stage = true;
     ExpireOnMovingTrace expire(router, "deadline_input", ExpireOnMovingTrace::Trigger::nested_task);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    const bool complete = router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
             "a nested input reported a hard failure instead of returning the expired stage: " + reason);
     require(sink.coord == selected && driver.coord == driver_new,
@@ -205,7 +209,7 @@ void checkDeadlineOnNestedOutput()
     router.moving_stage = true;
     ExpireOnMovingTrace expire(router, "deadline_output", ExpireOnMovingTrace::Trigger::nested_task);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    const bool complete = router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
             "the parent move reported completion after its output expired: " + reason);
     require(reason.contains("recursive output") && reason.contains(output_task.net_name),
@@ -226,7 +230,7 @@ void checkDeadlineOnNestedOutput()
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("DEADLINE_TASK") &&
-               event.contains("operation='moveUnfinishedCell'") &&
+               event.contains("operation='moveSinkAndReconnect'") &&
                event.contains(trigger_task.net_name) &&
                event.contains("moving_destination_expanded=") &&
                !event.contains("moving_destination_expanded=0");
@@ -236,9 +240,7 @@ void checkDeadlineOnNestedOutput()
 // Expire the output's placed probe and verify the engine counts for both active scopes.
 // Called by case713() after checking cancellation inside recursive Moving Trunks.
 
-// Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
-// Called by case713() to check forward transit cancellation.
-void checkDeadlineOnPlacementAnchor()
+void checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger trigger)
 {
     Mesh mesh;
     const Coord source{0, 3}, old{9, 3}, selected{4, 3};
@@ -266,17 +268,26 @@ void checkDeadlineOnPlacementAnchor()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnMovingTrace expire(router, "deadline_placement", ExpireOnMovingTrace::Trigger::placement_anchor);
+    ExpireOnMovingTrace expire(router, "deadline_placement", trigger);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
+    require(expire.expired, "the fixture did not reach the selected deadline boundary");
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
             "the placement trace did not return the expired stage: " + reason);
     require(!expire.transit_after_expiration,
             "the placement trace still expanded Crossbar states after the stage deadline");
     require(sink.coord == old && !router.routeTaskIsComplete(task),
             "the expired placement trace moved the sink or completed its binding");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("DEADLINE_TASK") &&
+               event.contains("operation='Moving forward placement'") &&
+               event.contains("complete=false");
+    }), "the deadline did not identify the unfinished placement search");
     mesh.audit();
 }
+// Expire a sink placement at its first anchor or after its successful fixed retrace.
+// Called by case713() to check forward cancellation and the boundary before publishing a move.
 
 // Return an expired Moving destination attempt to the stage scheduler for its timeout report.
 // Called by case713() to check cancellation before publishing a placement.
@@ -460,7 +471,8 @@ void case713()
     checkDeadlineAfterPublishedMove();
     checkDeadlineBeforePlacement();
     checkDeadlineOnNestedOutput();
-    checkDeadlineOnPlacementAnchor();
+    checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger::placement_anchor);
+    checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger::fixed_retrace_end);
     checkFanoutDeadlineBeforeDispatch();
     checkConnectionDeadlineInNestedSearch();
 }

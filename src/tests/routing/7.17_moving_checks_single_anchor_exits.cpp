@@ -60,7 +60,7 @@ void checkSingleAnchorExit(bool retained_branch)
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = mesh.router.moveUnfinishedCell(request, nullptr, &request, &reason);
+    const bool complete = mesh.router.moveSinkAndReconnect(request, nullptr, &request, &reason);
     require(complete, "the later free exit can Ground at a legal placement: " + reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= 8, std::string(retained_branch ? "retained DST" : "driver LOCAL") +

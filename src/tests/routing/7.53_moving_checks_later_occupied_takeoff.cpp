@@ -62,7 +62,7 @@ void checkPlacementAfterOccupiedTakeoff()
     router.moving_stage = router.route_preemption_enabled = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool moved = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(moved, reason);
     require(task.to->coord == selected && router.routeTaskIsComplete(task),
             "the later occupied landing did not reach the packable sink");
@@ -102,7 +102,7 @@ void checkUnreplaceableTakeoff()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     std::string reason;
-    const bool moved = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(moved, reason);
     require(task.to->coord == later && router.routeTaskIsComplete(task),
             "Moving did not try the next packable destination after a refused Takeoff");
@@ -143,7 +143,7 @@ void checkOccupiedPlacementBounds()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     std::string reason;
-    const bool moved = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(moved, reason);
     require(task.to->coord == selected && router.routeTaskIsComplete(task),
             "Moving accepted the out-of-bounds first landing");

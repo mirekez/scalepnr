@@ -27,4 +27,4 @@ ctest --test-dir build -R '^routing\.synth\.1k\.stencil_mesh$' --output-on-failu
 
 ## History
 
-Introduced for the 1k single-clock routing tier.
+Introduced for the 1k single-clock tier. A Moving destinations timeout led to the regression for reconnecting a reserved input during a nested move.

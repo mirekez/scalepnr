@@ -187,7 +187,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   bool stopped_on_grandchild = false;
   try
   {
-    done = destination ? router.moveUnfinishedCell(root,&affected,&root,&reason)
+    done = destination ? router.moveSinkAndReconnect(root,&affected,&root,&reason)
                        : router.moveUnfinishedTrunk(root,&affected,&reason);
   }
   catch (const std::runtime_error &error)

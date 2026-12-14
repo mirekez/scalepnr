@@ -258,7 +258,7 @@ struct PlaceDesign
                                        size_t max_anchor_cells_per_pass = 64);
     void placeDesign(std::list<Referable<RegBunch>>& bunch_list,
                      std::unordered_map<RegBunch*, RegBunch*>* shared_reservations = nullptr);
-    void recurseDrawDesign(rtl::Inst& inst, RegBunch* bunch, int depth = 0);
+    void drawConnectedPlacement(rtl::Inst& root, RegBunch* bunch);
     png_draw image;
 };
 

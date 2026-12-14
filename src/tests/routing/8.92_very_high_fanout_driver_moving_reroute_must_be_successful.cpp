@@ -135,7 +135,7 @@ void case892()
     const auto start = scalepnr::ElapsedClock::now();
     try
     {
-        moved = router.moveUnfinishedCell(trigger, nullptr, &trigger, &reason);
+        moved = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     }
     catch (const std::exception &)
     {

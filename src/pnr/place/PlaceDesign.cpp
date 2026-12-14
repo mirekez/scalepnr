@@ -1,6 +1,7 @@
 #include "ElapsedClock.h"
 #include "PlaceDesign.h"
 #include <stdexcept>
+#include "DesignImage.h"
 #include "Device.h"
 #include "Tech.h"
 #include "on_return.h"
@@ -3447,7 +3448,7 @@ void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list,
             mesh_height*aspect_y*image_zoom);
         image.clear();
         for (auto& bunch : bunch_list) {
-            recurseDrawDesign(*bunch.reg, &bunch);
+            drawConnectedPlacement(*bunch.reg, &bunch);
         }
         image.write("place_output.png");
     }
@@ -3735,49 +3736,11 @@ PlaceTimingRefinement PlaceDesign::refineTiming(
     return refinement;
 }
 
-void PlaceDesign::recurseDrawDesign(rtl::Inst& inst, RegBunch* bunch, int depth)
+// Paint the primitive input cone and child bunches of one placement root.
+// Called by PlaceDesign::placeDesign() and 12.1_incremental_placement_draws_deep_inputs.cpp.
+void PlaceDesign::drawConnectedPlacement(rtl::Inst& root, RegBunch* bunch)
 {
-    if (inst.mark == travers_mark /*&& bunch == nullptr*/) {
-        return;
-    }
-    inst.mark = travers_mark;
-
-    if (inst.cell_ref->type.find("BUF") != std::string::npos) {
-        image.set_pixel(inst.outline.x*aspect_x*image_zoom, inst.outline.y*aspect_y*image_zoom, 0, 255, 255, 255);
-    }
-    else if (inst.cell_ref->type.find("LUT") != std::string::npos) {
-        image.set_pixel(inst.outline.x*aspect_x*image_zoom, inst.outline.y*aspect_y*image_zoom, 0, 255, 0, 255);
-    }
-    else {
-        image.set_pixel(inst.outline.x*aspect_x*image_zoom, inst.outline.y*aspect_y*image_zoom, 0, 0, 255, 255);
-    }
-
-//    std::print("set_property LOC SLICE_X{}Y{} [get_cells {}]\n", (int)(inst.outline.x*aspect_x*aspect_x/10), (int)(inst.outline.y*aspect_y*aspect_y/10), inst.makeName(1000));
-
-    for (auto& conn : std::ranges::views::reverse(inst.conns)) {
-        rtl::Conn* curr = &conn;
-        if (curr->port_ref->type == rtl::Port::PORT_IN) {
-            if (tech->check_clocked(curr->inst_ref->cell_ref->type, curr->port_ref->name)) {  // excluding clock ports
-                continue;
-            }
-
-            curr = curr->follow();
-            if (!curr || !curr->inst_ref->cell_ref->module_ref->is_blackbox || curr->port_ref->is_global) {  // after BUFs (can be something?)
-                continue;
-            }
-
-            rtl::Inst* peer = curr->inst_ref.peer;
-
-            if (peer->mark != travers_mark) {
-//                peer->mark = travers_mark;
-                recurseDrawDesign(*peer, nullptr, depth + 1);
-            }
-        }
-    }
-
-    if (bunch) {
-        for (auto& subbunch : bunch->sub_bunches) {
-            recurseDrawDesign(*subbunch.reg, &subbunch, depth + 1);
-        }
-    }
+    visitDesignImageInstances(*tech, root, bunch, travers_mark, [&](const rtl::Inst& inst) {
+        drawDesignImageCell(image, inst, aspect_x, aspect_y, image_zoom);
+    });
 }

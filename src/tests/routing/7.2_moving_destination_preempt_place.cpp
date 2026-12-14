@@ -71,7 +71,7 @@ void checkTakeoffGrounding(Grounding grounding)
     m.router.moving_stage = true;
     m.router.route_preemption_enabled = true;
     std::string reason;
-    const bool completed = m.router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool completed = m.router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(completed, reason);
     require(sink.coord == selected && m.router.route_stats.preempt_success == 1,
             "occupied Takeoff did not lead to the proposed placement");

@@ -66,7 +66,7 @@ void case718()
 
     std::string reason;
     std::vector<Task> moved;
-    const bool complete = router.moveUnfinishedCell(trigger, &moved, &trigger, &reason);
+    const bool complete = router.moveSinkAndReconnect(trigger, &moved, &trigger, &reason);
     require(complete && sink.coord == selected,
             "Moving missed the legal alternate Takeoff: " + reason);
     expectPath(mesh.route(trigger), expected);

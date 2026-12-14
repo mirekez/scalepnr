@@ -2827,7 +2827,7 @@ void moving_destination_commits_forward_grounding(
         }
 
     pnr::RouteDesign::MovingConnectionFailure parent_failure;
-    bool moved = router.moveUnfinishedCell(move_task, &tasks, &task, &reason, replay,
+    bool moved = router.moveSinkAndReconnect(move_task, &tasks, &task, &reason, replay,
                                            nullptr, support_blocked ? &parent_failure : nullptr);
     if (support_blocked)
         require(!router.route_stage_failed && parent_failure.published_move && parent_failure.task &&

@@ -338,7 +338,7 @@ struct RouteDesign
         std::vector<fpga::Tile::RoutedBinding> cuts;
 
         // Associate cuts with the routing request responsible for repairing them.
-        // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+        // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect(),
         // RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedDestination(),
         // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
         // RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and
@@ -350,7 +350,7 @@ struct RouteDesign
         // Called by RouteSearchBudget::Connection when its deadline expires.
         static void failConnectionTimeout(void *request);
         // Close the watchdog attempt after the requester and its cut repairs have finished.
-        // Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+        // Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect(),
         // RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedDestination(),
         // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
         // RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and
@@ -361,7 +361,7 @@ struct RouteDesign
         // Called by RouteDesign::ActiveRouteRequest::finish() and RouteDesign::routeWithDriverMoving().
         // Each typed edge and its individual lease must be published to its original binding.
         // Repair every cut or unroute the failed net for ordinary routing.
-        // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+        // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect(),
         // RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedDestination(),
         // RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving(),
         // RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(), RouteDesign::routeFanoutTask(),
@@ -679,7 +679,7 @@ struct RouteDesign
     // Called by moveInputSources() and rerouteMovedOutputs() after Repair returns.
     bool reconnectPlacedConnection(RouteTask &task, route_detail::MovingForwardProbe probe);
     // Restore the outputs disrupted when their driver was moved.
-    // Called by routeWithDriverMoving() and moveUnfinishedCell().
+    // Called by routeWithDriverMoving() and moveSinkAndReconnect().
     bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                              MovingConnectionFailure &failure);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
@@ -736,10 +736,9 @@ struct RouteDesign
     // fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
     // 7.16_start_fanouts_from_retained_trunks.cpp.
     void routeDesign(std::list<Referable<RegBunch>> &bunch_list);
-    // Traverse the design to draw placed instances and routed connections.
-    // Called by RouteDesign::recurseDrawDesign() and RouteDesign::routeDesign().
-    void recurseDrawDesign(rtl::Inst &inst, RegBunch *bunch, bool place,
-                           int depth = 0);
+    // Paint routed wires or primitive placements for one connected bunch.
+    // Called by RouteDesign::routeDesign() and 12.1_incremental_placement_draws_deep_inputs.cpp.
+    void drawConnectedRouting(rtl::Inst &root, RegBunch *bunch, bool draw_placements);
     // Connect placed driver and sink ports through dedicated resources or the routing fabric.
     // Called by RouteDesign::routeNetTaskImpl().
     bool routePlacedConnection(
@@ -821,23 +820,14 @@ struct RouteDesign
                                  const std::string &from_port,
                                  std::vector<RouteTask> &tasks, bool fanout,
                                  bool include_empty_bindings, bool repair_cuts);
-    // Route an unfinished input at a new sink placement with blocking route repair.
-    // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::routeMovingConnections(), with
-    // calls in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
-    // 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
-    // 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_inter_tile_jump.cpp,
-    // destination_direct_move.cpp, destination_input_order.cpp,
-    // destination_input_preemption.cpp, destination_output_island.cpp, destination_triangle.cpp,
-    // moving_completed_retirement.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
-    // moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and
-    // routing_puzzle.cpp.
-    bool moveUnfinishedCell(const RouteTask &task,
-                            std::vector<RouteTask> *moved_tasks = nullptr,
-                            const RouteTask *trigger_task = nullptr,
-                            std::string *fail_reason = nullptr,
-                            bool replay_failed_candidates = false,
-                            bool *already_complete = nullptr,
-                            MovingConnectionFailure *parent_failure = nullptr);
+    // Route an input by moving its sink and reconnecting affected inputs and outputs.
+    bool moveSinkAndReconnect(const RouteTask &task,
+                              std::vector<RouteTask> *moved_tasks = nullptr,
+                              const RouteTask *trigger_task = nullptr,
+                              std::string *fail_reason = nullptr,
+                              bool replay_failed_candidates = false,
+                              bool *already_complete = nullptr,
+                              MovingConnectionFailure *parent_failure = nullptr);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -994,14 +984,13 @@ struct RouteDesign
         bool driver_stays_placed = false;
     };
 
-    // Trace to a legal destination placement and route the trigger.
-    // Called by RouteDesign::moveUnfinishedCell().
+    using FinishSinkPlacement = absl::FunctionRef<bool(MovedRouteConnections &, const std::vector<RouteTask> &)>;
+    // Trace forward to a legal sink and finish its incident routes at the reached position.
+    // Called by RouteDesign::moveSinkAndReconnect().
     bool sinkMoving(
-        const RouteTask &task, std::vector<RouteTask> *moved_tasks,
-        const RouteTask *trigger_task, std::string *fail_reason,
+        const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
-        MovedRouteConnections &connections, const std::string &recursive_connection_failure,
-        std::vector<fpga::Wire> &last_placement_trace);
+        const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement);
 
     struct TrunkSinkMove;
     enum class DriverPlacementSearch
@@ -1010,15 +999,19 @@ struct RouteDesign
         current_site_probe,
         held_endpoints
     };
+    struct ReachedDriverPlacement;
+    using FinishDriverPlacement = absl::FunctionRef<bool(MovedRouteConnections &)>;
     // Trace backward to the mapped driver or a legal replacement placement.
     // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
     bool driverMoving(
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move,
-        MovedRouteConnections &connections, const std::string &recursive_input_failure,
+        MovedRouteConnections &connections,
         bool allow_sink_move, DriverPlacementSearch placement_search,
-        std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_grounding_probe_work = nullptr);
+        std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_grounding_probe_work = nullptr,
+        const FinishDriverPlacement *finish_candidate = nullptr, size_t *placements_left = nullptr,
+        const ReachedDriverPlacement *reached = nullptr);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink().

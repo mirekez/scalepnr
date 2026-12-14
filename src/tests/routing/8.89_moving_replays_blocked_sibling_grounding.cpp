@@ -1,8 +1,10 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "RouteHelpers.h"
 #include "RouteTaskObserver.h"
 
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <utility>
 
@@ -12,21 +14,47 @@ namespace
 {
 constexpr fpga::Coord original_site{61, 71};
 constexpr fpga::Coord stranded_site{52, 88};
-constexpr fpga::Coord selected_site{52, 86};
-constexpr fpga::Coord sink_crossbar{53, 86};
-constexpr int selected_slot = 143;
-constexpr int sibling_local = 122;
-constexpr int arrival = 244;
-
-// Check that Moving still owns the sibling's arrival and pin during the first input reconnection.
-// Called by the case889() routing observer before and after I0.
-bool siblingGroundingHeld(fpga::Tile &crossbar)
+struct SiblingGrounding
 {
-    return crossbar.cb.dst_busy.nodes.testBit(arrival) &&
-           crossbar.cb.local_busy.nodes.testBit(sibling_local) &&
-           crossbar.isPinNodeLeased(sibling_local) &&
-           fpga::findNetOwnersByNode(crossbar, fpga::CB_NODE_DST, arrival).empty();
+    fpga::Tile *crossbar;
+    int local;
+    int arrival;
+
+    bool held() const
+    {
+        return crossbar->cb.dst_busy.nodes.testBit(arrival) &&
+               crossbar->cb.local_busy.nodes.testBit(local) && crossbar->isPinNodeLeased(local) &&
+               fpga::findNetOwnersByNode(*crossbar, fpga::CB_NODE_DST, arrival).empty();
+    }
+    // Identify a temporary Grounding lease for which no routed branch owns the arrival.
+    // Called when finding the reserved I5 Grounding and after I0 reconnection.
+};
+
+std::vector<SiblingGrounding> findReservedSiblingGroundings(rtl::Inst &cell)
+{
+    using namespace pnr::route_detail;
+    std::vector<SiblingGrounding> reserved;
+    for (auto *crossbar : routeTileCandidates(cell, "I5", false))
+    {
+        const auto locals = routeTileInputNodes(*crossbar, cell, "I5");
+        locals.for_each_set_bit([&](int local)
+        {
+            if (!crossbar->isPinNodeLeased(local))
+                return false;
+            for (const auto &entry : pnr::localSearchEntries(*crossbar->cb_type, local))
+            {
+                const SiblingGrounding candidate{crossbar, local, entry.dst};
+                if (candidate.held())
+                    reserved.push_back(candidate);
+            }
+            return false;
+        });
+    }
+    return reserved;
 }
+// Locate the provisional arrivals compatible with I5's reserved pin at the reached driver position.
+// Called by the case889() routing observer before I0.
+// The mapped pin can be on any attached Crossbar and have several possible DST entries.
 } // namespace
 
 void case889()
@@ -42,14 +70,15 @@ void case889()
                 move.from->coord == original_site && move.from->pos == 135,
             "checkpoint must precede the captured 29509 relocation");
     auto &cell = *move.from;
-    auto &crossbar = *checkpoint.device.getTile(sink_crossbar.x, sink_crossbar.y);
-
     bool reproduced_candidate = false;
     bool tried_stranded_inputs = false;
-    bool reserved_before_i0 = false;
+    std::vector<SiblingGrounding> provisional_groundings;
+    std::optional<SiblingGrounding> reservation;
+    fpga::Coord observed_site;
+    int observed_pos = -1;
     bool reserved_after_i0 = false;
     bool i0_completed = false;
-    bool handed_to_i5 = false;
+    bool reserved_before_i0 = false;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (cell.coord == stranded_site && cell.pos == 7)
@@ -58,20 +87,35 @@ void case889()
                 task.from == &cell && task.to == move.to && task.to_port == move.to_port;
             tried_stranded_inputs |= entering && task.to == &cell && operation == "routeNetTask";
         }
-        if (cell.coord != selected_site || cell.pos != selected_slot ||
-            task.to != &cell || operation != "routeNetTask")
+        if (task.to != &cell || operation != "routeNetTask")
             return;
-        if (entering && task.to_port == "I5")
-            handed_to_i5 = !crossbar.cb.dst_busy.nodes.testBit(arrival) &&
-                           !crossbar.isPinNodeLeased(sibling_local);
-        if (task.to_port != "I0")
-            return;
-        if (entering)
-            reserved_before_i0 = siblingGroundingHeld(crossbar);
-        else
+        if (entering && task.to_port == "I0")
         {
-            reserved_after_i0 = siblingGroundingHeld(crossbar);
-            i0_completed = router.routeTaskIsComplete(task);
+            provisional_groundings = findReservedSiblingGroundings(cell);
+            reserved_before_i0 = !provisional_groundings.empty();
+            observed_site = cell.coord;
+            observed_pos = cell.pos;
+            reservation.reset();
+        }
+        if (entering && task.to_port == "I5" && cell.coord == observed_site && cell.pos == observed_pos)
+        {
+            const auto handed_off = std::ranges::find_if(provisional_groundings, [](const auto &candidate)
+            {
+                return !candidate.crossbar->cb.dst_busy.nodes.testBit(candidate.arrival) &&
+                       !candidate.crossbar->isPinNodeLeased(candidate.local);
+            });
+            if (handed_off != provisional_groundings.end())
+                reservation = *handed_off;
+        }
+        if (!entering && task.to_port != "I5")
+        {
+            // Another packed input can have a distinct provisional DST that also reaches the I5 pin.
+            std::erase_if(provisional_groundings, [](const auto &candidate) { return !candidate.held(); });
+            if (task.to_port == "I0")
+            {
+                reserved_after_i0 = !provisional_groundings.empty();
+                i0_completed = router.routeTaskIsComplete(task);
+            }
         }
     };
     // Observe the rejected candidate and the sibling's leases around I0 at the accepted placement.
@@ -88,22 +132,26 @@ void case889()
     require(completed, "the captured move did not complete: " + reason);
     require(reproduced_candidate && !tried_stranded_inputs,
             "Moving began routing at the candidate without compatible free Grounding");
-    require(cell.coord == selected_site && cell.pos == selected_slot &&
-                i0_completed && reserved_before_i0 && reserved_after_i0 && handed_to_i5,
-            "I0 did not finish while preserving the reserved I5 Grounding");
+    require(cell.coord == observed_site && cell.pos == observed_pos && i0_completed,
+            "I0 did not complete at the accepted placement");
+    require(reserved_before_i0, "I5 had no provisional DST and pin at I0 entry");
+    require(reserved_after_i0, "I0 routing consumed I5's provisional Grounding");
+    require(reservation.has_value(), "I5 began routing with its own Grounding still reserved");
 
     const auto inputs = router.movingInputTasks(cell, move.net);
     require(inputs.size() == 6 && std::ranges::all_of(inputs, [&](const auto &input)
             { return router.routeTaskIsComplete(input); }),
             "Moving did not complete all six inputs in the same call");
-    const auto owners = fpga::findNetOwnersByNode(crossbar, fpga::CB_NODE_LOCAL, sibling_local);
-    require(crossbar.isPinNodeLeased(sibling_local) && std::ranges::any_of(owners, [&](const auto &owner)
+    const auto owners = fpga::findNetOwnersByNode(*reservation->crossbar, fpga::CB_NODE_LOCAL, reservation->local);
+    require(reservation->crossbar->isPinNodeLeased(reservation->local) && std::ranges::any_of(owners, [&](const auto &owner)
             {
                 const auto &binding = owner.net->routes[owner.binding_index];
                 return binding.to == &cell && binding.to_port == "I5";
             }), "the completed I5 route does not own its input pin");
-    std::cout << "29509 rejected (52,88)/7 and finished all six inputs at (52,86)/143. "
-                 "Moving held (53,86)/DST_244 for I5 through I0 reconnection.\n";
+    std::cout << std::format("29509 rejected (52,88)/7 and finished all six inputs at ({},{})/{}. "
+                             "Moving held ({},{})/DST_{} for I5 through I0 reconnection.\n",
+                             cell.coord.x, cell.coord.y, cell.pos, reservation->crossbar->coord.x,
+                             reservation->crossbar->coord.y, reservation->arrival);
 }
 // Replay the Example 1 relocation and check the live Grounding leases through input reconnection.
 // Called by runRoutingEngineRegression() for 8.89_moving_replays_blocked_sibling_grounding.

@@ -45,7 +45,7 @@ void checkInterTileLanding(bool relocate, bool bridged)
     mesh.router.moving_stage = true;
     std::string reason;
     const bool complete = relocate
-        ? mesh.router.moveUnfinishedCell(pending, nullptr, &pending, &reason)
+        ? mesh.router.moveSinkAndReconnect(pending, nullptr, &pending, &reason)
         : pnr::route_detail::traceMovingConnection(mesh.router, pending);
     require(complete, "Moving missed the retained inter-Tile landing: " + reason);
     require(sink.coord == selected, "Moving selected a different destination placement");

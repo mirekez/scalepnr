@@ -31,7 +31,7 @@ void case772()
     auto &router = mesh.router;
     router.moving_stage = true;
     std::string reason;
-    require(router.moveUnfinishedCell(pending, nullptr, &pending, &reason), reason);
+    require(router.moveSinkAndReconnect(pending, nullptr, &pending, &reason), reason);
     require(pending.to->coord == near_placement,
             "Moving chose the far placement reachable from the first branch in route order");
     expectPath(mesh.route(pending), expected);

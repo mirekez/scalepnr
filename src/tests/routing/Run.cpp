@@ -274,10 +274,13 @@ void case889();
 void case890();
 void case891();
 void case892();
+void case893();
+void case894();
 void case91();
 void case92();
 void case101();
 void case111();
+void case121();
 
 } // namespace routing_engines
 
@@ -561,10 +564,13 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.90_moving_proves_captured_shared_takeoff_replacements", case890},
         Test{"8.91_moving_retraces_short_occupied_grounding", case891},
         Test{"8.92_very_high_fanout_driver_moving_reroute_must_be_successful", case892},
+        Test{"8.93_moving_joins_remote_wider_first_arrival", case893},
+        Test{"8.94_moving_finishes_stencil_held_input", case894},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
         Test{"11.1_clock_repair_batches_released_branches", case111},
+        Test{"12.1_incremental_placement_draws_deep_inputs", case121},
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");

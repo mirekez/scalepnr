@@ -80,7 +80,7 @@ void retargetedCompletionRetiresOldTask() {
   const auto skips = router.route_stats.already_complete;
   bool wire_only = false;
   std::string reason;
-  require(router.moveUnfinishedCell(completed, nullptr, &completed, &reason,
+  require(router.moveSinkAndReconnect(completed, nullptr, &completed, &reason,
                                    false, &wire_only) && wire_only,
           "completed replacement entered relocation: " + reason);
   require(router.route_stats.task_attempts == attempts &&
@@ -129,7 +129,7 @@ void voidCompletionRetiresWithoutRoute() {
   const auto before_pin = f.tile({2, 0}).pin_state.leased_nodes;
   bool wire_only = false;
   std::string reason;
-  require(router.moveUnfinishedCell(completed, nullptr, &completed, &reason,
+  require(router.moveSinkAndReconnect(completed, nullptr, &completed, &reason,
                                    false, &wire_only) && wire_only &&
               router.routeTaskIsComplete(completed),
           "void input was not completed in place: " + reason);

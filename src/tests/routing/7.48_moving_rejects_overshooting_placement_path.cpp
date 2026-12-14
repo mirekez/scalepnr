@@ -35,7 +35,7 @@ void case748()
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(router.routeTaskIsComplete(task) && driver.coord == source && sink.coord == legal_sink,
             "the placement scan selected a path its fixed sink search could not follow");

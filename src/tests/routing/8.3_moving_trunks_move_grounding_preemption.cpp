@@ -1,7 +1,9 @@
 #include "Mesh.h"
 #include "RouteMoving.h"
+#include "RouteTaskObserver.h"
 #include "on_return.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -207,6 +209,66 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
 // Retry the sink and restore its output at the placed or newly moved consumer.
 // Called by case83() with newly admitted and previously completed sinks.
 
+void checkPublishedSinkOutputRejection()
+{
+    Mesh mesh;
+    const Coord source{3, 4}, original{7, 4}, rejected{8, 4}, selected{8, 5};
+    const Coord island{9, 3}, load_site{9, 7};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(original, "moving_sink", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(load_site, "fixed_load", {{"I0", false}});
+    driver.outline.fixed = load.outline.fixed = true;
+    mesh.packable(rejected);
+    mesh.packable(selected);
+
+    auto &trigger = mesh.net(driver, "O", sink, "I0", "trigger");
+    auto &displaced = mesh.net(sink, "O", load, "I0", "displaced");
+    auto task = mesh.task(trigger, driver, sink);
+    const auto output = mesh.task(displaced, sink, load);
+    mesh.line({source, {5, 4}, rejected});
+    const auto isolated = mesh.jump(rejected, island, output_local, landing_node, 0, true);
+    const auto expected_trigger = mesh.line({source, {5, 5}, selected});
+    const auto expected_output = mesh.line({selected, {8, 7}, load_site});
+    mesh.store(output, mesh.line({original, {7, 7}, load_site}));
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    using pnr::route_detail::RouteTaskObserver;
+    bool attempted_isolated_output = false;
+    const auto observe = [&](const Task &active, std::string_view, bool entering)
+    {
+        if (entering && active.net == &displaced && sink.coord == rejected)
+            attempted_isolated_output |= router.routeTaskIsComplete(task);
+    };
+    // Observe the displaced output while the rejected sink still has a complete trunk.
+    // Called by the routing task observer before the output tries to reconnect.
+    const RouteTaskObserver::Callback observer = observe;
+    const auto *previous = std::exchange(RouteTaskObserver::current, &observer);
+    const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
+    std::string reason;
+    require(router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    require(attempted_isolated_output, "the first sink was rejected before its trunk and output were tried");
+    require(sink.coord == selected && driver.coord == source && load.coord == load_site,
+            "the failed sink output did not lead to the next Grounding");
+    const auto resumed = std::ranges::count_if(router.failure_decisions, [&](const auto &decision)
+    {
+        return decision.contains("MOVING_TRUNK_SINK_CONTINUE net=\"" + task.net_name + "\"") &&
+               decision.contains("from=(8,4)/3 to=(8,5)/3");
+    });
+    // Count the handoff from the published rejected sink to the selected Grounding.
+    // Called by count_if() after the normal Trunk routing entry has completed.
+    require(resumed == 1, "the trunk did not continue from the next published sink exactly once");
+    expectPath(mesh.route(task), expected_trigger);
+    expectPath(mesh.route(output), expected_output);
+    require(!mesh.tile(rejected).isPinNodeLeased(input_local) &&
+            !mesh.tile(rejected).cb.src_busy.nodes.testBit(isolated.jump),
+            "the rejected sink kept its private Grounding or output Takeoff");
+    require(router.pending_route_todo.empty(), "the trunk continuation queued the displaced output");
+    mesh.audit();
+}
+// Finish a trunk at a new Grounding after a published sink isolates its output.
+// Called by case83() to check that the handoff occurs after incident routing rejects the first sink.
+
 // Reopen Grounding in a later trunk request after moving a previously admitted driver.
 // Used by case83() to exercise placement eligibility after the first request returns.
 void checkPreviouslyAdmittedCellCanMoveAgain()
@@ -333,6 +395,7 @@ void case83()
     checkSinkRetryAfterInputFailure(true);
     checkSinkRetryAfterInputFailure(false, true);
     checkSinkRetryAfterInputFailure(false, false, true);
+    checkPublishedSinkOutputRejection();
     checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);

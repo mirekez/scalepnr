@@ -1,0 +1,301 @@
+#include "Mesh.h"
+#include "RouteMoving.h"
+#include "RouteTaskTiming.h"
+#include "on_return.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <format>
+#include <iostream>
+#include <optional>
+#include <streambuf>
+#include <thread>
+
+namespace routing_engines
+{
+namespace
+{
+
+// Measure published driver relocations and run the outer deadline on a repeated Grounding failure.
+// Used by case894() while it calls the production Moving entry point.
+class ObserveStencilMoving final : public std::streambuf
+{
+public:
+    ObserveStencilMoving(const Mesh &mesh, const rtl::Inst &driver,
+                         const Task &nested_trigger, const Task &held_input, bool reproduce_timeout)
+        : router(mesh.router), driver(driver), previous_site(driver.coord),
+          trigger_field(std::format("route=\"{}\"", nested_trigger.net_name)),
+          net_field(std::format("net=\"{}\"", nested_trigger.net_name)),
+          held_rejection(std::format("CONNECTION_REJECT reason=no_available_terminal net=\"{}\"", held_input.net_name)),
+          reproduce_timeout(reproduce_timeout),
+          output(std::cout.rdbuf(this))
+    {
+    }
+    // Attach to the published Moving task timings.
+    // Called by case894().
+
+    ~ObserveStencilMoving() override
+    {
+        std::cout.rdbuf(output);
+    }
+    // Restore the runner's output stream.
+    // Called on exit from case894().
+
+    unsigned moves = 0;
+    bool resumed_trace = true;
+
+private:
+    void observeCharacter(char character)
+    {
+        if (character != '\n')
+        {
+            line += character;
+            return;
+        }
+
+        if (depth == 1 && line.starts_with("MOVING_TRUNK_TRACE ") && line.contains(net_field))
+            ++backward_search;
+        if (line.contains("phase=\"driverMoving\"") && line.contains(trigger_field))
+        {
+            if (line.starts_with("TASK_TIME_BEGIN ") && depth++ == 0)
+                ++trace;
+            if (line.starts_with("TASK_TIME_END "))
+            {
+                if (driver.coord != previous_site)
+                {
+                    ++moves;
+                    previous_site = driver.coord;
+                    resumed_trace &= depth > 1 && (moves == 1 ||
+                        (last_move_trace == trace && last_move_search == backward_search));
+                    last_move_trace = trace;
+                    last_move_search = backward_search;
+                    const auto message = std::format("STENCIL_MOVING driver_site=({},{}) move={}\n",
+                                                     driver.coord.x, driver.coord.y, moves);
+                    output->sputn(message.data(), static_cast<std::streamsize>(message.size()));
+                }
+                --depth;
+            }
+            if (reproduce_timeout && line.starts_with("TASK_TIME_BEGIN ") && moves == 3 &&
+                std::ranges::count_if(router.failure_decisions, [&](const std::string &decision)
+                {
+                    return decision.contains(held_rejection);
+                }) == 3)
+            {
+                std::clog << "STENCIL_MOVING three driver sites hit the same held Grounding; "
+                             "waiting for the outer connection deadline\n";
+                std::this_thread::sleep_for(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeout_seconds));
+            }
+        }
+        line.clear();
+    }
+    // Count driver sites and let the real connection deadline elapse after three identical rejections.
+    // Called by xsputn() and overflow() for each fragment of the Moving trace.
+
+    std::streamsize xsputn(const char *data, std::streamsize size) override
+    {
+        const auto written = output->sputn(data, size);
+        for (const char character : std::string_view(data, static_cast<size_t>(written)))
+            observeCharacter(character);
+        return written;
+    }
+    // Forward timing output and assemble its split lines.
+    // Called by std::cout.
+    // An insertion can start or end partway through a timing line, so process each written character in order.
+
+    int_type overflow(int_type value) override
+    {
+        if (traits_type::eq_int_type(value, traits_type::eof()))
+            return traits_type::not_eof(value);
+        const char character = traits_type::to_char_type(value);
+        const auto written = output->sputc(character);
+        if (!traits_type::eq_int_type(written, traits_type::eof()))
+            observeCharacter(character);
+        return written;
+    }
+    // Observe separate characters such as the task timing line terminator.
+    // Called by std::cout.
+
+    const pnr::RouteDesign &router;
+    const rtl::Inst &driver;
+    Coord previous_site;
+    const std::string trigger_field;
+    const std::string net_field;
+    const std::string held_rejection;
+    const bool reproduce_timeout;
+    unsigned depth = 0, trace = 0, last_move_trace = 0;
+    unsigned backward_search = 0, last_move_search = 0;
+    std::string line;
+    std::streambuf *const output;
+};
+
+void routeStencilHeldInput(bool reject_first_position, int placement_limit)
+{
+    Mesh mesh;
+    constexpr Coord source_site{0, 3}, old_held_site{9, 3}, new_held_site{5, 3};
+    constexpr Coord old_first_site{1, 6}, new_first_site{4, 6}, old_input_relay{4, 4};
+    constexpr Coord old_fanout_site{7, 7}, new_fanout_site{7, 5};
+    constexpr Coord old_nested_site{8, 8};
+    constexpr Coord guard_site{9, 6}, relay{7, 4};
+    constexpr std::array nested_sites{Coord{6, 6}, Coord{6, 5}, Coord{8, 5}, Coord{8, 4}};
+    constexpr int held_input_local = 22, first_input_dst = 45, held_input_dst = 46;
+    constexpr int nested_input_dst = 47;
+
+    auto &source = mesh.cell(source_site, "trigger_driver", {{"O", true}});
+    auto &held = mesh.cell(old_held_site, "held_sink",
+                           {{"I0", false}, {"I1", false}, {"I2", false}}, true);
+    auto &first = mesh.cell(old_first_site, "first_input_driver", {{"O", true}}, true);
+    auto &fanout = mesh.cell(old_fanout_site, "moved_fanout",
+                             {{"I0", false}, {"I1", false}}, true);
+    auto &nested = mesh.cell(old_nested_site, "nested_driver", {{"O", true}}, true);
+    source.outline.fixed = true;
+    for (const auto site : {new_held_site, new_first_site, new_fanout_site})
+        mesh.packable(site);
+    for (const auto site : nested_sites)
+        mesh.packable(site);
+    for (const auto site : {old_held_site, new_held_site})
+        mesh.tile(site).tile_type->pin_map.nodes[{"LUT6", "I2", 3}].setBit(held_input_local);
+
+    auto trigger = mesh.task(mesh.net(source, "O", held, "I0", "trigger"), source, held);
+    auto &first_net = mesh.net(first, "O", held, "I1", "first_input");
+    mesh.net(first, "O", fanout, "I0", "first_input");
+    const auto first_input = mesh.task(first_net, first, held, "I1");
+    const auto first_fanout = mesh.task(first_net, first, fanout);
+    auto &nested_net = mesh.net(nested, "O", held, "I2", "nested_output");
+    mesh.net(nested, "O", fanout, "I1", "nested_output");
+    const auto held_input = mesh.task(nested_net, nested, held, "I2");
+    const auto nested_trigger = mesh.task(nested_net, nested, fanout, "I1");
+
+    const auto direct = [&](Coord from, Coord to, int dst, int local, int lane)
+    {
+        Route route{mesh.pin(from, output_local, true),
+                    mesh.jump(from, to, output_local, dst, lane, true)};
+        mesh.ground(route, to, dst, local);
+        return route;
+    };
+    // Wire a direct connection into a chosen Grounding terminal.
+    // Called by case894() to build the original and replacement paths.
+
+    const auto trigger_route = mesh.line({source_site, {2, 3}, new_held_site});
+    Route old_first{mesh.pin(old_first_site, output_local, true),
+                    mesh.jump(old_first_site, old_input_relay, output_local, landing_node, 1, true),
+                    mesh.jump(old_input_relay, old_held_site, landing_node, first_input_dst, 1)};
+    mesh.ground(old_first, old_held_site, first_input_dst, secondary_local);
+    const auto new_first = direct(new_first_site, new_held_site, first_input_dst, secondary_local, 1);
+    const auto old_fanout = mesh.line({old_first_site, {4, 7}, old_fanout_site});
+    const auto new_fanout = mesh.line({new_first_site, new_fanout_site}, output_local, input_local, 2);
+    const auto old_held_input = direct(old_nested_site, old_held_site, held_input_dst, held_input_local, 3);
+    const auto old_nested_trigger = direct(old_nested_site, old_fanout_site, nested_input_dst, secondary_local, 4);
+    std::array<Route, nested_sites.size()> held_paths, trigger_paths;
+    for (size_t i = 0; i < nested_sites.size(); ++i)
+    {
+        held_paths[i] = direct(nested_sites[i], new_held_site, held_input_dst, held_input_local, 3);
+        if (reject_first_position)
+        {
+            trigger_paths[i] = {mesh.pin(nested_sites[i], output_local, true),
+                                mesh.jump(nested_sites[i], relay, output_local, nested_input_dst, 4, true),
+                                mesh.jump(relay, new_fanout_site, nested_input_dst, nested_input_dst, 4)};
+            mesh.ground(trigger_paths[i], new_fanout_site, nested_input_dst, secondary_local);
+        }
+        else
+            trigger_paths[i] = direct(nested_sites[i], new_fanout_site, nested_input_dst, secondary_local, 4);
+    }
+    std::optional<Task> guard_input;
+    Route old_guard;
+    std::array<Route, nested_sites.size()> guard_paths;
+    if (reject_first_position)
+    {
+        auto &guard = mesh.cell(guard_site, "fixed_fanout", {{"I0", false}});
+        guard.outline.fixed = true;
+        mesh.net(nested, "O", guard, "I0", "nested_output");
+        guard_input = mesh.task(nested_net, nested, guard);
+        old_guard = direct(old_nested_site, guard_site, landing_node, input_local, 5);
+        for (size_t i = 0; i < nested_sites.size(); ++i)
+            if (nested_sites[i] != Coord{8, 5})
+                guard_paths[i] = direct(nested_sites[i], guard_site, landing_node, input_local, 5);
+    }
+    mesh.finalize();
+    mesh.store(first_input, old_first);
+    mesh.store(first_fanout, old_fanout);
+    mesh.store(held_input, old_held_input);
+    mesh.store(nested_trigger, old_nested_trigger);
+    if (guard_input)
+        mesh.store(*guard_input, old_guard);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    constexpr const char *profile = "SCALEPNR_PROFILE_TASK_NET";
+    const char *setting = std::getenv(profile);
+    const std::optional<std::string> previous = setting ? std::optional<std::string>{setting} : std::nullopt;
+    const on_return restore_profile([&]
+    {
+        if (previous)
+            setenv(profile, previous->c_str(), 1);
+        else
+            unsetenv(profile);
+    });
+    require(setenv(profile, nested_trigger.net_name.c_str(), 1) == 0, "failed to set the task timing filter");
+    router.route_suffix_depth_limit = placement_limit;
+    ObserveStencilMoving observe(mesh, nested, nested_trigger, held_input, !reject_first_position);
+    std::string reason;
+    pnr::RouteDesign::MovingConnectionFailure failure;
+    const bool complete = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason,
+                                                      false, nullptr, &failure);
+    if (placement_limit == 1)
+    {
+        require(!complete && observe.moves == 1, "Moving exceeded the one-site allowance");
+        require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+        {
+            return decision.contains(nested_trigger.net_name) &&
+                   decision.contains("exhausted its driver placement attempts");
+        }), "the backward trace did not report its exhausted driver placement allowance");
+        mesh.audit();
+        return;
+    }
+    require(complete, reason);
+    require(observe.moves == (reject_first_position ? 2u : 1u),
+            "the nested driver tried an unexpected number of sites");
+    require(observe.resumed_trace, "the driver attempts did not share the active backward trace");
+    require(held.coord == new_held_site && first.coord == new_first_site &&
+            fanout.coord == new_fanout_site, "the outer Moving chain did not reach the required sites");
+    const auto selected = std::ranges::find(nested_sites, nested.coord);
+    require(selected != nested_sites.end(), "the nested driver did not relocate");
+    const auto index = static_cast<size_t>(selected - nested_sites.begin());
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+    {
+        return decision.contains("MOVING_HELD_INPUT_HANDOFF") &&
+               decision.contains(held_input.net_name);
+    }), "the nested output did not use the still-held input reservation");
+    for (const Task *connection : std::initializer_list<const Task *>{
+             &trigger, &first_input, &first_fanout, &nested_trigger, &held_input})
+        require(router.routeTaskIsComplete(*connection), connection->net_name);
+    expectPath(mesh.route(trigger), trigger_route);
+    expectPath(mesh.route(first_input), new_first);
+    expectPath(mesh.route(first_fanout), new_fanout);
+    expectPath(mesh.route(nested_trigger), trigger_paths[index]);
+    expectPath(mesh.route(held_input), held_paths[index]);
+    if (guard_input)
+    {
+        require(router.routeTaskIsComplete(*guard_input), guard_input->net_name);
+        expectPath(mesh.route(*guard_input), guard_paths[index]);
+    }
+    mesh.audit();
+}
+// Reconnect a held input and optionally reject the first reached site's additional fixed Fanout.
+// Called by case894().
+// Each candidate has its own pair of physical paths, even though both Grounding terminals are shared.
+
+} // namespace
+
+void case894()
+{
+    routeStencilHeldInput(false, 5);
+    routeStencilHeldInput(true, 5);
+    routeStencilHeldInput(true, 1);
+}
+// Verify the Stencil Mesh Grounding handoff and backtracking within a live backward trace.
+// Called by runRoutingEngineRegression() for 8.94_moving_finishes_stencil_held_input.
+
+} // namespace routing_engines

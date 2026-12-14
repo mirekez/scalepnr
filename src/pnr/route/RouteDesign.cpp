@@ -4,6 +4,7 @@
 #include "RouteSearchBudget.h"
 #include "RouteFanouts.h"
 #include "RouteHelpers.h"
+#include "DesignImage.h"
 #include "Device.h"
 #include "RouteEndpoints.h"
 #include "LocalSearch.h"
@@ -6674,7 +6675,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                        target->pnr_reopened)
                 ? MovingForwardProbe::before_endpoint_relocation
                 : MovingForwardProbe::normal;
-        for (;;)
+        bool resume_fanout_backtracking = false;
+        do
         {
             const auto *before =
                 findBoundRoute(task.net, task.from, task.to, task.from_port,
@@ -6683,38 +6685,32 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             const bool was_fanout = task.fanout;
             const int before_budget = route_recursion_budget;
             const auto before_backsteps = route_stats.backstep_success;
-            if (routeNetTask(task, 0, placed_probe))
-            {
-                task_complete = true;
+            task_complete = routeNetTask(task, 0, placed_probe);
+            if (task_complete)
                 break;
-            }
 
             const auto *after =
                 findBoundRoute(task.net, task.from, task.to, task.from_port,
                                task.to_port, task.net_name);
             const size_t after_size = after ? after->size() : 0;
-            // A private backstep/branch discard is an internal DFS operation,
-            // not exhaustion of this connection. Continue the SAME task while
-            // fabric strictly shrinks and its original attempt budget still has
-            // room. Moving can pop a known-exhausted private level without
-            // spending a forward retry. A failed search without that progress
-            // is not retried here.
+            // Each continuation removes fragments from the retained branch.
+            // Moving can pop a known-exhausted level without spending a retry.
             const bool popped_dead_level =
                 moving_stage &&
                 route_stats.backstep_success > before_backsteps &&
                 route_recursion_budget == before_budget;
-            if (!was_fanout || !task.fanout || before_size == 0 ||
-                after_size >= before_size || route_recursion_budget <= 0 ||
-                (route_recursion_budget >= before_budget &&
-                 !popped_dead_level) ||
-                routeStageSearchCancelled())
-                break;
-            PNR_LOG1("ROUT",
-                     "Whole task resumes fanout backtracking: net='{}', "
-                     "fragments={}->{}, budget_remaining={}",
-                     task.net_name, before_size, after_size,
-                     route_recursion_budget);
-        }
+            resume_fanout_backtracking = was_fanout && task.fanout && after_size < before_size &&
+                route_recursion_budget > 0 && (route_recursion_budget < before_budget || popped_dead_level) &&
+                !routeStageSearchCancelled();
+            if (resume_fanout_backtracking)
+            {
+                PNR_LOG1("ROUT",
+                         "Whole task resumes fanout backtracking: net='{}', "
+                         "fragments={}->{}, budget_remaining={}",
+                         task.net_name, before_size, after_size,
+                         route_recursion_budget);
+            }
+        } while (resume_fanout_backtracking);
 
     }
 
@@ -8540,11 +8536,6 @@ size_t RouteDesign::stageRemainingTasks(size_t stage_index) const
 // Count the live tasks remaining in the requested stage and its pending repairs.
 // Called by routeMovingConnections() and routeDesign().
 
-// Dispatch each routing stage to completion, allowing direct handoffs from Basic and Fanouts.
-// Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
-// fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
-// fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
-// 7.16_start_fanouts_from_retained_trunks.cpp.
 void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 {
     route_stage_failed = false;
@@ -10403,13 +10394,13 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     image.clear();
     for (auto &bunch : bunch_list)
     {
-        recurseDrawDesign(*bunch.reg, &bunch, false);
+        drawConnectedRouting(*bunch.reg, &bunch, false);
     }
 
     travers_mark = rtl::Inst::genMark();
     for (auto &bunch : bunch_list)
     {
-        recurseDrawDesign(*bunch.reg, &bunch, true);
+        drawConnectedRouting(*bunch.reg, &bunch, true);
     }
 
     image.write(std::string("route_output.png"));
@@ -10420,54 +10411,26 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 // fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
 // 7.16_start_fanouts_from_retained_trunks.cpp.
 
-// Traverse the design to draw placed instances and routed connections.
-// Called by RouteDesign::recurseDrawDesign() and RouteDesign::routeDesign().
-void RouteDesign::recurseDrawDesign(rtl::Inst &inst, RegBunch *bunch,
-                                    bool place, int depth)
+// Paint routed wires or primitive placements for one connected bunch.
+// Called by RouteDesign::routeDesign() and 12.1_incremental_placement_draws_deep_inputs.cpp.
+// Each stored wire has different physical endpoints that determine its shape and color.
+void RouteDesign::drawConnectedRouting(rtl::Inst &root, RegBunch *bunch,
+                                        bool draw_placements)
 {
-    if (inst.mark == travers_mark /*&& bunch == nullptr*/)
+    visitDesignImageInstances(*tech, root, bunch, travers_mark, [&](const rtl::Inst &inst)
     {
-        return;
-    }
-
-    inst.mark = travers_mark;
-
-    if (place)
-    {
-        if (inst.cell_ref->type.find("BUF") != std::string::npos)
+        if (draw_placements)
         {
-            image.set_pixel(inst.outline.x * aspect_x * image_zoom,
-                            inst.outline.y * aspect_y * image_zoom, 0, 255, 255,
-                            255);
+            drawDesignImageCell(image, inst, aspect_x, aspect_y, image_zoom);
+            return;
         }
 
-        else if (inst.cell_ref->type.find("LUT") != std::string::npos)
+        for (const auto &route : inst.wires)
         {
-            image.set_pixel(inst.outline.x * aspect_x * image_zoom,
-                            inst.outline.y * aspect_y * image_zoom, 0, 255, 0,
-                            255);
-        }
-
-        else
-        {
-            image.set_pixel(inst.outline.x * aspect_x * image_zoom,
-                            inst.outline.y * aspect_y * image_zoom, 0, 0, 255,
-                            255);
-        }
-
-    }
-
-    else
-    {
-        for (auto &wireing : inst.wires)
-        {
-            for (auto &wire : wireing)
+            for (const auto &wire : route)
             {
-                //    std::print("\naaaaaaaaaaaaaaaa");
-                int r = wire.to.x > wire.from.x ? wire.to.x - wire.from.x
-                                                : wire.from.x - wire.to.x;
-                int g = wire.to.y > wire.from.y ? wire.to.y - wire.from.y
-                                                : wire.from.y - wire.to.y;
+                const int r = std::abs(wire.to.x - wire.from.x);
+                const int g = std::abs(wire.to.y - wire.from.y);
                 image.draw_line(
                     wire.from.x * image_zoom + r, wire.from.y * image_zoom + g,
                     wire.to.x * image_zoom + r, wire.from.y * image_zoom + g,
@@ -10477,76 +10440,8 @@ void RouteDesign::recurseDrawDesign(rtl::Inst &inst, RegBunch *bunch,
                     wire.to.x * image_zoom + r, wire.to.y * image_zoom + g,
                     r * 100, g * 100, 0, 255);
             }
-
         }
-
-    }
-
-    for (auto &conn : std::ranges::views::reverse(inst.conns))
-    {
-        rtl::Conn *curr = &conn;
-        if (curr->port_ref->type == rtl::Port::PORT_IN)
-        {
-            if (tech->check_clocked(curr->inst_ref->cell_ref->type,
-                                    curr->port_ref->name))
-            { // excluding clock ports
-                continue;
-            }
-
-            curr = curr->follow();
-            if (!curr || !curr->inst_ref->cell_ref->module_ref->is_blackbox ||
-                curr->port_ref->is_global)
-            { // after BUFs (can be something?)
-                continue;
-            }
-
-            rtl::Inst *peer = curr->inst_ref.peer;
-
-            /*            if (peer->coord.fixed || curr->inst_ref->coord.fixed)
-            { image.draw_line(inst.coord.x*aspect_x*image_zoom,
-            inst.coord.y*aspect_y*image_zoom, peer->coord.x*aspect_x*image_zoom,
-            peer->coord.y*aspect_y*image_zoom, 200, 200, 200, 100);
-                        }
-
-                        else
-                        if (peer->bunch_ref.peer != inst.bunch_ref.peer) {
-            if (mode == 1) {
-                            image.draw_line(inst.coord.x*aspect_x*image_zoom,
-            inst.coord.y*aspect_y*image_zoom, peer->coord.x*aspect_x*image_zoom,
-            peer->coord.y*aspect_y*image_zoom, 255, 0, 0, 100);
-            }
-
-                        }
-
-                        else {
-            if (mode == 1) {
-                            image.draw_line(inst.coord.x*aspect_x*image_zoom,
-            inst.coord.y*aspect_y*image_zoom, peer->coord.x*aspect_x*image_zoom,
-            peer->coord.y*aspect_y*image_zoom, 0, 200, 200, 100);
-            }
-
-                        }
-
-            */
-            if (peer->mark != travers_mark)
-            {
-                //                peer->mark = travers_mark;
-                recurseDrawDesign(*peer, nullptr, place, depth + 1);
-            }
-
-        }
-
-    }
-
-    if (bunch)
-    {
-        for (auto &subbunch : bunch->sub_bunches)
-        {
-            recurseDrawDesign(*subbunch.reg, &subbunch, place, depth + 1);
-        }
-
-    }
-
+    });
 }
 
 // Shared scheduler utilities used by RouteDesign and its repair dispatcher.

@@ -79,23 +79,45 @@ struct TraceRouteForward
             mask.setBit(node);
         }
 
-        // Restore the recorded bits and remove the diagnostic snapshot for this hop.
+        // Suspend the bits acquired by this hop and leave inherited route leases in place.
+        // Called by the destructor and by TracePathLeases at a reached sink.
+        // The scope can own several nodes in different masks.
+        void release()
+        {
+            if (!active)
+                return;
+            for (const auto &bit : std::span{bits}.first(count))
+                if (!bit.was_set)
+                    bit.mask->clearBit(bit.node);
+            active = false;
+        }
+
+        // Resume the hop only while its nodes still have the occupancy it observed.
+        // Called by TracePathLeases after a rejected sink move.
+        // Each node's prior state and reacquisition belong to its own mask.
+        bool reacquire()
+        {
+            for (const auto &bit : std::span{bits}.first(count))
+                if (bit.mask->testBit(bit.node) != bit.was_set)
+                    return false;
+            if (diagnostic_added)
+                diagnostic->saved[diagnostic->saved_index.at(&tile)].second = tile.cb;
+            for (const auto &bit : std::span{bits}.first(count))
+                bit.mask->setBit(bit.node);
+            active = true;
+            return true;
+        }
+
+        // Release temporary hop leases and remove this hop's diagnostic snapshot.
         // Called on scope exit in TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
-        // Each bit must be returned to its own mask and recorded prior state.
         ~LeaseScope()
         {
-            while (count)
-            {
-                auto &bit = bits[--count];
-                if (bit.was_set)
-                    bit.mask->setBit(bit.node);
-                else
-                    bit.mask->clearBit(bit.node);
-            }
-
+            release();
             if (diagnostic)
                 diagnostic->forget(tile, diagnostic_added);
         }
+
+        bool active = true;
 
     };
 
@@ -255,7 +277,8 @@ struct TraceRouteForward
               bool &cutoff, bool terminal_only = false, FirstJumpWork *first_jump_work = nullptr,
               const RoutePlacementBounds *placement_bounds = nullptr,
               const TakeoffDistances *takeoff_distances = nullptr,
-              bool share_direct_work = false, bool *different_bridge_may_help = nullptr);
+              bool share_direct_work = false, bool *different_bridge_may_help = nullptr,
+              const TracePathLeases *trace_leases = nullptr);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

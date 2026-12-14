@@ -47,7 +47,7 @@ void checkTypedGroundingArrival(Arrival arrival)
 
     mesh.router.moving_stage = true;
     std::string reason;
-    const bool completed = mesh.router.moveUnfinishedCell(trigger, nullptr, &trigger, &reason);
+    const bool completed = mesh.router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(completed, reason);
     require(sink.coord == target && mesh.router.routeTaskIsComplete(trigger),
             "the typed Grounding did not complete at the reached Crossbar");

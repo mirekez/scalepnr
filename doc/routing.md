@@ -295,8 +295,8 @@ for the active connection.
   during topology loading. External Grounding paths that enter the same DST
   share its JUMP work within a STEP.
   In Moving Destinations, try retained branches nearest the old sink first
-  when selecting a placement. After a rejected placement, try the trigger's
-  retained prefix before branches borrowed from sibling routes.
+  when selecting a placement. Prefer the trigger's retained prefix to
+  equivalent starts borrowed from sibling routes.
   For a moved sink's Fanout input, try free Backward Grounding at the
   current placements if the Forward search failed and a free first JUMP
   needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
@@ -896,26 +896,25 @@ When a request has its own free arrival, it can use an occupied Grounding
 JOINT after proving a replacement to the owner's existing input LOCAL on
 the same Crossbar. The owner's mandatory pin reservations still apply.
 If an owner cannot be reconnected during a held trunk search, keep its route
-and continue searching from the same placements. Skip the complete rejected
-path and charge the new search to the remaining held Takeoff allowance. Compare
-typed arcs by their directed nodes and resolved JUMP. Takeoff can record the
-same arc with extra compact fragment fields.
-If an in-place candidate fails its replacement proof and the sink cannot
-repack, keep the sink and search the remaining Takeoffs. The same active
-request can still reach that sink from an alternate driver site.
-If a recursive input holds its sink in place, a newly packed driver also tries
-other paths from its selected placement before trying another placement. A
-failed fixed retrace rejects that driver position and leaves any remaining
-placement search work available to the same Moving call. The
-placement scan and fixed retrace each keep their own free and occupied
-search allowances across driver placements for the same sink. A new sink
-placement starts new allowances because it exposes different Grounding.
-The Moving call keeps the last placement trace when either endpoint's
-candidate fails. The next open placement scan starts with a depth that can
-extend that trace by another JUMP. Other eligible branches can still finish
-within the deeper pass. A driver rollback keeps exact refused routes for
-their slots while the sink stays fixed. A failed fixed sink retrace restores
-the previous placement and continues with the next candidate in the same call.
+and return to the active Takeoff search. Skip the rejected path within the
+remaining allowance. Compare typed arcs by their directed nodes and resolved
+JUMP because the compact Takeoff can record extra fragment fields.
+
+Moving Trunks uses the same candidate continuation for the current driver
+site and new placements. A direct backward arrival, a joined Takeoff, or a
+retained first arrival can reach that continuation. The fixed-site retrace
+proves occupied endpoint replacements while its own search is active. A
+refused replacement returns to another path within that allowance. If the
+fixed retrace exhausts its paths, the enclosing trace resumes at its reached
+driver candidate. Moving the sink starts a new search at its new Grounding.
+For a driver with a complete source exit, the trunk request first gives the
+current site a bounded proof. If that proof exhausts, the request opens the
+relocation search. After a published sink fails to connect its incident
+routes, the same request selects a different sink placement and continues
+from that Grounding with its remaining driver placement allowance.
+A driver rollback keeps exact refused routes for their slots while the sink
+stays fixed. A failed fixed sink retrace restores the previous placement
+and returns to the Forward arrival that reached the candidate.
 When the free Grounding check has ruled out every physical ingress, other
 free traces with the same sink and leases can skip that check. An incomplete
 check leaves those traces eligible. Occupied Grounding uses its own proof.
@@ -1331,8 +1330,8 @@ starts.
    Start at the mapped input LOCAL, not only its compact DST terminal table.
    Preserve longer JOINT chains and resolved cross-tile LOCAL connections as
    typed numeric edges. An omitted compact terminal entry is not evidence
-   that the pin has no free ingress. Temporary tracing leases are restored
-   on success, failure, and cancellation before any real move is committed.
+   that the pin has no free ingress. Suspend temporary tracing leases before
+   installing a reached driver position or entering its recursive routing.
    Test free Takeoff first at each reached driver candidate. An occupied
    first jump requires an exact route to the selected Grounding.
    A completed output at an unchanged placement keeps its existing Takeoff.
@@ -1387,16 +1386,17 @@ starts.
    which may move that driver and recursively process its own inputs.
    If the trunk uses the current driver placement and neither endpoint moved,
    an untouched input with an unstarted Fanout keeps its original request.
-6. Return success only after all of the moved cluster's inputs are complete.
+6. Return success only after the moved cluster's inputs and affected outputs are complete.
    Recheck earlier inputs after a nested move because it may invalidate another
    connection. Preserve pending displaced branches and other affected work;
    never lose a task because recursion completed or invalidated its queued copy.
-   If recursive input routing rejects this placement, remember the attempted
-   parent position, release its output tree, and continue Moving Trunks at a
-   different position. Successful nested moves remain committed. This is a
-   new placement attempt against changed live ownership, not an input preflight
-   search or a restart of an unchanged wire search. Exhausting the remaining
-   positions fails the task and retains the failing input's identity.
+   If recursive routing rejects the placement, release its trigger branch
+   and return to the active backward frame. Successful nested moves remain
+   committed. Reacquire the temporary suffix against live occupancy and
+   backtrack past any hop the nested work now occupies. Each reached new site
+   uses one attempt from the connection's placement allowance, capped by
+   the route recursion limit. Exhausting that allowance fails the task and
+   retains the unfinished connection's identity.
 
 ### 5. Fanout Routing
 
@@ -1446,6 +1446,23 @@ enters Moving destinations directly.
 **Engine: direction-driven forward tracing, followed by the same recursive
 Moving Trunks used above.** It operates on unfinished suffixes and uses the
 same persistent SRC deadend mask as other forward searches.
+
+Trace forward from the driver's mapped LOCAL or a source-connected retained
+branch, aiming toward the original sink. At a reached Grounding, check the
+exact packing position, input reservations, and output Takeoffs. Suspend
+the speculative Forward leases while retracing that fixed site. This retrace
+uses the reached path's JUMP count and proves any Takeoff replacements before
+claiming their nodes.
+
+Once the trigger route is installed, recursively finish the sink's other
+inputs and affected outputs while the Forward frame is still active. On
+rejection, truncate the private trigger suffix to its retained prefix and
+keep successful child moves. Reacquire the temporary path against live
+occupancy. If a child move now owns a path node, return to the last usable
+frame and continue from there. A first JUMP kept by the trigger becomes a
+source-connected start even when the move began without a routed tree.
+The connection's allowance of reached placements is capped by the route
+recursion limit.
 
 When a placed Fanout has nearby and remote retained arrivals, try the
 Forward suffix before the deep backward search for remote arrivals if the

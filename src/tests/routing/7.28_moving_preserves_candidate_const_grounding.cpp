@@ -73,7 +73,7 @@ void case728()
     auto &router = mesh.router;
     router.moving_stage = true;
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(data, nullptr, &data, &reason);
+    const bool complete = router.moveSinkAndReconnect(data, nullptr, &data, &reason);
     require(sink.coord != rejected, "Moving used the last LOCAL that connects the new Const input");
     require(complete, reason);
     require(sink.coord == selected, "Moving did not reach the next legal candidate");

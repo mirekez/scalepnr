@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OPTIMIZATION_CMAKE="${ROOT_DIR}/../../cmake/Optimization.cmake"
 PRJXRAY_DIR="${ROOT_DIR}/prjxray"
 PRJXRAY_DB_DIR="${ROOT_DIR}/prjxray-db"
 PNR_TESTS_DIR="${ROOT_DIR}/pnr_tests"
@@ -137,7 +138,10 @@ if [ -f "${PRJXRAY_DIR}/build/CMakeCache.txt" ] && ! grep -q "Wno-error=free-non
     echo "Removing prjxray build cache configured without GCC 15 warning override"
     rm -rf "${PRJXRAY_DIR}/build"
 fi
-env CC="${PRJXRAY_CC}" CXX="${PRJXRAY_CXX}" CXXFLAGS="${PRJXRAY_CXXFLAGS}" make -C "${PRJXRAY_DIR}" build
+env CC="${PRJXRAY_CC}" CXX="${PRJXRAY_CXX}" CXXFLAGS="${PRJXRAY_CXXFLAGS}" \
+    cmake -S "${PRJXRAY_DIR}" -B "${PRJXRAY_DIR}/build" \
+        -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${OPTIMIZATION_CMAKE}"
+cmake --build "${PRJXRAY_DIR}/build"
 
 if [ ! -d "${PRJXRAY_DB_DIR}/.git" ]; then
     git clone --filter=blob:none --no-checkout https://github.com/SymbiFlow/prjxray-db.git "${PRJXRAY_DB_DIR}"
@@ -231,6 +235,7 @@ sed -i '1i #include <cstdint>' nextpnr-xilinx/3rdparty/json11/json11.cpp
 
 cmake "${NEXTPNR_CMAKE_ARGS[@]}" \
     -S "${NEXTPNR_XILINX_DIR}" -B "${NEXTPNR_XILINX_BUILD_DIR}" \
+    -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${OPTIMIZATION_CMAKE}" \
     -DCMAKE_C_COMPILER="${NEXTPNR_CC}" \
     -DCMAKE_CXX_COMPILER="${NEXTPNR_CXX}" \
     -DARCH=xilinx \

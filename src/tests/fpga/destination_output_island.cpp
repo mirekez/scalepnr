@@ -209,7 +209,7 @@ static void checkDestinationOutputIsland(int mode) {
   bool moved = false;
   std::string failure;
   try {
-    moved = router.moveUnfinishedCell(task, &affected, &task, &reason);
+    moved = router.moveSinkAndReconnect(task, &affected, &task, &reason);
   } catch (const std::runtime_error &error) {
     failure = error.what();
   }

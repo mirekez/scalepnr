@@ -33,7 +33,7 @@ void case73()
     m.finalize();
     m.router.moving_stage = true;
     std::string reason;
-    const bool completed = m.router.moveUnfinishedCell(trigger, nullptr, &trigger, &reason);
+    const bool completed = m.router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(completed, reason);
     require(sink.coord == selected && load.coord == output_new,
             "Destination Moving returned before routing its output recursively");

@@ -84,7 +84,7 @@ void case885()
     const auto backward_before = work(Engine::backward_join);
     const auto trunks_before = work(Engine::moving_trunk);
     std::string reason;
-    const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    const bool complete = router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason);
     require(complete, "recursive placement did not finish: " + reason);
     require(sink.coord == new_sink && middle.coord == new_middle && driver.coord == new_driver,
             "Moving did not relocate both upstream drivers");

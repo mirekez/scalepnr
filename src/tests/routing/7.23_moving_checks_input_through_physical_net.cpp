@@ -35,7 +35,7 @@ void case723()
 
     mesh.router.moving_stage = true;
     std::string reason;
-    const bool complete = mesh.router.moveUnfinishedCell(trigger, nullptr, &trigger, &reason);
+    const bool complete = mesh.router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(complete, "the logical alias caused a second search on the grounded input: " + reason);
     require(sink.coord == new_sink && mesh.router.routeTaskIsComplete(trigger),
             "Moving did not keep the first placement's physical route");

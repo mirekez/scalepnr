@@ -50,7 +50,7 @@ void case722()
     auto &router = mesh.router;
     router.moving_stage = true;
     std::string reason;
-    require(router.moveUnfinishedCell(trigger, nullptr, &trigger, &reason), reason);
+    require(router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason), reason);
     require(sink.coord == selected, "rejected Grounding became the next branch point");
     expectPath(mesh.route(trigger), expected_trigger);
     expectPath(mesh.route(other_input), expected_input);
