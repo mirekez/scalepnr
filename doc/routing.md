@@ -576,9 +576,24 @@ candidate first arrivals. Record a busy DST as a possible first arrival
 and require free transit after it. A complete component rules out
 unconnected first arrivals before their occupied leases are evaluated.
 
-`localSearch()` supplies compact endpoint connections. Reverse Grounding
-screens short sink arrivals before the broader search. Inside the direction
-switch window, the screen can follow up to three physical JUMPs within the
+`localSearch()` handles connections inside one Crossbar. Compact endpoint
+paths store up to two JOINTs. For a typed path, `localSearch()` starts at a
+LOCAL, JOINT or DST and recursively follows available LOCALs and JOINTs to
+a mapped input. It tries short paths first and uses visited masks to avoid
+cycles. Constants and ordinary local connections use the same traversal.
+
+For a shared fanout, the router checks that the existing branch point belongs
+to the same driver. It asks `localSearch()` for the remaining path and commits
+only the new arcs and input pin. If a lease fails, the sibling keeps its route.
+
+When several fanout branches compete for search time, `fastSearch()` can
+walk backward from the mapped sink pins to check whether any branch can
+reach them through free nodes. It shares the predecessor traversal with
+the occupied Takeoff check. Only an exhaustive result can rule out every
+free connection. Hitting a limit leaves the branches eligible.
+
+Reverse Grounding screens short sink arrivals before the broader search.
+Inside the direction switch window, the screen can follow up to three JUMPs within the
 caller's depth limit. Compact-only requests cap the screen at two. The reverse
 proof checks each connected node's live lease.
 The broader search starts at STEP. Each pass tries compact entries, then typed
@@ -832,9 +847,12 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 **Takeoff** leaves a mapped driver LOCAL or an existing branch point.
 **Grounding** connects the reached routing node to the mapped input LOCAL.
 Search stays in the same connection attempt when changing direction.
-`FastSearch.cpp` supplies ordered numeric Crossbar enumeration and
-`FastSearchEndpoints.cpp` supplies the typed endpoint search and reads the loaded
-reverse topology.
+`LocalSearch.cpp` handles compact and recursive paths within one Crossbar.
+`FastSearch.cpp` supplies ordered numeric Crossbar enumeration.
+`FastSearchEndpoints.cpp` uses the loaded reverse topology for endpoint
+traces and for checking connectivity across Tiles. Fanout routing selects
+eligible branch points and commits the resulting connections. It delegates
+path selection to `localSearch()` and `fastSearch()`.
 
 Ordinary routing may preempt eligible transit at Takeoff or Grounding.
 `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed

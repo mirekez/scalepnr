@@ -103,22 +103,36 @@ namespace pnr
 bool appendLocalGrounding(Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
-    const auto busy_locals = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
-    if (busy_locals.testBit(pin))
+    if (pin < 0 || pin >= CB_MAX_NODES)
         return false;
-    if (start == pin)
+    return appendLocalGrounding(tile, CB_NODE_LOCAL, start, NodeMask{0, 1} << pin,
+                                reserved_joints, path);
+}
+// Materialize an ordinary LOCAL-to-LOCAL path inside one Crossbar.
+// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
+
+bool appendLocalGrounding(Tile &tile, CBNodeNameType kind, int start,
+                          const NodeMask &pins, const NodeMask &reserved_joints, std::vector<Wire> &path)
+{
+    if (start < 0 || start >= CB_MAX_NODES)
+        return false;
+    const auto busy_locals = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
+    const auto free_pins = pins & ~busy_locals;
+    if (free_pins == NodeMask{})
+        return false;
+    if (kind == CB_NODE_LOCAL && free_pins.testBit(start))
         return true;
-    if (tile.input_local_reservations.contains(start))
+    if (kind == CB_NODE_LOCAL && tile.input_local_reservations.contains(start))
         return false;
 
     const auto busy_joints = tile.cb.joint_busy.nodes | reserved_joints;
-    const auto nodes = searchLocalEndpointPath(tile, pin, NodeMask{0, 1} << start,
+    const auto nodes = localSearch(tile, kind, NodeMask{0, 1} << start, free_pins,
         [&](const LocalEndpointNode &node)
         {
             if (node.type == CB_NODE_JOINT)
                 return !busy_joints.testBit(node.value);
             return !busy_locals.testBit(node.value) &&
-                   (node.value == pin || !tile.input_local_reservations.contains(node.value));
+                   (free_pins.testBit(node.value) || !tile.input_local_reservations.contains(node.value));
         });
     if (nodes.empty())
         return false;
@@ -134,14 +148,14 @@ bool appendLocalGrounding(Tile &tile, int start, int pin,
         edge.from_node = from.value;
         edge.to_node_type = to.type;
         edge.to_node = to.value;
-        if (index == 1)
+        if (index == 1 && kind == CB_NODE_LOCAL)
             edge.local = start;
     }
 
     return true;
 }
-// Materialize a free path from a reached LOCAL to a mapped input in the same Crossbar.
-// Called by traceFixedConnection() and traceMovingConnection().
+// Materialize the free LOCAL and JOINT suffix returned by localSearch().
+// Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
 // Each arc must record its two typed nodes in route order.
 namespace
 {

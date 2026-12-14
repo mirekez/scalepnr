@@ -25,9 +25,6 @@ struct TakeoffGroundingBudget
     size_t *remaining = nullptr;
 };
 
-using RouteStartNodes =
-    std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
-
 // Trace one source-connected anchor toward a movable destination.
 // Moving callers try anchors per connection; Basic and Fanouts use the
 // forward candidate selector below.

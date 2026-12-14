@@ -3931,8 +3931,10 @@ std::vector<LocalRouteNode> findDistributedLocalPath(
     size_t *root_count = nullptr,
     size_t *visited_count = nullptr)
 {
-    return pnr::searchLocalEndpointPath(
-        tile, target_local, root_nodes,
+    NodeMask pins;
+    pins.setBit(target_local);
+    return pnr::localSearch(
+        tile, fpga::CB_NODE_LOCAL, root_nodes, pins,
         [&](const LocalRouteNode &node)
         {
             return distributedLocalNodeAvailable(tile, node, net);

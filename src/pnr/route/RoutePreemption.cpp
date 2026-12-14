@@ -6436,7 +6436,7 @@ groundingTerminalCuts(Tile &tile, const GroundingTerminalPath &entry)
 }
 
 // Prove a replacement for one Const load from its original root in this CB.
-// Called by RouteDesign::preemptLocalConstBranch().
+// Called by RouteDesign::preemptLocalConstBranch() and replacePreemptionVictims().
 static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester)
 {
@@ -6464,7 +6464,9 @@ static std::vector<Wire> proveConstCanUseOtherWay(
 
     const NodeMask reserved = packedInputJointReservations(tile, binding.to,
                                                           binding.to_port);
-    const auto nodes = searchLocalEndpointPath(tile, pin, NodeMask{0, 1} << root,
+    NodeMask pins;
+    pins.setBit(pin);
+    const auto nodes = localSearch(tile, fpga::CB_NODE_LOCAL, NodeMask{0, 1} << root, pins,
         [&](const LocalEndpointNode &node)
         {
             if ((node.type == fpga::CB_NODE_JOINT && reserved.testBit(node.value)) ||

@@ -40,8 +40,13 @@ struct Design;
 namespace pnr
 {
 
+// Materialize a free extension of a live typed terminal without leasing its shared root again.
+// Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
+bool appendLocalGrounding(fpga::Tile &tile, fpga::CBNodeNameType kind, int start,
+                          const NodeMask &pins, const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
+
 // Append the available LOCAL/JOINT arcs between two LOCALs of one Crossbar.
-// Called by traceFixedConnection() and traceMovingConnection() before leaving a sink Crossbar.
+// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
 bool appendLocalGrounding(fpga::Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
 

@@ -222,7 +222,7 @@ struct CrossbarTraversal
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit);
 // Visit set nodes in the requested index range until the visitor accepts one.
 // Called by RouteEndpoints::visitBackwardTerminals(), reverseFastSearchToAnchor(), dockPrivateInputInTile(),
-// fastSearchToTakeoffAnchor(), fastSearch(), routeBackwardToTakeoff() and searchLocalEndpointPath().
+// fastSearchToTakeoffAnchor(), fastSearch() and routeBackwardToTakeoff().
 // Set bits identify candidates, but success depends on visiting them in order and testing the callback.
 bool visitSearchNodes(const NodeMask &mask, int begin, int end,
                 absl::FunctionRef<bool(int)> visit);
@@ -230,6 +230,14 @@ bool visitSearchNodes(const NodeMask &mask, int begin, int end,
 // Called by fastSearch(), RouteEndpoints and Repair.
 bool visitSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
                 const NodeMask &mask, absl::FunctionRef<bool(int)> visit);
+using RouteStartNodes =
+    std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
+
+// Check whether any retained start may reach a free pin. An incomplete proof keeps the starts eligible.
+// Called by RouteDesign::routeFanoutConnection() to budget the remaining fanout attempts.
+bool fastSearch(BackwardResolveIndex &index, fpga::Tile &sink, const NodeMask &pins,
+                const RouteStartNodes &starts, size_t &work_left, absl::FunctionRef<bool()> cancelled);
+
 // Enumerate each eligible direct, JOINT or LOCAL departure, with occupied reuse supplied by the caller.
 // Called by the forward and backward GAP searches and Repair connectivity checks.
 bool fastSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,

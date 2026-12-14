@@ -30,6 +30,12 @@ void case891()
     const auto &driver = **physical_driver;
     const auto &crossbar = *checkpoint.device.getTile(57, 85);
 
+    // Keep the short retrace reachable when the earlier fanout could otherwise
+    // finish locally and avoid the nested move that exercises this regression.
+    auto &busy = checkpoint.device.getTile(53, 86)->cb.joint_busy.nodes;
+    require(!busy.testBit(15), "expected an available JOINT_15 before the extra lease");
+    busy.setBit(15);
+
     std::uint64_t trunk_work_at_entry = 0;
     std::uint64_t trunk_work = 0;
     bool observed = false;
