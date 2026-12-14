@@ -24,13 +24,21 @@ void case844()
         Coord{8, 4}, Coord{9, 4}, Coord{9, 3}, Coord{9, 2}, Coord{9, 1}, Coord{9, 0},
         Coord{10, 0}, Coord{11, 0}, Coord{12, 0}, Coord{13, 0}, Coord{14, 0}, Coord{15, 0},
         Coord{15, 1}, Coord{15, 2}, Coord{15, 3}, Coord{15, 4}};
-    for (int lane = 0; lane < lanes; ++lane)
+    // Two disjoint corridors keep the second probe above 250 states even
+    // when the backward suffix consumes part of this STEP's JUMP allowance.
+    for (const int offset : {0, 6})
     {
-        mesh.jump(source, corridor.front(), output_local, lane_dst + lane, lane, true);
-        for (size_t index = 1; index < corridor.size(); ++index)
-            for (int previous = 0; previous < lanes; ++previous)
-                mesh.jump(corridor[index - 1], corridor[index], lane_dst + previous, lane_dst + lane, lane);
-        mesh.jump(corridor.back(), decoy, lane_dst + lane, decoy_arrival);
+        auto track = corridor;
+        for (auto &at : track)
+            at.y += offset;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            mesh.jump(source, track.front(), output_local, lane_dst + lane, lane, true);
+            for (size_t index = 1; index < track.size(); ++index)
+                for (int previous = 0; previous < lanes; ++previous)
+                    mesh.jump(track[index - 1], track[index], lane_dst + previous, lane_dst + lane, lane);
+            mesh.jump(track.back(), decoy, lane_dst + lane, decoy_arrival);
+        }
     }
     constexpr Coord alternate{10, 15};
     mesh.packable(alternate);

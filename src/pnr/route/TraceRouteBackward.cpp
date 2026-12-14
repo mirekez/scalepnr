@@ -800,7 +800,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             return true;
         }
     }
-    const size_t takeoff_hops = root_hop_limit - depth;
+    // The backward suffix and its forward Takeoff share this pass, including
+    // any shorter limit imposed by the current JOINT or LOCAL traversal.
+    const size_t takeoff_hops = depth_limit - depth;
     const bool nearby_fixed_driver = nearFixedDriver(arrival_tile);
     if (route_depth && !route_depth->within_driver_hops(arrival_tile, takeoff_hops))
     {
@@ -823,9 +825,14 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     }
     if (nearby_fixed_driver)
     {
+        if (!takeoff_hops)
+        {
+            cutoff = true;
+            return false;
+        }
         const bool bridge_has_work = !bridge_work || bridge_work->free ||
             (docking->fixed_takeoff_preemption && bridge_work->occupied);
-        const bool can_join = takeoff_hops && bridge_has_work &&
+        const bool can_join = bridge_has_work &&
             (!takeoff_work_left || *takeoff_work_left != 0) &&
             std::ranges::any_of(fixed_driver_tiles, [&](const auto &driver)
         {
@@ -838,6 +845,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
                            takeoff_work_left, root_budget, index, nearby_takeoff_limit, takeoff_hops, bridge_work, trace_leases))
             return true;
+        // A later pass may give this same exact join more JUMPs.
+        cutoff |= can_join && depth_limit < root_hop_limit;
         if (remaining_expansions == 0 || docking->searchStopped())
         {
             stopped = true;

@@ -48,13 +48,17 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
 // Check the same reverse landing under two total hop allowances and two lease states.
 // Called by case49().
 
-void checkBackwardStepsBeforeTakeoff()
+void checkBackwardStepsBeforeTakeoff(bool switch_early)
 {
     using namespace fpga;
     Mesh mesh;
     constexpr Coord driver{1, 1}, sink{8, 1};
-    mesh.line({driver, {6, 6}, {7, 6}, {8, 6}, {9, 6}, {9, 5}, {9, 4}, {9, 3},
-               {9, 2}, {8, 2}, {7, 2}, {7, 3}, {7, 4}, {7, 5}, {7, 1}, sink});
+    if (switch_early)
+        mesh.line({driver, {1, 2}, {1, 3}, {1, 4}, {2, 4}, {3, 4}, {4, 4}, {5, 4},
+                   {6, 4}, {6, 3}, {6, 2}, {6, 1}, sink});
+    else
+        mesh.line({driver, {6, 6}, {7, 6}, {8, 6}, {9, 6}, {9, 5}, {9, 4}, {9, 3},
+                   {9, 2}, {8, 2}, {7, 2}, {7, 3}, {7, 4}, {7, 5}, {7, 1}, sink});
     const auto shorter = mesh.line({driver, {5, 0}, {8, 0}, sink});
     mesh.finalize();
 
@@ -79,7 +83,8 @@ void case49()
     checkFixedTakeoffHopLimit(3, false);
     checkFixedTakeoffHopLimit(2, true);
     checkFixedTakeoffHopLimit(3, true);
-    checkBackwardStepsBeforeTakeoff();
+    checkBackwardStepsBeforeTakeoff(false);
+    checkBackwardStepsBeforeTakeoff(true);
 }
 // Exercise free and occupied Takeoff limits and the order of backward depth passes.
 // Called by the routing engine harness in Run.cpp.
