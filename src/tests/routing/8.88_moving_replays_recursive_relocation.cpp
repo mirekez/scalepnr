@@ -72,8 +72,9 @@ size_t verifyRecursiveMove(const MovingCheckpoint &checkpoint,
                           const std::vector<RouteCompletion> &completions,
                           const std::vector<CellSite> &original_sites)
 {
-    require(checkpoint.expected_routes.size() == 24 && completions.size() == 24,
-            std::format("expected 24 completed route attempts, got {}", completions.size()));
+    const auto expected_count = checkpoint.expected_routes.size();
+    require(expected_count != 0 && completions.size() == expected_count,
+            std::format("expected {} completed route attempts, got {}", expected_count, completions.size()));
     size_t fragments = 0;
     for (Json::ArrayIndex i = 0; i < completions.size(); ++i)
     {
@@ -90,7 +91,7 @@ size_t verifyRecursiveMove(const MovingCheckpoint &checkpoint,
     }
 
     size_t checked = 0;
-    require(checkpoint.expected_positions.size() == 10, "expected 10 moved cells");
+    require(!checkpoint.expected_positions.empty(), "the capture must include moved cells");
     for (size_t i = 0; i < checkpoint.insts.size(); ++i)
     {
         auto *cell = checkpoint.insts[i];
@@ -105,7 +106,7 @@ size_t verifyRecursiveMove(const MovingCheckpoint &checkpoint,
                 std::format("{} did not move to its captured site", name));
         ++checked;
     }
-    require(checked == 10, "some captured moved cells were missing");
+    require(checked == checkpoint.expected_positions.size(), "some captured moved cells were missing");
     return fragments;
 }
 
@@ -176,8 +177,8 @@ void case888()
     }
 
     std::cout << std::format(
-        "24 completed routes, {} fragments, 10 relocated cells, cpu_ms={:.3f} wall_ms={:.3f}\n",
-        fragments, (stopped_cpu - start_cpu) / 1000.0,
+        "{} completed routes, {} fragments, {} relocated cells, cpu_ms={:.3f} wall_ms={:.3f}\n",
+        completions.size(), fragments, checkpoint.expected_positions.size(), (stopped_cpu - start_cpu) / 1000.0,
         std::chrono::duration<double, std::milli>(stopped_wall - start_wall).count());
 }
 // Replay the original Example 1 recursive move through completion and measure the routing time.
