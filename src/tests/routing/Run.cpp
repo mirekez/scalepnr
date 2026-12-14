@@ -274,6 +274,7 @@ void case889();
 void case890();
 void case891();
 void case892();
+void case893();
 void case91();
 void case92();
 void case101();
@@ -561,6 +562,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.90_moving_proves_captured_shared_takeoff_replacements", case890},
         Test{"8.91_moving_retraces_short_occupied_grounding", case891},
         Test{"8.92_very_high_fanout_driver_moving_reroute_must_be_successful", case892},
+        Test{"8.93_moving_retraces_two_occupied_endpoints", case893},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

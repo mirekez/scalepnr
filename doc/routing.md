@@ -93,6 +93,9 @@ can use a free Takeoff and reserves the rest for proofs covering both ends.
 The single-endpoint allowance is shared across retries at the same placement.
 After a refused Grounding, use the same allowance to check free Takeoffs
 that can reach an entry requiring only one route binding to be replaced.
+If this attempt also fails, check other arrivals within two JUMPs before
+the deep search in the original direction. A failed short search still
+allows that deeper search within the remaining budget.
 An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
@@ -867,12 +870,16 @@ share the allowance. A single-binding proof has up to 4,000 states.
 An enclosing replacement allowance still applies to nested probes.
 A refused candidate leaves its owners in place and the next candidate
 keeps the enclosing connection deadline.
-When a short driver placement trace uses a free Takeoff and occupied
-Grounding, the first fixed retrace checks that arrival and input pin
-against the live placement before searching deeper for occupied Takeoffs.
-The short retrace uses the placement trace's JUMP depth. The router must
-prove all replacement routes before committing the result. A refused
-replacement returns to the usual search for a different Grounding.
+When a short driver placement trace uses an occupied Grounding, the first
+fixed retrace checks that arrival and input pin against the live placement.
+If one JUMP connects the driver directly to that Grounding and both ends
+belong to the same transit, check its exact SRC and DST together. Otherwise
+try a free Takeoff within the placement trace's JUMP depth. If the placement
+needed independent replacements at both ends, give other Groundings their
+bounded chance to use a free Takeoff. A failed replacement at another
+Grounding leaves the original arrival and pin available for this driver
+slot. Recheck them with a replaceable Takeoff at the placement depth before
+searching deeper. The router must prove every replacement before committing.
 When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
 first check for one bounded replacement between the existing prefix and
 the shared downstream DST. This check uses part of the candidate's
@@ -899,7 +906,9 @@ If an owner cannot be reconnected during a held trunk search, keep its route
 and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance. Compare
 typed arcs by their directed nodes and resolved JUMP. Takeoff can record the
-same arc with extra compact fragment fields.
+same arc with extra compact fragment fields. A compact transit and its
+sequence of directed arcs also describe the same path when the ordered
+nodes, Tiles and resolved JUMP match. A different continuation stays eligible.
 If an in-place candidate fails its replacement proof and the sink cannot
 repack, keep the sink and search the remaining Takeoffs. The same active
 request can still reach that sink from an alternate driver site.
