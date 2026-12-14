@@ -1314,6 +1314,15 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(std::fread(tail, 1, 25, trace_file.get()) == 25
             && std::string(tail) == "FINAL_CANDIDATE_DECISION\n",
         "Moving trace did not preserve the final candidate decision");
+    const long detail_limit = 1024 * 1024;
+    const long current_bytes = std::ftell(trace_file.get());
+    require(pnr::movingPackingDetailsEnabled(false, detail_limit - 1)
+            && !pnr::movingPackingDetailsEnabled(false, detail_limit)
+            && !pnr::movingPackingDetailsEnabled(false, current_bytes)
+            && !pnr::movingPackingDetailsEnabled(false, -1)
+            && pnr::movingPackingDetailsEnabled(true, current_bytes)
+            && pnr::movingPackingTraceEnabled(false, current_bytes),
+        "Moving trace must retain late decisions and reserve continued packing details for explicit diagnostics");
     // Productive preemption may enlarge Basic's queue for one pass, but a
     // second consecutive increase proves that displaced trunks outpace work.
     size_t basic_growth = pnr::updateBasicGrowthPasses(true, 100, 101, 0);
@@ -1583,6 +1592,8 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(pnr::routeSquareDistance({122, 117}, {125, 114}) == 3,
         "docking gate incorrectly used Manhattan distance for a diagonal arrival");
 }
+// Check candidate admission, stage policies, and diagnostic retention for routing preemption and Moving.
+// Called by the fpga.routing test executable's default test suite.
 
 void preempted_fanout_siblings_remain_deferred_during_basic_routing()
 {
