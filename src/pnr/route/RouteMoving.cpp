@@ -5482,8 +5482,6 @@ public:
             release(claim);
     }
 
-    // Lease simultaneous Groundings, proving replacements before taking any occupied transit DSTs.
-    // Called by RouteDesign::moveInputSources() after Const inputs have been committed.
     bool allocate(std::span<const RouteDesign::RouteTask> inputs)
     {
         std::vector<Tile *> resources;
@@ -5527,12 +5525,19 @@ public:
         }
         if (requester)
         {
+            // A new slot must prove all simultaneous input cuts together.
+            // Bound that placement check even when one DST carries many fanouts.
+            const RouteReplacementBudget grounding_work(initial_moving_placement_states,
+                                                         RouteReplacementBudget::Limit::cap);
             if (!router.replacePreemptedRoutes(*requester, cuts, {}))
                 return false;
             reclaimShared();
         }
         return true;
     }
+
+    // Lease the new placement's input Groundings and prove any transit replacements within one placement allowance.
+    // Called by RouteDesign::moveInputSources() after Const inputs have been committed.
 
     // Transfer this input's leases to its synchronous route search, including same-signal sharing.
     // Called by RouteDesign::moveInputSources() immediately before routing the owning input.

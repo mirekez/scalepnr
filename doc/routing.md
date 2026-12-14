@@ -1087,8 +1087,11 @@ compatible Grounding paths from the live Crossbar state for the remaining
 inputs. Claim their DST, JOINT and LOCAL nodes and pin leases together before
 reconnecting any of these inputs. If a selected path needs a transit DST,
 claim the free nodes first and prove every affected replacement before
-acquiring that DST. If the paths cannot be claimed, continue with the next
-placement in the same call.
+acquiring that DST. The selected slot gets one placement allowance of
+4,000 states for all these replacements together, including shared
+fanouts. An enclosing proof with less work left keeps its smaller limit.
+If the paths cannot be claimed, continue with the next placement in
+the same call.
 Only the current input can take over its Grounding leases. The other inputs'
 resources stay occupied during routing and preemption, including while proving
 replacement paths. Release unused claims when the input recursion returns or
