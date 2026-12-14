@@ -10057,9 +10057,11 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
         complete_routes_only = previous_complete_only;
         route_recursion_budget = previous_budget;
     });
-    // Leave part of the connection's time for the enclosing Moving search.
-    const RouteReplacementBudget replacement_budget(
-        probe != MovingForwardProbe::normal ? 2 * full_search_states_per_hop : 0);
+    // Prove displaced routes before relocating a trunk's sink. Short probes leave
+    // the remaining replacement work for the enclosing move.
+    const size_t replacement_states = probe == MovingForwardProbe::displaced_output_trunk
+        ? 2 * moving_trace_budget : 2 * full_search_states_per_hop;
+    const RouteReplacementBudget replacement_budget(probe == MovingForwardProbe::normal ? 0 : replacement_states);
     complete_routes_only = true;
     route_recursion_budget = route_suffix_depth_limit;
     return routeNetTask(task, 0, probe) && routeTaskIsComplete(task);
@@ -10185,8 +10187,6 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
-// Repair each displaced output at its current sink, moving that sink on failure.
-// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::moveSinkAndReconnect().
 bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                                       MovingConnectionFailure &failure)
 {
@@ -10253,7 +10253,13 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         if (protected_sink)
             probe = MovingForwardProbe::protected_endpoint;
         else if (can_move_sink)
-            probe = MovingForwardProbe::before_endpoint_relocation;
+        {
+            // A displaced trunk needs the occupied Takeoff search before its sink moves.
+            // Keep the Forward limit even when there is no retained branch to try.
+            probe = route_preemption_enabled && !output.fanout
+                ? MovingForwardProbe::displaced_output_trunk
+                : MovingForwardProbe::before_endpoint_relocation;
+        }
         const MovingInputGroundings::HeldInputHandoff handoff(*this, output, protected_sink);
         if (reconnectPlacedConnection(output, probe))
         {
@@ -10316,11 +10322,9 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Use the nearest output to re-establish a missing route tree and report failures to the enclosing move.
-// Called by RouteDesign::routeWithDriverMoving(), RouteDesign::moveSinkAndReconnect(),
-// RouteDesign::routeNetTask() and finishUnfinishedMovedConnections(), with calls in
-// 7.27_moving_recovers_displaced_output_in_place.cpp, 7.34_moving_checks_short_held_sink_detours.cpp,
-// and 7.35_moving_rechecks_occupied_endpoints_backward.cpp.
+// Reconnect displaced outputs in place before moving their sinks, keeping held sinks fixed.
+// Called by routeWithDriverMoving(), moveSinkAndReconnect(), routeNetTask(), finishUnfinishedMovedConnections()
+// and regressions 7.19, 7.27, 7.33, 7.34, 7.35, 7.62 and 7.78.
 
 struct RouteDesign::TrunkSinkMove
 {

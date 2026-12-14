@@ -55,6 +55,7 @@ enum class MovingForwardProbe
     after_placed_driver_probe,
     protected_endpoint,
     retained_landing_only,
+    displaced_output_trunk,
 };
 }
 

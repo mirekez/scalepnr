@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-static void checkOutputProbeBeforeSinkRelocation(bool admitted)
+static void checkOutputProbeBeforeSinkRelocation(bool admitted, bool preemption)
 {
     Mesh mesh;
     constexpr Coord trigger_source{0, 3}, driver_old{9, 3}, driver_new{4, 3};
@@ -46,6 +46,7 @@ static void checkOutputProbeBeforeSinkRelocation(bool admitted)
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.route_preemption_enabled = preemption;
     const auto before = work(Engine::moving_destination);
     std::string reason;
     const bool completed = router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason);
@@ -138,8 +139,10 @@ static void checkOutputIntoProtectedDriver(bool connected)
 
 void case719()
 {
-    checkOutputProbeBeforeSinkRelocation(false);
-    checkOutputProbeBeforeSinkRelocation(true);
+    checkOutputProbeBeforeSinkRelocation(false, false);
+    checkOutputProbeBeforeSinkRelocation(true, false);
+    checkOutputProbeBeforeSinkRelocation(false, true);
+    checkOutputProbeBeforeSinkRelocation(true, true);
     checkOutputIntoProtectedDriver(true);
     checkOutputIntoProtectedDriver(false);
 }

@@ -1,4 +1,8 @@
 #include "Mesh.h"
+#include "RouteTaskObserver.h"
+#include "on_return.h"
+
+#include <utility>
 
 namespace routing_engines
 {
@@ -27,8 +31,25 @@ static void checkPlacedOutputRecovery()
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, parent, true);
+    using pnr::route_detail::RouteTaskObserver;
+    unsigned placed_attempts = 0;
+    bool tried_move = false;
+    const auto observe = [&](const Task &task, std::string_view operation, bool entering)
+    {
+        if (!entering || task.to != &output_load)
+            return;
+        placed_attempts += operation == "routeNetTask";
+        tried_move |= operation == "moveSinkAndReconnect";
+    };
+    // Count placed searches and detect a recursive move even if it restores the original coordinates.
+    // Called by TaskCongestionDiagnostic during checkPlacedOutputRecovery().
+    const RouteTaskObserver::Callback callback(observe);
+    const auto old = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore([&] { RouteTaskObserver::current = old; });
     const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
     require(complete, reason);
+    require(placed_attempts == 1 && !tried_move,
+            "the displaced output must use its occupied Takeoff before attempting to relocate its sink");
     require(enclosing_move.finish(true) && !failure.task &&
                 driver.coord == source && output_load.coord == sink,
             "output recovery failed or disturbed the existing placement");
@@ -37,7 +58,7 @@ static void checkPlacedOutputRecovery()
     expectPath(mesh.route(victim.task), victim.bypass);
     mesh.audit();
 }
-// Reconnect a relocated driver's output once the downstream Moving search runs out of placements.
+// Verify that a displaced output uses its occupied Takeoff before moving the sink.
 // Called by case727().
 
 static void checkNearbyOutputSeedsTree()
