@@ -5270,8 +5270,16 @@ static bool placementInputsCanGround(
         // Hold a path's resources while checking the remaining inputs.
         // Called by the compact and typed searches for each complete local path.
 
-        return input.pins.for_each_set_bit([&](int pin)
+        const bool can_cut = groundings && allocate_with_transit_cuts && !input.constant;
+        const auto try_paths = [&](int pin, bool occupied)
         {
+            const auto available_in_pass = [&](const BackwardTerminalNode &node)
+            {
+                return available(node) && (node.type != CB_NODE_DST || !can_cut ||
+                    transit_cuts.testBit(node.node) == occupied);
+            };
+            // Distinguish a usable DST from one that requires a transit replacement.
+            // Called by the compact and typed Grounding paths in the current pass.
             if (stopped() || !available({tile, CB_NODE_LOCAL, pin}))
                 return false;
             if (!input.constant)
@@ -5280,7 +5288,7 @@ static bool placementInputsCanGround(
                     if (!work_left)
                         return false;
                     --work_left;
-                    if (!incoming_dsts.testBit(entry.dst) || !available({tile, CB_NODE_DST, entry.dst}) ||
+                    if (!incoming_dsts.testBit(entry.dst) || !available_in_pass({tile, CB_NODE_DST, entry.dst}) ||
                         (entry.joint >= 0 && !available({tile, CB_NODE_JOINT, entry.joint})) ||
                         (entry.joint2 >= 0 && !available({tile, CB_NODE_JOINT, entry.joint2})))
                         continue;
@@ -5310,7 +5318,7 @@ static bool placementInputsCanGround(
                     return SearchStep::stop;
                 const bool entry = dedicated || jump_arrival ||
                     (node.type == CB_NODE_LOCAL && input.local_roots.testBit(node.node));
-                if (!entry)
+                if (!entry || (occupied && node.type != CB_NODE_DST))
                     return SearchStep::expand;
                 PlacementGroundingNodes used;
                 for (auto *part = &path; part; part = part->parent)
@@ -5324,7 +5332,7 @@ static bool placementInputsCanGround(
             // Called at each node of an input's reverse Crossbar search.
             const auto available_predecessor = [&](const TypedGroundingPath &, const BackwardTerminalNode &node)
             {
-                return available(node);
+                return available_in_pass(node);
             };
             // Apply the current input's lease check to a predecessor.
             // Called by fastSearch() for edges inside the candidate Crossbar.
@@ -5342,7 +5350,13 @@ static bool placementInputsCanGround(
             };
             fastSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
             return assigned;
-        });
+        };
+        // Try this input's free paths before paths that need a transit replacement.
+        // Called by ground_next() under the same allowance for both passes.
+        if (input.pins.for_each_set_bit([&](int pin) { return try_paths(pin, false); }))
+            return true;
+        return can_cut && !stopped() && input.pins.for_each_set_bit(
+            [&](int pin) { return try_paths(pin, true); });
     };
     // Assign one compatible Grounding per input, backtracking across alternatives.
     // Called for the first input and after selecting each subsequent input path.

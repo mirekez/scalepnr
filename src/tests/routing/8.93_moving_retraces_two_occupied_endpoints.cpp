@@ -33,9 +33,12 @@ void case893()
             "the checkpoint must start before Moving reconnects 28682/I0");
     const auto &takeoff = *checkpoint.device.getTile(32, 92);
     const auto &grounding = *checkpoint.device.getTile(57, 91);
+    const auto &replacement_start = *checkpoint.device.getTile(32, 97);
     bool occupied = false;
     bool observed = false;
-    bool preserved_endpoints = false;
+    bool replacement_blocked = false;
+    bool incumbents_kept = false;
+    bool incumbents_replaced = false;
     std::vector<IncumbentRoute> incumbents;
     std::string observed_route;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
@@ -50,6 +53,7 @@ void case893()
             occupied = takeoff.cb.src_busy.nodes.testBit(240) &&
                        grounding.cb.joint_busy.nodes.testBit(39) &&
                        grounding.cb.joint_busy.nodes.testBit(54);
+            replacement_blocked = replacement_start.cb.src_busy.nodes.testBit(4083);
             const std::vector<fpga::RouteCutNode> cuts{
                 {takeoff.coord, fpga::CB_NODE_SRC, 240},
                 {{32, 91}, fpga::CB_NODE_DST, 243},
@@ -74,18 +78,33 @@ void case893()
             fpga::routeUsesNode(*route, takeoff, fpga::CB_NODE_SRC, 240, false, false);
         const bool took_occupied_grounding = route &&
             fpga::routeUsesNode(*route, grounding, fpga::CB_NODE_DST, 258, false, false);
-        const bool intact_routes = incumbents.size() == 2 && std::ranges::all_of(incumbents, [&](const auto &owner)
+        const auto verify_incumbent = [&](const auto &owner)
         {
             const auto position = owner.net->findRouteBindingById(owner.id);
             if (position >= owner.net->routes.size())
                 return false;
             const auto *path = fpga::routeBindingStorage(owner.net->routes[position]);
-            return path && fpga::isRouteComplete(*path) && pnr::samePhysicalPath(owner.path, *path);
-        });
-        // Check both incumbent bindings at the time the replacement trunk becomes live.
-        // Called by the driver observer after the selected route commits.
-        preserved_endpoints = route && route->size() <= 78 &&
-            !took_occupied_source && !took_occupied_grounding && intact_routes;
+            if (!path || !fpga::isRouteComplete(*path))
+                return false;
+            if (!took_occupied_source && !took_occupied_grounding)
+                return pnr::samePhysicalPath(owner.path, *path);
+            return !pnr::samePhysicalPath(owner.path, *path) &&
+                pnr::samePhysicalFragment(owner.path.front(), path->front()) &&
+                pnr::samePhysicalFragment(owner.path.back(), path->back()) &&
+                std::ranges::all_of(*path, [](const Wire &fragment)
+                {
+                    return fragment.type != Wire::WIRE_ROUTE_EDGE ||
+                        pnr::numericRouteEdgeExists(fragment);
+                });
+        };
+        // Check each incumbent's original path or its completed replacement at the same endpoints.
+        // Called by the observer after the selected driver route becomes live.
+        const bool both_owners_complete =
+            incumbents.size() == 2 && std::ranges::all_of(incumbents, verify_incumbent);
+        incumbents_kept = route && route->size() <= 78 &&
+            !took_occupied_source && !took_occupied_grounding && both_owners_complete;
+        incumbents_replaced = route && route->size() <= 9 &&
+            took_occupied_source && took_occupied_grounding && both_owners_complete;
         observed_route = std::format("{} {}/{} ({},{})/{} -> ({},{})/{}, fragments={}, expected_takeoff={}, expected_grounding={}",
             task.net_name, task.from->makeName(FULL_NAME_LIMIT), task.from_port,
             task.from->coord.x, task.from->coord.y, task.from->pos,
@@ -116,10 +135,15 @@ void case893()
     });
     // Check that the fixture reached the paired replacement proof before using the fallback.
     // Called by case893() on the recorded routing decisions.
-    require(refused_both_cuts, "Moving must reject the short route's paired preemption");
-    require(observed && preserved_endpoints && !router.routeStageSearchCancelled(),
-            "Moving must route 28682/I3 without cutting the two incumbent paths. Observed " + observed_route);
+    require(observed && !router.routeStageSearchCancelled(),
+            "Moving must finish the 28682/I3 connection. Observed " + observed_route);
+    if (replacement_blocked)
+        require(refused_both_cuts && incumbents_kept,
+                "Moving must reject paired preemption when the Takeoff replacement is blocked");
+    else
+        require(incumbents_kept || incumbents_replaced,
+                "Using both occupied endpoints requires both incumbents to have complete replacements");
 }
-// Verify that a fixed driver preserves both incumbents when the short placement route has no bounded replacement.
+// Require complete replacements before a fixed driver may use both occupied endpoints.
 // Called by runRoutingEngineRegression() for 8.93_moving_retraces_two_occupied_endpoints.
 } // namespace routing_engines

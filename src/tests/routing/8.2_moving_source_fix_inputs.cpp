@@ -330,6 +330,67 @@ void checkCurrentDriverThenRelocate()
 // Continue from a rejected current site to a reached replacement under one placement allowance.
 // Called by case82() to check the same continuation handles the placed and relocated driver.
 
+void checkFreeGroundingDuringInputPreemption()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord old{0, 4}, selected{5, 4}, sink{9, 4};
+    constexpr Coord first_source{3, 2}, second_source{6, 2};
+    constexpr Coord other_source{7, 6}, other_sink{8, 8};
+    constexpr int required_dst = 42, optional_dst = 40, free_dst = 44;
+    auto &driver = mesh.cell(old, "moved_driver", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    auto &sink_inst = mesh.cell(sink, "trigger_sink", {{"I0", false}});
+    auto &first_driver = mesh.cell(first_source, "first_input", {{"O", true}});
+    auto &second_driver = mesh.cell(second_source, "second_input", {{"O", true}});
+    sink_inst.outline.fixed = first_driver.outline.fixed = second_driver.outline.fixed = true;
+    mesh.packable(selected);
+
+    auto &trigger_net = mesh.net(driver, "O", sink_inst, "I0", "trigger");
+    auto trigger = mesh.task(trigger_net, driver, sink_inst);
+    auto &first_net = mesh.net(first_driver, "O", driver, "I0", "input_needs_cut");
+    const auto first = mesh.task(first_net, first_driver, driver);
+    auto &second_net = mesh.net(second_driver, "O", driver, "I1", "input_has_free_dst");
+    const auto second = mesh.task(second_net, second_driver, driver, "I1");
+
+    const auto output = mesh.line({selected, sink});
+    const auto required_jump = mesh.jump(first_source, selected, output_local, required_dst, 0, true);
+    Route first_route{mesh.pin(first_source, output_local, true), required_jump};
+    mesh.ground(first_route, selected, required_dst);
+    const auto replaceable = occupyJump(mesh, required_jump);
+
+    mesh.jump(second_source, selected, output_local, optional_dst, 0, true);
+    mesh.arc(selected, CB_NODE_DST, optional_dst, CB_NODE_LOCAL, secondary_local);
+    Route second_route{mesh.pin(second_source, output_local, true),
+                       mesh.jump(second_source, selected, output_local, free_dst, 1, true)};
+    mesh.ground(second_route, selected, free_dst, secondary_local);
+
+    auto &owner_driver = mesh.cell(other_source, "other_transit_driver", {{"O", true}});
+    auto &owner_sink = mesh.cell(other_sink, "other_transit_sink", {{"I0", false}});
+    auto &owner_net = mesh.net(owner_driver, "O", owner_sink, "I0", "other_transit");
+    const auto owner = mesh.task(owner_net, owner_driver, owner_sink);
+    Route owner_route{mesh.pin(other_source, output_local, true),
+                      mesh.jump(other_source, selected, output_local, optional_dst, 0, true),
+                      mesh.jump(selected, other_sink, optional_dst, landing_node, 0)};
+    mesh.ground(owner_route, other_sink, landing_node);
+    mesh.finalize();
+    mesh.store(owner, owner_route);
+
+    auto &router = mesh.router;
+    router.route_preemption_enabled = true;
+    router.route_suffix_depth_limit = 1;
+    std::string reason;
+    require(router.moveUnfinishedTrunk(trigger, nullptr, &reason), reason);
+    require(driver.coord == selected, "the driver missed the site with one required cut");
+    expectPath(mesh.route(trigger), output);
+    expectPath(mesh.route(first), first_route);
+    expectPath(mesh.route(second), second_route);
+    expectPath(mesh.route(replaceable.task), replaceable.bypass);
+    expectPath(mesh.route(owner), owner_route);
+    mesh.audit();
+}
+// Prove the required occupied Grounding while keeping the other input on a free arrival.
+// Called by case82() while checking incident routing for a relocated driver.
+
 } // namespace
 
 // Finish recursive inputs and connect feedback to an active driver in place.
@@ -339,6 +400,7 @@ void case82()
     checkRecursiveInputs();
     checkCurrentDriverThenRelocate();
     checkPackedInputReservations();
+    checkFreeGroundingDuringInputPreemption();
     checkActiveFeedbackDriver(true);
     checkActiveFeedbackDriver(false);
     checkRetargetedSource();
