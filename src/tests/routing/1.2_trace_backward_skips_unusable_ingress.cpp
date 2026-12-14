@@ -1,5 +1,6 @@
 #include "Mesh.h"
 
+#include <array>
 #include <optional>
 #include <string>
 
@@ -212,6 +213,26 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
             "mixed ingress spent " + std::to_string(trace.expansions_used) + " states");
     if (takeoff)
     {
+        constexpr size_t fixed_root_limit = 16;
+        constexpr size_t scan_allowance = 256;
+        size_t scan_remaining = scan_allowance;
+        const std::array fixed_takeoff{pnr::FixedDriverTakeoff{
+            &mesh.tile(source), NodeMask{0, 1} << output_local}};
+        pnr::RouteEndpoints endpoints;
+        pnr::TraceRouteBackward fixed_trace;
+        fixed_trace.docking = &endpoints;
+        fixed_trace.fixed_driver_tiles = fixed_takeoff;
+        fixed_trace.fixed_driver_position = source;
+        fixed_trace.fixed_driver_retrace = true;
+        fixed_trace.max_expansions = fixed_root_limit;
+        fixed_trace.moving_work_left = &scan_remaining;
+        const auto limited = fixed_trace.run(mesh.tile(sink), NodeMask{0, 1} << input_local,
+                                             source, index, nullptr, nullptr, {}, nullptr);
+        const auto spent = scan_allowance - scan_remaining;
+        require(!limited.success && limited.expansion_limit_reached && spent == fixed_root_limit,
+                "fixed retrace used " + std::to_string(spent) + " of " +
+                std::to_string(fixed_root_limit) + " states");
+
         Route routed{mesh.pin(source, output_local, true)};
         routed.insert(routed.end(), trace.fragments.begin(), trace.fragments.end());
         mesh.store(task, std::move(routed));
@@ -219,7 +240,7 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
         mesh.audit();
     }
 }
-// Bound the external LOCAL check when another arrival exists on the sink Crossbar.
+// Check mixed Grounding and bound the fixed-driver STEP passes when a physical arrival exists.
 // Called by case12UnusableIngress() with and without a physical arrival behind the LOCAL link.
 
 } // namespace
