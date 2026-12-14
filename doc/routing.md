@@ -292,7 +292,7 @@ for the active connection.
   Count the Grounding fragments before tracing JUMPs, and give the Takeoff
   only the remaining depth. Inspect the other Grounding entries at that
   depth before increasing it. Keep the per-ingress JUMP ceiling and share
-  the fixed search's time and work across the complete-route STEP passes.
+  one fixed-search root time and work allowance across the STEP passes.
   Reuse the minimum Grounding length to a DST and the minimum Tile hops
   from the driver to skip branches that cannot fit. The Tile-distance search
   reads the ordered neighbor lists built from resolved JUMPs and LOCAL links
