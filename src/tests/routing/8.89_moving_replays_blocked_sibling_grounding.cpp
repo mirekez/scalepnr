@@ -87,9 +87,11 @@ void case889()
                 task.from == &cell && task.to == move.to && task.to_port == move.to_port;
             tried_stranded_inputs |= entering && task.to == &cell && operation == "routeNetTask";
         }
-        if (task.to != &cell || operation != "routeNetTask")
+        const bool placed_reconnect = operation == "routeNetTask";
+        const bool moved_reconnect = operation == "routeWithDriverMoving";
+        if (task.to != &cell || (!placed_reconnect && !moved_reconnect))
             return;
-        if (entering && task.to_port == "I0")
+        if (placed_reconnect && entering && task.to_port == "I0")
         {
             provisional_groundings = findReservedSiblingGroundings(cell);
             reserved_before_i0 = !provisional_groundings.empty();
@@ -97,7 +99,8 @@ void case889()
             observed_pos = cell.pos;
             reservation.reset();
         }
-        if (entering && task.to_port == "I5" && cell.coord == observed_site && cell.pos == observed_pos)
+        const bool observed_placement = cell.coord == observed_site && cell.pos == observed_pos;
+        if (placed_reconnect && entering && task.to_port == "I5" && observed_placement)
         {
             const auto handed_off = std::ranges::find_if(provisional_groundings, [](const auto &candidate)
             {
@@ -107,7 +110,7 @@ void case889()
             if (handed_off != provisional_groundings.end())
                 reservation = *handed_off;
         }
-        if (!entering && task.to_port != "I5")
+        if (!entering && task.to_port != "I5" && observed_placement)
         {
             // Another packed input can have a distinct provisional DST that also reaches the I5 pin.
             std::erase_if(provisional_groundings, [](const auto &candidate) { return !candidate.held(); });
@@ -118,7 +121,7 @@ void case889()
             }
         }
     };
-    // Observe the rejected candidate and the sibling's leases around I0 at the accepted placement.
+    // Observe the rejected site and I5's leases through placed routing and recursive driver Moving for I0.
     // Called by TaskCongestionDiagnostic through RouteTaskObserver.
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);

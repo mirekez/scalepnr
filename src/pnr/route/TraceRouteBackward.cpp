@@ -1513,7 +1513,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         hasExternalGrounding(*docking, target, pins, reserved_terminal_joints, index);
     const auto *caller_accept = accept_route;
     auto *caller_work = moving_work_left;
-    const size_t initial_work = caller_work ? *caller_work : max_expansions;
+    const size_t initial_work = caller_work ? std::min(*caller_work, max_expansions) : max_expansions;
     size_t depth_work = initial_work;
     const size_t step = search_by_length ? fastSearchStep(target.coord, *fixed_driver_position) : 0;
     RouteSearchBudget depth_budget{"fastSearchBackwardFixedDriver"};
@@ -1685,7 +1685,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             depth.first_pass = false;
             depth.fragments += step;
         }
-        while (true);
+        while (grounding_expansions != 0);
     }
     charge_grounding();
     if (!result.success)
@@ -1693,7 +1693,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             (moving_work_left && *moving_work_left == 0);
     return result;
 }
-// Trace under one Takeoff allowance and use the requested placement depth order.
+// Trace in the requested depth order, sharing one root work allowance across fixed-driver STEP passes.
 // Called by traceBackwardToTakeoff(), traceMovingConnection(), traceFixedConnection(), and the Backward engine fixtures.
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
