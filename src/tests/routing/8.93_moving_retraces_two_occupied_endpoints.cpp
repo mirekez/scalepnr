@@ -1,15 +1,24 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "RoutePreemption.h"
 #include "RouteTaskObserver.h"
 
 #include <filesystem>
+#include <format>
 #include <utility>
 
 namespace routing_engines
 {
 namespace
 {
-struct ObservedShortTrunk {};
+struct ObservedTrunk {};
+
+struct IncumbentRoute
+{
+    rtl::Net *net;
+    std::uint64_t id;
+    std::vector<Wire> path;
+};
 }
 
 void case893()
@@ -26,11 +35,13 @@ void case893()
     const auto &grounding = *checkpoint.device.getTile(57, 91);
     bool occupied = false;
     bool observed = false;
-    bool short_route = false;
+    bool preserved_endpoints = false;
+    std::vector<IncumbentRoute> incumbents;
+    std::string observed_route;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (observed && entering)
-            throw ObservedShortTrunk{};
+            throw ObservedTrunk{};
         if (operation != "driverMoving" || task.to != trigger.to || task.to_port != "I3" ||
             task.from_port != "O")
             return;
@@ -39,15 +50,47 @@ void case893()
             occupied = takeoff.cb.src_busy.nodes.testBit(240) &&
                        grounding.cb.joint_busy.nodes.testBit(39) &&
                        grounding.cb.joint_busy.nodes.testBit(54);
+            const std::vector<fpga::RouteCutNode> cuts{
+                {takeoff.coord, fpga::CB_NODE_SRC, 240},
+                {{32, 91}, fpga::CB_NODE_DST, 243},
+                {grounding.coord, fpga::CB_NODE_JOINT, 39},
+                {grounding.coord, fpga::CB_NODE_JOINT, 54},
+            };
+            incumbents.clear();
+            for (const auto &victim : fpga::findNetRouteCutVictims(cuts))
+            {
+                auto &binding = victim.net->routes[victim.binding_index];
+                const auto *path = fpga::routeBindingStorage(binding);
+                if (path && fpga::isRouteComplete(*path))
+                    incumbents.push_back({victim.net, binding.route_id, *path});
+            }
             return;
         }
         if (!router.routeTaskIsComplete(task))
             return;
         const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port,
                                                task.to_port, task.net_name);
-        short_route = route && route->size() <= 9 &&
-            fpga::routeUsesNode(*route, takeoff, fpga::CB_NODE_SRC, 240, false, false) &&
+        const bool took_occupied_source = route &&
+            fpga::routeUsesNode(*route, takeoff, fpga::CB_NODE_SRC, 240, false, false);
+        const bool took_occupied_grounding = route &&
             fpga::routeUsesNode(*route, grounding, fpga::CB_NODE_DST, 258, false, false);
+        const bool intact_routes = incumbents.size() == 2 && std::ranges::all_of(incumbents, [&](const auto &owner)
+        {
+            const auto position = owner.net->findRouteBindingById(owner.id);
+            if (position >= owner.net->routes.size())
+                return false;
+            const auto *path = fpga::routeBindingStorage(owner.net->routes[position]);
+            return path && fpga::isRouteComplete(*path) && pnr::samePhysicalPath(owner.path, *path);
+        });
+        // Check both incumbent bindings at the time the replacement trunk becomes live.
+        // Called by the driver observer after the selected route commits.
+        preserved_endpoints = route && route->size() <= 78 &&
+            !took_occupied_source && !took_occupied_grounding && intact_routes;
+        observed_route = std::format("{} {}/{} ({},{})/{} -> ({},{})/{}, fragments={}, expected_takeoff={}, expected_grounding={}",
+            task.net_name, task.from->makeName(FULL_NAME_LIMIT), task.from_port,
+            task.from->coord.x, task.from->coord.y, task.from->pos,
+            task.to->coord.x, task.to->coord.y, task.to->pos, route ? route->size() : 0,
+            took_occupied_source, took_occupied_grounding);
         observed = true;
     };
     // Observe the committed driver retrace and stop before its enclosing move starts another connection.
@@ -59,15 +102,24 @@ void case893()
     startMovingStageTimers(router);
     try
     {
-        router.moveUnfinishedCell(trigger, nullptr, &trigger);
+        router.moveSinkAndReconnect(trigger, nullptr, &trigger);
     }
-    catch (const ObservedShortTrunk &)
+    catch (const ObservedTrunk &)
     {
     }
 
     require(occupied, "the original Takeoff and both Grounding JOINTs must be occupied");
-    require(observed && short_route, "Moving missed the short path connecting 28682/I3 through DST_258");
+    const bool refused_both_cuts = std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
+            event.contains("28682.A[3]") && event.contains("occupied_grounding=true occupied_takeoff=true");
+    });
+    // Check that the fixture reached the paired replacement proof before using the fallback.
+    // Called by case893() on the recorded routing decisions.
+    require(refused_both_cuts, "Moving must reject the short route's paired preemption");
+    require(observed && preserved_endpoints && !router.routeStageSearchCancelled(),
+            "Moving must route 28682/I3 without cutting the two incumbent paths. Observed " + observed_route);
 }
-// Verify that a fixed driver can recover the short placement path with two occupied ends.
+// Verify that a fixed driver preserves both incumbents when the short placement route has no bounded replacement.
 // Called by runRoutingEngineRegression() for 8.93_moving_retraces_two_occupied_endpoints.
 } // namespace routing_engines

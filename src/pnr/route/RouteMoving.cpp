@@ -13229,7 +13229,13 @@ bool RouteDesign::driverMoving(
                         if (retrace_placement_grounding && retracing_occupied_endpoints && !shared_endpoint_jump &&
                             !backward_route.success && occupied_scan_work && !stop_backward())
                         {
-                            verify_placement_grounding(blocked_takeoff);
+                            // The placement trace already reached both endpoints. Check that exact
+                            // short route against the packed driver's pins and the current owners.
+                            if (reached && finish_fixed_occupied && !reached->trunk.fragments.empty() &&
+                                reached->trunk.fragments.front().type == Wire::WIRE_CROSSBAR)
+                                finish_fixed_occupied(reached->trunk, reached->occupied_grounding);
+                            if (!stop_backward())
+                                verify_placement_grounding(blocked_takeoff);
                         }
                         if (retrace_placement_grounding && !backward_route.success && can_trace_free())
                         {
@@ -14245,7 +14251,7 @@ bool RouteDesign::driverMoving(
             return leased_retraced_path;
         };
         // Lease each occupied path while the fixed-site retrace still owns its exact Takeoff and Grounding.
-        // Called by run_backward() before it advances to another path after a rejected replacement.
+        // Called by search_trunk() for a short reached path and run_backward() for a fixed-site arrival.
         if (!leased)
         {
             const bool traced = search_trunk(true, cluster);
