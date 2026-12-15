@@ -13532,8 +13532,17 @@ bool RouteDesign::driverMoving(
                                 PlacedTakeoffArrivalPass::wider_first_jump, suffix_hops, arrival_allowance,
                                 remote ? 0 : arrival_allowance);
                             if (remote && !from_arrival.success && arrival_work && !stop_backward())
+                            {
+                                // Try four JUMPs through any first arrival before deepening the suffix.
+                                constexpr size_t short_suffix_hops = initial_moving_placement_hops / 2 - 1;
                                 from_arrival = trace_placed_arrivals(starts, arrival_work,
-                                    PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops, arrival_work);
+                                    PlacedTakeoffArrivalPass::wider_corridor, short_suffix_hops,
+                                    full_search_states_per_hop / 2);
+                                if (!from_arrival.success && arrival_work && !stop_backward())
+                                    from_arrival = trace_placed_arrivals(starts, arrival_work,
+                                        PlacedTakeoffArrivalPass::wider_corridor,
+                                        initial_moving_placement_hops, arrival_work);
+                            }
                             const size_t used = arrival_allowance - arrival_work;
                             free_scan_work -= used;
                             wider_work_left -= used;
