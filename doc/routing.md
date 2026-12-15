@@ -222,7 +222,15 @@ for the active connection.
   Keep the original order within each group. A longer connection can otherwise
   consume routes needed by a nearby driver and force its entire tree to move.
   Order the tasks before allocating Groundings because the leases refer to
-  individual input tasks by address.
+  individual input tasks by address. For any new placement, give inputs
+  from drivers held by the active recursion priority over that distance
+  ordering. Keep the order within both groups. A held driver cannot move,
+  so test these connections before relocating other drivers for a
+  placement that may fail. Lease all input Groundings before routing.
+  When tracing backward to a candidate driver, check an occupied Takeoff
+  before testing simultaneous Grounding of the candidate's inputs.
+  This avoids repeating that search for an exit already rejected by
+  the preemption check.
   When a displaced Fanout cannot reconnect at its current placement,
   trace backward from Grounding before relocating a movable sink.
   Keep both endpoints fixed during this probe. With preemption enabled,

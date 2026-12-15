@@ -10783,6 +10783,13 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
     InputRouteProtection protection(*this, inputs);
     if (!routeConstantTasksImmediately(inputs, reason))
         return false;
+    // A driver already in this recursion cannot move to rescue this placement.
+    // Try inputs from these drivers first, preserving relative order within each group.
+    if (newly_placed && inputs.size() > 1)
+        std::stable_partition(inputs.begin(), inputs.end(), [&](const RouteTask &input)
+        {
+            return moving_input_cells.contains(movingSourcePlacementOwner(input.from));
+        });
     MovingInputGroundings groundings(*this, displaced_outputs);
     if (newly_placed && !groundings.allocate(inputs))
     {
@@ -10880,7 +10887,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease Grounding at a new placement, finish its inputs, and report any failed connection to Moving.
+// Lease all input Groundings and reconnect held drivers before relocating other input sources.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -12988,23 +12995,8 @@ bool RouteDesign::driverMoving(
                             continue;
                         }
 
-                        if (!fixed_placement && !current_only)
-                        {
-                            PlacementGroundingNodes used;
-                            used[CB_NODE_LOCAL] = takeoff_locals;
-                            used[CB_NODE_JOINT] = takeoff_joints;
-                            used[CB_NODE_SRC].setBit(src);
-                            bool skipped_transit = false;
-                            if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
-                                                          route_tile, &used, nullptr, {}, {}, nullptr, false,
-                                                          allow_input_cuts ? nullptr : &skipped_transit))
-                            {
-                                skipped_input_cuts |= skipped_transit;
-                                last_probe_failure = "candidate inputs cannot ground together";
-                                continue;
-                            }
-                        }
-
+                        // Several reverse paths can reach the same occupied Takeoff. Reject it
+                        // before repeating the simultaneous input search for this placement.
                         if (takeoff_landing)
                         {
                             Wire first;
@@ -13026,6 +13018,23 @@ bool RouteDesign::driverMoving(
                                     *takeoff_landing, fpga::CB_NODE_DST, landing_dst).empty();
                             if (!preview_takeoff(first, traced_landing, !fixed_placement))
                                 continue;
+                        }
+
+                        if (!fixed_placement && !current_only)
+                        {
+                            PlacementGroundingNodes used;
+                            used[CB_NODE_LOCAL] = takeoff_locals;
+                            used[CB_NODE_JOINT] = takeoff_joints;
+                            used[CB_NODE_SRC].setBit(src);
+                            bool skipped_transit = false;
+                            if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
+                                                          route_tile, &used, nullptr, {}, {}, nullptr, false,
+                                                          allow_input_cuts ? nullptr : &skipped_transit))
+                            {
+                                skipped_input_cuts |= skipped_transit;
+                                last_probe_failure = "candidate inputs cannot ground together";
+                                continue;
+                            }
                         }
 
                         selected_resource = candidate_pos.tile;

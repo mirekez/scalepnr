@@ -286,6 +286,7 @@ set(routing_engine_cases
     8.106_moving_preserves_enclosing_driver_inputs
     8.107_moving_reconnects_feedback_in_enclosing_move
     8.108_moving_preserves_high_fanout_sink_at_occupied_grounding
+    8.109_moving_checks_held_driver_inputs_first
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
