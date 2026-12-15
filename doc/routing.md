@@ -271,6 +271,12 @@ for the active connection.
   When multiple pins share a signal, retain the original signal groups.
   The count only orders the search. A pin with no free direct DST can
   still use a JOINT, LOCAL or a compatible shared path.
+  When Moving Trunks tries a sink placement, each packing choice at
+  a target Crossbar gets one allowance of 32,768 states to check
+  the other inputs against proposed Groundings for the triggering pin.
+  Free and occupied arrivals spend that allowance together. Once the
+  placement has used it, continue with the next packing choice.
+  Each fastSearch() root still starts its own timer.
   When a sink already drives a nearby routed output, moving it to the
   first reachable site can force the downstream cell to move as well.
   If every start in the Forward trace is more than twice the direction

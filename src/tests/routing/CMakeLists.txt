@@ -335,6 +335,7 @@ set(routing_engine_cases
     8.151_moving_prioritizes_large_tree_with_remote_input
     8.152_moving_preserves_nearby_output_on_distant_input
     8.153_moving_reconnects_distant_input_after_routing_siblings
+    8.154_moving_bounds_input_checks_at_each_sink_position
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -360,6 +361,7 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.154_moving_bounds_input_checks_at_each_sink_position PROPERTIES TIMEOUT 90)
 set_tests_properties(8.153_moving_reconnects_distant_input_after_routing_siblings PROPERTIES TIMEOUT 90)
 set_tests_properties(8.152_moving_preserves_nearby_output_on_distant_input PROPERTIES TIMEOUT 90)
 set_tests_properties(8.151_moving_prioritizes_large_tree_with_remote_input PROPERTIES TIMEOUT 90)

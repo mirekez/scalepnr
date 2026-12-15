@@ -5751,7 +5751,8 @@ static bool placementInputsCanGround(
     std::span<const RouteDesign::RouteTask> live_inputs = {},
     std::vector<InputGroundingAllocation> *groundings = nullptr,
     bool allocate_with_transit_cuts = false, bool *skipped_transit = nullptr,
-    std::unique_ptr<DriverInputRefusal> *refusal = nullptr)
+    std::unique_ptr<DriverInputRefusal> *refusal = nullptr,
+    size_t *placement_work = nullptr)
 {
     auto *tile = Device::current().routeTile(resource);
     if (!tile || !tile->cb_type)
@@ -5894,7 +5895,8 @@ static bool placementInputsCanGround(
     const auto &device = Device::current();
     const auto index = router.backwardResolveIndex(tile->coord, std::max(device.size_width, device.size_height));
     const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
-    size_t work_left = moving_trace_budget;
+    size_t input_work = moving_trace_budget;
+    size_t &work_left = placement_work ? *placement_work : input_work;
     DriverInputRefusal rejected;
     bool interrupted = false;
     bool independent_check_interrupted = false;
@@ -6155,7 +6157,7 @@ static bool placementInputsCanGround(
     }
     return success;
 }
-// Check constrained inputs first on trunk placement probes and retain completed local driver refusals.
+// Check simultaneous input Grounding within the remaining work for this packing choice.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings
@@ -12267,17 +12269,24 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                     return true;
                 }
 
+                // All paths into this pin compete for the same set of sibling inputs.
+                // Count their compatibility checks once per packing choice and target Crossbar.
+                size_t placement_work = moving_trace_budget;
                 const auto compatible_ingress = [&](const BackwardTerminalIngress &ingress)
                 {
+                    if (!placement_work)
+                        return false;
                     PlacementGroundingNodes used;
                     used[CB_NODE_LOCAL].setBit(ingress.pin);
                     for (const auto &node : ingress.nodes)
                         if (node.tile == target)
                             used[node.type].setBit(node.node);
-                    return placementInputsCanGround(router, candidate, placements, *target, &used, &task);
+                    return placementInputsCanGround(router, candidate, placements, *target, &used, &task,
+                                                    {}, {}, nullptr, false, nullptr, nullptr, &placement_work);
                 };
-                // Account for the proposed trigger Grounding while checking the other inputs.
+                // Charge the sibling input search for the proposed trigger Grounding against this placement.
                 // Called for free and occupied Grounding entries of this placement.
+                // Each path can cross several Tiles and use a different sequence of nodes.
                 bool has_grounding = false;
                 if (local_grounding_only)
                 {
@@ -12312,16 +12321,21 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                         [&](const BackwardTerminalIngress &ingress)
                         {
                             has_grounding = result.success = compatible_ingress(ingress);
-                            return has_grounding;
+                            stopped |= !placement_work;
+                            return has_grounding || stopped;
                         });
+                    // Stop enumerating free entries on success or when this packing choice runs out of work.
+                    // Called by RouteEndpoints::visitBackwardTerminals() for a trunk sink candidate.
                 }
 
-                if (search == TrunkSinkSearch::nearby && !has_grounding)
+                if (search == TrunkSinkSearch::nearby && !has_grounding && placement_work)
                     visitTrunkGrounding(router, task, *target, pins, true, [&](TrunkGrounding &grounding)
                     {
                         has_grounding = compatible_ingress(grounding.ingress);
-                        return has_grounding;
+                        return has_grounding || !placement_work;
                     });
+                // Use the remaining input checks for occupied entries of the same placement.
+                // Called by visitTrunkGrounding() for a nearby sink candidate.
 
                 if (!has_grounding)
                     continue;
@@ -12424,7 +12438,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
              selected->coord.x, selected->coord.y, task.to->pos);
     return true;
 }
-// Check alternate sink positions or revalidate one previously connected position and keep displaced routes.
+// Try sink placements with a bounded check of all input Groundings at each position.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 
 static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
