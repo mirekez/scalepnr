@@ -1047,6 +1047,11 @@ Check the remaining occupied retrace states both before entering a
 Grounding scan and inside the trace after trying a driver. Once these
 states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
 proofs and separate occupied Grounding probes can use their own allowances.
+When both fixed-position scans are exhausted, stop the current search
+for new driver positions. Later placement scans can still accept a
+direct free JUMP because Moving can revalidate it after packing without
+running a fixed-position search. Check the actual path before installing
+the driver, including when the Grounding extends into another Tile.
 Moving the sink starts a new search at its new Grounding.
 When the driver has a complete source exit or the input retains a route
 prefix, check the existing site before relocating the driver. Normally

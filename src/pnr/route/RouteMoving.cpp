@@ -13505,7 +13505,7 @@ bool RouteDesign::driverMoving(
                            !fixed_scan.occupied;
                 };
                 // A new placement through a busy Grounding must retrace that Grounding.
-                // Called by search_grounding() and stop_scan() after nested driver attempts.
+                // Called by search_grounding(), run_backward() and stop_scan() after nested driver attempts.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
                                               bool original_heading = false,
@@ -13517,6 +13517,11 @@ bool RouteDesign::driverMoving(
                                               size_t hop_limit = std::numeric_limits<size_t>::max(),
                                               size_t trace_work_limit = std::numeric_limits<size_t>::max())
                 {
+                    // A direct free JUMP can still be checked after packing
+                    // without calling the fixed-position search.
+                    const bool direct_only = !fixed_scan.free && occupied_retrace_exhausted();
+                    if (direct_only)
+                        hop_limit = std::min<size_t>(hop_limit, 1);
                     const auto scan_started = profile_source ? scalepnr::ElapsedClock::now()
                                                              : scalepnr::ElapsedClock::time_point{};
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
@@ -13537,12 +13542,16 @@ bool RouteDesign::driverMoving(
                     const size_t refusals_before = rejected_routes.size();
                     const auto stop_scan = [&]
                     {
-                        return work_left == 0 || (grounding && occupied_retrace_exhausted()) ||
+                        const bool needs_retrace = grounding || (occupied_phase && !fixed_scan.free) ||
+                                                   (!direct_only && !fixed_scan.free);
+                        return work_left == 0 || (needs_retrace && occupied_retrace_exhausted()) ||
                             (probing_takeoff && rejected_routes.size() >= refusals_before + 2) ||
                             changed_sink_in_candidate ||
                             (placements_left && *placements_left == 0) ||
                             (wider_held_route ? routeStageSearchCancelled() : stop_backward());
                     };
+                    // End a multi-hop scan if a nested attempt consumes its last possible retrace.
+                    // Called by trace_placements() and run_backward() before starting another pass.
                     const bool held_relocation = held_fanout_input && !fixed_driver &&
                         !fixed_placement && !placed_only;
                     const RouteOvershoot overshoot{
@@ -13614,11 +13623,14 @@ bool RouteDesign::driverMoving(
                     const TraceRouteBackward::ReachedDriver reached_driver = try_reached_driver;
                     const TakeoffPathAccept accept_candidate_path = [&](std::span<const Wire> route)
                     {
+                        if (direct_only && (route.size() < 3 || route.front().type != Wire::WIRE_CROSSBAR ||
+                                            route.front().to != route.back().from))
+                            return false;
                         return (candidate_grounding_cuts.empty() || rejected_grounding_cuts.empty() ||
                                 !grounding_cut_was_rejected(candidate_grounding_cuts)) &&
                                accept_new_route(route);
                     };
-                    // Skip a Grounding whose replacement was refused earlier at the same sink.
+                    // Require direct paths after retrace exhaustion and skip refused Groundings.
                     // Called by traceBackwardToTakeoff() before a physical Takeoff is accepted.
                     // Start with nearby sites that can Ground their inputs without a cut.
                     constexpr size_t nearby_input_hops = initial_moving_placement_hops / 2;
@@ -15525,7 +15537,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Bound nested placement scans, prove Takeoffs and finish connections for installed drivers.
+// Stop exhausted placement scans, prove Takeoffs and finish connections for installed drivers.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
