@@ -850,7 +850,7 @@ struct RouteDesign
                               const RouteTask *trigger_task, std::string *fail_reason,
                               bool replay_failed_candidates, bool *already_complete,
                               MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
-                              std::pair<fpga::Coord, int> search_origin);
+                              std::pair<fpga::Coord, int> search_origin, bool allow_child_moves = false);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,

@@ -246,6 +246,11 @@ for the active connection.
   before recursively moving its upstream driver or downstream sink.
   Each pass has the ordinary search limits and both use the original
   connection deadline. Finish all affected connections inside the active call.
+  When a backward trunk search switches to forward sink placement and
+  those sites require a neighboring cell to move, restart the forward
+  search with the original sink heading. Allow neighbor moves immediately
+  on this second pass. Starting backward from the last rejected sink
+  position can force an input driver to rebuild its entire output tree.
   If a driver placement left inputs or outputs disconnected, a later
   forward trace to a new sink must finish those connections too. Keep
   the driver's unfinished bindings when a sink attempt fails.
