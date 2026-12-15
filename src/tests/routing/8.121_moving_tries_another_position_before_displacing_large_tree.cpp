@@ -3,7 +3,10 @@
 
 namespace routing_engines
 {
-static void checkRoutedTree(int count, bool second_position, bool nested, bool routed_inputs = false,
+enum class DriverInputs { none, independent, shared };
+
+static void checkRoutedTree(int count, bool second_position, bool nested,
+                            DriverInputs inputs = DriverInputs::none,
                             bool moving_trunks = false)
 {
     using namespace fpga;
@@ -13,6 +16,7 @@ static void checkRoutedTree(int count, bool second_position, bool nested, bool r
     constexpr Coord driver_site{5, 2}, spare{4, 2}, branch{5, 3};
     auto &trigger_driver = mesh.cell(source, "trigger_driver", {{"O", true}}, true);
     trigger_driver.outline.fixed = true;
+    const bool routed_inputs = inputs != DriverInputs::none;
     auto &driver = routed_inputs
         ? mesh.cell(driver_site, "tree_driver", {{"I0", false}, {"I1", false}, {"O", true}}, true)
         : mesh.cell(driver_site, "tree_driver", {{"O", true}}, true);
@@ -52,7 +56,15 @@ static void checkRoutedTree(int count, bool second_position, bool nested, bool r
         branches.push_back(std::move(tail));
     }
     std::vector<std::pair<Task, Route>> incoming;
-    if (routed_inputs)
+    if (inputs == DriverInputs::shared)
+    {
+        mesh.net(trigger_driver, "O", driver, "I0", "trigger");
+        incoming.emplace_back(mesh.task(trigger_net, trigger_driver, driver),
+                              mesh.line({source, driver_site}, output_local, input_local, 2));
+        mesh.line({source, spare}, output_local, input_local, 3);
+        trigger.fanout = true;
+    }
+    else if (routed_inputs)
     {
         for (int pin = 0; pin < 2; ++pin)
         {
@@ -123,21 +135,22 @@ static void checkRoutedTree(int count, bool second_position, bool nested, bool r
         require(router.routeTaskIsComplete(task), "disconnected tree driver input");
     mesh.audit();
 }
-// Test shared drivers with an alternate placement and with a single reachable sink position.
+// Compare a shared input source, independent inputs and an inputless driver on the same mesh.
 // Called by case8121().
 
 void case8121()
 {
     checkRoutedTree(2, true, false);
-    checkRoutedTree(2, true, false, true);
-    checkRoutedTree(2, false, false, true);
+    checkRoutedTree(2, true, false, DriverInputs::shared);
+    checkRoutedTree(2, true, false, DriverInputs::independent);
+    checkRoutedTree(2, false, false, DriverInputs::independent);
     checkRoutedTree(2, true, true);
     checkRoutedTree(2, false, true);
     checkRoutedTree(16, true, false);
     checkRoutedTree(16, false, false);
-    checkRoutedTree(16, true, false, false, true);
-    checkRoutedTree(16, false, false, false, true);
+    checkRoutedTree(16, true, false, DriverInputs::none, true);
+    checkRoutedTree(16, false, false, DriverInputs::none, true);
 }
-// Exercise both Moving directions with and without a choice of sink positions.
+// Exercise alternate sink placements when a driver input shares the triggering source.
 // Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 } // namespace routing_engines
