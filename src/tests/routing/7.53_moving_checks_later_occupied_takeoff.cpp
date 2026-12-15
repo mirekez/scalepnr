@@ -30,7 +30,7 @@ Transit occupyTakeoff(Mesh &mesh, const Wire &takeoff, Coord upstream, Coord loa
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
 // Install the occupied physical Takeoff and, when available, a bypass from its owner's retained DST.
-// Called by case753(), checkPlacementAfterOccupiedTakeoff(), checkOccupiedPlacementBounds() and checkUnreplaceableTakeoff().
+// Called by case753() and its placement, bounds and replacement fixtures.
 
 void checkPlacementAfterOccupiedTakeoff()
 {
@@ -116,6 +116,69 @@ void checkUnreplaceableTakeoff()
 // Try another sink placement when a complete transit owner cannot be replaced at the first Takeoff.
 // Called by case753() after checking the occupied Takeoff suffix search.
 
+void checkRepeatedReplacementProofs()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{0, 1}, old_sink{9, 2}, first{1, 1};
+    constexpr int decoy = 90, lanes = 6;
+    auto task = connection(mesh, source, old_sink);
+    task.from->outline.fixed = true;
+    const auto occupied_takeoff = mesh.jump(source, first, output_local, decoy, 0, true);
+    const auto incumbent = occupyTakeoff(mesh, occupied_takeoff, {0, 0}, {2, 0}, 70, "occupied_takeoff", false);
+
+    constexpr int bypass_parent = 196, owner_entry = 70, owner_transit = 197;
+    mesh.jump(source, first, owner_entry, bypass_parent, 8);
+    mesh.jump(first, {1, 2}, bypass_parent, owner_transit);
+    mesh.jump({1, 2}, {2, 2}, owner_transit, owner_transit);
+    mesh.jump({2, 2}, {3, 1}, owner_transit, owner_transit);
+    mesh.jump(first, {2, 1}, decoy, decoy);
+    mesh.jump({2, 1}, {3, 1}, decoy, decoy);
+    const auto shared_jump = mesh.jump({3, 1}, {4, 1}, decoy, decoy);
+    mesh.arc({3, 1}, CB_NODE_DST, owner_transit, CB_NODE_SRC, shared_jump.jump);
+    mesh.jump({4, 1}, {4, 0}, decoy, owner_transit, 8);
+    mesh.jump({4, 0}, {3, 0}, owner_transit, owner_transit, 8);
+    mesh.jump({3, 0}, {2, 0}, owner_transit, 153, 8);
+    for (int x = 4; x < 9; ++x)
+        for (int entry = 0; entry < lanes; ++entry)
+            for (int lane = 0; lane < lanes; ++lane)
+                mesh.jump({x, 1}, {x + 1, 1}, decoy + entry, decoy + lane, lane);
+    for (int x = 5; x <= 9; ++x)
+    {
+        mesh.packable({x, 1});
+        for (int lane = 0; lane < lanes; ++lane)
+            mesh.arc({x, 1}, CB_NODE_DST, decoy + lane, CB_NODE_LOCAL, input_local);
+    }
+    constexpr Coord dead_approach{3, 0}, owner_sink{2, 0};
+    constexpr int dead_arrival = 154;
+    const auto dead_exit = mesh.jump(dead_approach, owner_sink, output_local, dead_arrival, 0, true);
+    mesh.arc(owner_sink, CB_NODE_DST, dead_arrival, CB_NODE_LOCAL, input_local);
+    for (int joint = 100; joint < 3900; ++joint)
+        mesh.arc(dead_approach, CB_NODE_JOINT, joint, CB_NODE_SRC, dead_exit.jump);
+
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    const auto replacements = work(Engine::preemption_replacement);
+    std::string reason;
+    const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
+    const auto replacement_work = work(Engine::preemption_replacement) - replacements;
+    require(!moved && task.to->coord == old_sink && !router.routeTaskIsComplete(task),
+            "Moving published a candidate whose incumbent could not be replaced");
+    require(replacement_work > 0 &&
+            replacement_work <= pnr::route_detail::moving_trace_budget,
+            "Moving repeated the same costly Takeoff proof");
+    require(router.pending_route_todo.empty() && router.route_stats.preempt_success == 0,
+            "the refused Takeoff left deferred work or published a cut");
+    expectPath(mesh.route(incumbent.task), incumbent.original);
+    mesh.audit();
+}
+
+// Bound replacement work across proposed sink positions that use the same occupied Takeoff.
+// Called by case753() alongside the occupied Takeoff placement and preservation cases.
+// The mesh needs distinct JUMP lanes and candidate sites to repeat the failed replacement proof.
+
 } // namespace
 
 void checkOccupiedPlacementBounds()
@@ -161,6 +224,7 @@ void case753()
 {
     checkPlacementAfterOccupiedTakeoff();
     checkUnreplaceableTakeoff();
+    checkRepeatedReplacementProofs();
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;

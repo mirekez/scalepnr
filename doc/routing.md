@@ -705,6 +705,11 @@ that cannot end the route there. A deeper pass can still use those
 arrivals as transit.
 When a sink placement requires an occupied Takeoff, Moving proves the complete
 request and every affected owner's replacement before selecting that placement.
+Speculative suffixes from the same physical Takeoff JUMP share one Moving trace
+allowance for replacement expansions. All speculative suffixes in the placement
+scan share two such allowances. When one JUMP exhausts its allowance, the scan
+can try another while shared work remains. Direct Grounding and the
+fixed-placement retrace keep their own proof budgets.
 It checks the Takeoff again at the fixed placement and tries the next candidate
 if the replacement cannot be made.
 A second Takeoff from the

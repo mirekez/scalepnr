@@ -8580,14 +8580,15 @@ bool RouteDesign::sinkMoving(
 
             auto trace_takeoff_suffix = [&](Tile &landing, const LandingTakeoff &takeoff,
                                             size_t &work_left, std::vector<Wire> &terminal,
-                                            const decltype(RouteEndpoints::commit_reached_sink) &finish_suffix)
+                                            const decltype(RouteEndpoints::commit_reached_sink) &finish_suffix,
+                                            const std::function<bool()> &takeoff_cancelled)
             {
                 RouteEndpoints suffix_docking{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &path)
                 {
                     return (&tile != &landing || dst != takeoff.jump.dst) &&
                            probe(tile, dst, owned, path, &takeoff);
                 }};
-                suffix_docking.search_cancel = &scan_cancelled;
+                suffix_docking.search_cancel = &takeoff_cancelled;
                 suffix_docking.commit_reached_sink = finish_suffix;
                 suffix_docking.placement_allowed = docking.placement_allowed;
                 suffix_docking.terminal_tiles = docking.terminal_tiles;
@@ -8608,9 +8609,12 @@ bool RouteDesign::sinkMoving(
                 terminal = std::move(suffix.fragments);
                 return found;
             };
-            // Give the occupied landing one hop's work within the original Takeoff's bounds.
+            // Trace an occupied Takeoff suffix within its routing and replacement allowances.
             // Called by find_takeoff() after direct destination placement exhausts.
 
+            size_t takeoff_replacement_work_left = 2 * moving_trace_budget;
+            using TakeoffLanding = std::tuple<const Tile *, int, const Tile *, int>;
+            absl::flat_hash_map<TakeoffLanding, size_t> landing_replacement_work;
             auto find_takeoff = [&](const RouteStartNodes &starts, size_t *suffix_work_left = nullptr)
             {
                 if (hop_limit == 0 || forward.success || forward.cancelled || replaying ||
@@ -8618,7 +8622,8 @@ bool RouteDesign::sinkMoving(
                     return;
                 for (size_t anchor = 0; anchor < starts.size(); ++anchor)
                 {
-                    if (scan_cancelled() || (suffix_work_left && *suffix_work_left == 0))
+                    if (scan_cancelled() || (suffix_work_left &&
+                        (!*suffix_work_left || (!fixed_sink && !takeoff_replacement_work_left))))
                         return;
                     const auto [tile, node, type] = starts[anchor];
                     if (!tile || !valid_start(starts, anchor) ||
@@ -8630,13 +8635,29 @@ bool RouteDesign::sinkMoving(
                             if (scan_cancelled() ||
                                 (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(landing)))
                                 return false;
+                            // Candidate paths from this physical JUMP share one replacement allowance.
+                            size_t *landing_work_left = suffix_work_left && !fixed_sink
+                                ? &landing_replacement_work.try_emplace(
+                                    TakeoffLanding{tile, takeoff.jump, &landing, takeoff.dst},
+                                    moving_trace_budget).first->second
+                                : nullptr;
+                            const std::function<bool()> takeoff_cancelled = [&]
+                            {
+                                return scan_cancelled() || (landing_work_left &&
+                                    (!takeoff_replacement_work_left || !*landing_work_left ||
+                                     RouteReplacementBudget::exhausted()));
+                            };
+                            // Stop this JUMP after its speculative replacement work runs out.
+                            // Called by find_takeoff(), prepare_takeoff() and the suffix trace.
+                            if (takeoff_cancelled())
+                                return false;
                             std::vector<fpga::RouteCutNode> released;
                             if (!preemptTakeoff(this, takeoff, route_task, true, &released))
                                 return false;
                             const LandingTakeoff proof{takeoff, released};
                             const auto prepare_takeoff = [&](std::span<const Wire> terminal, size_t, bool &retry)
                             {
-                                if (terminal.empty() || !valid_start(starts, anchor))
+                                if (terminal.empty() || takeoff_cancelled() || !valid_start(starts, anchor))
                                 {
                                     if (!fixed_sink)
                                         discard_trial();
@@ -8660,11 +8681,28 @@ bool RouteDesign::sinkMoving(
                                             [&] { return preemptTakeoff(this, takeoff, route_task, true,
                                                 nullptr, false, false, route); });
 
-                                    std::vector<fpga::RouteCutNode> cuts;
-                                    return preemptTakeoff(this, takeoff, route_task, true, &released,
-                                               false, false, route, {}, &cuts) &&
-                                           commitPreparedRouteWithPreemption(route, released) &&
-                                           provePreemptionReplacements(*this, cuts, route, decisions != nullptr);
+                                    const auto prove_replacements = [&]
+                                    {
+                                        std::vector<fpga::RouteCutNode> cuts;
+                                        return preemptTakeoff(this, takeoff, route_task, true, &released,
+                                                   false, false, route, {}, &cuts) &&
+                                               commitPreparedRouteWithPreemption(route, released) &&
+                                               provePreemptionReplacements(*this, cuts, route, decisions != nullptr);
+                                    };
+                                    // Check the exact requester path and prove replacements for its cut owners.
+                                    // Called by accept_takeoff() for each candidate sink route.
+                                    if (!landing_work_left)
+                                        return prove_replacements();
+
+                                    size_t allowance = std::min(*landing_work_left, takeoff_replacement_work_left);
+                                    const RouteReplacementBudget budget(allowance, RouteReplacementBudget::Limit::cap);
+                                    const auto &available = RouteReplacementBudget::workLeft(allowance);
+                                    const size_t before = available;
+                                    const bool accepted = prove_replacements();
+                                    const size_t used = before - available;
+                                    takeoff_replacement_work_left -= used;
+                                    *landing_work_left -= used;
+                                    return accepted;
                                 };
                                 // Prove both routes in the open search and publish them in the fixed retrace.
                                 // Called for each grounded, occupied Takeoff.
@@ -8699,7 +8737,8 @@ bool RouteDesign::sinkMoving(
                             {
                                 const decltype(RouteEndpoints::commit_reached_sink) finish_suffix =
                                     fixed_sink ? decltype(RouteEndpoints::commit_reached_sink){} : prepare_takeoff;
-                                return trace_takeoff_suffix(landing, proof, *suffix_work_left, terminal, finish_suffix) &&
+                                return trace_takeoff_suffix(landing, proof, *suffix_work_left, terminal,
+                                                            finish_suffix, takeoff_cancelled) &&
                                        (!fixed_sink || prepare_takeoff(terminal, anchor, retry));
                             }
                             do
@@ -8710,7 +8749,7 @@ bool RouteDesign::sinkMoving(
                                     return false;
                                 if (prepare_takeoff(terminal, anchor, retry))
                                     return true;
-                            } while (retry && !scan_cancelled());
+                            } while (retry && !takeoff_cancelled());
                             return false;
                         }))
                         continue;
