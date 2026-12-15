@@ -1823,12 +1823,13 @@ already reached by the first direction.
 > > of their Tile coordinates. Count each input once and exclude distributed
 > > sources. The old driver position remains the heading for fewer inputs.
 > > Keep the existing Takeoff probes at the live driver. When using the
-> > average for direction, also track the rectangle containing all those
-> > input sources and the sink Crossbar. Try placements in that rectangle
-> > with five Tiles of margin first. Skip this preference for a driver
-> > feeding an enclosing move. Its other sinks can lie outside that
-> > rectangle. If the first pass skips sites and cannot
-> > connect, the existing retry can use the remaining work to try farther
+> > average for direction and the original endpoints are within five Tiles,
+> > first try sites inside the rectangle containing the input sources and
+> > sink Crossbar, with five Tiles of margin. For longer connections, keep
+> > the first reachable site eligible even outside that rectangle. Also
+> > skip this preference for a driver feeding an enclosing move. Its other
+> > sinks can lie outside the rectangle. If the first pass skips sites and
+> > cannot connect, the retry can use the remaining work to try farther
 > > sites. Neither the direction nor the rectangle proves routability.
 > > Moving still has to reconnect the inputs before accepting the site.
 > >
@@ -2307,12 +2308,20 @@ starts. Basic is called Generic routing in the implementation.
 > > >
 > > > When choosing a new driver position, try sites within four JUMPs
 > > > whose inputs can Ground together without displacing transit routes.
-> > > Keep same-signal sharing available. If the free trunk reaches a site
-> > > whose inputs would need transit replacement, look up to eight JUMPs for
-> > > a site with free input Grounding before allowing those cuts. If that
-> > > search fails, try the original depth with transit replacements allowed.
-> > > All passes use the same state allowance and connection deadline. The
-> > > placed driver still has to lease every input and prove each replacement.
+> > > Keep same-signal sharing available. If an ordinary trunk can still
+> > > trace forward to a new sink, check driver sites with free input
+> > > Grounding first. A DST eligible for preemption does not guarantee
+> > > that the existing routes can all be replaced together. If such sites
+> > > were skipped and no driver position works, release the backward trace
+> > > and try the sink once from the existing output. If the sink cannot
+> > > move and no placement was published, resume the backward search in
+> > > the same call with input replacement allowed.
+> > > When that forward choice is unavailable and the free trunk reaches a
+> > > site needing input replacement, look up to eight JUMPs for a site
+> > > with free input Grounding before trying the original depth with cuts.
+> > > The backward passes share the scan allowance. The connection deadline
+> > > covers both directions. The placed driver still has to lease every
+> > > input and prove each replacement.
 > > >
 > > > > ###### Recheck Grounding freed by a rejected placement
 > > > >

@@ -12895,6 +12895,7 @@ bool RouteDesign::driverMoving(
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
         bool leave_grounding = false;
+        bool deferred_input_cuts = false;
         bool finished_reached_driver = false;
         bool leased_retraced_path = false;
         RouteSearchBudget::NodeProbeTimer scan_timer;
@@ -13406,7 +13407,10 @@ bool RouteDesign::driverMoving(
                         source_hint = {static_cast<int>(total_x / drivers), static_cast<int>(total_y / drivers)};
                     // A driver supplying an enclosing move can have other sinks to restore.
                     // The current input and sink rectangle omits those branches.
-                    if (drivers < 2 || moving_input_cells.contains(movingPlacementTarget(task.to)))
+                    // Keep a short connection close to its input sources. On a long
+                    // trace an outlying site can be the first usable Takeoff.
+                    if (drivers < 2 || moving_input_cells.contains(movingPlacementTarget(task.to)) ||
+                        !withinSearchWindow(trace_origin, task.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                         input_bounds.reset();
                 }
             }
@@ -13849,12 +13853,15 @@ bool RouteDesign::driverMoving(
                             used[CB_NODE_JOINT] = takeoff_joints;
                             used[CB_NODE_SRC].setBit(src);
                             bool skipped_transit = false;
+                            const bool try_sink_first = can_move_sink && sink_move.members.empty() &&
+                                sink_move.forward == TrunkSinkMove::ForwardAttempt::available;
                             if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
                                                           route_tile, &used, nullptr, {}, {}, nullptr, false,
-                                                          allow_input_cuts ? nullptr : &skipped_transit,
+                                                          allow_input_cuts && !try_sink_first ? nullptr : &skipped_transit,
                                                           &candidate_pos.refusal))
                             {
-                                skipped_input_cuts |= skipped_transit;
+                                deferred_input_cuts |= try_sink_first && skipped_transit;
+                                skipped_input_cuts |= !try_sink_first && skipped_transit;
                                 last_probe_failure = "candidate inputs cannot ground together";
                                 continue;
                             }
@@ -15149,6 +15156,16 @@ bool RouteDesign::driverMoving(
             return true;
         placement_fragments = backward_route.fragments.size();
         placement_hops = movingTraceHops(backward_route.fragments);
+        // Before relocating a driver onto other nets' transit routes, try a
+        // forward placement from its existing output. If that fails, the same
+        // call retries this backward search with input replacement enabled.
+        if (deferred_input_cuts && can_move_sink && sink_move.members.empty() &&
+            sink_move.forward == TrunkSinkMove::ForwardAttempt::available &&
+            !backward_route.success && !stop_backward())
+        {
+            sink_move.forward = TrunkSinkMove::ForwardAttempt::requested;
+            return false;
+        }
         if (can_move_sink && !rejected_grounding_scan_exhausted && !backward_route.success &&
             !stop_backward() &&
             moveTrunkSink(*this, task, sink_move))
