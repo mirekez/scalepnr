@@ -240,8 +240,13 @@ for the active connection.
   placement that may fail. Lease all input Groundings before routing.
   For both driver and sink Moving, first trace candidate placements and
   reconnect the affected inputs and outputs with their neighboring cells held
-  in place. If ordinary reconnection of an input fails and its driver
-  has a retained prefix or an existing output tree, try Grounding back
+  in place. When preemption is disabled, check the connected component of
+  a held Fanout input after the immediate connections fail. A complete
+  scan that reaches neither the driver nor a retained branch rules out
+  longer detours at those positions. Reaching a search limit leaves
+  connectivity undecided.
+  When preemption is enabled, if ordinary reconnection of an input fails
+  and the driver has a retained prefix or an existing tree, try Grounding back
   to the driver's current site before rejecting the new placement.
   Use the same fixed-position search as the first step of driver Moving.
   This lets the first pass use an occupied path with proven replacements

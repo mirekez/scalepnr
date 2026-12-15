@@ -4747,6 +4747,25 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         };
         // Try shallow returns and the fixed driver before a deep return to the sink Crossbar.
         // Called after the short approaches to other retained Crossbars are exhausted.
+        // With preemption disabled a disconnected input cannot use any retained detour.
+        // Check each reachable node once before enumerating paths through the same JOINTs.
+        const bool check_free_input = !result.success && !result.cancelled && probe_nearby_source &&
+            held_input_placement && !router.route_preemption_enabled && !anchors.empty() && docking_expansions;
+        bool grounding_component_spent = false;
+        const auto check_component = [&]
+        {
+            const size_t before = docking_expansions;
+            placed_grounding = check_placed_grounding();
+            grounding_component_spent = before - docking_expansions >= full_search_states_per_hop;
+        };
+        // Check whether any retained branch or driver can reach the input.
+        // Called once in traceMovingConnectionImpl() before or after the shallow return probes.
+        if (check_free_input)
+        {
+            check_component();
+            if (placed_grounding == PlacedGrounding::disconnected)
+                return false;
+        }
         if (!result.success && !result.cancelled)
             join_retained_grounding(result, RetainedGroundingProbe::short_detour);
         if (!result.success && !result.cancelled && reconnecting_moved_output &&
@@ -4763,13 +4782,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         if (!result.success && !result.cancelled && !join_same_crossbar())
         {
-            bool grounding_component_spent = false;
-            if (probe_nearby_source && !anchors.empty() && docking_expansions)
-            {
-                const size_t before = docking_expansions;
-                placed_grounding = check_placed_grounding();
-                grounding_component_spent = before - docking_expansions >= full_search_states_per_hop;
-            }
+            if (!check_free_input && probe_nearby_source && !anchors.empty() && docking_expansions)
+                check_component();
 
             bool joined_placed_takeoff = false;
             if (placed_grounding != PlacedGrounding::disconnected && task.fanout && held_moved_input())
@@ -11207,7 +11221,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         groundings.handoff(input);
         const auto probe_placed_input = [&]
         {
-            if (!newly_placed || probe == MovingForwardProbe::protected_endpoint ||
+            if (!newly_placed || !route_preemption_enabled || probe == MovingForwardProbe::protected_endpoint ||
                 !input.from || !input.to || !input.from->tile.peer || !input.to->tile.peer ||
                 routeStageSearchCancelled())
                 return false;
@@ -11219,7 +11233,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             if (needs_child_moves && (retained || sourceTreeHasCompleteExit(*input.from, input.from_port)))
                 return probePlacedDriverGrounding(*this, input, nullptr, DriverPlacementSearch::current_site_probe) &&
                        routeTaskIsComplete(input);
-            if (retained || input.fanout || !route_preemption_enabled ||
+            if (retained || input.fanout ||
                 !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
                                     2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                 return false;
