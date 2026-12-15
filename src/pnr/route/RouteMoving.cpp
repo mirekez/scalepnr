@@ -14532,17 +14532,19 @@ bool RouteDesign::driverMoving(
             route_changed = route_progress = true;
             const auto has_unstarted_fanout = [&](const RouteTask &input)
             {
-                if (!inFanoutRoutingStage() || !sink_move.members.empty() || routeTaskIsComplete(input))
+                if (!sink_move.members.empty() || routeTaskIsComplete(input) || routeWasCut(input))
                     return false;
-                return std::ranges::any_of(route_todo, [&](const RouteTask &scheduled)
+                const auto matches = [&](const RouteTask &scheduled)
                 {
                     return scheduled.attempt == 0 && !scheduled.remove_after_pass &&
                            sameRouteTask(scheduled, input);
-                });
+                };
+                return std::ranges::any_of(fanout_route_todo, matches) ||
+                       (inFanoutRoutingStage() && std::ranges::any_of(route_todo, matches));
             };
-            // Recognize an untouched input that already has its own Fanout request.
+            // Recognize an untouched input with its own Fanout request before or during the Fanout stage.
             // Called when collecting inputs of the driver whose placement stayed the same.
-            // The work list identifies physical connections by endpoints and port, outside Crossbar masks.
+            // Each scheduled task has a distinct endpoint, attempt count and completion state.
             if (reconnect_driver_inputs)
             {
                 for (auto *member : cluster)
