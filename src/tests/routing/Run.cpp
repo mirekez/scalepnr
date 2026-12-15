@@ -184,6 +184,7 @@ void case7100();
 void case7101();
 void case7102();
 void case7103();
+void case7104();
 void case81();
 void case82();
 void case83();
@@ -482,6 +483,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.101_moving_bounds_pure_jump_grounding", case7101},
         Test{"7.102_moving_checks_joint_input_grounding", case7102},
         Test{"7.103_moving_replaces_held_local_grounding", case7103},
+        Test{"7.104_moving_replaces_held_remote_grounding_joint", case7104},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

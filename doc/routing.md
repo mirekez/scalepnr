@@ -1718,6 +1718,12 @@ before the Fanout takes the paired leases.
 For a held input trunk without a retained route, a failed placed Takeoff
 can also check paired Grounding. First verify that the free input component
 is disconnected, then run the bounded proof at the existing endpoints.
+For a remote held trunk, free typed predecessors of the input can expose
+an occupied JOINT beyond the compact Grounding paths. After the wider free
+probe fails, examine those JOINTs under the remaining Forward state allowance.
+Permit one occupied JOINT per candidate path and keep other leases and
+packed reservations in force. Transfer the JOINT only after the complete
+requester and its incumbent replacements can coexist.
 
 For a held Fanout input in Moving Trunks, the retained reverse search can
 start before an eligible occupied final JUMP after the short approaches

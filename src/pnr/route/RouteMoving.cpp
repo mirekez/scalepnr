@@ -1756,7 +1756,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
 static BackwardTakeoffRoute traceWiderHeldConnection(
     const RouteStartNodes &starts, const Tile &driver, Tile &sink, const NodeMask &pins,
     const NodeMask &sink_joints, BackwardResolveIndex &index, size_t &work,
-    const BackwardTakeoffCancel &stop)
+    const BackwardTakeoffCancel &stop, int grounding_cut = -1)
 {
     BackwardTakeoffRoute route;
     if (pins == NodeMask{})
@@ -1793,8 +1793,9 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
             next_score = std::min(next_score, estimated);
             return false;
         }
+        const bool replacing_joint = tile == &sink && kind == CB_NODE_JOINT && number == grounding_cut;
         if (!work || !routeSearchHasStackRoom() || stop() ||
-            RouteEndpoints::terminalMask(*tile, kind).testBit(number))
+            (!replacing_joint && RouteEndpoints::terminalMask(*tile, kind).testBit(number)))
             return false;
         const RouteTileVisit visit(entering_tile ? tile : nullptr);
         if (!visit.accepted)
@@ -1864,7 +1865,7 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
         }
         return false;
     };
-    // Trace free typed predecessors and write the selected path while unwinding to the sink.
+    // Trace typed predecessors and write the selected path while unwinding to the sink.
     // Called by each Grounding pin and recursively by the reached predecessor.
 
     for (; score_limit <= last_score && work && !stop();
@@ -1887,8 +1888,8 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
     route.success = true;
     return route;
 }
-// Find a free route between held placements using ranked recursive Grounding in the wider corridor.
-// Called by traceMovingConnectionImpl() before the remote placed output's forward scan.
+// Find a wider route between held placements, optionally admitting one contested Grounding JOINT.
+// Called by traceMovingConnectionImpl() for the free probe and the typed Grounding replacement.
 
 static NodeMask localTrunkOutputNodes(const Tile &crossbar, const Tile &resource,
     const rtl::Inst &driver, const std::string &port, int position)
@@ -1903,6 +1904,75 @@ static NodeMask localTrunkOutputNodes(const Tile &crossbar, const Tile &resource
 }
 // Resolve a same-Crossbar output LOCAL, including outputs that have only local connections.
 // Called by groundLocalTrunk() and traceMovingConnectionImpl().
+
+static bool commitHeldGroundingReplacement(RouteDesign &router, const RouteDesign::RouteTask &task,
+    std::vector<Wire> &candidate, const std::vector<RouteCutNode> &cuts)
+{
+    if (cuts.empty() || !canPreemptDuringFocusedMove(router.moving_stage,
+            router.moving_focus_inst != nullptr, router.moving_trunks_stage))
+        return false;
+    const auto victims = findNetRouteCutVictims(cuts);
+    if (victims.empty() || std::ranges::any_of(victims, [&](const NetRouteRef &victim)
+        {
+            auto &net = *victim.net;
+            const auto &binding = net.routes[victim.binding_index];
+            return net.distributed_source || !net.routeCanBePreempted() ||
+                !binding.from || !binding.to || binding.route_name.empty() ||
+                preemptionOwnerIsCurrentTree(&net == task.net, sourceRouteKey(task.from, task.from_port),
+                                             sourceRouteKey(binding.from, binding.from_port)) ||
+                preemptionOwnerIsProtected(&router, net, binding) ||
+                !canPreemptMovingRoute(router.moving_stage,
+                    movingInstIsFinished(router.move_finished_insts, binding.from) ||
+                    movingInstIsFinished(router.move_finished_insts, binding.to)) ||
+                !canPreemptNetRouteFromNodes(net, victim.binding_index, cuts);
+        }))
+        return false;
+
+    return commitPreparedRouteWithPreemption(candidate, cuts, [&]
+        { return router.replacePreemptedRoutes(task, cuts, candidate); });
+}
+// Validate the owners and atomically publish a held connection with all replacements proved.
+// Called by replaceHeldLocalGrounding() and the wider typed Grounding probe.
+
+static NodeMask occupiedHeldGroundingJoints(Tile &tile, const NodeMask &pins,
+    const NodeMask &reserved, const BackwardTakeoffCancel &stop)
+{
+    NodeMask candidates, seen_locals, seen_joints;
+    const auto blocked_locals = blockedTransitLocals(tile);
+    const auto visit = [&](const auto &self, CBNodeNameType kind, int node) -> bool
+    {
+        if (stop() || !routeSearchHasStackRoom())
+            return true;
+        if (kind == CB_NODE_JOINT)
+        {
+            if (reserved.testBit(node) || seen_joints.testBit(node))
+                return false;
+            seen_joints.setBit(node);
+            if (tile.cb.joint_busy.nodes.testBit(node))
+            {
+                candidates.setBit(node);
+                return false;
+            }
+        }
+        else if (kind == CB_NODE_LOCAL)
+        {
+            if (seen_locals.testBit(node) ||
+                (!pins.testBit(node) && blocked_locals.testBit(node)))
+                return false;
+            seen_locals.setBit(node);
+        }
+        else
+            return false;
+        return CrossbarTraversal::predecessors(*tile.cb_type, kind, node,
+            [&](CBNodeNameType before, int previous) { return self(self, before, previous); });
+    };
+    // Follow free terminal arcs until reaching the first occupied JOINT on each chain.
+    // Called by occupiedHeldGroundingJoints() at each mapped pin and recursively at exact predecessors.
+    pins.for_each_set_bit([&](int pin) { return visit(visit, CB_NODE_LOCAL, pin); });
+    return candidates;
+}
+// Find the occupied JOINTs that can reach a held input through otherwise available local arcs.
+// Called by traceMovingConnectionImpl() before trying a wider typed Grounding replacement.
 
 static bool replaceHeldLocalGrounding(RouteDesign &router, const RouteDesign::RouteTask &task,
     Tile &tile, int source, const NodeMask &pins, std::vector<Wire> &path)
@@ -1936,26 +2006,6 @@ static bool replaceHeldLocalGrounding(RouteDesign &router, const RouteDesign::Ro
         edge.to_node_type = to_type;
         edge.to_node = to;
     }
-    if (cuts.empty() || !canPreemptDuringFocusedMove(router.moving_stage,
-            router.moving_focus_inst != nullptr, router.moving_trunks_stage))
-        return false;
-    const auto victims = findNetRouteCutVictims(cuts);
-    if (victims.empty() || std::ranges::any_of(victims, [&](const NetRouteRef &victim)
-        {
-            auto &net = *victim.net;
-            const auto &binding = net.routes[victim.binding_index];
-            return net.distributed_source || !net.routeCanBePreempted() ||
-                !binding.from || !binding.to || binding.route_name.empty() ||
-                preemptionOwnerIsCurrentTree(&net == task.net, sourceRouteKey(task.from, task.from_port),
-                                             sourceRouteKey(binding.from, binding.from_port)) ||
-                preemptionOwnerIsProtected(&router, net, binding) ||
-                !canPreemptMovingRoute(router.moving_stage,
-                    movingInstIsFinished(router.move_finished_insts, binding.from) ||
-                    movingInstIsFinished(router.move_finished_insts, binding.to)) ||
-                !canPreemptNetRouteFromNodes(net, victim.binding_index, cuts);
-        }))
-        return false;
-
     candidate.front().local = source;
     prependSourceEndpoint(candidate, *task.from, task.from_port);
     auto &endpoint = candidate.emplace_back();
@@ -1963,8 +2013,7 @@ static bool replaceHeldLocalGrounding(RouteDesign &router, const RouteDesign::Ro
     endpoint.from = endpoint.to = tile.coord;
     endpoint.local = path_nodes.back().value;
     fillTilePinEndpoint(endpoint, *task.to, task.to_port, TILE_PIN_INPUT);
-    if (!commitPreparedRouteWithPreemption(candidate, cuts, [&]
-        { return router.replacePreemptedRoutes(task, cuts, candidate); }))
+    if (!commitHeldGroundingReplacement(router, task, candidate, cuts))
         return false;
     path = std::move(candidate);
     return true;
@@ -4796,6 +4845,44 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             connection_event(std::format(
                 "CONNECTION_END phase=source_wider_held_route net=\"{}\" states_used={} success={}",
                 task.net_name, allowance - remaining, joined));
+        }
+        if (!result.success && remote_held_trunk && free_forward_disconnected &&
+            allow_complete_victim && router.route_preemption_enabled && router.canCutRoutes() &&
+            forward_expansions_left && !stop_trace())
+        {
+            auto &target = *targets.front();
+            auto index = router.backwardResolveIndex(target.coord, radius);
+            const auto pins = placed_input_pins(target);
+            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+            const auto cuts = occupiedHeldGroundingJoints(target, pins, reserved, stop_trace);
+            const size_t allowance = 3 * forward_expansions_left / 4;
+            size_t remaining = allowance;
+            cuts.for_each_set_bit([&](int joint)
+            {
+                if (!remaining || stop_trace())
+                    return true;
+                auto route = traceWiderHeldConnection(source_starts, *source_crossbar, target,
+                    pins, reserved, index, remaining, stop_trace, joint);
+                if (!route.success)
+                    return false;
+                if (!routeUsesNode(route.fragments, target, CB_NODE_JOINT, joint, false, false))
+                    return finish_placed_takeoff(target, route);
+                route.fragments.back() = endpoint(target, route.fragments.back().local);
+                prependSourceEndpoint(route.fragments, *task.from, task.from_port);
+                const std::vector<RouteCutNode> cut{{target.coord, CB_NODE_JOINT, joint}};
+                if (!commitHeldGroundingReplacement(router, task, route.fragments, cut))
+                    return false;
+                result.fragments = std::move(route.fragments);
+                result.anchor = route.anchor_id;
+                result.success = suffix_leased = true;
+                return true;
+            });
+            // Prove a whole route through one contested terminal JOINT before replacing its owner.
+            // Called from traceMovingConnectionImpl() for each eligible JOINT under one Forward allowance.
+            forward_expansions_left -= allowance - remaining;
+            connection_event(std::format(
+                "CONNECTION_END phase=source_wider_occupied_typed_grounding net=\"{}\" states_used={} success={}",
+                task.net_name, allowance - remaining, result.success));
         }
         if (!result.success && (!free_forward_disconnected || immediate_source_probe) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
