@@ -292,6 +292,7 @@ void case8104();
 void case8105();
 void case8106();
 void case8107();
+void case8108();
 void case91();
 void case92();
 void case101();
@@ -598,6 +599,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints", case8105},
         Test{"8.106_moving_preserves_enclosing_driver_inputs", case8106},
         Test{"8.107_moving_reconnects_feedback_in_enclosing_move", case8107},
+        Test{"8.108_moving_preserves_high_fanout_sink_at_occupied_grounding", case8108},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

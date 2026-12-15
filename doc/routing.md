@@ -226,7 +226,14 @@ for the active connection.
   When a displaced Fanout cannot reconnect at its current placement,
   trace backward from Grounding before relocating a movable sink.
   Keep both endpoints fixed during this probe. With preemption enabled,
-  allow 16,384 states for free paths and 8,000 for occupied paths.
+  allow 16,384 states for free paths and normally 8,000 for occupied paths.
+  A sink driving at least 16 connections on one nonglobal output can
+  displace an entire routed tree. Give its occupied search 32,768 states.
+  Keep the initial occupied Takeoff attempt within 8,000 so that it
+  cannot exhaust the Grounding allowance. When an occupied incoming
+  JUMP requires both SRC and DST, allow 16,384 states for its first
+  full-depth check. All attempts consume the same occupied allowance.
+  Verify the replacement routes before transferring the JUMP.
   Within the direction-switch distance, limit the backward trace to
   eight JUMPs so that a nearby sink does not take a long detour.
   A sink held by an enclosing move keeps its full fixed-position search.

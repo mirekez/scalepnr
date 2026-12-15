@@ -12120,11 +12120,20 @@ bool RouteDesign::driverMoving(
         });
         const bool fixed_driver = keep_driver_placement || fixed_cluster_member;
         const bool displaced_probe = placement_search == DriverPlacementSearch::displaced_fanout_probe;
+        // Spending one trace allowance costs less than a separate search for each displaced sink.
+        constexpr auto fanout_threshold = moving_trace_budget / full_search_states_per_hop;
+        const bool preserve_fanouts = displaced_probe && task.to &&
+            std::ranges::any_of(task.to->conns, [](rtl::Conn &port)
+            {
+                return port.port_ref.peer && port.port_ref->type == rtl::Port::PORT_OUT &&
+                       !port.port_ref->is_global && !port.peer &&
+                       rtl::Conn::getSinks(port).size() >= fanout_threshold;
+            });
         if (displaced_probe)
         {
             // Bound both scans before trying another sink placement.
             placement_scan.free = moving_trace_budget / 2;
-            placement_scan.occupied = 2 * initial_moving_placement_states;
+            placement_scan.occupied = preserve_fanouts ? moving_trace_budget : 2 * initial_moving_placement_states;
         }
         if (probe_existing_site)
         {
@@ -13896,7 +13905,9 @@ bool RouteDesign::driverMoving(
                             if (backward_route.success ||
                                 !occupied_scan_work || stop_backward() || !backward_route.free_terminal_ingress)
                                 return;
-                            auto endpoint = run_backward(blocked_takeoff, nullptr, false, true);
+                            // Keep the original Takeoff allowance so Grounding can use the rest.
+                            auto endpoint = run_backward(blocked_takeoff, nullptr, false, true,
+                                preserve_fanouts ? 2 * initial_moving_placement_states : moving_trace_budget);
                             if (endpoint.success)
                                 backward_route = std::move(endpoint);
                         };
@@ -13970,7 +13981,12 @@ bool RouteDesign::driverMoving(
                                              fpga::findNetRouteCutVictims(cuts).size() != 1))
                                             return false;
                                     }
-                                    return trace_occupied_grounding(grounding, limit, hop_limit,
+                                    // A busy incoming JUMP needs its SRC and DST considered together.
+                                    // Give that proof room before an unrelated entry takes the deeper pass.
+                                    const bool paired_jump = preserve_fanouts && grounding.incoming_cut &&
+                                        limit == full_search_states_per_hop;
+                                    const size_t entry_limit = paired_jump ? moving_trace_budget / 2 : limit;
+                                    return trace_occupied_grounding(grounding, entry_limit, hop_limit,
                                                                     needs_deeper_scan, takeoff_probe);
                                 };
                                 // Check one eligible Grounding using the current pass allowance.
