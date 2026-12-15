@@ -998,6 +998,7 @@ struct RouteDesign
     {
         relocation_allowed,
         current_site_probe,
+        displaced_fanout_probe,
         held_endpoints
     };
     struct ReachedDriverPlacement;

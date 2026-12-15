@@ -222,7 +222,15 @@ for the active connection.
   Keep the original order within each group. A longer connection can otherwise
   consume routes needed by a nearby driver and force its entire tree to move.
   Order the tasks before allocating Groundings because the leases refer to
-  individual input tasks by address. If a nested attempt leaves a cell
+  individual input tasks by address.
+  When a displaced Fanout cannot reconnect at its current placement,
+  trace backward from Grounding before relocating a movable sink.
+  Keep both endpoints fixed during this probe. With preemption enabled,
+  allow 16,384 states for free paths and 8,000 for occupied paths.
+  Within the direction-switch distance, limit the backward trace to
+  eight JUMPs so that a nearby sink does not take a long detour.
+  A sink held by an enclosing move keeps its full fixed-position search.
+  If a nested attempt leaves a cell
   at a new placement, carry its unfinished inputs and outputs through the
   enclosing move's retries. The enclosing move finishes those connections
   before it can report success. An input may use a completed
