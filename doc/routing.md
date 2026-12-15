@@ -2379,6 +2379,14 @@ starts. Basic is called Generic routing in the implementation.
 > > adapter drives the trunk, count the inputs of the cell that owns its
 > > placement and feeds it through a dedicated connection.
 > >
+> > > ##### Close a feedback pair
+> > >
+> > > If the sink already drives an input of the driver, moving either
+> > > endpoint disturbs that connection. Exclude both directions of the
+> > > pair when comparing the remaining inputs. When the sink has fewer
+> > > other inputs and no completed ordinary input, trace forward to a
+> > > new sink position first. This applies even to distant endpoints.
+> > >
 > > > ##### Compare nearby endpoints without completed inputs
 > > >
 > > > When the endpoints are within five Tiles and neither has a completed

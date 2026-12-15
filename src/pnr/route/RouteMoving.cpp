@@ -11952,6 +11952,7 @@ bool RouteDesign::routeWithDriverMoving(
                     int farthest = 0;
                     bool any_nearby = false;
                     bool all_nearby = true;
+                    bool has_feedback = false;
                 };
                 const Coord driver_at = task.from->tile->coord;
                 const Coord sink_at = task.to->tile->coord;
@@ -11963,7 +11964,9 @@ bool RouteDesign::routeWithDriverMoving(
                     {
                         if (!input.net || input.net->distributed_source)
                             continue;
-                        cost.complete += routeTaskIsComplete(input);
+                        const bool complete = routeTaskIsComplete(input);
+                        cost.complete += complete;
+                        cost.has_feedback |= complete && input.from == task.to;
                         if (input.to == task.to && input.to_port == task.to_port)
                             continue;
                         ++cost.other;
@@ -12005,7 +12008,11 @@ bool RouteDesign::routeWithDriverMoving(
                 const bool distant_driver_input = !driver.complete && sink.other && driver.other >= sink.other &&
                     driver.any_nearby && !driver.all_nearby && withinSearchWindow(driver_at, sink_at, nearby) &&
                     driver.farthest > sink.farthest + routeDistance(driver_at, sink_at);
-                if (distant_driver_input ||
+                // When the sink feeds this driver, moving either endpoint
+                // disturbs the feedback. Move the endpoint with fewer other
+                // inputs first if it has no completed inputs to preserve.
+                const bool feedback = driver.has_feedback && !sink.complete && driver.other > sink.other + 1;
+                if (feedback || distant_driver_input ||
                     (driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
                     (!driver.complete && !sink.complete && driver.other > sink.other &&
                      (nearby_inputs || isolated_sink || single_input_same_tile)))
