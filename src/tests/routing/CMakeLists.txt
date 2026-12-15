@@ -179,6 +179,7 @@ set(routing_engine_cases
     7.103_moving_replaces_held_local_grounding
     7.104_moving_replaces_held_remote_grounding_joint
     7.105_moving_traces_wider_held_route_from_driver
+    7.106_moving_reconnects_held_remote_fanout_from_driver
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

@@ -5058,6 +5058,34 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
     }
 
+    // A distant Fanout can reuse its placed driver after the retained and ordinary Takeoff probes fail.
+    if (!result.success && !result.timed_out && task.fanout && (held_fanout || held_moved_input()) &&
+        forward_expansions_left && !stop_trace())
+    {
+        auto *driver = mapped_driver_crossbar();
+        if (mapped_driver_is_remote(driver) &&
+            !withinSearchWindow(driver->coord, targets.front()->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+        {
+            auto &target = *targets.front();
+            auto index = router.backwardResolveIndex(target.coord, radius);
+            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+            const size_t allowance = std::min(forward_expansions_left, 2 * initial_moving_placement_states);
+            size_t remaining = allowance;
+            auto route = traceWiderHeldConnection(source_starts, *driver, target,
+                placed_input_pins(target), reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
+            forward_expansions_left -= allowance - remaining;
+            const bool joined = finish_placed_takeoff(target, route);
+            if (joined)
+            {
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+            connection_event(std::format(
+                "CONNECTION_END phase=source_wider_held_fanout net=\"{}\" states_used={} success={}",
+                task.net_name, allowance - remaining, joined));
+        }
+    }
+
     if (!result.success && protected_endpoint && !task.fanout && anchors.empty() && targets.size() == 1 &&
         allow_complete_victim && router.route_preemption_enabled && router.canCutRoutes() && !stop_trace() &&
         Device::current().routeTile(*task.from->tile) == targets.front())
