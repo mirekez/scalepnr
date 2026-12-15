@@ -49,6 +49,20 @@ void checkPlacedReplacementBudget(bool moving_trunk)
                                                : pnr::route_detail::FANOUT_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest scope(router, requester, false);
     constexpr size_t allowance = 2 * pnr::route_detail::full_search_states_per_hop;
+    if (moving_trunk)
+    {
+        std::vector<RouteCutNode> released, cuts;
+        require(pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
+                                                 &released, false, false, requested, {}, &cuts),
+                "the occupied Takeoff did not reach the replacement proof");
+        const auto before = work(Engine::preemption_replacement);
+        require(!pnr::provePreemptionReplacements(router, cuts, requested, false),
+                "the preview accepted a Takeoff without a free replacement");
+        const auto expanded = work(Engine::preemption_replacement) - before;
+        require(expanded == allowance,
+                "the preview without an enclosing allowance used " + std::to_string(expanded) + " states");
+        expectPath(mesh.route(owner), original);
+    }
     const pnr::route_detail::RouteReplacementBudget budget(allowance);
     const auto refuse = [&]
     {
@@ -70,9 +84,8 @@ void checkPlacedReplacementBudget(bool moving_trunk)
     expectPath(mesh.route(owner), original);
     mesh.audit();
 }
-// Check that both placed routing modes share one allowance across replacement attempts.
+// Check the Moving Trunks preview allowance and the shared placed-search allowance in both stages.
 // Called by case56() and case848().
-// Each lane needs its own resolved SRC and DST at each Crossbar.
 
 void case56()
 {

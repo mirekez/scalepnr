@@ -5331,8 +5331,13 @@ static bool replacePreemptionVictims(RouteDesign &router,
         router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
     const bool use_origin_corridor = ordinary_fanouts ||
         router.route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-    size_t candidate_work = ordinary_fanouts ? 2 * route_detail::full_search_states_per_hop
-                                             : std::numeric_limits<size_t>::max();
+    size_t candidate_work = std::numeric_limits<size_t>::max();
+    if (ordinary_fanouts || router.moving_trunks_stage)
+    {
+        const bool shared_trunk = router.moving_trunks_stage && victims.size() > 1;
+        candidate_work = shared_trunk ? route_detail::moving_trace_budget
+                                     : 2 * route_detail::full_search_states_per_hop;
+    }
     size_t &work_left = route_detail::RouteReplacementBudget::workLeft(candidate_work);
     if (work_left == 0)
         return false;
@@ -5840,7 +5845,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         publishVictimRoutes(proved);
     return true;
 }
-// Prove each victim's complete replacement, including bounded returns for a cut Grounding JOINT.
+// Prove complete victim replacements using the enclosing allowance or the stage's default.
 // Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
