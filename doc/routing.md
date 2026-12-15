@@ -1325,8 +1325,13 @@ affected connections before returning.
 
 At the root of Moving Trunks, a sink can also drive an input of the
 same driver. If that driver already has a completed branch and the
-current positions fail, try Moving destinations from the existing
-tree. Keep the driver in place and reconnect the feedback and other
+current positions fail, check the return connection from the sink.
+Prefer Moving destinations from the existing tree if the feedback input
+has a completed route or a free Grounding in the local search table.
+Otherwise try the backward driver placement search first. A longer
+JOINT chain or a replacement may still work, so the check only chooses
+the search direction. When extending the existing tree, keep the
+driver in place and reconnect the feedback and other
 affected connections before returning. If a forward trace installs a sink
 but needs a neighbor to move, restart that trace from the original heading
 with child moves enabled. Extend the same tree on both passes. Starting

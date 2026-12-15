@@ -11899,13 +11899,38 @@ bool RouteDesign::routeWithDriverMoving(
                 trace_driver(DriverPlacementSearch::current_site_probe);
         if (!probe_current_site || (!completed && !stop_candidates && !routeStageSearchCancelled()))
         {
-            // At a root with an existing output branch, moving the driver
-            // breaks both the tree and the feedback input from this sink.
-            // Try a forward branch first and finish the feedback in this call.
+            // Moving a driver disconnects its existing output tree. Keeping it fixed
+            // can also block every sink position if the return path cannot reach it.
+            // Use the short Grounding entries to choose which endpoint to move first.
             if (probe_current_site && allow_sink_move && task.to && task.to->tile.peer)
             {
                 const auto inputs = movingInputTasks(*task.from);
-                if (std::ranges::any_of(inputs, [&](const RouteTask &input) { return input.from == task.to; }))
+                const auto prefer_fixed_feedback_driver = [&](const RouteTask &input)
+                {
+                    if (input.from != task.to)
+                        return false;
+                    if (routeTaskIsComplete(input))
+                        return true;
+                    auto *target = Device::current().routeTile(*task.from->tile.peer);
+                    if (!target || !target->cb_type)
+                        return true;
+                    const auto pins = routeTileEndpointNodes(*target, *task.from, input.to_port, false);
+                    const auto reserved = fpga::packedInputJointReservations(*target, task.from, input.to_port);
+                    const auto incoming = incomingDstMaskForRouteTile(*target);
+                    return pins.for_each_set_bit([&](int pin)
+                    {
+                        return std::ranges::any_of(localSearchEntries(*target->cb_type, pin), [&](const auto &entry)
+                        {
+                            return incoming.testBit(entry.dst) && !reserved.testBit(entry.joint) &&
+                                !reserved.testBit(entry.joint2) && canUseLocalInput(target->cb, entry.dst, pin,
+                                    {entry.joint, entry.joint2});
+                        });
+                    });
+                };
+                // Prefer keeping the feedback driver when its input has a route or a free compact Grounding.
+                // Called by search_placements() after the original driver fails at its current site.
+                // Each pin has distinct paths with separate DST and JOINT leases.
+                if (std::ranges::any_of(inputs, prefer_fixed_feedback_driver))
                 {
                     auto fanout = task;
                     fanout.fanout = true;
