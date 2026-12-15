@@ -1642,6 +1642,10 @@ Fanout may draw from its Forward allowance when more work remains there.
 For a held Fanout just beyond the direction-switch distance, try the same
 bounded interior proof after the ordinary placed searches fail.
 These bounded Fanout proofs apply to protected endpoint probes as well.
+Within the direction-switch distance, a held Fanout can also use an occupied
+final JUMP when otherwise free typed arcs lead from its DST to the input.
+The proof transfers the paired SRC and DST together and keeps the same Tile
+and state limits. Every incumbent must have a complete replacement.
 The requester takes both leases only when all affected routes have complete
 replacements. The requester's own tree stays protected.
 
