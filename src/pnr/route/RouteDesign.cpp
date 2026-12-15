@@ -5352,8 +5352,6 @@ bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe pr
     return repair.finish(routed);
 }
 
-// Trace a placed connection or advance its source-connected prefix.
-// Called by RouteDesign::routeNetTask().
 bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProbe probe,
                                   std::vector<RouteTask> *displaced)
 {
@@ -5409,7 +5407,9 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     auto passthrough_start = scalepnr::ElapsedClock::now();
     if (!task.endpoints_prepared)
     {
-        if (prepareRouteTaskEndpoints(task, !task.fanout, displaced))
+        const bool held_driver = probe == MovingForwardProbe::protected_endpoint &&
+            moving_input_cells.contains(movingSourcePlacementOwner(task.from));
+        if (prepareRouteTaskEndpoints(task, !task.fanout && !held_driver, displaced))
         {
             logRouteTaskDecision(
                 "task.passthrough", task,
@@ -5847,6 +5847,8 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     rememberRouteTaskFailure(task);
     return false;
 }
+// Trace a placed connection or advance its prefix, preserving a held driver's output.
+// Called by RouteDesign::routeNetTask() for placed and recursive Moving connections.
 
 // Queue a routing task while maintaining its source index and retry state.
 // Called by RouteDesign::ActiveRouteRequest::finish(), RouteDesign::moveInputSources(),
