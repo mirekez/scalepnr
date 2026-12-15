@@ -72,6 +72,14 @@ proof saw a free predecessor outside its five-Tile corridor. Use the
 same free state allowance for up to twenty suffix JUMPs in the seven-Tile
 proof. Check whether the physical JUMP spans can cover that distance
 before retrying.
+In Moving Fanouts, the first driver placement scan can move the driver
+and disconnect its other inputs. When the same narrow check sees a
+wider predecessor for a remote held input with a movable driver, first
+trace a free route between the placed endpoints. Fixed drivers keep
+their direct Takeoff check. Spend at most 32,768 remaining free states, with
+half reserved for tracing forward if the backward trace fails. Submit
+a complete route through the same placement checks as any other
+Takeoff. If it fails, continue the placement search in this call.
 A moved input trunk with a retained prefix can use remaining Forward work
 for the mapped Takeoff when retained Grounding reaches its limit. The same
 Forward allowance can try wider bounds after a narrow Takeoff sees a wider

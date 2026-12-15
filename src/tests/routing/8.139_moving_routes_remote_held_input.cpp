@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-void case8139()
+static void checkRemoteInput(bool moving_trunks)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -17,17 +17,26 @@ void case8139()
     auto task = mesh.task(net, driver, receiver);
     const auto expected = mesh.line({source, {10, 13}, {8, 13}, {6, 12}, {4, 11},
         {1, 10}, {1, 9}, {0, 8}, {0, 7}, {0, 6}, {0, 5}, {1, 3}, {4, 2}, {5, 1}, sink});
+    if (!moving_trunks)
+    {
+        constexpr Coord spare{8, 2};
+        mesh.packable(spare);
+        mesh.line({spare, sink}, output_local, input_local, 1);
+    }
     mesh.finalize();
 
     auto &router = mesh.router;
     startMovingStageTimers(router);
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_stage = true;
+    router.moving_trunks_stage = moving_trunks;
+    router.route_progress_stage = moving_trunks ? MOVING_TRUNKS_STAGE_INDEX : MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(&receiver);
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
-    const bool connected = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr,
-                                                        nullptr, &failure);
+    std::vector<Task> inputs{task};
+    const bool connected = moving_trunks
+        ? router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &failure)
+        : router.moveInputSources(inputs, &reason, failure, true);
     require(connected, reason);
     require(router.routeTaskIsComplete(task) && !router.routeStageSearchCancelled(),
             "Moving did not finish the remote input under the stage deadline");
@@ -39,5 +48,13 @@ void case8139()
     mesh.audit();
 }
 // Finish a held input through fourteen physical JUMPs including a seven-Tile detour.
+// Called by case8139() for a held sink in each Moving stage.
+
+void case8139()
+{
+    checkRemoteInput(true);
+    checkRemoteInput(false);
+}
+// Check the original endpoints even when Moving Fanouts can relocate the driver beside the sink.
 // Called by runRoutingEngineRegression() for 8.139_moving_routes_remote_held_input.
 } // namespace routing_engines

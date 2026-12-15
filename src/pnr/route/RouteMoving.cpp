@@ -2001,14 +2001,18 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
         return {};
 
     Wire endpoint;
+    endpoint.type = Wire::WIRE_TILE_PIN;
     endpoint.from = endpoint.to = sink.coord;
     endpoint.local = route.fragments.back().to_node;
     route.fragments.push_back(std::move(endpoint));
+    route.source_tile = std::get<0>(starts[route.anchor_id]);
+    route.takeoff.local = std::get<1>(starts[route.anchor_id]);
+    route.used_fixed_takeoff = true;
     route.success = true;
     return route;
 }
 // Find a wider route between held placements and optionally prove one JOINT or JUMP cut.
-// Called by traceMovingConnectionImpl() for the two free approaches and the held replacement proofs.
+// Called by traceMovingConnectionImpl() and RouteDesign::driverMoving() for held endpoints.
 
 static NodeMask localTrunkOutputNodes(const Tile &crossbar, const Tile &resource,
     const rtl::Inst &driver, const std::string &port, int position)
@@ -13996,9 +14000,33 @@ bool RouteDesign::driverMoving(
                     const bool nearby_held_driver = withinSearchWindow(placed_takeoffs.front().tile->coord,
                         target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
                     const std::array target_crossbars{target_tile};
-                    retry_remote_held_arrivals = !nearby_held_driver && held_trunk_input &&
-                        wider_held_landing_seen && shortTakeoffCanReachGrounding(*this, starts, target_crossbars,
-                            remote_held_suffix_hops + 1);
+                    const bool remote_input = !nearby_held_driver && wider_held_landing_seen &&
+                        shortTakeoffCanReachGrounding(*this, starts, target_crossbars, remote_held_suffix_hops + 1);
+                    retry_remote_held_arrivals = remote_input && held_trunk_input;
+                    // Moving Fanouts can accept a replacement driver site during the first scan.
+                    // Check the original driver first. Fixed drivers have their own Takeoff checks.
+                    if (remote_input && held_fanout_input && !fixed_driver && !probe_existing_site &&
+                        !backward_route.success && can_trace_free())
+                    {
+                        const auto &driver = *placed_takeoffs.front().tile;
+                        const size_t allowance = std::min(free_scan_work, moving_trace_budget);
+                        size_t remaining = allowance / 2;
+                        backward_route = traceWiderHeldConnection(starts, driver, *target_tile, pin_nodes,
+                            reserved, backward_index, remaining, stop_backward, HeldConnectionDirection::backward);
+                        remaining += allowance - allowance / 2;
+                        if (!backward_route.success && remaining && !stop_backward())
+                            backward_route = traceWiderHeldConnection(starts, driver, *target_tile, pin_nodes,
+                                reserved, backward_index, remaining, stop_backward, HeldConnectionDirection::forward);
+                        free_scan_work -= allowance - remaining;
+                        if (backward_route.success && finish_candidate && reconnect_driver_inputs &&
+                            !finish_placed_driver(backward_route))
+                            backward_route = {};
+                        proved_placed_takeoff = backward_route.success;
+                        trunk_scan_limit_reached |= free_scan_work == 0;
+                        rememberFailureDecision(std::format(
+                            "CONNECTION_END phase=held_input_free_route net=\"{}\" states_used={} success={}",
+                            task.net_name, allowance - remaining, proved_placed_takeoff));
+                    }
                     if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {
                         const size_t later_work_before = free_scan_work;
@@ -15826,7 +15854,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Trace driver placements and release the backward path before requesting a forward sink search.
+// Check the placed driver before relocating it and finish each reached placement in the active move.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

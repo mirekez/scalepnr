@@ -37,6 +37,12 @@ void case8101()
     }
     require(removed, "the captured I0 route must exist before the relocation case");
 
+    // An unbound output can still use this free Takeoff to keep 28672 in place.
+    // Reserve the departure so the test exercises the driver's input replacements.
+    auto &busy = checkpoint.device.getTile(57, 88)->cb.src_busy.nodes;
+    require(!busy.testBit(161), "expected an available SRC_161 after removing I0");
+    busy.setBit(161);
+
     std::array<std::optional<Task>, 5> sink_inputs, driver_inputs;
     rtl::Inst *driver = nullptr;
     const auto observe = [&](const Task &task, std::string_view, bool entering)
