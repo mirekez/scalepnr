@@ -11422,7 +11422,9 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
 struct RouteDesign::TrunkSinkMove
 {
+    enum class ForwardAttempt { disabled, available, requested };
     Coord origin;
+    ForwardAttempt forward = ForwardAttempt::disabled;
     std::vector<uint64_t> tried;
     std::vector<rtl::Inst *> members;
     std::vector<RouteTask> displaced_outputs;
@@ -11701,6 +11703,22 @@ bool RouteDesign::routeWithDriverMoving(
         const auto placement_search = fixed_endpoints ? DriverPlacementSearch::held_endpoints
                                                      : DriverPlacementSearch::relocation_allowed;
         const bool connected = trace_driver(placement_search);
+        // All temporary backward leases have been released. A forward attempt
+        // can now choose a reachable sink site without relocating the driver.
+        if (sink_move.forward == TrunkSinkMove::ForwardAttempt::requested)
+        {
+            sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
+            if (routeStageSearchCancelled())
+                return false;
+            fail_reason->clear();
+            if (routeWithSinkMoving(task, moved_tasks, fail_reason,
+                                    /*allow_source_relocation=*/false, &input_failure))
+                return true;
+            if (input_failure.published_move || routeStageSearchCancelled() || !routeSearchHasStackRoom())
+                return false;
+            fail_reason->clear();
+            return self(self);
+        }
         if (stop_candidates || sink_move.members.empty() || route_stage_failed)
             return connected;
 
@@ -11738,8 +11756,13 @@ bool RouteDesign::routeWithDriverMoving(
         return trace_driver(DriverPlacementSearch::held_endpoints) && reconnect_sink(nullptr);
     };
     // Try alternate positions and recheck the last connected site if the driver cannot reach them.
-    // Called after the one-time driver probe and recursively for the next sink's Grounding.
+    // Called after the initial driver probe and recursively after a sink change or an unsuccessful forward attempt.
 
+    // Moving a completed sink can disturb routes from an earlier group.
+    // Keep the driver in place if its output has no other branch to rebuild.
+    if (allow_sink_move && !probe_current_site && placed_sink && !task.fanout &&
+        task.to->pnr_completed && task.from && task.from->tile.peer)
+        sink_move.forward = TrunkSinkMove::ForwardAttempt::available;
     bool completed = probe_current_site && trace_driver(DriverPlacementSearch::current_site_probe);
     if (!probe_current_site || (!completed && !stop_candidates && !routeStageSearchCancelled()))
     {
@@ -11776,8 +11799,11 @@ bool RouteDesign::routeWithDriverMoving(
             // Each input has its own binding and completion state.
             const auto driver_inputs = completed_inputs(*task.from);
             if (driver_inputs > 0 && driver_inputs > completed_inputs(*task.to))
+            {
+                sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
                 completed = routeWithSinkMoving(task, moved_tasks, fail_reason,
                                                 /*allow_source_relocation=*/false, &input_failure);
+            }
         }
         if (!completed && !input_failure.published_move && !routeStageSearchCancelled())
         {
@@ -11825,7 +11851,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Reconnect both ends of a trunk and preserve routed driver inputs when a nearby sink can move.
+// Finish the trunk and its affected connections, trying the original driver after refused Grounding.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -12620,7 +12646,7 @@ bool RouteDesign::driverMoving(
             placement_scan.occupied = std::min(placement_scan.occupied, occupied_limit);
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
-        bool changed_sink_in_candidate = false;
+        bool leave_grounding = false;
         bool finished_reached_driver = false;
         bool leased_retraced_path = false;
         RouteSearchBudget::NodeProbeTimer scan_timer;
@@ -12634,7 +12660,7 @@ bool RouteDesign::driverMoving(
         const auto stop_backward = [&]
         {
             return scan_cancelled() || (held_placement && held_takeoff_work_left == 0) ||
-                   changed_sink_in_candidate || finished_reached_driver || leased_retraced_path ||
+                   leave_grounding || finished_reached_driver || leased_retraced_path ||
                    (reached && reached->try_other_sink) ||
                    (!reached && placements_left && *placements_left == 0);
         };
@@ -12903,13 +12929,20 @@ bool RouteDesign::driverMoving(
                 }
                 if (candidate.try_other_sink && !rejected_grounding_scan_exhausted && !routeStageSearchCancelled())
                 {
-                    changed_sink_in_candidate = moveTrunkSink(*this, task, sink_move);
-                    rejected_grounding_scan_exhausted = !changed_sink_in_candidate;
+                    if (grounding && sink_move.members.empty() &&
+                        sink_move.forward == TrunkSinkMove::ForwardAttempt::available)
+                    {
+                        sink_move.forward = TrunkSinkMove::ForwardAttempt::requested;
+                        leave_grounding = true;
+                        return false;
+                    }
+                    leave_grounding = moveTrunkSink(*this, task, sink_move);
+                    rejected_grounding_scan_exhausted = !leave_grounding;
                 }
             }
             return finished_reached_driver;
         };
-        // Install the reached driver and count a relocation only once its trunk is leased.
+        // Install a reached driver or leave this Grounding after a replacement proof fails.
         // Called by the physical Takeoff and local Grounding candidate probes.
 
         struct CandidatePosition
@@ -13713,7 +13746,7 @@ bool RouteDesign::driverMoving(
                                                    (!direct_only && !fixed_scan.free);
                         return work_left == 0 || (needs_retrace && occupied_retrace_exhausted()) ||
                             (probing_takeoff && rejected_routes.size() >= refusals_before + 2) ||
-                            changed_sink_in_candidate ||
+                            leave_grounding ||
                             (placements_left && *placements_left == 0) ||
                             (wider_held_route ? routeStageSearchCancelled() : stop_backward());
                     };
@@ -13771,7 +13804,7 @@ bool RouteDesign::driverMoving(
                             : finish_reached_position(trunk, candidate_grounding, false, wider_held_route);
                         if (finished)
                             return true;
-                        if (changed_sink_in_candidate)
+                        if (leave_grounding)
                             return false;
                         for (const auto &[tile, released] : released_for_trace)
                         {
@@ -14754,7 +14787,7 @@ bool RouteDesign::driverMoving(
             {
                 if (finish_reached_position(backward_route, nullptr, false, false))
                     return true;
-                if (changed_sink_in_candidate)
+                if (leave_grounding)
                     return enter_moved_sink();
                 if (stop_backward())
                     return false;
@@ -14782,7 +14815,7 @@ bool RouteDesign::driverMoving(
                 return enter_moved_sink();
             search_trunk(false);
         }
-        if (changed_sink_in_candidate)
+        if (leave_grounding)
             return enter_moved_sink();
         if (finished_reached_driver)
             return true;
@@ -15428,10 +15461,23 @@ bool RouteDesign::driverMoving(
 
         if (source_module)
         {
-            RouteSearchBudget::ProbeTimer snapshot_timer;
-            for (auto &net_ref : source_module->nets)
+            // Save the incident nets and the other nets that share each affected
+            // physical driver. unrouteSourceTree() uses the same source index.
+            auto snapshot_nets = std::move(incident);
+            std::unordered_set<rtl::Net *> saved_nets(snapshot_nets.begin(), snapshot_nets.end());
+            for (const auto &key : affected_source_keys)
             {
-                rtl::Net &net = net_ref;
+                const auto indexed = source_route_nets.find(key);
+                if (indexed == source_route_nets.end())
+                    continue;
+                for (auto *net : indexed->second)
+                    if (net && saved_nets.insert(net).second)
+                        snapshot_nets.push_back(net);
+            }
+            RouteSearchBudget::ProbeTimer snapshot_timer;
+            for (auto *candidate : snapshot_nets)
+            {
+                rtl::Net &net = *candidate;
                 for (size_t index = 0; index < net.routes.size(); ++index)
                 {
                     snapshot_timer.expired(nullptr);
@@ -15776,7 +15822,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Find and finish driver placements, keeping a trunk already rebuilt by a nested feedback move.
+// Trace driver placements and release the backward path before requesting a forward sink search.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -321,6 +321,7 @@ set(routing_engine_cases
     8.137_moving_preserves_inputs_of_local_trunk_driver
     8.138_moving_preserves_single_input_for_nearby_trunk
     8.139_moving_routes_remote_held_input
+    8.140_moving_traces_from_driver_after_grounding_refusal
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

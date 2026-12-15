@@ -1122,9 +1122,12 @@ A run admits part of the design. A routing task owns one physical connection
 and returns with that connection complete or failed. Recursive work can
 complete connections before their first dispatch, so dispatch checks live
 completion. A rejected placement leaves the active request available to try
-another candidate. When a driver placement is rejected before its new route
-commits, restore the saved paths under their original bindings and restore
-the corresponding leases and Tile registrations.
+another candidate. Before moving a driver, save the bindings on incident
+nets and on other nets in the affected physical source trees. Look up
+these other nets in `source_route_nets`, the same index used when removing
+a source tree. Check each binding separately because unrelated bus bits
+can share a net. If the placement fails before its new route commits,
+restore the saved paths, leases and Tile registrations.
 
 The outer ordinary connection has ten seconds of wall time. Its placed search,
 Moving fallback, nested routing, and replacement proofs all use that same
@@ -1235,6 +1238,16 @@ driver first. Exclude distributed sources from both counts. Keep the
 driver fixed during this attempt and reconnect the sink in this call.
 If no placement was installed and the attempt failed, continue with
 the ordinary backward placement search.
+
+When the sink belongs to a completed group and the driver has no
+existing output tree, a refused Grounding replacement can require a
+different sink position. At the root of Moving Trunks, unwind the
+backward trace and try tracing from the placed driver to a movable
+sink once. Skip this attempt if the nearby sink rule already tried it.
+If the forward trace cannot install a placement, resume the backward
+search with this option disabled. A successful move must finish all
+affected connections before returning.
+
 At the root of Moving Trunks, a sink can also drive an input of the
 same driver. If that driver already has a completed branch and the
 current positions fail, try Moving destinations from the existing
