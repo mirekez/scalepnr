@@ -12263,14 +12263,19 @@ bool RouteDesign::driverMoving(
         // A single downstream route can justify a longer proof for the first sibling.
         // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
         constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;
-        const size_t minimum_downstream_sinks = after_sibling ? large_fanout : 1;
-        const bool preserve_fanouts = displaced_probe && task.to &&
-            std::ranges::any_of(task.to->conns, [minimum_downstream_sinks](rtl::Conn &port)
+        const auto drives_sinks = [](rtl::Inst *cell, size_t minimum)
+        {
+            return cell && std::ranges::any_of(cell->conns, [minimum](rtl::Conn &port)
             {
                 return port.port_ref.peer && port.port_ref->type == rtl::Port::PORT_OUT &&
                        !port.port_ref->is_global && !port.peer &&
-                       rtl::Conn::getSinks(port).size() >= minimum_downstream_sinks;
+                       rtl::Conn::getSinks(port).size() >= minimum;
             });
+        };
+        // Identify a placement whose relocation would displace many downstream connections.
+        // Called by driverMoving() for displaced Fanouts and the existing input driver.
+        // Each output has its own sink list, which is independent of the Crossbar masks.
+        const bool preserve_fanouts = displaced_probe && drives_sinks(task.to, after_sibling ? large_fanout : 1);
         if (displaced_probe)
         {
             // Bound both scans before trying another sink placement.
@@ -12281,11 +12286,11 @@ bool RouteDesign::driverMoving(
         {
             // Keep the free scan short because the driver search follows a failed probe.
             placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
-            // Relocating a packed driver also displaces the other members' incident routes.
-            // Check the occupied paths at this site before starting that recursive work.
-            const bool moving_cluster = cluster.size() > 1 && !fixed_cluster_member &&
-                !required_by_enclosing_move && moving_input_cells.contains(movingPlacementTarget(task.to));
-            const size_t occupied_limit = moving_cluster ? moving_trace_budget : initial_moving_placement_states;
+            // Check occupied paths before displacing a packed group or a large Fanout tree.
+            const bool preserve_driver = !fixed_cluster_member && !required_by_enclosing_move &&
+                moving_input_cells.contains(movingPlacementTarget(task.to)) &&
+                (cluster.size() > 1 || drives_sinks(source, large_fanout));
+            const size_t occupied_limit = preserve_driver ? moving_trace_budget : initial_moving_placement_states;
             placement_scan.occupied = std::min(placement_scan.occupied, occupied_limit);
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
