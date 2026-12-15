@@ -1681,7 +1681,11 @@ starts.
    An additional displaced output search can release the prefix on failure.
    Prove every replacement before changing ownership. More distant
    drivers keep the existing remote probes and placement search.
-   When Moving Trunks has no displaced outputs to reconnect and an
+   If Moving Trunks reaches the driver at its original position,
+   keep that trunk while reconnecting its inputs. A distant or shared
+   input alone does not justify discarding a working trunk. If an
+   input really cannot be routed, the search can still reject the site.
+   When a relocated driver has no displaced outputs to reconnect and an
    ordinary trunk input fails beyond twice the direction-switch distance,
    try another available placement before moving that input's driver.
    A different site can avoid a sequence of upstream relocations.

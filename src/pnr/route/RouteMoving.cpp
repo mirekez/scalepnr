@@ -11603,12 +11603,13 @@ bool RouteDesign::routeWithDriverMoving(
                 appendUniqueRouteTask(displaced_outputs, output);
 
         MovingConnectionFailure current_failure;
-        // The last placement cannot defer an input to a different site.
-        // Keep this trunk leased while completing its inputs in the current call.
+        // Keep a trunk reached at its original driver while reconnecting the inputs.
+        // Only a relocated driver with another site left can request a placement retry.
         retry_placement = false;
+        const bool can_retry = placements_left && !connections.driver_stays_placed;
         bool connected = moveInputSources(connections.inputs, fail_reason, current_failure,
                                           connections.trigger_net != nullptr, displaced_outputs,
-                                          placements_left ? &retry_placement : nullptr);
+                                          can_retry ? &retry_placement : nullptr);
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -11643,7 +11644,7 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return false;
     };
-    // Allow a new driver position only when the placement search still has an attempt left.
+    // Finish the original driver in place and allow another site for a relocated driver with attempts left.
     // Called by trace_driver() and driverMoving() through finish_candidate.
     // Displaced outputs retain distinct bindings and may still require recursive routing.
     const FinishDriverPlacement finish_candidate = reconnect_driver;
@@ -11862,7 +11863,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Finish the trunk and its affected connections, trying the original driver after refused Grounding.
+// Keep a reached trunk at the original driver while finishing its affected connections.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
