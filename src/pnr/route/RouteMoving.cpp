@@ -5328,14 +5328,18 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto index = router.backwardResolveIndex(target.coord, radius);
             const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
             const size_t before = docking_expansions;
-            // Give other terminal arrivals work when the first remote branch exhausts its trace.
+            // Leave room for the physical span and one local detour within the same state allowance.
+            const size_t distance = routeSquareDistance(source_crossbar->coord, target.coord);
+            constexpr size_t direction_window = ROUTE_DIRECTION_SWITCH_DISTANCE;
+            const size_t span_hops = (distance + direction_window - 1) / direction_window;
+            const size_t suffix_hops = placed_takeoff_probe_depth +
+                std::max(placed_takeoff_probe_depth, span_hops);
             auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
                 index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
-                2 * placed_takeoff_probe_depth, 3 * full_search_states_per_hop / 2,
-                full_search_states_per_hop / 2);
+                suffix_hops, 3 * full_search_states_per_hop / 2, full_search_states_per_hop / 2);
             connection_event(std::format(
-                "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" states_used={} success={}",
-                task.net_name, before - docking_expansions, route.success));
+                "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" suffix_hops={} states_used={} success={}",
+                task.net_name, suffix_hops, before - docking_expansions, route.success));
             finish_placed_takeoff(target, route);
         }
         if (!result.success && !result.timed_out && !stop_trace() &&

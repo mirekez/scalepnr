@@ -3283,6 +3283,9 @@ for future searches.
     first-arrival trace after its forward search fails. The seven-Tile
     retry uses the remaining Landing allowance before occupied Takeoffs.
     Each terminal arrival receives at most one third of the full retry allowance.
+    Allow eight detour JUMPs plus one JUMP per five Tiles of endpoint
+    distance, rounded up, with a minimum of sixteen suffix JUMPs.
+    The state allowance and seven-Tile bounds remain unchanged.
 
 ### 14.11.1. Account for Moving work and dispatch displaced bindings
 
