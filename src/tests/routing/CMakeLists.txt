@@ -339,6 +339,7 @@ set(routing_engine_cases
     8.155_moving_tries_free_backward_for_distant_input
     8.156_moving_keeps_first_branching_sink_in_place
     8.157_moving_retries_nearby_first_trunk_input
+    8.158_moving_bounds_held_fanout_input_scan
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

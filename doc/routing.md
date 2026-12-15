@@ -92,6 +92,9 @@ retry the placed driver in that corridor with at most eight JUMPs and 8,000
 states from the placement scan allowance.
 When Fanout Moving holds the sink while reconnecting an input, eligible new
 driver sites lie within seven Tiles of the original driver-to-sink corridor.
+Both Moving stages give a held input's movable-driver placement scan up to
+32,768 free states and 8,000 occupied states for the current sink position.
+All eligible Groundings at that position share these allowances.
 The ordinary pass keeps JUMPs in that corridor. The wider retry can leave
 it when a candidate's own seven-Tile corridor can contain the traced path.
 If those placed attempts fail, check free arrivals through occupied Grounding

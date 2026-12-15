@@ -13877,10 +13877,9 @@ bool RouteDesign::driverMoving(
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
                 const bool held_fanout_input = route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
-                // A nested driver must leave time to try other sink positions.
-                // Share placement work across Groundings and occupied retrace
-                // work across all reached driver positions at this sink.
-                if (held_trunk_input && !fixed_driver && !occupied_grounding_probe_work)
+                // A nested driver must leave both Moving stages time to try other sink positions.
+                // Share placement work across Groundings and occupied retrace work at this sink.
+                if ((held_trunk_input || held_fanout_input) && !fixed_driver && !occupied_grounding_probe_work)
                 {
                     if (!fixed_placement)
                         free_scan_work = std::min(free_scan_work, moving_trace_budget);
@@ -16048,7 +16047,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Finish each reached driver placement with a trunk that leaves compatible input Groundings.
+// Finish a trunk and its input Groundings while bounding the driver-placement work of nested Moving calls.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
