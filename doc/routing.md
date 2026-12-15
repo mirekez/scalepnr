@@ -1039,8 +1039,9 @@ advance to a different path because the driver cannot change slots.
 The placement scan and fixed retrace each keep separate free
 and occupied search allowances across driver placements for the same sink.
 For a movable driver feeding a sink held by an enclosing Moving Trunks
-call, limit the occupied placement scan to 8,000 states. Share 32,768
-occupied retrace states across its reached driver positions. This leaves
+call, share 32,768 free placement states across all Grounding entries
+and passes. Limit the occupied placement scan to 8,000 states. Share
+32,768 occupied retrace states across reached driver positions. This leaves
 the enclosing call time to try another sink position.
 Check the remaining occupied retrace states both before entering a
 Grounding scan and inside the trace after trying a driver. Once these
