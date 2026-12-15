@@ -22,6 +22,22 @@ void case8103()
             "expected the captured move of 29394/O to 29388/I2");
 
     std::array<std::optional<Task>, 6> sink_inputs, driver_inputs;
+    // If I1 reconnects without relocating 29390, none of its six inputs enters
+    // the observer. Check their original bindings as well as any new routes.
+    for (auto &net : checkpoint.module->nets)
+        for (const auto &binding : net.routes)
+        {
+            if (!binding.to || !binding.to->makeName(FULL_NAME_LIMIT).ends_with("$29390") ||
+                binding.to_port.size() != 2 || binding.to_port[0] != 'I' ||
+                binding.to_port[1] < '0' || binding.to_port[1] > '5')
+                continue;
+            driver_inputs[binding.to_port[1] - '0'] = Task{
+                .from = binding.from, .to = binding.to, .net = &net,
+                .from_port = binding.from_port, .to_port = binding.to_port,
+                .net_name = binding.route_name};
+        }
+    for (const auto &input : driver_inputs)
+        require(input && router.routeTaskIsComplete(*input), "expected six routed inputs on 29390 before Moving");
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (entering || !task.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||

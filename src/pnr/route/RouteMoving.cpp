@@ -6129,6 +6129,21 @@ bool RouteDesign::moveSinkAndReconnect(
             appendUniqueRouteTask(displaced_outputs, output);
 
         MovingConnectionFailure current_failure;
+        // Reconnect nearby Fanouts before remote inputs can consume their
+        // branches and force another whole driver tree to move. Keep driver
+        // relocation in its existing input order for the fixed trunk retrace.
+        if (connections.inputs.size() > 1)
+        {
+            const auto nearby_fanout = [](const RouteTask &input)
+            {
+                return input.fanout && input.from && input.to && input.from->tile.peer && input.to->tile.peer &&
+                       withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
+                                          fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            };
+            // Identify placed Fanouts near the new sink before Grounding leases reference the input tasks.
+            // Called by moveSinkAndReconnect() while reconnecting a selected placement.
+            std::stable_partition(connections.inputs.begin(), connections.inputs.end(), nearby_fanout);
+        }
         const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure, true);
         if (inputs_completed)
         {
@@ -6184,7 +6199,7 @@ bool RouteDesign::moveSinkAndReconnect(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Route an input by moving its sink and reconnecting affected inputs and outputs.
+// Move the sink, reconnect nearby Fanout inputs first, then finish the remaining inputs and outputs.
 // Called by RouteDesign::moveUnfinishedDestinationImpl(), Fanout routing and the Moving regressions.
 
 bool RouteDesign::sinkMoving(
