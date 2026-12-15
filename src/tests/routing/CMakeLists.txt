@@ -317,6 +317,7 @@ set(routing_engine_cases
     8.133_moving_finishes_last_driver_placement
     8.134_moving_finishes_displaced_fanout_at_held_sink
     8.135_moving_retries_distant_trunk_input
+    8.136_moving_accepts_reconnected_feedback_sink
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

@@ -14746,7 +14746,9 @@ bool RouteDesign::driverMoving(
                 return enter_moved_sink();
             if (!backward_route.success)
                 search_trunk(false);
-            if (sink_placement != std::pair{task.to->tile.peer, task.to->pos})
+            // Reconnecting a feedback input can move the sink and finish this trunk in the same call.
+            if (!finished_reached_driver &&
+                sink_placement != std::pair{task.to->tile.peer, task.to->pos})
                 return enter_moved_sink();
         }
         if (can_move_sink && !backward_route.success && skipped_occupied_grounding && !stop_backward())
@@ -15749,7 +15751,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Bound held Fanout searches, check driver placements and retrace each packed trunk.
+// Find and finish driver placements, keeping a trunk already rebuilt by a nested feedback move.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

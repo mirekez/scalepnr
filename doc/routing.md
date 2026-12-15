@@ -883,7 +883,9 @@ already drives an input of a cell held by an enclosing move, preserve that
 connection and let the caller try another driver position. Otherwise each
 driver placement could inherit the same disconnected output between two
 unchanged endpoints. For direct feedback to the triggering driver, the
-sink can move and reconnect both directions in the same call.
+sink can move and reconnect both directions in the same call. Once that move
+completes the trunk and its incident connections, return success from the
+active driver placement.
 If the feedback driver is already active, leave its input Groundings
 with the enclosing call. When installing an occupied Takeoff recursively,
 only the search that registered the driver may remove that registration.
