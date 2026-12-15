@@ -313,6 +313,7 @@ void case8123();
 void case8124();
 void case8125();
 void case8126();
+void case8127();
 void case91();
 void case92();
 void case101();
@@ -639,7 +640,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.123_moving_prefers_driver_near_held_input", case8123},
         Test{"8.124_moving_keeps_feedback_driver_tree", case8124},
         Test{"8.125_moving_stops_exhausted_grounding_scan", case8125},
-        Test{"8.126_moving_bounds_free_scan_at_held_sink", case8126},
+        Test{"8.126_moving_tries_free_driver_input_before_transit_replacement", case8126},
+        Test{"8.127_moving_bounds_free_scan_at_held_sink", case8127},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

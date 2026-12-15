@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-void case8126()
+void case8127()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -42,6 +42,6 @@ void case8126()
     mesh.audit();
 }
 // Exercise the total free placement allowance across several Groundings at one held sink.
-// Called by runRoutingEngineRegression() for 8.126_moving_bounds_free_scan_at_held_sink.
+// Called by runRoutingEngineRegression() for 8.127_moving_bounds_free_scan_at_held_sink.
 // Each layer needs actual JUMPs and switch connections to exercise the backward trace.
 } // namespace routing_engines
