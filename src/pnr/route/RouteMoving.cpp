@@ -11213,15 +11213,24 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         // Prefer another site before displacing a shared driver or a branch feeding a large tree.
         // Called by moveInputSources() after reconnection at the existing placement fails.
         // Each physical binding has independent route storage and completion state.
-        if (retry_placement && newly_placed && input.fanout && input.from &&
-            moving_input_cells.contains(movingPlacementTarget(input.to)) && preserve_driver())
+        // With no displaced outputs to rebuild, another site can avoid a
+        // chain of upstream relocations for a distant trunk input. Nearby
+        // trunks already received the placed Grounding probe above.
+        const bool distant_trunk = !input.fanout && moving_trunks_stage && displaced_outputs.empty() &&
+            input.from && input.to && input.from->tile.peer && input.to->tile.peer &&
+            !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
+                                2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        if (retry_placement && newly_placed && input.from &&
+            moving_input_cells.contains(movingPlacementTarget(input.to)) &&
+            (distant_trunk || (input.fanout && preserve_driver())))
         {
             *retry_placement = true;
             repair.finish(false);
             // This is a placement choice. Recording it as a failed input
             // would blame this site if a later one cannot Ground its pins.
             if (reason)
-                *reason = "try another position before moving the driver of a shared tree";
+                *reason = distant_trunk ? "try another position before moving a distant trunk input driver"
+                                        : "try another position before moving the driver of a shared tree";
             return false;
         }
 
@@ -11247,9 +11256,9 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Retain input prefixes for the existing driver search and preserve shared drivers when possible.
-// Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
-// and RouteDesign::routeWithDriverMoving().
+// Reconnect inputs and try alternate placements before displacing shared or distant drivers.
+// Called by moveInputSources(), moveSinkAndReconnect(), routeWithDriverMoving(),
+// finishUnfinishedMovedConnections() and finishLastPlacement().
 
 bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                                       MovingConnectionFailure &failure)
