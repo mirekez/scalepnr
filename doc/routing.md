@@ -1599,7 +1599,14 @@ starts.
    trunks and surviving branches. After moving the cluster, revalidate a
    free one-JUMP route against the published endpoint mappings and leases,
    including typed Grounding within the sink Crossbar.
-   Other routes use short fixed searches with the direction switch and the
+   If the fixed searches fail to rediscover a free multi-JUMP placement
+   route, recheck that route before undoing the move. The packed driver
+   must still expose the same output LOCAL and the sink must still accept
+   the input LOCAL. Check reserved JOINTs and intermediate LOCALs against
+   the live packing. Commit all leases together or roll them back.
+   A route requiring preemption still needs a replacement proof.
+
+   For multi-JUMP routes, start with short fixed searches using the direction switch and the
    placement search's original heading before a deeper scan. Both searches
    use the same Grounding allowance. The early mapped driver searches apply
    the JUMP corridor to resolved LOCAL links. If these searches fail, the
@@ -1634,8 +1641,10 @@ starts.
    applies. With preemption enabled, check a newly placed cell's trunk
    input from Grounding before relocating its movable driver if the two
    placements are within twice the direction-switch distance. Use the
-   displaced output search with both endpoints fixed, even when there
-   is no retained prefix. Allow 4,000 free and 4,000 occupied states.
+   displaced output search with both endpoints fixed only when no route
+   prefix remains. Allow 4,000 free and 4,000 occupied states. If there
+   is a prefix, leave it intact for the existing driver search above.
+   An additional displaced output search can release the prefix on failure.
    Prove every replacement before changing ownership. More distant
    drivers keep the existing remote probes and placement search.
    When a placed Fanout input cannot reconnect, check what moving its

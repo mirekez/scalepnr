@@ -28,9 +28,11 @@ void case893()
     checkpoint.load(std::filesystem::path(__FILE__).replace_extension("jsonl.gz"));
     auto &router = checkpoint.tech.route;
     auto &trigger = checkpoint.trigger;
-    require(trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28682") && trigger.to_port == "I0" &&
-                trigger.to->coord == Coord{23, 70},
-            "the checkpoint must start before Moving reconnects 28682/I0");
+    require(trigger.from && trigger.from->makeName(FULL_NAME_LIMIT).ends_with("$1875") &&
+                trigger.from_port == "O" && trigger.to && trigger.to_port == "I3" &&
+                trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28682") &&
+                trigger.to->coord == Coord{56, 91} && router.moving_input_cells.contains(trigger.to),
+            "the checkpoint must start before Moving reconnects held input 28682/I3");
     const auto &takeoff = *checkpoint.device.getTile(32, 92);
     const auto &grounding = *checkpoint.device.getTile(57, 91);
     const auto &replacement_start = *checkpoint.device.getTile(32, 97);
@@ -121,7 +123,8 @@ void case893()
     startMovingStageTimers(router);
     try
     {
-        router.moveSinkAndReconnect(trigger, nullptr, &trigger);
+        pnr::RouteDesign::MovingConnectionFailure failure;
+        router.routeWithDriverMoving(trigger, nullptr, nullptr, nullptr, nullptr, nullptr, &failure);
     }
     catch (const ObservedTrunk &)
     {
@@ -144,6 +147,6 @@ void case893()
         require(incumbents_kept || incumbents_replaced,
                 "Using both occupied endpoints requires both incumbents to have complete replacements");
 }
-// Require complete replacements before a fixed driver may use both occupied endpoints.
+// Check both incumbent routes while reconnecting the held I3 input from its captured placement.
 // Called by runRoutingEngineRegression() for 8.93_moving_retraces_two_occupied_endpoints.
 } // namespace routing_engines

@@ -1,4 +1,5 @@
 #include "MovingCheckpoint.h"
+#include "SharedOutputSite.h"
 #include "MovingLimits.h"
 #include "RouteTaskObserver.h"
 
@@ -18,6 +19,7 @@ void case891()
     using pnr::route_detail::FULL_NAME_LIMIT;
     moving_checkpoint::MovingCheckpoint checkpoint;
     checkpoint.load(std::filesystem::path(__FILE__).replace_extension("jsonl.gz"));
+    const SharedOutputSite shared_output(*checkpoint.device.getTile(52, 86));
     auto &router = checkpoint.tech.route;
     auto &trigger = checkpoint.trigger;
     require(trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28037") && trigger.to_port == "I1",
@@ -84,6 +86,6 @@ void case891()
     std::cout << "29375/O reached 29372/I1 through the short occupied Grounding. "
               << "Moving used " << trunk_work << " trunk search states.\n";
 }
-// Replay the fixed driver search through its short occupied Grounding with live Moving limits.
+// Force a shared output and check the short occupied Grounding under the normal Moving limits.
 // Called by runRoutingEngineRegression() for 8.91_moving_retraces_short_occupied_grounding.
 } // namespace routing_engines

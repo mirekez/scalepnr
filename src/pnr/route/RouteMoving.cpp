@@ -11146,10 +11146,17 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                     2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
                 routeStageSearchCancelled())
                 return false;
+            // The existing-site search in routeWithDriverMoving() can start from this prefix.
+            // A full retrace here can release it even when the retrace fails.
+            if (input.net)
+                if (const auto *prefix = findBoundRoute(input.net, input.from, input.to,
+                                                        input.from_port, input.to_port, input.net_name);
+                    prefix && !prefix->empty())
+                    return false;
             const RouteReplacementBudget replacements(moving_trace_budget, RouteReplacementBudget::Limit::cap);
             return probePlacedDriverGrounding(*this, input, nullptr, false) && routeTaskIsComplete(input);
         };
-        // Check nearby input trunks from Grounding before allowing driver relocation.
+        // Check nearby unbound inputs from Grounding and leave partial trunks to the prefix search.
         // Called by moveInputSources() after the placed connection fails.
         if (reuseMovedConnection(input) || reconnectPlacedConnection(input, probe) || try_placed_trunk())
         {
@@ -11240,7 +11247,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Reconnect inputs while protecting shared drivers and their high-fanout loads.
+// Retain input prefixes for the existing driver search and preserve shared drivers when possible.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -15615,6 +15622,56 @@ bool RouteDesign::driverMoving(
                                         fpga::TILE_PIN_INPUT);
                 leased = lease_trunk(cluster);
             }
+            // A bounded fixed search need not rediscover the free path that reached this slot.
+            // Check packing again before committing that path with live leases.
+            const auto lease_reached_route = [&]
+            {
+                const auto &route = reached->trunk.fragments;
+                if (routeStageSearchCancelled() || reached->occupied_grounding ||
+                    reached->trunk.takeoff_needs_preemption || route.size() < 4)
+                    return false;
+                const auto &takeoff = route.front();
+                const auto &pin = route.back();
+                if (takeoff.type != Wire::WIRE_CROSSBAR || takeoff.pos != ROUTE_POS_SOURCE ||
+                    takeoff.jump < 0 || pin.type != Wire::WIRE_TILE_PIN || takeoff.to == pin.from)
+                    return false;
+                auto *driver = fpga->getTile(takeoff.from.x, takeoff.from.y);
+                auto *sink = fpga->getTile(pin.from.x, pin.from.y);
+                if (!driver || !sink ||
+                    !routeTileEndpointNodes(*driver, *task.from, task.from_port, true).testBit(takeoff.local) ||
+                    !routeTileInputNodes(*sink, *task.to, task.to_port).testBit(pin.local) ||
+                    sourceLocalOwnedByDifferentEndpoint(*driver, takeoff.local, *task.from, task.from_port, task.net))
+                    return false;
+                for (const Wire &edge : std::span(route).first(route.size() - 1))
+                {
+                    auto *tile = fpga->getTile(edge.to.x, edge.to.y);
+                    if (edge.type == Wire::WIRE_CROSSBAR)
+                    {
+                        tile = fpga->getTile(edge.from.x, edge.from.y);
+                        if (!tile || !terminalEntryAvoidsReservedJoints(edge.joint, edge.joint2,
+                                tile == sink && edge.jump < 0
+                                    ? fpga::packedInputJointReservations(*sink, task.to, task.to_port)
+                                    : fpga::packedInputJointReservations(*tile)))
+                            return false;
+                    }
+                    else if (edge.type != Wire::WIRE_ROUTE_EDGE || !tile || !edge.owns_dst ||
+                        (edge.to_node_type == fpga::CB_NODE_JOINT && (tile == sink
+                            ? fpga::packedInputJointReservations(*sink, task.to, task.to_port)
+                            : fpga::packedInputJointReservations(*tile)).testBit(edge.to_node)) ||
+                        (edge.to_node_type == fpga::CB_NODE_LOCAL && !(tile == sink && edge.to_node == pin.local) &&
+                            (tile->isPinNodeLeased(edge.to_node) || inputLocalReserved(*tile, edge.to_node))))
+                        return false;
+                }
+                backward_route = reached->trunk;
+                occupied_grounding.reset();
+                fillTilePinEndpoint(backward_route.fragments.back(), *task.to, task.to_port, fpga::TILE_PIN_INPUT);
+                return lease_trunk(cluster);
+            };
+            // Revalidate a free multi-JUMP route after the fixed search runs out of alternatives.
+            // Called by driverMoving() after packing a reached driver.
+            // Each fragment crosses distinct Tile reservations and may use a different encoding.
+            if (!leased)
+                leased = lease_reached_route();
             if (leased)
                 PNR_LOG1("ROUT",
                          "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
@@ -15671,12 +15728,12 @@ bool RouteDesign::driverMoving(
                  task.to->wires.back().size(), connections.inputs.size(), connections.outputs.size());
         return true;
     };
-    // Search and finish candidates from one placed Grounding at a time.
+    // Finish candidates at this Grounding, keeping a free placement path for validation after packing.
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Check driver placements and bound searches according to the outputs a move could displace.
-// Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
+// Check driver placements, retrace each packed trunk and validate its free placement path if needed.
+// Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeMovingConnections() and

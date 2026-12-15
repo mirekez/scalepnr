@@ -1,5 +1,6 @@
 #include "ElapsedClock.h"
 #include "MovingCheckpoint.h"
+#include "SharedOutputSite.h"
 #include "MovingLimits.h"
 
 #include <algorithm>
@@ -93,7 +94,7 @@ void checkLocalFanouts(pnr::RouteDesign &router, const std::vector<Task> &fanout
 }
 } // namespace
 
-// Replay the complete move of 28037 and require all 147 original output routes to survive.
+// Reconnect all 147 outputs of 28037 with the two local loads sharing the same output LOCAL.
 // Called by runRoutingEngineRegression() for 8.92_very_high_fanout_driver_moving_reroute_must_be_successful.
 // Snapshot distinct sink identities before Moving can reorder bindings or insert a passthrough.
 void case892()
@@ -105,6 +106,7 @@ void case892()
     require(device.size_width == 148 && device.size_height == 209 &&
                 std::ranges::all_of(device.tile_grid, [](const auto &tile) { return !tile.full_name.empty(); }),
             "the checkpoint must restore all 30932 Tiles");
+    const SharedOutputSite shared_output(*checkpoint.device.getTile(52, 86));
     auto &router = checkpoint.tech.route;
     auto &trigger = checkpoint.trigger;
     auto *driver = trigger.to;
