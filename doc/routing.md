@@ -896,6 +896,9 @@ Preserve the checked physical source when reconnecting a displaced output
 after merging cut outputs, displaced bindings and pending tasks. When
 placement rehomes a generated endpoint, its relocated output supplies the
 Takeoff for the reconnection. This also applies to feedback into the held driver.
+An input reconstructed during a nested move keeps the physical output of a
+driver held by an enclosing move. Its placed reconnection can prepare the new
+sink endpoint and reuse any existing source passthrough.
 
 **Deadends:** each Tile has persistent, symmetric `CBState::src_deadend` and `CBState::dst_deadend` masks, separate from occupancy.
 Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST marks. A mark requires every eligible SRC in each next Tile, or every eligible DST in each predecessor Tile for reverse tracing, to be persistently marked already. An empty eligible mask also qualifies. Occupancy blocks a hop during the current search, but leases can be released when a recursive branch returns or by later preemption; occupancy alone cannot prove a deadend that must never be rolled back.
