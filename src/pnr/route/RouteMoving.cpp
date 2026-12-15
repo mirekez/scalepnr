@@ -11757,10 +11757,12 @@ bool RouteDesign::routeWithDriverMoving(
                                                 /*allow_source_relocation=*/false, &input_failure);
             }
         }
-        // A blocked local trunk can still leave the Tile through the current
-        // driver. Move the sink first when that preserves more completed inputs.
+        // A nearby sink can often move without disturbing the driver's inputs.
+        // Prefer moving the endpoint with fewer completed ordinary inputs.
         if (!completed && !probe_current_site && allow_sink_move && placed_sink &&
-            !task.fanout && task.from && task.from->tile.peer == task.to->tile.peer)
+            !task.fanout && task.from && task.from->tile.peer &&
+            withinSearchWindow(task.from->tile->coord, task.to->tile->coord,
+                               2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
         {
             const auto completed_inputs = [&](rtl::Inst &cell)
             {
@@ -11770,10 +11772,10 @@ bool RouteDesign::routeWithDriverMoving(
                 });
             };
             // Count ordinary inputs whose complete routes could be lost on relocation.
-            // Called by routeWithDriverMoving() for the two endpoints of a local trunk.
+            // Called by routeWithDriverMoving() for the two endpoints of a nearby trunk.
             // Each input has its own binding and completion state.
             const auto driver_inputs = completed_inputs(*task.from);
-            if (driver_inputs >= 2 && driver_inputs > completed_inputs(*task.to))
+            if (driver_inputs > 0 && driver_inputs > completed_inputs(*task.to))
                 completed = routeWithSinkMoving(task, moved_tasks, fail_reason,
                                                 /*allow_source_relocation=*/false, &input_failure);
         }
@@ -11823,7 +11825,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Reconnect both ends of a trunk, preserving routed driver inputs when a local sink can move.
+// Reconnect both ends of a trunk and preserve routed driver inputs when a nearby sink can move.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 

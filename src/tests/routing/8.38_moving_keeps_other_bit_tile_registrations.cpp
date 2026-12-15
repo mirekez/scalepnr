@@ -8,9 +8,9 @@ namespace routing_engines
 void case838()
 {
     using namespace fpga;
-    Mesh mesh;
+    Mesh mesh(14, 10);
     constexpr Coord source{1, 4}, first{3, 4}, second{3, 6}, relay{5, 4};
-    constexpr Coord old_sink{8, 4}, new_sink{8, 5};
+    constexpr Coord old_sink{12, 4}, new_sink{8, 5};
     auto &driver = mesh.cell(source, "driver", {{"I0", false}, {"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "receiver", {{"I0", false}}, true);
     mesh.packable(first);
