@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "RouteTaskTiming.h"
 
 namespace routing_engines
@@ -8,6 +9,7 @@ namespace
 
 enum class RecoveryEntry
 {
+    displaced_trunk,
     scheduler,
     active_task,
     fixed_endpoints,
@@ -68,15 +70,30 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     const auto trunk = mesh.task(*task.net, *task.from, sibling);
     const auto trunk_path = mesh.line({source, peer});
     mesh.finalize();
-    mesh.store(trunk, trunk_path);
+    const bool displaced_trunk = entry == RecoveryEntry::displaced_trunk;
+    if (!displaced_trunk)
+        mesh.store(trunk, trunk_path);
     if (!feedback_path.empty())
         mesh.store(feedback, feedback_path);
-    task.fanout = true;
+    task.fanout = !displaced_trunk;
     task.attempt = 1;
 
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
-    if (entry == RecoveryEntry::held_output || entry == RecoveryEntry::active_feedback_sink)
+    if (displaced_trunk)
+    {
+        startMovingStageTimers(router);
+        router.moving_trunks_stage = true;
+        router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+        router.moving_input_cells.insert(task.from);
+        std::vector outputs{task};
+        pnr::RouteDesign::MovingConnectionFailure failure;
+        std::string reason;
+        const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
+        require(complete && !router.routeStageSearchCancelled(),
+                "failed to reconnect the displaced trunk at its existing sink: " + reason);
+    }
+    else if (entry == RecoveryEntry::held_output || entry == RecoveryEntry::active_feedback_sink)
     {
         const bool active_sink = entry == RecoveryEntry::active_feedback_sink;
         if (active_sink)
@@ -119,7 +136,8 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
 
     require(task.from->coord == source && task.to->coord == sink && !router.moving_focus_inst,
             "placed recovery changed an endpoint or opened a placement focus");
-    expectPath(mesh.route(trunk), trunk_path);
+    if (!displaced_trunk)
+        expectPath(mesh.route(trunk), trunk_path);
     if (protected_grounding)
     {
         require(!router.routeTaskIsComplete(task) && router.route_stats.preempt_success == 0,
@@ -139,13 +157,14 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     }
     mesh.audit();
 }
-// Check a placed Fanout with two occupied endpoint jumps and a protected-victim variant.
-// Called by case735() for scheduler selection, active dispatch, fixed endpoints and feedback.
+// Verify both endpoint replacements for a displaced trunk or Fanout and protect fixed owners.
+// Called by case735() for trunk and Fanout reconnection, active dispatch and held endpoints.
 
 } // namespace
 
 void case735()
 {
+    checkPlacedEndpoints(false, RecoveryEntry::displaced_trunk);
     checkPlacedEndpoints(false, RecoveryEntry::scheduler);
     checkPlacedEndpoints(false, RecoveryEntry::active_task);
     checkPlacedEndpoints(true, RecoveryEntry::fixed_endpoints);
@@ -153,7 +172,7 @@ void case735()
     checkPlacedEndpoints(true, RecoveryEntry::held_output);
     checkPlacedEndpoints(false, RecoveryEntry::active_feedback_sink);
 }
-// Recover a placed Fanout by letting Moving Trunks prove both endpoint cuts together.
+// Recover displaced trunks and Fanouts by proving both endpoint replacements together.
 // Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.
 
 } // namespace routing_engines

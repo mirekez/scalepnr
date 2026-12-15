@@ -11260,7 +11260,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
                 return fail_output("routing cancelled during backward proof at the held sink");
             return fail_output("placed reconnection failed with the sink held by an enclosing move");
         }
-        if (output.fanout && can_move_sink && route_preemption_enabled)
+        if (can_move_sink && route_preemption_enabled)
         {
             const bool sibling_reconnected = std::ranges::any_of(std::span(outputs).first(index),
                 [&](const RouteTask &sibling)
@@ -11321,7 +11321,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Reconnect displaced outputs at held sinks or try relocation for movable sinks.
+// Try a backward connection for displaced trunks and Fanouts before moving their sinks.
 // Called by moveInputSources(), routeWithDriverMoving(), moveSinkAndReconnect(), routeNetTask(), finishUnfinishedMovedConnections()
 // and regressions 7.19, 7.27, 7.33, 7.34, 7.35, 7.62 and 7.78.
 
@@ -11345,12 +11345,12 @@ static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTa
     using Search = RouteDesign::DriverPlacementSearch;
     auto search = Search::held_endpoints;
     if (!occupied_only_work)
-        search = sibling_reconnected ? Search::displaced_fanout_after_sibling : Search::displaced_fanout_probe;
+        search = sibling_reconnected ? Search::displaced_fanout_after_sibling : Search::displaced_output_probe;
     const bool routed = router.driverMoving(task, nullptr, nullptr, nullptr, nullptr, sink_move,
         connections, false, search, last_placement_trace, occupied_only_work);
     return request.finish(routed);
 }
-// Trace backward with both placements fixed, using the caller's Grounding and Takeoff policy.
+// Check a placed output from Grounding with both endpoints fixed.
 // Called by traceMovingConnectionImpl() and RouteDesign::rerouteMovedOutputs().
 }
 
@@ -12449,7 +12449,7 @@ bool RouteDesign::driverMoving(
         const bool fixed_driver = keep_driver_placement || fixed_cluster_member;
         const bool after_sibling = placement_search == DriverPlacementSearch::displaced_fanout_after_sibling;
         const bool displaced_probe = after_sibling ||
-            placement_search == DriverPlacementSearch::displaced_fanout_probe;
+            placement_search == DriverPlacementSearch::displaced_output_probe;
         // A single downstream route can justify a longer proof for the first sibling.
         // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
         const auto drives_sinks = [](rtl::Inst *cell, size_t minimum)
@@ -12471,6 +12471,13 @@ bool RouteDesign::driverMoving(
             // sink position before trying another Grounding.
             placement_scan.free = moving_trace_budget / 2;
             placement_scan.occupied = preserve_fanouts ? moving_trace_budget : 2 * initial_moving_placement_states;
+            // A trunk already tried the forward search and mapped Takeoffs.
+            // Check its Grounding briefly before displacing another cell.
+            if (displaced_probe && !task.fanout)
+            {
+                placement_scan.free = initial_moving_placement_states;
+                placement_scan.occupied = initial_moving_placement_states;
+            }
         }
         const bool probe_movable_input = probe_existing_site && !fixed_cluster_member &&
             !required_by_enclosing_move && moving_input_cells.contains(movingPlacementTarget(task.to));
@@ -15583,7 +15590,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Stop exhausted placement scans, prove Takeoffs and finish connections for installed drivers.
+// Bound displaced output scans, prove Takeoffs and finish connections for installed drivers.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

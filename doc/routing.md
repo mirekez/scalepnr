@@ -249,10 +249,12 @@ for the active connection.
   When multiple pins share a signal, retain the original signal groups.
   The count only orders the search. A pin with no free direct DST can
   still use a JOINT, LOCAL or a compatible shared path.
-  When a displaced Fanout cannot reconnect at its current placement,
-  trace backward from Grounding before relocating a movable sink.
-  Keep both endpoints fixed during this probe. With preemption enabled,
-  allow 16,384 states for free paths and normally 8,000 for occupied paths.
+  With preemption enabled, a displaced output that cannot reconnect at
+  its current placement gets a backward search from Grounding before
+  relocating a movable sink. Keep both endpoints fixed during this search.
+  For a trunk, allow 4,000 states each for free and occupied paths after
+  the forward and mapped Takeoff checks. For a Fanout, allow 16,384
+  states for free paths and normally 8,000 for occupied paths.
   For the first rebuilt sibling, allow 32,768 occupied states if the sink
   drives any nonglobal connection. Even a single downstream connection can
   force a second cell to move. Once the same physical output has rebuilt a

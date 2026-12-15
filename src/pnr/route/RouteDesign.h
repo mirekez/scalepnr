@@ -999,7 +999,7 @@ struct RouteDesign
     {
         relocation_allowed,
         current_site_probe,
-        displaced_fanout_probe,
+        displaced_output_probe,
         displaced_fanout_after_sibling,
         held_endpoints
     };
