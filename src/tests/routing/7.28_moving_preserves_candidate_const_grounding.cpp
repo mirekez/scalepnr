@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case728()
+static void checkMovedSinkConst()
 {
     using namespace fpga;
     Mesh mesh;
@@ -84,6 +84,86 @@ void case728()
     mesh.audit();
 }
 // Skip an otherwise usable Grounding when its LOCAL would block the moved sink's Const path.
+// Called by case728().
+
+static void checkRehomedEndpointConst()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{3, 4}, rejected{4, 4}, selected{6, 4}, old{9, 4};
+    constexpr int root = 100, relay = 104, const_pin = 124;
+    for (const auto site : {rejected, selected, old})
+    {
+        auto &tile = mesh.tile(site);
+        auto &elements = tile.tile_type->elements;
+        elements.push_back({.name = "logic", .type = ELEMENT_LUT5});
+        elements.push_back({.name = "endpoint", .type = ELEMENT_MUXF7});
+        elements[0].elements_to_left = ELEMENT_LUT5;
+        elements[0].right_blockers[0] = 1;
+        elements[1].elements_to_left = ELEMENT_MUXF7;
+        elements[1].left_blockers[0] = 1;
+        tile.tile_type->pin_map.nodes[{"MUXF7", "S", 1}].setBit(const_pin);
+        tile.tile_type->pin_map.input_nodes[tile.getNodeNum("MUXF7", "S", 1)].setBit(const_pin);
+        tile.cb_type->constant_zero_nodes.setBit(root);
+        if (site != rejected)
+            mesh.arc(site, CB_NODE_LOCAL, root, CB_NODE_LOCAL, const_pin);
+    }
+    mesh.arc(rejected, CB_NODE_LOCAL, root, CB_NODE_LOCAL, relay);
+    mesh.arc(rejected, CB_NODE_LOCAL, relay, CB_NODE_LOCAL, const_pin);
+    mesh.arc(rejected, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    mesh.arc(rejected, CB_NODE_LOCAL, relay, CB_NODE_LOCAL, input_local);
+
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "movable", {{"I0", false}, {"O", true}}, true);
+    auto &mux = mesh.cell(old, "generated_endpoint", {{"I1", false}, {"S", false}, {"O", true}},
+                          false, "MUXF7", 1);
+    mux.cell_ref->attributes["scalepnr_passthrough"] = "source";
+    auto &data_net = mesh.net(driver, "O", sink, "I0", "moving_data");
+    auto data = mesh.task(data_net, driver, sink);
+    auto &linked = mesh.net(sink, "O", mux, "I1", "local_link");
+    require(linked.markDesignatorVoid(sink.conns[1].port_ref->designator),
+            "fixture could not mark the local link");
+    auto &constant = mesh.cell(old, "constant_zero", {{"O", true}});
+    constant.cell_ref->module_ref.set(mesh.module);
+    constant.tile.set(nullptr);
+    auto &ground = mesh.net(constant, "O", mux, "S", "zero");
+    ground.distributed_source = ground.route_protected = true;
+    ground.distributed_one = false;
+    auto &literal = constant.conns.front();
+    literal.port_ref->is_global = true;
+    literal.port_ref->designator = mux.conns[1].port_ref->designator = -1;
+    mesh.tech.design.GND = &rtl::Conn::fromBase(literal);
+    auto load = mesh.task(ground, constant, mux, "S");
+    mux.tile.set(nullptr);
+    std::string reason;
+    const bool rehomed = fpga::rehomeGeneratedPassthrough(mux, &reason);
+    require(rehomed && mux.pos == 1, "cannot place the original generated endpoint: " + reason);
+
+    const auto expected = mesh.line({source, rejected, selected});
+    mesh.finalize();
+    mesh.tile(rejected).packing_input_limit = 3;
+    mesh.tile(selected).packing_input_limit = 3;
+    require(mesh.router.routeDistributedLocalTask(load), "cannot route the original generated Const load");
+
+    mesh.router.moving_stage = true;
+    const bool complete = mesh.router.moveSinkAndReconnect(data, nullptr, &data, &reason);
+    require(complete, reason);
+    require(sink.coord == selected && mux.coord == selected,
+            "Moving accepted the site with a blocked generated Const load");
+    expectPath(mesh.route(data), expected);
+    require(mesh.router.routeTaskIsComplete(load) && mesh.route(load).front().from == selected,
+            "the moved generated Const load is incomplete");
+    mesh.audit();
+}
+// Reject Grounding that blocks a Const input on a rehomed passthrough.
+// Called by case728().
+
+void case728()
+{
+    checkMovedSinkConst();
+    checkRehomedEndpointConst();
+}
+// Check Const Grounding for both the moved sink and an attached generated endpoint.
 // Called by runRoutingEngineRegression() for 7.28_moving_preserves_candidate_const_grounding.
 
 } // namespace routing_engines

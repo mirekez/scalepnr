@@ -7827,8 +7827,8 @@ bool RouteDesign::sinkMoving(
                 return false;
             }
 
-            // The selected Grounding has not leased its LOCALs and JOINTs yet.
-            // A packed Const input must still have a path once it does.
+            // Const inputs of the moved cells and their rehomed endpoints
+            // must still have paths after the selected Grounding is leased.
             NodeMask blocked_locals, blocked_joints;
             if (borrowed_terminal.empty())
             {
@@ -7850,9 +7850,9 @@ bool RouteDesign::sinkMoving(
                 blocked_joints.setBit(takeoff->jump.joint);
                 blocked_joints.setBit(takeoff->jump.joint2);
             }
-            if (!std::ranges::all_of(move_cluster, [&](rtl::Inst *member)
+            if (!std::ranges::all_of(moving_endpoint_closure, [&](rtl::Inst *member)
                 {
-                    return fpga::constantInputsAvailableForPlacement(
+                    return !member->tile.peer || fpga::constantInputsAvailableForPlacement(
                         *member->tile, *member, member->pos, *reached_tile,
                         blocked_locals, blocked_joints);
                 }))
@@ -9820,7 +9820,13 @@ bool RouteDesign::sinkMoving(
             if (!routeConstantTasksImmediately(moved_constant_tasks,
                                                &constant_reroute_failure))
             {
-                PNR_ASSERT(false, "{}", constant_reroute_failure);
+                published = true;
+                set_fail(constant_reroute_failure);
+                const auto failed_const = std::ranges::find_if(moved_constant_tasks,
+                    [&](const RouteTask &load) { return !routeTaskIsComplete(load); });
+                failRouting(failed_const == moved_constant_tasks.end() ? &route_task : &*failed_const,
+                            constant_reroute_failure);
+                return false;
             }
 
             if (unrouted == 0)
@@ -9994,7 +10000,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Route a placed input or publish a proved sink relocation while its routing budget is live.
+// Prove the trigger and Const paths for a placed input or a sink relocation, then reconnect its affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
