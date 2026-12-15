@@ -24,15 +24,15 @@ void case894()
 
     std::array<std::optional<Task>, 5> inputs;
     inputs[1] = trigger;
-    bool tried_first_site = false;
+    bool tried_held_input = false;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (task.to != trigger.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||
             task.to_port[1] < '0' || task.to_port[1] > '4')
             return;
         if (entering && operation == "driverMoving" && task.to_port == "I2" &&
-            task.to->coord == Coord{55, 82} && task.to->pos == 143)
-            tried_first_site = true;
+            task.to->coord == Coord{52, 80} && task.to->pos == 143)
+            tried_held_input = true;
         if (!entering && router.routeTaskIsComplete(task))
             inputs[task.to_port[1] - '0'] = task;
     };
@@ -54,13 +54,11 @@ void case894()
     const auto *route = pnr::findBoundRoute(input.net, input.from, input.to, input.from_port,
                                             input.to_port, input.net_name);
     const auto driver = input.from->makeName(FULL_NAME_LIMIT);
-    const auto result = std::format("Tried first site={}, final sink=({},{})/{}, driver={}, fragments={}, trunk work={}",
-                                    tried_first_site, trigger.to->coord.x, trigger.to->coord.y,
+    const auto result = std::format("Tried held I2={}, final sink=({},{})/{}, driver={}, fragments={}, trunk work={}",
+                                    tried_held_input, trigger.to->coord.x, trigger.to->coord.y,
                                     trigger.to->pos, driver, route ? route->size() : 0, trunk_work);
-    const bool first_site = trigger.to->coord == Coord{55, 82} && trigger.to->pos == 143;
-    const bool alternate_site = trigger.to->coord == Coord{69, 77} && trigger.to->pos == 11;
-    require(tried_first_site && (first_site || alternate_site),
-            "Moving must exercise the original held input and complete a checked sink placement. " + result);
+    require(tried_held_input && trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143,
+            "Moving must exercise I2 at the sink site with verified Grounding. " + result);
     require(trunk_work <= 2 * pnr::route_detail::moving_trace_budget,
             "Moving spent too much trunk work on the captured placement. " + result);
     require(driver.ends_with("$14195") && route && route->size() <= 13,

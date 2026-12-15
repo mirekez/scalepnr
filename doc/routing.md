@@ -1182,7 +1182,15 @@ Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
 Moving checks that the packed inputs have compatible local Grounding paths
 with the selected Grounding or Takeoff in place. Inputs of different drivers
-need separate Crossbar nodes. Before accepting a sink site, check that the
+need separate Crossbar nodes. An incoming dedicated LOCAL link can lead
+to a disconnected chain. Follow its predecessors with backward fastSearch
+until reaching the driving output or a DST with an incoming JUMP.
+Use the same placement state allowance and keep the remote nodes within
+the rectangle between the driver and the candidate extended by the
+seven-Tile held-input margin. Check leases and packed inputs on each
+visited Tile. Only the candidate Crossbar's nodes are reserved here.
+The remote path can still be blocked when a sibling input is routed.
+Before accepting a sink site, check that the
 selected Grounding leaves a Const path for every moved and rehomed endpoint.
 During the placement search, a cuttable transit DST can be considered as a
 possible input arrival. After installing the

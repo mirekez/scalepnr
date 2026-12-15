@@ -5860,8 +5860,8 @@ static bool placementInputsCanGround(
                std::pair{right.driver != trigger_driver, right.grounding_order};
     });
 
-    const auto index = router.backwardResolveIndex(tile->coord, 0);
-    const auto &incoming = index.incomingLocals();
+    const auto &device = Device::current();
+    const auto index = router.backwardResolveIndex(tile->coord, std::max(device.size_width, device.size_height));
     const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
     size_t work_left = moving_trace_budget;
     bool independent_check_interrupted = false;
@@ -5986,6 +5986,17 @@ static bool placementInputsCanGround(
                         return true;
                 }
 
+            // A dedicated LOCAL link can be one edge of a disconnected chain.
+            // Follow it within the wider held-input bounds before accepting this site.
+            auto &driver = *input.driver->inst_ref;
+            const auto output = input.driver->port_ref->makeName();
+            const Coord from = driver.tile.peer ? driver.tile->coord : tile->coord;
+            const Coord to = tile->coord;
+            constexpr Coord margin{held_route_overshoot_tiles, held_route_overshoot_tiles};
+            const RoutePlacementBounds bounds{
+                Coord{std::min(from.x, to.x), std::min(from.y, to.y)} - margin,
+                Coord{std::max(from.x, to.x), std::max(from.y, to.y)} + margin};
+            absl::flat_hash_set<std::tuple<const Tile *, CBNodeNameType, int>> visited;
             bool assigned = false;
             const auto enter = [&](const TypedGroundingPath &path)
             {
@@ -5993,38 +6004,62 @@ static bool placementInputsCanGround(
                     return SearchStep::done;
                 --work_left;
                 const auto &node = path.node;
-                const bool dedicated = !input.constant &&
-                    incoming.contains({tile->coord.x, tile->coord.y, node.type, node.node});
-                const bool jump_arrival = node.type == CB_NODE_DST && incoming_dsts.testBit(node.node);
-                // Compact DST paths have already been tried in their cached order.
-                if (node.type == CB_NODE_DST && (input.constant ||
-                    (!jump_arrival && !dedicated) ||
-                    (jump_arrival && RouteEndpoints::compactEndpointPath(path))))
-                    return SearchStep::stop;
-                const bool entry = dedicated || jump_arrival ||
-                    (node.type == CB_NODE_LOCAL && input.local_roots.testBit(node.node));
-                if (!entry || (occupied && node.type != CB_NODE_DST))
+                const bool external = node.tile != tile;
+                if (node.type == CB_NODE_DST)
+                {
+                    // Only the candidate Crossbar's compact paths were tried above.
+                    if (input.constant || !node.tile->incoming_dst_nodes.testBit(node.node) ||
+                        (!external && RouteEndpoints::compactEndpointPath(path)))
+                        return SearchStep::stop;
+                }
+                else if (occupied || node.type != CB_NODE_LOCAL ||
+                         !(external ? routeTileEndpointNodes(*node.tile, driver, output, true)
+                                    : input.local_roots).testBit(node.node))
                     return SearchStep::expand;
+
+                // Only the local suffix is leased here. The subsequent input
+                // route still has to reach it without blocking a sibling.
                 PlacementGroundingNodes used;
                 for (auto *part = &path; part; part = part->parent)
-                    used[part->node.type].setBit(part->node.node);
+                    if (part->node.tile == tile)
+                        used[part->node.type].setBit(part->node.node);
                 assigned = accept(used, pin);
                 if (assigned)
                     return SearchStep::done;
+                // Another local suffix can share this remote entry and leave
+                // different resources for the other inputs.
+                if (external)
+                    visited.clear();
                 return node.type == CB_NODE_DST ? SearchStep::stop : SearchStep::expand;
             };
-            // Offer typed paths with longer chains or dedicated LOCAL ingress.
-            // Called at each node of an input's reverse Crossbar search.
+            // Offer Grounding only at an incoming DST, a driver output or a local constant.
+            // Called by fastSearch() for each predecessor of this candidate input.
             const auto available_predecessor = [&](const TypedGroundingPath &, const BackwardTerminalNode &node)
             {
-                return available_in_pass(node);
+                if (node.tile == tile)
+                    return available_in_pass(node);
+                auto &remote = *node.tile;
+                if (input.constant || occupied || !bounds.contains(remote.coord) ||
+                    !visited.emplace(&remote, node.type, node.node).second ||
+                    (node.type == CB_NODE_JOINT && fpga::packedInputJointReservations(remote).testBit(node.node)) ||
+                    (node.type == CB_NODE_LOCAL && inputLocalReserved(remote, node.node) &&
+                     !fpga::inputLocalReservedByDriver(remote, node.node, input.driver)))
+                    return false;
+                if (!fpga::congestionNodeMask(remote.cb, node.type).testBit(node.node) &&
+                    (node.type != CB_NODE_LOCAL || !remote.isPinNodeLeased(node.node)))
+                    return true;
+                return fpga::allNetOwnersMatch(remote, node.type, node.node, [&](const fpga::NetRouteRef &owner)
+                {
+                    const auto &binding = owner.net->routes[owner.binding_index];
+                    return rtl::sameRouteSource(binding.from, binding.from_port, &driver, output);
+                });
             };
-            // Apply the current input's lease check to a predecessor.
-            // Called by fastSearch() for edges inside the candidate Crossbar.
+            // Check dedicated links against the leases and packed inputs of their own Tile.
+            // Called by fastSearch() before visiting a predecessor inside or outside the candidate Crossbar.
             const TypedGroundingSearch search{
                 .target = tile->coord,
-                .radius = 0,
-                .incoming = nullptr,
+                .radius = index.radius,
+                .incoming = &index,
                 .enter = enter,
                 .available = available_predecessor,
                 .exhausted = +[](const TypedGroundingPath &) {},
@@ -6073,7 +6108,7 @@ static bool placementInputsCanGround(
     return ground_next(ground_next, 0, inputs.size(),
         applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
 }
-// Check simultaneous Grounding in signal order, ranking constrained pins first for Moving Trunks.
+// Check compatible input Groundings, tracing dedicated links back to a driver or an incoming DST.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings
