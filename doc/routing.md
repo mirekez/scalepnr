@@ -240,8 +240,13 @@ for the active connection.
   placement that may fail. Lease all input Groundings before routing.
   For both driver and sink Moving, first trace candidate placements and
   reconnect the affected inputs and outputs with their neighboring cells held
-  in place. If no placement completes and an incident connection needs a
-  neighbor to move, restart the placement trace from its original heading.
+  in place. If ordinary reconnection of an input fails and its driver
+  has a retained prefix or an existing output tree, try Grounding back
+  to the driver's current site before rejecting the new placement.
+  Use the same fixed-position search as the first step of driver Moving.
+  This lets the first pass use an occupied path with proven replacements
+  without relocating the driver. If no placement completes and an incident
+  connection needs a neighbor to move, restart from the original heading.
   In the second pass, try each incident connection at its placed endpoints
   before recursively moving its upstream driver or downstream sink.
   Each pass has the ordinary search limits and both use the original

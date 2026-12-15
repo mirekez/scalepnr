@@ -2145,7 +2145,8 @@ static bool replaceHeldLocalGrounding(RouteDesign &router, const RouteDesign::Ro
 // Called by traceMovingConnectionImpl() when a held sink shares the driver's Crossbar.
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task,
-                                      size_t *occupied_only_work, bool sibling_reconnected = false);
+                                      size_t *occupied_only_work, RouteDesign::DriverPlacementSearch search =
+                                          RouteDesign::DriverPlacementSearch::held_endpoints);
 
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
     bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement,
@@ -11202,27 +11203,30 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             ? MovingForwardProbe::protected_endpoint
             : MovingForwardProbe::before_endpoint_relocation;
         groundings.handoff(input);
-        const auto try_placed_trunk = [&]
+        const auto probe_placed_input = [&]
         {
-            if (!newly_placed || input.fanout || !route_preemption_enabled ||
-                probe == MovingForwardProbe::protected_endpoint || !input.from || !input.to ||
-                !input.from->tile.peer || !input.to->tile.peer ||
-                !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
-                                    2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+            if (!newly_placed || probe == MovingForwardProbe::protected_endpoint ||
+                !input.from || !input.to || !input.from->tile.peer || !input.to->tile.peer ||
                 routeStageSearchCancelled())
                 return false;
-            // The existing-site search in routeWithDriverMoving() can start from this prefix.
-            // A full retrace here can release it even when the retrace fails.
-            if (input.net)
-                if (const auto *prefix = findBoundRoute(input.net, input.from, input.to,
-                                                        input.from_port, input.to_port, input.net_name);
-                    prefix && !prefix->empty())
-                    return false;
+            const auto *prefix = input.net ? findBoundRoute(input.net, input.from, input.to, input.from_port,
+                                                           input.to_port, input.net_name) : nullptr;
+            const bool retained = prefix && !prefix->empty();
+            // With neighbors held, the caller cannot enter routeWithDriverMoving()
+            // to try a retained prefix or an existing output at its current site.
+            if (needs_child_moves && (retained || sourceTreeHasCompleteExit(*input.from, input.from_port)))
+                return probePlacedDriverGrounding(*this, input, nullptr, DriverPlacementSearch::current_site_probe) &&
+                       routeTaskIsComplete(input);
+            if (retained || input.fanout || !route_preemption_enabled ||
+                !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
+                                    2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                return false;
             const RouteReplacementBudget replacements(moving_trace_budget, RouteReplacementBudget::Limit::cap);
-            return probePlacedDriverGrounding(*this, input, nullptr, false) && routeTaskIsComplete(input);
+            return probePlacedDriverGrounding(*this, input, nullptr, DriverPlacementSearch::displaced_output_probe) &&
+                   routeTaskIsComplete(input);
         };
-        // Check nearby unbound inputs from Grounding and leave partial trunks to the prefix search.
-        // Called by moveInputSources() after the placed connection fails.
+        // Try Grounding at the existing driver before rejecting a position or moving a neighbor.
+        // Called by moveInputSources() when normal reconnection at the placed endpoints fails.
         const bool placed = reuseMovedConnection(input) ||
                             reconnectPlacedConnection(input, probe, &failure, needs_child_moves);
         if (!placed && failure.task)
@@ -11232,7 +11236,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                 *reason = failure.reason;
             return false;
         }
-        if (placed || try_placed_trunk())
+        if (placed || probe_placed_input())
         {
             if (!repair.finish(true))
                 return false;
@@ -11440,7 +11444,9 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             // same output has rebuilt a sibling, leave occupied Takeoffs for
             // the normal Fanout and Moving searches.
             const RouteReplacementBudget replacement_budget(moving_trace_budget, RouteReplacementBudget::Limit::cap);
-            if (probePlacedDriverGrounding(*this, output, nullptr, sibling_reconnected) &&
+            const auto search = sibling_reconnected ? DriverPlacementSearch::displaced_fanout_after_sibling
+                                                    : DriverPlacementSearch::displaced_output_probe;
+            if (probePlacedDriverGrounding(*this, output, nullptr, search) &&
                 routeTaskIsComplete(output))
             {
                 ++index;
@@ -11521,21 +11527,17 @@ struct RouteDesign::TrunkSinkMove
 namespace pnr::route_detail
 {
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task,
-                                      size_t *occupied_only_work, bool sibling_reconnected)
+                                      size_t *occupied_only_work, RouteDesign::DriverPlacementSearch search)
 {
     RouteDesign::ActiveRouteRequest request(router, task, true);
     RouteDesign::TrunkSinkMove sink_move{.origin = task.to->tile->coord};
     RouteDesign::MovedRouteConnections connections;
     std::vector<Wire> last_placement_trace;
-    using Search = RouteDesign::DriverPlacementSearch;
-    auto search = Search::held_endpoints;
-    if (!occupied_only_work)
-        search = sibling_reconnected ? Search::displaced_fanout_after_sibling : Search::displaced_output_probe;
     const bool routed = router.driverMoving(task, nullptr, nullptr, nullptr, nullptr, sink_move,
         connections, false, search, last_placement_trace, occupied_only_work);
     return request.finish(routed);
 }
-// Check a placed output from Grounding with both endpoints fixed.
+// Trace from Grounding to a placed driver under the requested fixed-position search policy.
 // Called by traceMovingConnectionImpl(), RouteDesign::moveInputSources() and RouteDesign::rerouteMovedOutputs().
 }
 

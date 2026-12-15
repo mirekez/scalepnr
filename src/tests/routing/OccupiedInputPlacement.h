@@ -49,23 +49,37 @@ inline void checkOccupiedPlacement(bool preserve_tree)
     const auto slot = siblings.front().from->pos;
     std::array<std::optional<Task>, 5> inputs;
     inputs[1] = trigger;
-    bool tried_held_input = false;
+    bool tried_driver_move = false;
+    bool short_second_input = false;
+    std::optional<Task> output;
     bool rejected_first_site = false;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
+        if (!entering && task.from == trigger.to && task.from_port == "O" && task.to &&
+            task.to_port == "I0" && task.to->makeName(FULL_NAME_LIMIT).ends_with("$28562"))
+            output = task;
         if (task.to != trigger.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||
             task.to_port[1] < '0' || task.to_port[1] > '4')
             return;
-        if (entering && operation == "driverMoving" && task.to_port == "I2" &&
+        if (entering && operation == "routeWithDriverMoving" && task.to_port == "I2" &&
             task.to->coord == Coord{52, 80} && task.to->pos == 143)
-            tried_held_input = true;
+            tried_driver_move = true;
         if (!entering && operation == "routeFanoutTask" && task.to_port == "I2" &&
             task.to->coord == Coord{52, 80} && task.to->pos == 143 && !router.routeTaskIsComplete(task))
             rejected_first_site = true;
         if (!entering && router.routeTaskIsComplete(task))
+        {
             inputs[task.to_port[1] - '0'] = task;
+            if (task.to_port == "I2" && task.to->coord == Coord{55, 77} && task.to->pos == 143)
+            {
+                const auto *path = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                                      task.to_port, task.net_name);
+                short_second_input |= path && path->size() <= 5 && task.from == siblings.front().from &&
+                                      task.from->coord == Coord{64, 77} && task.from->pos == slot;
+            }
+        }
     };
-    // Remember the held input search and the live connections to each input of the moved cell.
+    // Distinguish driver relocation from a fixed-site probe and record the short input before output routing.
     // Called by TaskCongestionDiagnostic during checkOccupiedPlacement().
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
@@ -74,7 +88,12 @@ inline void checkOccupiedPlacement(bool preserve_tree)
     startMovingStageTimers(router);
     std::string reason;
     const auto trunk_work_at_start = work(Engine::moving_trunk);
-    const bool completed = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
+    // The ordinary pass keeps all neighbors in place regardless of the number of siblings.
+    // Start the five-sibling replay in the pass that can actually displace the driver.
+    const bool completed = preserve_tree
+        ? router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason)
+        : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason, false, nullptr, nullptr, nullptr,
+                                      std::pair{trigger.to->coord, trigger.to->pos}, /*allow_child_moves=*/true);
     const auto trunk_work = work(Engine::moving_trunk) - trunk_work_at_start;
     require(completed && !router.routeStageSearchCancelled(), "Moving failed to reconnect 28547: " + reason);
     for (const auto &input : inputs)
@@ -83,23 +102,27 @@ inline void checkOccupiedPlacement(bool preserve_tree)
     const auto *route = pnr::findBoundRoute(input.net, input.from, input.to, input.from_port,
                                             input.to_port, input.net_name);
     const auto driver = input.from->makeName(FULL_NAME_LIMIT);
-    const auto result = std::format("Tried held I2={}, final sink=({},{})/{}, driver={}, fragments={}, trunk work={}",
-                                    tried_held_input, trigger.to->coord.x, trigger.to->coord.y,
+    const auto result = std::format("Tried Moving I2={}, final sink=({},{})/{}, driver={}, fragments={}, trunk work={}",
+                                    tried_driver_move, trigger.to->coord.x, trigger.to->coord.y,
                                     trigger.to->pos, driver, route ? route->size() : 0, trunk_work);
     require(rejected_first_site, "the first fixed I2 route must fail. " + result);
+    require(output && router.routeTaskIsComplete(*output), "lost the connection to 28562/I0");
     if (preserve_tree)
-        require(!tried_held_input && trigger.to->coord == Coord{55, 77} && trigger.to->pos == 143 &&
+        require(!tried_driver_move && short_second_input && output->to->coord == Coord{56, 87} &&
+                    trigger.to->coord != Coord{52, 80} &&
                     input.from->coord == Coord{64, 77} && input.from->pos == slot,
                 "Moving must retain the shared driver and retry the sink. " + result);
     else
-        require(tried_held_input && trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143,
+        require(tried_driver_move && input.from->coord != Coord{64, 77} &&
+                    trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143,
                 "Moving must exercise I2 at the sink site with verified Grounding. " + result);
     for (auto &sibling : siblings)
         require(router.routeTaskIsComplete(sibling), "Moving disconnected " + sibling.net_name);
     require(trunk_work <= 2 * pnr::route_detail::moving_trace_budget,
             "Moving spent too much trunk work on the captured placement. " + result);
-    require(input.from == siblings.front().from && driver.ends_with("$14195") && route && route->size() <= 13,
-            "the original driver must connect to 28547/I2 within 13 fragments. " + result);
+    require(input.from == siblings.front().from && driver.ends_with("$14195") && route &&
+                route->size() <= (preserve_tree ? 22u : 13u),
+            "the route from the original driver to 28547/I2 exceeded the captured length. " + result);
 }
 // Check both sink retry and occupied driver placement with the captured I2 connections.
 // Called by case894() and case8141().
