@@ -1300,8 +1300,15 @@ an input source held by an enclosing move. If there is no held source
 and at least two inputs have placed drivers, aim toward the average
 of their Tile coordinates. Count each input once and exclude distributed
 sources. The old driver position remains the heading for fewer inputs.
-Keep the existing Takeoff probes at the live driver. The average only
-guides placement and does not establish that any input is routable.
+Keep the existing Takeoff probes at the live driver. When using the
+average for direction, also track the rectangle containing all those
+input sources and the sink Crossbar. Try placements in that rectangle
+with five Tiles of margin first. Skip this preference for a driver
+feeding an enclosing move. Its other sinks can lie outside that
+rectangle. If the first pass skips sites and cannot
+connect, the existing retry can use the remaining work to try farther
+sites. Neither the direction nor the rectangle proves routability.
+Moving still has to reconnect the inputs before accepting the site.
 Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
 For a trunk whose endpoints are within twice the direction-switch

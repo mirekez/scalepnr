@@ -13367,9 +13367,10 @@ bool RouteDesign::driverMoving(
             // Called by placement_probe() and run_backward() when different Groundings reach that Takeoff.
 
             Coord source_hint = fixed_placement ? driver_resource->coord : trace_origin;
-            std::optional<Coord> held_input;
+            std::optional<RoutePlacementBounds> input_bounds;
             if (!fixed_placement && !fixed_driver)
             {
+                std::optional<Coord> held_input;
                 int64_t total_x = 0, total_y = 0, drivers = 0;
                 for (const auto &input : movingInputTasks(*source))
                 {
@@ -13382,6 +13383,12 @@ bool RouteDesign::driverMoving(
                         held_input = at;
                         break;
                     }
+                    if (!input_bounds)
+                        input_bounds.emplace(at, at);
+                    input_bounds->minimum.x = std::min(input_bounds->minimum.x, at.x);
+                    input_bounds->minimum.y = std::min(input_bounds->minimum.y, at.y);
+                    input_bounds->maximum.x = std::max(input_bounds->maximum.x, at.x);
+                    input_bounds->maximum.y = std::max(input_bounds->maximum.y, at.y);
                     total_x += at.x;
                     total_y += at.y;
                     ++drivers;
@@ -13389,13 +13396,20 @@ bool RouteDesign::driverMoving(
                 // Keep a feedback source first. Otherwise aim the placement trace toward
                 // the inputs the driver must reconnect after leaving its original site.
                 if (held_input)
+                {
                     source_hint = *held_input;
-                else if (drivers >= 2)
-                    source_hint = {static_cast<int>(total_x / drivers), static_cast<int>(total_y / drivers)};
+                    input_bounds.emplace(*held_input, *held_input);
+                }
+                else
+                {
+                    if (drivers >= 2)
+                        source_hint = {static_cast<int>(total_x / drivers), static_cast<int>(total_y / drivers)};
+                    // A driver supplying an enclosing move can have other sinks to restore.
+                    // The current input and sink rectangle omits those branches.
+                    if (drivers < 2 || moving_input_cells.contains(movingPlacementTarget(task.to)))
+                        input_bounds.reset();
+                }
             }
-            // A driver in a feedback loop must reconnect to the held input
-            // source as well as the sink. Prefer sites between them on the
-            // first pass. The retry still accepts more distant placements.
             const auto targets = routeTileCandidates(*task.to, task.to_port, false, &source_hint);
             for (Tile *target_tile : targets)
             {
@@ -13679,6 +13693,17 @@ bool RouteDesign::driverMoving(
                 bool allow_input_cuts = false;
                 bool skipped_input_cuts = false;
                 bool skipped_remote_site = false;
+                // Favor sites between the sink and the actual input sources. Their
+                // average is a heading only. The retry permits more distant sites.
+                auto preferred_sites = input_bounds;
+                if (preferred_sites)
+                {
+                    const auto at = target_tile->coord;
+                    const Coord margin{route_overshoot_tiles, route_overshoot_tiles};
+                    auto &[lo, hi] = *preferred_sites;
+                    lo = Coord{std::min(lo.x, at.x), std::min(lo.y, at.y)} - margin;
+                    hi = Coord{std::max(hi.x, at.x), std::max(hi.y, at.y)} + margin;
+                }
                 auto placement_probe =
                     [&](Tile &route_tile, int src,
                         BackwardTakeoffChoice &choice,
@@ -13694,8 +13719,8 @@ bool RouteDesign::driverMoving(
                         return false;
                     }
 
-                    if (held_input && !current_only && !allow_input_cuts &&
-                        jumpOvershootsTarget(*held_input, route_tile.coord, target_tile->coord))
+                    if (preferred_sites && !current_only && !allow_input_cuts &&
+                        !preferred_sites->contains(route_tile.coord))
                     {
                         skipped_remote_site = true;
                         return false;

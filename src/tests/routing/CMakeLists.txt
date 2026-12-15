@@ -353,6 +353,7 @@ set(routing_engine_cases
     8.168_moving_reconnects_blocked_feedback_input
     8.169_moving_relocates_single_input_sink_on_shared_tile
     8.170_moving_preserves_distant_input_of_nearby_driver
+    8.171_moving_bounds_driver_sites_by_its_input_sources
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -378,6 +379,7 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.171_moving_bounds_driver_sites_by_its_input_sources PROPERTIES TIMEOUT 90)
 set_tests_properties(8.170_moving_preserves_distant_input_of_nearby_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.169_moving_relocates_single_input_sink_on_shared_tile PROPERTIES TIMEOUT 90)
 set_tests_properties(8.168_moving_reconnects_blocked_feedback_input PROPERTIES TIMEOUT 90)

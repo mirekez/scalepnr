@@ -360,6 +360,7 @@ void case8167();
 void case8168();
 void case8169();
 void case8170();
+void case8171();
 void case91();
 void case92();
 void case101();
@@ -734,6 +735,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.168_moving_reconnects_blocked_feedback_input", case8168},
         Test{"8.169_moving_relocates_single_input_sink_on_shared_tile", case8169},
         Test{"8.170_moving_preserves_distant_input_of_nearby_driver", case8170},
+        Test{"8.171_moving_bounds_driver_sites_by_its_input_sources", case8171},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
