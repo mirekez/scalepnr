@@ -12897,9 +12897,19 @@ bool RouteDesign::driverMoving(
             // Called by placement_probe() and run_backward() when different Groundings reach that Takeoff.
 
             Coord source_hint = driver_resource->coord;
-            // Probe each reached reverse layer before expanding another one.
-            // Candidates within that layer prefer the old source, without excluding
-            // distant tiles.
+            std::optional<Coord> held_input;
+            if (!fixed_placement && !fixed_driver && !moving_input_cells.empty())
+                for (const auto &input : movingInputTasks(*source))
+                    if (input.from && input.from->tile.peer && input.net && !input.net->distributed_source &&
+                        enclosingMoveUsesPlacementFrom(*this, strictMoveCluster(input.from)))
+                    {
+                        source_hint = input.from->tile->coord;
+                        held_input = source_hint;
+                        break;
+                    }
+            // A driver in a feedback loop must reconnect to the held input
+            // source as well as the sink. Prefer sites between them on the
+            // first pass. The retry still accepts more distant placements.
             const auto targets = routeTileCandidates(*task.to, task.to_port, false, &source_hint);
             for (Tile *target_tile : targets)
             {
@@ -13182,6 +13192,7 @@ bool RouteDesign::driverMoving(
                 std::span<const fpga::RouteCutNode> candidate_grounding_cuts;
                 bool allow_input_cuts = false;
                 bool skipped_input_cuts = false;
+                bool skipped_remote_site = false;
                 auto placement_probe =
                     [&](Tile &route_tile, int src,
                         BackwardTakeoffChoice &choice,
@@ -13194,6 +13205,13 @@ bool RouteDesign::driverMoving(
                     choice.counts_toward_probe_limit = false;
                     if (scan_cancelled())
                     {
+                        return false;
+                    }
+
+                    if (held_input && !current_only && !allow_input_cuts &&
+                        jumpOvershootsTarget(*held_input, route_tile.coord, target_tile->coord))
+                    {
+                        skipped_remote_site = true;
                         return false;
                     }
 
@@ -13598,10 +13616,10 @@ bool RouteDesign::driverMoving(
                     };
                     // Search the same Grounding and heading with the remaining scan work.
                     // Called by run_backward() before and, if needed, after allowing input cuts.
-                    skipped_input_cuts = false;
+                    skipped_input_cuts = skipped_remote_site = false;
                     allow_input_cuts = false;
                     auto route = trace_placements();
-                    if (!route.success && (skipped_input_cuts || free_depth < hop_limit) && !stop_scan())
+                    if (!route.success && (skipped_input_cuts || skipped_remote_site || free_depth < hop_limit) && !stop_scan())
                     {
                         allow_input_cuts = true;
                         auto retry = trace_placements();
@@ -15466,7 +15484,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Prove Takeoffs, bound searches for held drivers and reconnect the installed placements.
+// Prove Takeoffs, prefer sites near held inputs and reconnect the installed placements.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -1196,6 +1196,13 @@ with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
 and physical depth limit.
 Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
+When a completed enclosing route holds the source of a driver's input,
+aim the backward placement search toward that source. The driver must
+reconnect both the sink and the held input. First try driver sites in
+the rectangle between them with the usual five-Tile overshoot.
+If this skips a site and the first search fails, allow distant sites
+in the existing retry with the remaining scan budget. Keep the current
+placement eligible throughout.
 Moving checks that the packed inputs have compatible local Grounding paths
 with the selected Grounding or Takeoff in place. Inputs of different drivers
 need separate Crossbar nodes. An incoming dedicated LOCAL link can lead
