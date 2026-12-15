@@ -242,6 +242,8 @@ for the active connection.
   reconnect the affected inputs and outputs with their neighboring cells held
   in place. If no placement completes and an incident connection needs a
   neighbor to move, restart the placement trace from its original heading.
+  After that start, a change of trunk Grounding uses the driver's live
+  placement for the next Takeoff probe.
   In the second pass, try each incident connection at its placed endpoints
   before recursively moving its upstream driver or downstream sink.
   Each pass has the ordinary search limits and both use the original

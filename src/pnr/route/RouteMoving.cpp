@@ -6440,6 +6440,8 @@ bool RouteDesign::moveSinkAndReconnect(
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
     MovingConnectionFailure connection_failure;
+    if (parent_failure)
+        std::swap(connection_failure, *parent_failure);
     bool needs_child_moves = false;
     bool *held_neighbors = &needs_child_moves;
     auto *sink = task.to;
@@ -11664,6 +11666,7 @@ bool RouteDesign::routeWithDriverMoving(
     bool stop_candidates = false;
     bool needs_child_moves = false;
     bool *held_neighbors = &needs_child_moves;
+    std::optional<std::pair<Coord, int>> restart_origin;
     auto *driver = movingSourcePlacementOwner(task.from);
     const Coord driver_origin = driver && driver->tile.peer ? driver->tile->coord : Coord{-1, -1};
     const int driver_origin_pos = driver ? driver->pos : -1;
@@ -11740,7 +11743,7 @@ bool RouteDesign::routeWithDriverMoving(
         bool connected = driverMoving(task, fail_reason, released_prefixes, &moved_driver,
             candidate_retryable, sink_move, connections, allow_sink_relocation,
             placement_search, last_placement_trace, nullptr, &finish_candidate, &placements_left,
-            nullptr, std::pair{driver_origin, driver_origin_pos});
+            nullptr, std::exchange(restart_origin, std::nullopt));
         *source_moved |= moved_driver;
 
         const bool has_unfinished_connections = !input_failure.unfinished_inputs.empty() ||
@@ -11796,12 +11799,25 @@ bool RouteDesign::routeWithDriverMoving(
 
     const auto trace_sink = [&](RouteTask &trigger)
     {
-        return routeTaskIsComplete(trigger) ||
-               moveSinkAndReconnect(trigger, moved_tasks, &trigger, fail_reason, false, nullptr,
-                                    &input_failure, held_neighbors,
-                                    std::pair{sink_move.origin, sink_move.origin_pos});
+        auto *source = movingSourcePlacementOwner(trigger.from);
+        const bool protect = source && moving_input_cells.insert(source).second;
+        const on_return release_source([&]
+        {
+            if (protect)
+                moving_input_cells.erase(source);
+        });
+        if (!routeTaskIsComplete(trigger))
+            return moveSinkAndReconnect(trigger, moved_tasks, &trigger, fail_reason, false, nullptr,
+                                        &input_failure, held_neighbors,
+                                        std::pair{sink_move.origin, sink_move.origin_pos});
+
+        MovingConnectionFailure current_failure;
+        if (finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure, held_neighbors))
+            return true;
+        keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure), {}, {});
+        return false;
     };
-    // Trace forward from the trunk's source under the enclosing pass and original sink heading.
+    // Hold the trunk driver during the forward fallback and finish any connections its move reopened.
     // Called by search_placements() and route_from_grounding() when the trunk sink may move.
 
     const auto route_from_grounding = [&](const auto &self) -> bool
@@ -11928,6 +11944,7 @@ bool RouteDesign::routeWithDriverMoving(
         last_placement_trace.clear();
         const bool already_published = std::exchange(input_failure.published_move, false);
         held_neighbors = nullptr;
+        restart_origin.emplace(driver_origin, driver_origin_pos);
         fail_reason->clear();
         logRouteTaskDecision("source.placement.restart_allow_child_moves", task);
         if (!sink_move.members.empty() && !routeStageSearchCancelled())
@@ -12695,6 +12712,7 @@ bool RouteDesign::driverMoving(
             // A moved sink changes the Grounding that roots the backward search.
             placement_scan = {};
             fixed_scan = {};
+            search_origin.reset();
             rejected_grounding_cuts.clear();
             rejected_routes.clear();
             last_placement_trace.clear();
@@ -14028,10 +14046,13 @@ bool RouteDesign::driverMoving(
                     reverse_tile_visit_rejects += route.tile_visit_reject_count;
                     if (profile_source)
                         std::cout << std::format(
-                            "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
+                            "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) driver=({},{}) heading=({},{})"
+                            " fixed={} original_heading={}"
                             " scan={} overshoot={} root_limit={} occupied_dst={} expanded={} states_used={}"
                             " scan_work_left={} probes={} limit={} success={} occupied_takeoff={} hop_limit={} initial_depth={} elapsed_us={}\n",
-                            task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
+                            task.net_name, target_tile->coord.x, target_tile->coord.y, old_coord.x, old_coord.y,
+                            (original_heading ? trace_origin : source_hint).x,
+                            (original_heading ? trace_origin : source_hint).y, takeoffs.size(),
                             original_heading, occupied_phase ? "occupied" : "free", overshoot.tiles, expansion_limit,
                             grounding ? grounding->dst : -1, route.expanded,
                             route.expansions_used, scan_work, route.probe_calls, route.expansion_limit_reached,

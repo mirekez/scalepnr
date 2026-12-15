@@ -269,6 +269,53 @@ void checkPublishedSinkOutputRejection()
 // Finish a trunk at a new Grounding after a published sink isolates its output.
 // Called by case83() to check that the handoff occurs after incident routing rejects the first sink.
 
+static void checkLiveDriverAfterSinkRetry()
+{
+    Mesh mesh;
+    constexpr Coord old_driver{2, 4}, working_driver{5, 4}, decoy_driver{3, 5};
+    constexpr Coord old_sink{7, 4}, first_sink{8, 4}, second_sink{8, 5};
+    constexpr Coord relay{6, 6}, disconnected_output{7, 2}, load_site{9, 7};
+    auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
+    auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(load_site, "load", {{"I0", false}}, true);
+    sink.outline.fixed = sink.pnr_completed = true;
+    load.outline.fixed = true;
+    for (const auto site : {working_driver, decoy_driver, first_sink, second_sink})
+        mesh.packable(site);
+
+    auto &net = mesh.net(driver, "O", sink, "I0", "trunk");
+    auto &output_net = mesh.net(sink, "O", load, "I0", "output");
+    auto trunk = mesh.task(net, driver, sink);
+    const auto output = mesh.task(output_net, sink, load);
+    mesh.line({working_driver, first_sink});
+    const auto expected = mesh.line({working_driver, relay, second_sink}, output_local, input_local, 1);
+    mesh.line({decoy_driver, second_sink});
+    mesh.line({first_sink, disconnected_output});
+    mesh.line({second_sink, load_site});
+    mesh.store(output, mesh.line({old_sink, load_site}));
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    std::string reason;
+    const bool complete = router.moveUnfinishedTrunk(trunk, nullptr, &reason);
+    require(complete && router.routeTaskIsComplete(output), reason);
+    const bool retried_sink = std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+    {
+        return decision.contains("MOVING_TRUNK_SINK_CONTINUE net=\"" + trunk.net_name + "\"") &&
+               decision.contains("from=(8,4)/3 to=(8,5)/3");
+    });
+    // Verify that the first Grounding was published and then rejected.
+    // Called by the decision scan after Moving Trunks has completed both routes.
+    require(retried_sink, "the trunk must retry after placing the driver and rejecting the first sink");
+    require(sink.coord == second_sink && driver.coord == working_driver,
+            "the next Grounding must first probe the driver that the current pass already placed");
+    expectPath(mesh.route(trunk), expected);
+    mesh.audit();
+}
+// Keep the driver available for an early placed Takeoff when Moving Trunks tries another sink site.
+// Called by case83() after the published sink output rejection case.
+// Each legal candidate Tile has a different resolved Takeoff and input Grounding.
+
 // Reopen Grounding in a later trunk request after moving a previously admitted driver.
 // Used by case83() to exercise placement eligibility after the first request returns.
 void checkPreviouslyAdmittedCellCanMoveAgain()
@@ -396,6 +443,7 @@ void case83()
     checkSinkRetryAfterInputFailure(false, true);
     checkSinkRetryAfterInputFailure(false, false, true);
     checkPublishedSinkOutputRejection();
+    checkLiveDriverAfterSinkRetry();
     checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);
