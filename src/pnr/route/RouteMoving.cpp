@@ -13293,15 +13293,31 @@ bool RouteDesign::driverMoving(
 
             Coord source_hint = fixed_placement ? driver_resource->coord : trace_origin;
             std::optional<Coord> held_input;
-            if (!fixed_placement && !fixed_driver && !moving_input_cells.empty())
+            if (!fixed_placement && !fixed_driver)
+            {
+                int64_t total_x = 0, total_y = 0, drivers = 0;
                 for (const auto &input : movingInputTasks(*source))
-                    if (input.from && input.from->tile.peer && input.net && !input.net->distributed_source &&
+                {
+                    if (!input.from || !input.from->tile.peer || !input.net || input.net->distributed_source)
+                        continue;
+                    const auto at = input.from->tile->coord;
+                    if (!moving_input_cells.empty() &&
                         enclosingMoveUsesPlacementFrom(*this, strictMoveCluster(input.from)))
                     {
-                        source_hint = input.from->tile->coord;
-                        held_input = source_hint;
+                        held_input = at;
                         break;
                     }
+                    total_x += at.x;
+                    total_y += at.y;
+                    ++drivers;
+                }
+                // Keep a feedback source first. Otherwise aim the placement trace toward
+                // the inputs the driver must reconnect after leaving its original site.
+                if (held_input)
+                    source_hint = *held_input;
+                else if (drivers >= 2)
+                    source_hint = {static_cast<int>(total_x / drivers), static_cast<int>(total_y / drivers)};
+            }
             // A driver in a feedback loop must reconnect to the held input
             // source as well as the sink. Prefer sites between them on the
             // first pass. The retry still accepts more distant placements.

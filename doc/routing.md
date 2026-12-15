@@ -1289,6 +1289,13 @@ start-to-target range. This also bounds a series of small retreats.
 When the backward trace retries the old heading after installing a driver
 with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
 and physical depth limit.
+When tracing backward to choose a new driver site, first aim toward
+an input source held by an enclosing move. If there is no held source
+and at least two inputs have placed drivers, aim toward the average
+of their Tile coordinates. Count each input once and exclude distributed
+sources. The old driver position remains the heading for fewer inputs.
+Keep the existing Takeoff probes at the live driver. The average only
+guides placement and does not establish that any input is routable.
 Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
 For a trunk whose endpoints are within twice the direction-switch
