@@ -11281,7 +11281,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             return std::numeric_limits<int>::max();
         return routeDistance(output.from->tile->coord, output.to->tile->coord);
     };
-    // Prefer nearby placed sinks when selecting a new root for the driver's outputs.
+    // Rank the remaining placed sinks by distance from their common driver.
     // Used by the in-place output scan before it can relocate a sink.
     if (outputs.size() > 1)
     {
@@ -11291,7 +11291,34 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             return samePhysicalSource(first.from, first.from_port, output.from, output.from_port);
         });
         if (one_driver && !sourceTreeHasCompleteExit(*first.from, first.from_port))
+        {
             std::ranges::stable_sort(outputs, std::ranges::less{}, placed_distance);
+            // With no nearby sink, a short trunk can leave the next sink without a branch
+            // inside its overshoot bounds. Start a large tree near its loads, then
+            // keep the distance order for the remaining outputs and for ties.
+            if (outputs.size() >= large_fanout &&
+                placed_distance(outputs.back()) != std::numeric_limits<int>::max() &&
+                std::ranges::none_of(outputs, [&](const auto &output)
+                {
+                    return withinSearchWindow(output.from->tile->coord, output.to->tile->coord,
+                                              fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                }))
+            {
+                int64_t x = 0, y = 0;
+                for (const auto &output : outputs)
+                {
+                    x += output.to->tile->coord.x;
+                    y += output.to->tile->coord.y;
+                }
+                const auto count = static_cast<int64_t>(outputs.size());
+                const Coord center{static_cast<int>(x / count), static_cast<int>(y / count)};
+                const auto central = std::ranges::min_element(outputs, std::ranges::less{}, [&](const auto &output)
+                {
+                    return routeDistance(output.to->tile->coord, center);
+                });
+                std::rotate(outputs.begin(), central, central + 1);
+            }
+        }
     }
 
     for (size_t index = 0; index < outputs.size();)
@@ -11428,7 +11455,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Try a backward connection for displaced trunks and Fanouts before moving their sinks.
+// Prefer nearby loads, start remote trees near their center and try fixed routes before moving sinks.
 // Called by moveInputSources(), routeWithDriverMoving(), moveSinkAndReconnect(), routeNetTask(), finishUnfinishedMovedConnections()
 // and regressions 7.19, 7.27, 7.33, 7.34, 7.35, 7.62 and 7.78.
 

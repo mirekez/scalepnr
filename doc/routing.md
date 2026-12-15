@@ -271,6 +271,15 @@ for the active connection.
   When multiple pins share a signal, retain the original signal groups.
   The count only orders the search. A pin with no free direct DST can
   still use a JOINT, LOCAL or a compatible shared path.
+  When rebuilding outputs of one physical driver with no surviving exit,
+  order the sinks by distance from that driver. Keep that order if any
+  sink is within the direction-switch distance. For at least 16 outputs
+  with all endpoints placed and no nearby sink, connect the sink nearest
+  their mean Tile coordinates first. Round down and use Manhattan
+  distance. Break ties by driver distance and then original order.
+  This first trunk can provide branch points that a short connection
+  to the nearest load would leave outside the allowed overshoot.
+  Keep the distance order for the remaining sinks.
   With preemption enabled, a displaced output that cannot reconnect at
   its current placement gets a backward search from Grounding before
   relocating a movable sink. Keep both endpoints fixed during this search.
