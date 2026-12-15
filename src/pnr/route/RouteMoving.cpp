@@ -5729,6 +5729,16 @@ struct InputGroundingAllocation
     NodeMask transit_cuts;
 };
 
+// Record only the leases and Takeoff nodes that prevented a complete input assignment.
+// Used by placementInputsCanGround() for one driver packing choice in driverMoving().
+struct DriverInputRefusal
+{
+    PlacementGroundingNodes busy;
+    PlacementGroundingNodes takeoff;
+    uint64_t revision = 0;
+    bool skipped_transit = false;
+};
+
 static bool placementInputsCanGround(
     RouteDesign &router, Tile &resource, std::span<const fpga::ElementPackingChoice> placements,
     Tile &selected_crossbar, const PlacementGroundingNodes *selected_nodes,
@@ -5736,7 +5746,8 @@ static bool placementInputsCanGround(
     std::span<const fpga::RouteCutNode> releases = {},
     std::span<const RouteDesign::RouteTask> live_inputs = {},
     std::vector<InputGroundingAllocation> *groundings = nullptr,
-    bool allocate_with_transit_cuts = false, bool *skipped_transit = nullptr)
+    bool allocate_with_transit_cuts = false, bool *skipped_transit = nullptr,
+    std::unique_ptr<DriverInputRefusal> *refusal = nullptr)
 {
     auto *tile = Device::current().routeTile(resource);
     if (!tile || !tile->cb_type)
@@ -5832,6 +5843,21 @@ static bool placementInputsCanGround(
         if (released.tile == tile->coord)
             live[released.type].clearBit(released.node);
 
+    // A different reverse path can release a temporary lease without publishing a route.
+    // Check both masks again even when the routing revision is unchanged.
+    if (!skipped_transit || !selected_nodes || tile != &selected_crossbar)
+        refusal = nullptr;
+    if (refusal && *refusal && (*refusal)->revision == fpga::routeMutationRevision() &&
+        std::ranges::all_of(grounding_node_types, [&](auto kind)
+        {
+            return ((*refusal)->busy[kind] & ~live[kind]) == NodeMask{} &&
+                   ((*refusal)->takeoff[kind] & ~(*selected_nodes)[kind]) == NodeMask{};
+        }))
+    {
+        *skipped_transit |= (*refusal)->skipped_transit;
+        return false;
+    }
+
     // Moving Trunks can exhaust the check on flexible pins before reaching a constrained pin.
     // For Fanouts keep the signal order used by MovingInputGroundings::allocate() so a
     // placement does not depend on checking the same inputs in a different order.
@@ -5864,6 +5890,8 @@ static bool placementInputsCanGround(
     const auto index = router.backwardResolveIndex(tile->coord, std::max(device.size_width, device.size_height));
     const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
     size_t work_left = moving_trace_budget;
+    DriverInputRefusal rejected;
+    bool interrupted = false;
     bool independent_check_interrupted = false;
     const auto stopped = [&]
     {
@@ -5879,6 +5907,7 @@ static bool placementInputsCanGround(
             return false;
         if (!routeSearchHasStackRoom())
         {
+            interrupted = true;
             independent_check_interrupted = selected_nodes == nullptr;
             return false;
         }
@@ -5892,6 +5921,8 @@ static bool placementInputsCanGround(
             if (checked[kind].testBit(id))
                 return usable[kind].testBit(id);
             checked[kind].setBit(id);
+            if (refusal && (*selected_nodes)[kind].testBit(id))
+                rejected.takeoff[kind].setBit(id);
             if (other_signals[kind].testBit(id) ||
                 (kind == CB_NODE_JOINT && input.reserved_joints.testBit(id)) ||
                 (kind == CB_NODE_LOCAL && tile->input_local_reservations.contains(id) &&
@@ -5929,9 +5960,11 @@ static bool placementInputsCanGround(
                 });
             if (free)
                 usable[kind].setBit(id);
+            else if (refusal)
+                rejected.busy[kind].setBit(id);
             return free;
         };
-        // Check each node once against other paths, live owners and eligible transit cuts.
+        // Identify unavailable nodes while checking other paths, leases and eligible transit cuts.
         // Called by the compact and typed paths for the current input.
 
         const auto accept = [&](const PlacementGroundingNodes &path, int pin)
@@ -6048,13 +6081,15 @@ static bool placementInputsCanGround(
                 if (!fpga::congestionNodeMask(remote.cb, node.type).testBit(node.node) &&
                     (node.type != CB_NODE_LOCAL || !remote.isPinNodeLeased(node.node)))
                     return true;
+                // An off-Tile lease can change independently of this Crossbar.
+                refusal = nullptr;
                 return fpga::allNetOwnersMatch(remote, node.type, node.node, [&](const fpga::NetRouteRef &owner)
                 {
                     const auto &binding = owner.net->routes[owner.binding_index];
                     return rtl::sameRouteSource(binding.from, binding.from_port, &driver, output);
                 });
             };
-            // Check dedicated links against the leases and packed inputs of their own Tile.
+            // Check dedicated links and exclude failures that depend on remote leases from reuse.
             // Called by fastSearch() before visiting a predecessor inside or outside the candidate Crossbar.
             const TypedGroundingSearch search{
                 .target = tile->coord,
@@ -6066,7 +6101,7 @@ static bool placementInputsCanGround(
                 .count_root = false,
                 .stopped = stopped,
                 .check_joint_deadends = false,
-                .interrupted = selected_nodes ? nullptr : &independent_check_interrupted,
+                .interrupted = selected_nodes ? &interrupted : &independent_check_interrupted,
             };
             fastSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
             return assigned;
@@ -6105,10 +6140,17 @@ static bool placementInputsCanGround(
     const PlacementGroundingNodes empty;
     const bool applies = tile == &selected_crossbar;
     const bool same = inputs.front().driver == trigger_driver;
-    return ground_next(ground_next, 0, inputs.size(),
+    const bool success = ground_next(ground_next, 0, inputs.size(),
         applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
+    if (refusal && !success && !interrupted && !stopped())
+    {
+        rejected.revision = fpga::routeMutationRevision();
+        rejected.skipped_transit = *skipped_transit;
+        *refusal = std::make_unique<DriverInputRefusal>(std::move(rejected));
+    }
+    return success;
 }
-// Check compatible input Groundings, tracing dedicated links back to a driver or an incoming DST.
+// Check simultaneous input Groundings and retain completed local refusals during a free driver scan.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings
@@ -12826,6 +12868,7 @@ bool RouteDesign::driverMoving(
             int source_pos = -1;
             int endpoint_pos = -1;
             std::vector<fpga::ElementPackingChoice> placements;
+            std::unique_ptr<DriverInputRefusal> refusal{};
         };
 
         // Check local Grounding or search for a trunk from a legal driver placement.
@@ -13071,7 +13114,7 @@ bool RouteDesign::driverMoving(
                 };
 
                 auto candidate_positions = [&](Tile &route_tile)
-                    -> const std::vector<CandidatePosition> &
+                    -> std::vector<CandidatePosition> &
                 {
                     auto [known, inserted] =
                         candidates_by_route_tile.try_emplace(&route_tile);
@@ -13304,7 +13347,7 @@ bool RouteDesign::driverMoving(
                         return false;
                     }
 
-                    const auto &positions = candidate_positions(route_tile);
+                    auto &positions = candidate_positions(route_tile);
 
                     if (debug_source())
                     {
@@ -13316,7 +13359,7 @@ bool RouteDesign::driverMoving(
                                  route_tile.coord.y, src, positions.size());
                     }
 
-                    for (const CandidatePosition &candidate_pos : positions)
+                    for (CandidatePosition &candidate_pos : positions)
                     {
                         if (!candidate_pos.tile ||
                             candidate_pos.source_pos < 0 ||
@@ -13429,7 +13472,8 @@ bool RouteDesign::driverMoving(
                             bool skipped_transit = false;
                             if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
                                                           route_tile, &used, nullptr, {}, {}, nullptr, false,
-                                                          allow_input_cuts ? nullptr : &skipped_transit))
+                                                          allow_input_cuts ? nullptr : &skipped_transit,
+                                                          &candidate_pos.refusal))
                             {
                                 skipped_input_cuts |= skipped_transit;
                                 last_probe_failure = "candidate inputs cannot ground together";
@@ -15627,7 +15671,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Bound displaced output scans, prove Takeoffs and finish connections for installed drivers.
+// Check driver packing choices, reuse proven input failures and finish displaced connections.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
