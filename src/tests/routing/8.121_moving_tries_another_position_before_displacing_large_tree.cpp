@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-static void checkRoutedTree(int count, bool second_position, bool nested)
+static void checkRoutedTree(int count, bool second_position, bool nested, bool routed_inputs = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -12,7 +12,9 @@ static void checkRoutedTree(int count, bool second_position, bool nested)
     constexpr Coord driver_site{5, 2}, spare{4, 2}, branch{5, 3};
     auto &trigger_driver = mesh.cell(source, "trigger_driver", {{"O", true}}, true);
     trigger_driver.outline.fixed = true;
-    auto &driver = mesh.cell(driver_site, "tree_driver", {{"O", true}}, true);
+    auto &driver = routed_inputs
+        ? mesh.cell(driver_site, "tree_driver", {{"I0", false}, {"I1", false}, {"O", true}}, true)
+        : mesh.cell(driver_site, "tree_driver", {{"O", true}}, true);
     auto &sink = mesh.cell(original, "sink", {{"I0", false}, {"I1", false}}, true);
     auto &trigger_net = mesh.net(trigger_driver, "O", sink, "I0", "trigger");
     auto trigger = mesh.task(trigger_net, trigger_driver, sink);
@@ -48,7 +50,29 @@ static void checkRoutedTree(int count, bool second_position, bool nested)
         mesh.ground(tail, at, landing_node);
         branches.push_back(std::move(tail));
     }
+    std::vector<std::pair<Task, Route>> incoming;
+    if (routed_inputs)
+    {
+        for (int pin = 0; pin < 2; ++pin)
+        {
+            const Coord at{2, 1 + pin};
+            const auto name = "upstream" + std::to_string(pin);
+            auto &upstream = mesh.cell(at, name, {{"O", true}}, true);
+            upstream.outline.fixed = true;
+            const auto port = pin ? "I1" : "I0";
+            auto &signal = mesh.net(upstream, "O", driver, port, name);
+            const int local = pin ? secondary_local : input_local;
+            Route current{mesh.pin(at, output_local, true),
+                          mesh.jump(at, driver_site, output_local, 60 + pin, 0, true)};
+            mesh.ground(current, driver_site, 60 + pin, local);
+            incoming.emplace_back(mesh.task(signal, upstream, driver, port), std::move(current));
+            Route alternate{mesh.jump(at, spare, output_local, 60 + pin, 1, true)};
+            mesh.ground(alternate, spare, 60 + pin, local);
+        }
+    }
     mesh.finalize();
+    for (const auto &[task, path] : incoming)
+        mesh.store(task, path);
     auto &router = mesh.router;
     for (size_t i = 0; i < siblings.size(); ++i)
     {
@@ -85,25 +109,29 @@ static void checkRoutedTree(int count, bool second_position, bool nested)
     std::string reason;
     const bool connected = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected && !router.routeStageSearchCancelled(), reason);
-    const bool preserve = second_position && (nested || count == 16);
+    const bool preserve = second_position && (nested || count == 16 || routed_inputs);
     require(sink.coord == (preserve ? second : first), "wrong sink position");
     require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input), "incomplete moved input");
     for (const auto &sibling : siblings)
         require(router.routeTaskIsComplete(sibling), "disconnected tree output");
+    for (const auto &[task, path] : incoming)
+        require(router.routeTaskIsComplete(task), "disconnected tree driver input");
     mesh.audit();
 }
-// Check the preferred alternate site and the necessary driver relocation when no such site exists.
+// Check which position preserves the tree and its input routes, including when the driver must move.
 // Called by case8121().
 
 void case8121()
 {
     checkRoutedTree(2, true, false);
+    checkRoutedTree(2, true, false, true);
+    checkRoutedTree(2, false, false, true);
     checkRoutedTree(2, true, true);
     checkRoutedTree(2, false, true);
     checkRoutedTree(16, true, false);
     checkRoutedTree(16, false, false);
 }
-// Exercise Moving with an existing tree and one or two reachable sink positions.
+// Exercise Moving with and without routed driver inputs and an alternate sink position.
 // Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 } // namespace routing_engines

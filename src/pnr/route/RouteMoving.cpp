@@ -11094,14 +11094,41 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             return fail_input("routing cancelled while reconnecting fixed placements");
         }
 
-        // When another cell is held, displacing even two branches can force
-        // more nested moves. At the outer placement prefer finishing a small
-        // tree here while all the input Groundings are still available.
-        const size_t shared_tree_routes = moving_input_cells.size() > 1 ? 2 : large_fanout;
+        // Moving a shared driver can also disconnect its own input routes.
+        // If at least as many inputs need reconnecting upstream as here,
+        // try another site before taking apart the driver's tree.
+        const auto preserve_driver = [&]
+        {
+            const auto branches = completeIndexedFanoutSeedBindings(
+                *this, *input.from, input.from_port, nullptr, nullptr, large_fanout).size();
+            if (branches < 2)
+                return false;
+            if (branches >= large_fanout || moving_input_cells.size() > 1)
+                return true;
+            auto *driver = movingSourcePlacementOwner(input.from);
+            if (!driver)
+                return false;
+            size_t connected = 0;
+            for (auto *net : incidentRouteNets({driver}, nullptr))
+            {
+                if (!net || net->void_net || net->route_protected || net->distributed_source)
+                    continue;
+                for (auto &binding : net->routes)
+                {
+                    if (binding.to != driver || !binding.from || netBindingIsVoid(*net, binding))
+                        continue;
+                    const auto *route = fpga::routeBindingStorage(binding);
+                    if (route && routeIsComplete(*route) && ++connected == std::max<size_t>(2, inputs.size()))
+                        return true;
+                }
+            }
+            return false;
+        };
+        // Decide whether moving this input driver would displace a shared tree and multiple inputs.
+        // Called by moveInputSources() after reconnection at the existing placement fails.
+        // Each physical binding has independent route storage and completion state.
         if (retry_placement && newly_placed && input.fanout && input.from &&
-            moving_input_cells.contains(movingPlacementTarget(input.to)) &&
-            completeIndexedFanoutSeedBindings(*this, *input.from, input.from_port,
-                                               nullptr, nullptr, shared_tree_routes).size() >= shared_tree_routes)
+            moving_input_cells.contains(movingPlacementTarget(input.to)) && preserve_driver())
         {
             *retry_placement = true;
             repair.finish(false);
@@ -11134,7 +11161,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease input Groundings, reconnect held outputs and protect shared input trees.
+// Lease input Groundings, reconnect held outputs and preserve routed inputs of shared drivers.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 

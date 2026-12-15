@@ -1613,8 +1613,16 @@ starts.
    preliminary search gets at most 4,000 states, including when several
    routes share the contested JUMP. A smaller enclosing allowance still
    applies. If the probe fails, continue to placement search in this call.
-   For each remaining input it calls the same `moveUnfinishedTrunk()` method,
-   which may move that driver and recursively process its own inputs.
+   When a placed Fanout input cannot reconnect, check what moving its
+   driver would disconnect. With at least two completed output branches,
+   try another position for the current cell first if another move holds
+   a cell. At the outer placement, compare the driver's completed ordinary
+   input routes with the inputs being reconnected here. Try another site
+   first if moving the driver would disconnect at least as many inputs,
+   with a minimum of two. Exclude clocks and distributed constants.
+   A large tree gets the same preference regardless of its inputs.
+   If no alternative works, the last placement can still move the driver
+   and reconnect its inputs within the same call.
    If the trunk uses the current driver placement and neither endpoint moved,
    an untouched input with an unstarted Fanout keeps its original request.
 6. Return success only after the moved cluster's inputs and affected outputs are complete.
