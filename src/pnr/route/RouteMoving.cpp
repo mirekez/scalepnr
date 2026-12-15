@@ -5180,10 +5180,23 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto &target = *targets.front();
             auto index = router.backwardResolveIndex(target.coord, radius);
             const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+            const auto pins = placed_input_pins(target);
             const size_t allowance = std::min(forward_expansions_left, 2 * initial_moving_placement_states);
-            size_t remaining = allowance;
+            // Keep part of the same allowance for a sparse Takeoff behind dense Grounding.
+            const size_t backward_allowance = allowance / 2;
+            size_t remaining = backward_allowance;
             auto route = traceWiderHeldConnection(source_starts, *driver, target,
-                placed_input_pins(target), reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
+                pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
+            remaining += allowance - backward_allowance;
+            if (!route.success && remaining && !stop_trace())
+            {
+                const size_t before = remaining;
+                route = traceWiderHeldConnection(source_starts, *driver, target,
+                    pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::forward);
+                connection_event(std::format(
+                    "CONNECTION_END phase=source_wider_held_fanout_forward net=\"{}\" states_used={} success={}",
+                    task.net_name, before - remaining, route.success));
+            }
             forward_expansions_left -= allowance - remaining;
             const bool joined = finish_placed_takeoff(target, route);
             if (joined)

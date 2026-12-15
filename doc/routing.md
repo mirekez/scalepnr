@@ -1566,9 +1566,10 @@ from the placed driver. The forward trace uses the work left when the
 backward trace fails. Both traces honor the same Tile corridor, visit
 limits and packed reservations.
 After the retained branches and ordinary Takeoffs of a remote held Fanout
-fail, use a bounded wider backward proof to check its mapped driver LOCALs.
-This pass spends the remaining Forward allowance without changing either
-placement or taking leases from complete siblings.
+fail, trace backward toward its mapped driver LOCALs. Reserve half of the
+bounded wider allowance for a forward trace from those LOCALs if the backward
+trace fails. Both traces keep the endpoint placements and complete sibling
+leases in place.
 
 ## Constant Routing
 
