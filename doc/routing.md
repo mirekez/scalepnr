@@ -231,6 +231,13 @@ for the active connection.
   before testing simultaneous Grounding of the candidate's inputs.
   This avoids repeating that search for an exit already rejected by
   the preemption check.
+  When testing a proposed input route, check the remaining independent
+  signals in order of increasing free direct DST count at their pins.
+  Exclude occupied DSTs and the proposed route from this count.
+  Keep the triggering signal first and preserve input order on ties.
+  When multiple pins share a signal, retain the original signal groups.
+  The count only orders the search. A pin with no free direct DST can
+  still use a JOINT, LOCAL or a compatible shared path.
   When a displaced Fanout cannot reconnect at its current placement,
   trace backward from Grounding before relocating a movable sink.
   Keep both endpoints fixed during this probe. With preemption enabled,

@@ -5712,7 +5712,7 @@ static bool placementInputsCanGround(
         NodeMask local_roots;
         NodeMask reserved_joints;
         int constant;
-        size_t signal_order;
+        size_t grounding_order;
     };
     auto &type = *tile->cb_type;
     type.ensureDerivedMasks();
@@ -5785,13 +5785,6 @@ static bool placementInputsCanGround(
     if (inputs.empty())
         return true;
 
-    // Keep pins of the same signal consecutive so their tentative paths may share nodes.
-    std::stable_sort(inputs.begin(), inputs.end(), [&](const Input &left, const Input &right)
-    {
-        return std::pair{left.driver != trigger_driver, left.signal_order} <
-               std::pair{right.driver != trigger_driver, right.signal_order};
-    });
-
     constexpr std::array grounding_node_types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
     PlacementGroundingNodes live;
     for (const auto kind : grounding_node_types)
@@ -5800,6 +5793,31 @@ static bool placementInputsCanGround(
     for (const auto &released : releases)
         if (released.tile == tile->coord)
             live[released.type].clearBit(released.node);
+
+    // Try the most constrained pins before enumerating the other inputs' alternatives.
+    // Direct DSTs only rank the pins. The search still considers every legal Grounding.
+    // Repeated signals keep their original grouping so their pins can share a path.
+    if (trigger && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
+        inputs.size() == signal_order.size() && type.backward_masks)
+    {
+        const auto available = tile->incoming_dst_nodes & ~live[CB_NODE_DST] & ~(*selected_nodes)[CB_NODE_DST];
+        for (auto &input : inputs)
+        {
+            NodeMask direct;
+            input.pins.for_each_set_bit([&](int pin)
+            {
+                direct |= type.backward_masks->local_dsts.get(pin).nodes;
+                return false;
+            });
+            input.grounding_order = countSetBits(direct & available);
+        }
+    }
+    // Keep pins of the same signal consecutive so their tentative paths may share nodes.
+    std::stable_sort(inputs.begin(), inputs.end(), [&](const Input &left, const Input &right)
+    {
+        return std::pair{left.driver != trigger_driver, left.grounding_order} <
+               std::pair{right.driver != trigger_driver, right.grounding_order};
+    });
 
     const auto index = router.backwardResolveIndex(tile->coord, 0);
     const auto &incoming = index.incomingLocals();
@@ -6014,7 +6032,7 @@ static bool placementInputsCanGround(
     return ground_next(ground_next, 0, inputs.size(),
         applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
 }
-// Check simultaneous Grounding, reporting any transit cuts excluded during a free placement scan.
+// Check simultaneous Grounding, trying constrained pins first around a selected input route.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings
