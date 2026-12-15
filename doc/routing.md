@@ -574,7 +574,10 @@ only when a branch reached the current depth limit. The same schedule applies
 to Takeoff and Grounding after a direction switch. All passes share the root
 timer and state allowance. A backward root charges each forward Takeoff join
 against that allowance. The Takeoff can use only the JUMPs left after counting
-the backward suffix in the current STEP. On a wider retry from a mapped
+the backward suffix in the current STEP. An exact Forward join requests a
+deeper backward STEP when it reaches that remaining hop limit. A held remote
+Fanout reserves wider Takeoff work for a later JUMP that needs the wider corridor.
+On a wider retry from a mapped
 driver, each nearby forward join can spend at most 250 states. Charge
 all joins against the same backward allowance so that later arrivals
 remain eligible. Endpoint checks and the active Tile visit limit still apply.

@@ -89,16 +89,27 @@ void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     require(active.finish(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation)),
             "the placed Fanout missed a free wider Takeoff after its narrow proof exhausted");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    if (held_sink)
     {
-        return event.contains("phase=source_backward") && event.contains("wide_takeoff=false") &&
-               event.contains("wider_untried=true");
-    }), "the ordinary proof must spend its allowance after seeing a wider JUMP");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=source_wider_arrivals") && event.contains("wider_suffix=true") &&
+                   event.contains("success=true");
+        }), "the held Fanout did not use the reserved wider suffix work");
+    }
+    else
     {
-        return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
-               event.contains("success=true");
-    }), "the Fanout did not use the wider placed Backward proof");
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=source_backward") && event.contains("wide_takeoff=false") &&
+                   event.contains("wider_untried=true");
+        }), "the ordinary proof must spend its allowance after seeing a wider JUMP");
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
+                   event.contains("success=true");
+        }), "the Fanout did not use the wider placed Backward proof");
+    }
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(retained), trunk);
     require(request.from->coord == driver && request.to->coord == sink,

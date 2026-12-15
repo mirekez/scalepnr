@@ -48,18 +48,17 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
 // Check the same reverse landing under two total hop allowances and two lease states.
 // Called by case49().
 
-void checkBackwardStepsBeforeTakeoff(bool switch_early)
+void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
 {
     using namespace fpga;
     Mesh mesh;
     constexpr Coord driver{1, 1}, sink{8, 1};
-    if (switch_early)
-        mesh.line({driver, {1, 2}, {1, 3}, {1, 4}, {2, 4}, {3, 4}, {4, 4}, {5, 4},
-                   {6, 4}, {6, 3}, {6, 2}, {6, 1}, sink});
-    else
-        mesh.line({driver, {6, 6}, {7, 6}, {8, 6}, {9, 6}, {9, 5}, {9, 4}, {9, 3},
-                   {9, 2}, {8, 2}, {7, 2}, {7, 3}, {7, 4}, {7, 5}, {7, 1}, sink});
-    const auto shorter = mesh.line({driver, {5, 0}, {8, 0}, sink});
+    const auto detour = switch_early
+        ? mesh.line({driver, {1, 2}, {1, 3}, {1, 4}, {2, 4}, {3, 4}, {4, 4}, {5, 4},
+                     {6, 4}, {6, 3}, {6, 2}, {6, 1}, sink})
+        : mesh.line({driver, {6, 6}, {7, 6}, {8, 6}, {9, 6}, {9, 5}, {9, 4}, {9, 3},
+                     {9, 2}, {8, 2}, {7, 2}, {7, 3}, {7, 4}, {7, 5}, {7, 1}, sink});
+    const auto expected = short_alternative ? mesh.line({driver, {5, 0}, {8, 0}, sink}) : detour;
     mesh.finalize();
 
     // The direction-preferred final JUMP leads to a detour beyond the first eleven-JUMP pass.
@@ -70,11 +69,11 @@ void checkBackwardStepsBeforeTakeoff(bool switch_early)
         nullptr, nullptr, 512, {}, Engine::backward_join, {}, {&fixed, 1}, {},
         nullptr, {}, nullptr, {}, nullptr, driver);
     require(route.success && route.used_fixed_takeoff, "backward STEP did not reach the fixed driver");
-    expectPath(route.fragments, shorter);
+    expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Check that the first backward STEP reaches a short branch before the angle-preferred long detour.
-// Called by case49().
+// Check that the first backward STEP prefers the short branch and a later STEP can use the long detour.
+// Called by case49() with each landing strategy and with a detour as the only route.
 }
 
 void case49()
@@ -83,8 +82,9 @@ void case49()
     checkFixedTakeoffHopLimit(3, false);
     checkFixedTakeoffHopLimit(2, true);
     checkFixedTakeoffHopLimit(3, true);
-    checkBackwardStepsBeforeTakeoff(false);
-    checkBackwardStepsBeforeTakeoff(true);
+    checkBackwardStepsBeforeTakeoff(false, true);
+    checkBackwardStepsBeforeTakeoff(true, true);
+    checkBackwardStepsBeforeTakeoff(true, false);
 }
 // Exercise free and occupied Takeoff limits and the order of backward depth passes.
 // Called by the routing engine harness in Run.cpp.

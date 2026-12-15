@@ -818,7 +818,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            BackwardResolveIndex *incoming = nullptr,
                            RouteOvershoot overshoot = {},
                            size_t max_hops = std::numeric_limits<size_t>::max(),
-                           const TakeoffPathAccept &finish_prefix = {});
+                           const TakeoffPathAccept &finish_prefix = {}, bool *hop_cutoff = nullptr);
 
 // Prove a single free JUMP to an exact reverse DST on a distant Crossbar.
 // Called by TraceRouteBackward::tryForwardJoin() when an incoming SRC is on the mapped driver's Tile.

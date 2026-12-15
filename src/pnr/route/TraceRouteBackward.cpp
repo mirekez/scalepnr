@@ -462,7 +462,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                size_t nearby_takeoff_limit,
                                                size_t takeoff_hops,
                                                BridgeTakeoffWork *bridge_work,
-                                               const TracePathLeases *trace_leases)
+                                               const TracePathLeases *trace_leases,
+                                               bool *hop_cutoff)
 {
     if (takeoff_hops == 0)
         return false;
@@ -533,7 +534,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             const bool joined = nearby
                 ? fastSearchToTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
                     result.fragments, remaining, &stop_join, preempt, accept_prefix,
-                    &index, overshoot, takeoff_hops, finish_prefix)
+                    &index, overshoot, takeoff_hops, finish_prefix, hop_cutoff)
                 : fastSearchToDirectTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
                     result.fragments, remaining, &stop_join, accept_prefix, index, overshoot, finish_prefix);
             const size_t used = allowance - remaining;
@@ -825,11 +826,6 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     }
     if (nearby_fixed_driver)
     {
-        if (!takeoff_hops)
-        {
-            cutoff = true;
-            return false;
-        }
         const bool bridge_has_work = !bridge_work || bridge_work->free ||
             (docking->fixed_takeoff_preemption && bridge_work->occupied);
         const bool can_join = bridge_has_work &&
@@ -841,12 +837,16 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                    mayFeedTakeoffAnchor(*driver.tile, arrival_tile, arrival_dst, index,
                                         root_budget, !docking->fixed_takeoff_preemption, overshoot);
         });
+        if (can_join && !takeoff_hops)
+        {
+            cutoff |= depth_limit < root_hop_limit;
+            return false;
+        }
         if (can_join && !RouteSearchBudget::expired(root_budget) &&
             tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
-                           takeoff_work_left, root_budget, index, nearby_takeoff_limit, takeoff_hops, bridge_work, trace_leases))
+                           takeoff_work_left, root_budget, index, nearby_takeoff_limit, takeoff_hops,
+                           bridge_work, trace_leases, depth_limit < root_hop_limit ? &cutoff : nullptr))
             return true;
-        // A later pass may give this same exact join more JUMPs.
-        cutoff |= can_join && depth_limit < root_hop_limit;
         if (remaining_expansions == 0 || docking->searchStopped())
         {
             stopped = true;

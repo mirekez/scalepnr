@@ -2210,7 +2210,7 @@ static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &out
     fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
     size_t &expansions_left, const BackwardTakeoffCancel *cancel,
     const TakeoffPathAccept &accept_prefix, BackwardResolveIndex *incoming, RouteOvershoot overshoot,
-    size_t max_hops, const TakeoffPathAccept &finish_prefix)
+    size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff)
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type || anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
         return false;
@@ -2245,7 +2245,8 @@ static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &out
         if (!expansions_left || driver_tile.isPinNodeLeased(local))
             return !expansions_left;
         trace.max_expansions = expansions_left;
-        joined = trace.run(&driver_tile, fpga::CB_NODE_LOCAL, local, anchor_tile.coord);
+        joined = trace.run(&driver_tile, fpga::CB_NODE_LOCAL, local, anchor_tile.coord,
+                           0, false, 0, nullptr, nullptr, hop_cutoff);
         expansions_left -= std::min(expansions_left, trace.expansions_used);
         return joined;
     });
@@ -2265,7 +2266,7 @@ bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &ou
     const TakeoffPathAccept &finish_prefix)
 {
     return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
-        expansions_left, cancel, accept_prefix, &incoming, overshoot, 1, finish_prefix);
+        expansions_left, cancel, accept_prefix, &incoming, overshoot, 1, finish_prefix, nullptr);
 }
 // Prove one free JUMP from the mapped output to a distant DST.
 // Called by TraceRouteBackward::tryForwardJoin() when Backward has resolved the mapped driver's SRC.
@@ -2382,15 +2383,17 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const FixedTakeoffPreemptionProbe &occupied_takeoff,
                            const TakeoffPathAccept &accept_prefix,
                            BackwardResolveIndex *incoming, RouteOvershoot overshoot,
-                           size_t max_hops, const TakeoffPathAccept &finish_prefix)
+                           size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff)
 {
     using namespace fpga;
     if (max_hops == 0)
         return false;
+    const size_t hop_limit = std::min(max_hops, 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord));
+    if (hop_limit < max_hops)
+        hop_cutoff = nullptr;
     if (!occupied_takeoff)
         return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
-            expansions_left, cancel, accept_prefix, incoming, overshoot,
-            std::min(max_hops, 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord)), finish_prefix);
+            expansions_left, cancel, accept_prefix, incoming, overshoot, hop_limit, finish_prefix, hop_cutoff);
 
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
@@ -2407,8 +2410,6 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     const TracePathLeases root{nullptr, leave, reenter};
     RouteSearchBudget budget{"fastSearchOccupiedTakeoff"};
     RouteSearchBudget::enterSearch(&budget);
-    const size_t occupied_hop_limit = std::min(max_hops,
-        10 * fastSearchStep(driver_tile.coord, anchor_tile.coord));
     absl::flat_hash_map<const fpga::Tile *, std::array<NodeMask, CB_NODE_DST + 1>> reachable;
     bool component_checked = false, component_closed = false;
     const auto may_reach_anchor = [&](fpga::Tile &first, int dst)
@@ -2480,12 +2481,14 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
             joined = search.blockedStart(local, occupied_takeoff, finish_prefix ? &root : nullptr);
             return joined;
         });
+        if (hop_cutoff && depth == hop_limit)
+            *hop_cutoff |= cutoff;
         return joined;
     };
     // Check every mapped output at the current depth before opening the next pass.
     // Called by iterativeFastSearch() for occupied Takeoff joins.
     // Each output LOCAL can reach different first JUMPs that require their own replacement proof.
-    const bool joined = iterativeFastSearch(driver_tile.coord, anchor_tile.coord, occupied_hop_limit,
+    const bool joined = iterativeFastSearch(driver_tile.coord, anchor_tile.coord, hop_limit,
                                             attempt, stopped);
     if (RouteSearchBudget::expired(finish_prefix && joined ? nullptr : &budget))
     {

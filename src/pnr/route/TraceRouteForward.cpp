@@ -257,7 +257,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
                             bool share_arrival_visit, size_t first_jump_work,
                             const fpga::Coord *forward_origin,
-                            TakeoffGroundingBudget *takeoff_grounding)
+                            TakeoffGroundingBudget *takeoff_grounding, bool *hop_cutoff)
 {
     assert(docking);
     success = cancelled = budget_exhausted = timed_out = false;
@@ -406,7 +406,10 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                 reached_limit = true;
                 return false;
             }
-            return trace_root(hops, reached_limit);
+            const bool found = trace_root(hops, reached_limit);
+            if (hop_cutoff && hops == max_hops)
+                *hop_cutoff |= reached_limit;
+            return found;
         };
         // Reuse the completed two-JUMP check and run each broader depth once.
         // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
@@ -438,7 +441,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     return success;
 }
 // Step a forward root's hop limit and resume Moving retries at the carried placement depth.
-// Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
+// Called by searchFreeTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 
 
 bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,

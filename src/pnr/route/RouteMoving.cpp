@@ -4147,11 +4147,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const size_t allowance = std::min(search_work, full_search_states_per_hop);
         // A later Forward pass can leave this same full Backward Takeoff scheduled again.
         full_wider_fanout_takeoff_tried |= wider_fanout_takeoff && allowance == full_search_states_per_hop;
-        const bool reserve_wider = task.fanout && !short_trunk_probe && !wide_takeoff &&
-            mapped_driver_is_remote(source) && placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+        const bool wider_first_jump = task.fanout && !short_trunk_probe && !wide_takeoff &&
+            remote_driver && placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+        const bool reserve_wider = wider_first_jump ||
+            (held_fanout && !short_trunk_probe && !wide_takeoff && remote_driver);
         const size_t wider_work = reserve_wider ? allowance / 2 : 0;
         size_t remaining = allowance - wider_work;
-        bool wider_landing_seen = reserve_wider;
+        bool wider_landing_seen = wider_first_jump;
         backward.overshoot = wide_takeoff
             ? RouteOvershoot{.tiles = held_route_overshoot_tiles}
             : RouteOvershoot{.wider_landing_seen = &wider_landing_seen};
@@ -4167,8 +4169,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             const size_t available = short_trunk_probe
                 ? search_work - (allowance - remaining) : remaining;
             // A later wider JUMP can need a retry even without reserved first-JUMP work.
-            const bool wider_suffix = short_trunk_probe || (!wider_work && held_fanout && wider_landing_seen);
-            if ((wider_work || wider_suffix) && available)
+            const bool wider_suffix = short_trunk_probe ||
+                (!wider_first_jump && held_fanout && wider_landing_seen);
+            if ((wider_first_jump || wider_suffix) && available)
             {
                 size_t wider_remaining = available;
                 const auto pass = wider_suffix ? PlacedTakeoffArrivalPass::wider_corridor

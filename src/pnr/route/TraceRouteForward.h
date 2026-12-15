@@ -170,7 +170,8 @@ struct TraceRouteForward
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
              fpga::Coord aim, size_t prefix_size = 0, bool share_arrival_visit = false,
              size_t first_jump_work = 0, const fpga::Coord *forward_origin = nullptr,
-             TakeoffGroundingBudget *takeoff_grounding = nullptr);
+             TakeoffGroundingBudget *takeoff_grounding = nullptr,
+             bool *hop_cutoff = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
     // Called by TraceRouteForward::next().

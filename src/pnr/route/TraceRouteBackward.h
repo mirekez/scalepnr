@@ -214,7 +214,8 @@ struct TraceRouteBackward
                         size_t &remaining_expansions, size_t *takeoff_work_left,
                         RouteSearchBudget *root_budget, BackwardResolveIndex &index,
                         size_t nearby_takeoff_limit, size_t takeoff_hops,
-                        BridgeTakeoffWork *bridge_work, const TracePathLeases *trace_leases);
+                        BridgeTakeoffWork *bridge_work, const TracePathLeases *trace_leases,
+                        bool *hop_cutoff = nullptr);
 
     struct RetainedBounds
     {
