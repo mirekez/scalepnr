@@ -299,6 +299,7 @@ set(routing_engine_cases
     8.117_moving_tries_another_grounding_after_takeoff_refusal
     8.118_moving_checks_dedicated_input_source
     8.119_moving_reopens_admitted_driver_lane
+    8.120_moving_preserves_completed_output_to_held_sink
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

@@ -6953,6 +6953,23 @@ bool RouteDesign::sinkMoving(
         }
 
         add_candidate_route_task(route_task);
+        // Moving this sink would remove a completed input to a cell that cannot move.
+        // Direct feedback can still reconnect both directions inside the triggering move.
+        const auto *trigger_driver = movingSourcePlacementOwner(route_task.from);
+        for (const auto &other : candidate_route_tasks)
+        {
+            if (!moved_endpoint(other.from) || moved_endpoint(other.to) || !other.to)
+                continue;
+            auto *held = movingPlacementTarget(other.to);
+            if (held && held != trigger_driver && moving_input_cells.contains(held) &&
+                routeTaskIsComplete(other))
+            {
+                PNR_LOG1("ROUT", "Moving preserved output to held input: net='{}' trigger='{}'",
+                         other.net_name, route_task.net_name);
+                set_fail("a completed output already drives an enclosing placement");
+                return false;
+            }
+        }
         std::vector<std::pair<rtl::Inst *, std::string>> external_outputs;
         auto add_external_output =
             [&](rtl::Inst *source, const std::string &port)
@@ -10034,7 +10051,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Check packing and Grounding, trace the trigger, then reconnect all routes affected by a sink move.
+// Protect completed inputs of enclosing moves, check sink placement and reconnect affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

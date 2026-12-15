@@ -854,8 +854,12 @@ positions. Moving Destinations traces forward to a routable Fanout sink placemen
 Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
 Then recursively route or move the input drivers. Keep both endpoints of a
 completed enclosing connection in place during unrelated nested moves.
-Its immediate feedback connection can move the sink as its driver and
-reconnect both routes in the same call.
+Before relocating a sink, check its cluster's completed outputs. If one
+already drives an input of a cell held by an enclosing move, preserve that
+connection and let the caller try another driver position. Otherwise each
+driver placement could inherit the same disconnected output between two
+unchanged endpoints. For direct feedback to the triggering driver, the
+sink can move and reconnect both directions in the same call.
 If the feedback driver is already active, leave its input Groundings
 with the enclosing call. When installing an occupied Takeoff recursively,
 only the search that registered the driver may remove that registration.
