@@ -1227,6 +1227,14 @@ with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
 and physical depth limit.
 Before selecting a driver placement, Moving Trunks checks that the candidate
 Crossbar admits every JUMP of the traced suffix under these same bounds.
+When a trunk starts and ends on the same Tile, moving the driver can
+break several completed input routes. At the root, if there is no
+existing output tree and the driver has at least two completed ordinary
+inputs and more than the sink, try Moving destinations from the placed
+driver first. Exclude distributed sources from both counts. Keep the
+driver fixed during this attempt and reconnect the sink in this call.
+If no placement was installed and the attempt failed, continue with
+the ordinary backward placement search.
 At the root of Moving Trunks, a sink can also drive an input of the
 same driver. If that driver already has a completed branch and the
 current positions fail, try Moving destinations from the existing
