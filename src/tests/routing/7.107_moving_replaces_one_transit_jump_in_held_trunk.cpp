@@ -10,7 +10,8 @@ namespace
 
 enum class TransitOwner { detour, trapped, protected_by_parent };
 
-void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool nearby = false)
+void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool nearby = false,
+                          bool protected_source = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -78,7 +79,8 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool ne
         enclosing.emplace(router, owner, true);
 
     const bool should_complete = arrangement == TransitOwner::detour;
-    const auto probe = fanout ? MovingForwardProbe::before_endpoint_relocation : MovingForwardProbe::protected_endpoint;
+    const auto probe = fanout && !protected_source ? MovingForwardProbe::before_endpoint_relocation
+                                                  : MovingForwardProbe::protected_endpoint;
     require(router.reconnectPlacedConnection(request, probe) == should_complete,
             should_complete ? "the held connection missed its replaceable interior JUMP"
                             : "the held connection displaced an incumbent without a permitted replacement");
@@ -101,7 +103,7 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool ne
     mesh.audit();
 }
 // Check a held trunk or Fanout that needs a transit JUMP owned by another live route.
-// Called by case7107() for nearby and remote endpoints with eligible and ineligible incumbents.
+// Called by case7107() for nearby, remote, and protected endpoint probes with eligible and ineligible incumbents.
 
 } // namespace
 
@@ -114,6 +116,8 @@ void case7107()
     checkHeldTransitJump(TransitOwner::trapped, true);
     checkHeldTransitJump(TransitOwner::detour, true, true);
     checkHeldTransitJump(TransitOwner::trapped, true, true);
+    checkHeldTransitJump(TransitOwner::detour, true, true, true);
+    checkHeldTransitJump(TransitOwner::trapped, true, true, true);
 }
 // Accept one paired transit cut only after a legal incumbent replacement is proved.
 // Called by runRoutingEngineRegression() for 7.107_moving_replaces_one_transit_jump_in_held_trunk.

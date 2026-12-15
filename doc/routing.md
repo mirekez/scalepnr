@@ -1641,6 +1641,7 @@ remaining work to prove a path through one occupied interior JUMP. A held
 Fanout may draw from its Forward allowance when more work remains there.
 For a held Fanout just beyond the direction-switch distance, try the same
 bounded interior proof after the ordinary placed searches fail.
+These bounded Fanout proofs apply to protected endpoint probes as well.
 The requester takes both leases only when all affected routes have complete
 replacements. The requester's own tree stays protected.
 

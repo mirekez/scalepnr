@@ -7,7 +7,7 @@ namespace routing_engines
 namespace
 {
 
-void checkHeldRemoteGrounding(bool has_bypass, bool fanout = false)
+void checkHeldRemoteGrounding(bool has_bypass, bool fanout = false, bool protected_source = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -70,7 +70,8 @@ void checkHeldRemoteGrounding(bool has_bypass, bool fanout = false)
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(&held);
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
-    const auto probe = fanout ? MovingForwardProbe::before_endpoint_relocation : MovingForwardProbe::protected_endpoint;
+    const auto probe = fanout && !protected_source ? MovingForwardProbe::before_endpoint_relocation
+                                                  : MovingForwardProbe::protected_endpoint;
     const bool complete = router.reconnectPlacedConnection(request, probe);
     require(complete == has_bypass,
             has_bypass ? "the held remote input missed its replaceable three-JOINT Grounding"
@@ -98,7 +99,7 @@ void checkHeldRemoteGrounding(bool has_bypass, bool fanout = false)
     mesh.audit();
 }
 // Prove remote Grounding through an occupied transit JOINT and check both committed routes.
-// Called by case7104() for a trunk and a Fanout, with and without a legal incumbent detour.
+// Called by case7104() for trunks and Fanouts, including protected endpoint probes with and without detours.
 
 } // namespace
 
@@ -108,6 +109,8 @@ void case7104()
     checkHeldRemoteGrounding(false);
     checkHeldRemoteGrounding(true, true);
     checkHeldRemoteGrounding(false, true);
+    checkHeldRemoteGrounding(true, true, true);
+    checkHeldRemoteGrounding(false, true, true);
 }
 // Check that a remote held input uses a typed Grounding only when its incumbent can reconnect.
 // Called by runRoutingEngineRegression() for 7.104_moving_replaces_held_remote_grounding_joint.

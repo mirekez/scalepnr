@@ -5185,6 +5185,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     }
 
     // A held Fanout can reuse its placed driver after the retained and ordinary Takeoff probes fail.
+    // The same bounded proofs apply when the driver is held by an enclosing move.
     if (!result.success && !result.timed_out && task.fanout && (held_fanout || held_moved_input()) &&
         (forward_expansions_left || docking_expansions) && !stop_trace())
     {
@@ -5223,14 +5224,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto &transit_work = docking_expansions >= forward_expansions_left
                 ? docking_expansions : forward_expansions_left;
             if (joined || try_wider_transit_jump(*driver, target, transit_work) ||
-                (held_moved_input() && try_held_grounding_joint(*driver, target, transit_work,
-                                                               std::min(transit_work, initial_moving_placement_states))))
+                try_held_grounding_joint(*driver, target, transit_work,
+                                         std::min(transit_work, initial_moving_placement_states)))
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;
             }
         }
-        else if (remote && held_moved_input())
+        else if (remote)
         {
             // A nearby held input can also need an occupied JUMP between its endpoints.
             auto &transit_work = docking_expansions >= forward_expansions_left
