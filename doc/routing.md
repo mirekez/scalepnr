@@ -1494,8 +1494,13 @@ starts.
    finish other affected trunk outputs, including trunks without a binding.
    Untouched Fanout outputs start in Fanouts.
 2. Check Grounding at the old sink position. If there is no legal reverse
-   ingress there, check nearby sink positions in square spiral order. Move to
-   the first position with a legal packing and Grounding entry.
+   ingress there, check sink positions in square spiral order. Start at
+   the original sink unless a completed enclosing route holds the driver
+   more than five Tiles away. In that case center the spiral halfway
+   between the original sink and the driver. Bound the free and occupied
+   scans at each position so one remote pin cannot spend the entire
+   connection deadline. The short proof below still starts at the sink.
+   Move to the first position with a legal packing and Grounding entry.
    Resume that sink scan if the placed driver's chosen Grounding needs a
    preemption whose replacement proof fails.
    If the shallow reverse scan reaches its allowance without probing a

@@ -11982,8 +11982,20 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     // Preview legal sink positions and require local or inter-Tile Grounding according to the pass.
     // Called by moveTrunkSink() for the current resource Tile or by visitTrunkSinkTiles().
     if (search == TrunkSinkSearch::nearby)
-        visitTrunkSinkTiles(device, sink_move.origin, probe_sink_tile,
+    {
+        auto center = sink_move.origin;
+        // A completed enclosing branch pins the driver. Start halfway to
+        // it so the new site also stays close to the sink's other inputs.
+        if (!proof && task.from && task.from->tile.peer &&
+            !withinSearchWindow(center, task.from->tile->coord, ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+            enclosingMoveUsesPlacementFrom(router, strictMoveCluster(task.from)))
+        {
+            const auto driver = task.from->tile->coord;
+            center = {(center.x + driver.x) / 2, (center.y + driver.y) / 2};
+        }
+        visitTrunkSinkTiles(device, center, probe_sink_tile,
             proof ? ROUTE_DIRECTION_SWITCH_DISTANCE : std::numeric_limits<int>::max());
+    }
     else
         probe_sink_tile(*old);
     for (const auto &placement : original)
@@ -12056,7 +12068,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
              selected->coord.x, selected->coord.y, task.to->pos);
     return true;
 }
-// Place a sink with usable Grounding or a proved trunk and preserve the displaced routes for reconnection.
+// Search sink positions near the original sink or toward a held driver, retaining displaced routes.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 
 static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
@@ -12408,9 +12420,10 @@ bool RouteDesign::driverMoving(
         // Called by driverMoving() for displaced Fanouts and the existing input driver.
         // Each output has its own sink list, which is independent of the Crossbar masks.
         const bool preserve_fanouts = displaced_probe && drives_sinks(task.to, after_sibling ? large_fanout : 1);
-        if (displaced_probe)
+        if (displaced_probe || (can_move_sink && required_by_enclosing_move))
         {
-            // Bound both scans before trying another sink placement.
+            // A held driver cannot move closer. Bound both scans at each
+            // sink position before trying another Grounding.
             placement_scan.free = moving_trace_budget / 2;
             placement_scan.occupied = preserve_fanouts ? moving_trace_budget : 2 * initial_moving_placement_states;
         }
@@ -15453,7 +15466,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Prove Takeoffs, account for installed driver placements and finish inputs owned by this call.
+// Prove Takeoffs, bound searches for held drivers and reconnect the installed placements.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
