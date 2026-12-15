@@ -10,7 +10,8 @@
 namespace routing_engines
 {
 
-static void checkRejectedReplacement(bool same_placement, bool original_grounding = false)
+static void checkRejectedReplacement(bool same_placement, bool original_grounding = false,
+                                     std::optional<int> placement_limit = std::nullopt)
 {
     using namespace fpga;
     Mesh mesh;
@@ -107,6 +108,8 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
 
     auto &router = mesh.router;
     router.route_preemption_enabled = true;
+    if (placement_limit)
+        router.route_suffix_depth_limit = *placement_limit;
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure parent;
     std::ostringstream profile;
@@ -177,7 +180,7 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
     require(router.pending_route_todo.empty(), "a rejected preemption queued an owner");
     mesh.audit();
 }
-// Continue Moving Trunks past a rejected victim replacement and verify every resulting lease.
+// Verify replacement refusal preserves the relocation allowance and all resulting leases.
 // Called by case818() with the next Takeoff available at the same or a different placement.
 // Each fixed-placement trace reports its share of the remaining search allowance.
 
@@ -186,8 +189,9 @@ void case818()
     checkRejectedReplacement(false);
     checkRejectedReplacement(true);
     checkRejectedReplacement(false, true);
+    checkRejectedReplacement(false, false, 1);
 }
-// Verify placement retries and route retries after an occupied Takeoff is refused.
+// Retry a refused Takeoff at the same site, at a new site and with only one permitted move.
 // Called by runRoutingEngineRegression() for 8.18_moving_trunks_retry_rejected_preemption.
 
 } // namespace routing_engines

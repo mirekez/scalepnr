@@ -12480,8 +12480,6 @@ bool RouteDesign::driverMoving(
                 });
             if (current_site && tried_current_site)
                 return false;
-            if (!current_site && placements_left)
-                --*placements_left;
             ReachedDriverPlacement candidate{selected_resource, selected_pos, selected_placements,
                                              trunk, grounding, fixed_scan, rejected_grounding_cuts,
                                              local, wider, can_move_sink, current_site && !trunk.used_fixed_takeoff};
@@ -12506,6 +12504,11 @@ bool RouteDesign::driverMoving(
             const bool installed = driverMoving(task, fail_reason, released_prefixes, &moved,
                 candidate_retryable, sink_move, incident, false, placement_search, candidate_trace,
                 nullptr, nullptr, nullptr, &candidate);
+            // A refused replacement restores the original driver. The scan still
+            // spends its states and records this site, but no move was published.
+            // Charge a published move even if its incident connections fail later.
+            if (moved && placements_left)
+                --*placements_left;
             if (source_moved)
                 *source_moved |= moved;
             if (installed && (!finish_candidate || !reconnect_driver_inputs))
@@ -12552,7 +12555,7 @@ bool RouteDesign::driverMoving(
             }
             return finished_reached_driver;
         };
-        // Install the reached driver without taking input ownership away from an enclosing move.
+        // Install the reached driver and count a relocation only once its trunk is leased.
         // Called by the physical Takeoff and local Grounding candidate probes.
 
         struct CandidatePosition
@@ -15281,7 +15284,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Prove Takeoffs under the placement policy and finish the driver inputs owned by this call.
+// Prove Takeoffs, account for installed driver placements and finish inputs owned by this call.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

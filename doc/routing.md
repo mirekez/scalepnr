@@ -1030,6 +1030,10 @@ held or fixed. If that proof exhausts, the request starts the full driver
 search. After a published sink fails to connect its incident
 routes, the same request selects a different sink placement and continues
 from that Grounding with its remaining driver placement allowance.
+Charge a driver move when the new placement and its trunk are installed.
+A failed replacement proof restores the driver and leaves the rejected
+site in the tried set. The search still spends its scan and proof budgets.
+A published move counts even if a later input or output fails.
 A driver rollback keeps exact refused routes for their slots while the sink
 stays fixed. A failed fixed sink retrace restores the previous placement
 and returns to the Forward arrival that reached the candidate.
