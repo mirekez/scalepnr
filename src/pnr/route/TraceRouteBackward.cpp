@@ -1198,8 +1198,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
                 untried_direct_arrivals.clearBit(dst);
                 const size_t hops_left = limit - depth;
-                // Reserve work for siblings once. Deeper choices draw from the active branch's share.
-                const bool share_retained_work = !retained_branch_has_work_share &&
+                // Reserve work for later predecessors on large branches. Once the active branch
+                // has only one short trace left, let deeper forks spend it without subdividing again.
+                const bool share_retained_work =
+                    (!retained_branch_has_work_share || remaining_expansions > route_detail::fixed_trace_budget) &&
                     remote_retained && !retained_dst && hops_left > 1 &&
                     untried_direct_arrivals != NodeMask{} && remaining_expansions > hops_left;
                 const size_t branch_allowance = share_retained_work
@@ -1326,7 +1328,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs within the held or retained corridor and continue after a refused candidate.
+// Search incoming JUMPs and reserve work for alternatives without repeatedly splitting short traces.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
