@@ -1716,6 +1716,14 @@ starts.
    input, prefer moving a sink with only the requested signal input if
    the driver has other signal inputs. Their distance does not matter.
    A moved sink must still reconnect its controls and output branches.
+   For endpoints within five Tiles, also compare their longest other
+   input distances. Use Manhattan distance between placed cells. Prefer
+   moving the sink if it has other ordinary inputs, the driver has at
+   least as many and none completed, and the driver has inputs both
+   inside and outside the five-Tile range. For this choice the longest
+   driver input must exceed the longest sink input by more than the
+   distance between the endpoints. Reconnect any displaced sink inputs
+   and outputs in the same request.
    At a reached Crossbar, test legal resource positions for the source's strict
    packing cluster. Packing includes connectivity and shared control-pin
    compatibility. `routeOutTry()` checks local takeoff availability for the

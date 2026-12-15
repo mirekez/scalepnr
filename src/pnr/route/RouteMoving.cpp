@@ -11946,6 +11946,8 @@ bool RouteDesign::routeWithDriverMoving(
                 {
                     size_t complete = 0;
                     size_t other = 0;
+                    int farthest = 0;
+                    bool any_nearby = false;
                     bool all_nearby = true;
                 };
                 const Coord driver_at = task.from->tile->coord;
@@ -11965,8 +11967,12 @@ bool RouteDesign::routeWithDriverMoving(
                         const bool placed = input.from && input.from->tile.peer;
                         // An unknown source cannot establish that the sink is isolated.
                         const Coord at = placed ? input.from->tile->coord : sink_at;
-                        cost.all_nearby &= placed && cell.tile.peer &&
+                        if (placed && cell.tile.peer)
+                            cost.farthest = std::max(cost.farthest, routeDistance(at, cell.tile->coord));
+                        const bool close = placed && cell.tile.peer &&
                             withinSearchWindow(at, cell.tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                        cost.any_nearby |= close;
+                        cost.all_nearby &= close;
                         if (&cell == task.to)
                         {
                             sources.minimum.x = std::min(sources.minimum.x, at.x);
@@ -11991,7 +11997,13 @@ bool RouteDesign::routeWithDriverMoving(
                 // On the same Tile a sink with only the requested signal input
                 // can move without reconnecting the driver's distant inputs.
                 const bool single_input_same_tile = driver_at == sink_at && !sink.other;
-                if ((driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
+                // Preserve a nearby input when moving the driver would also require
+                // reconnecting a longer input than any of the sink's other inputs.
+                const bool distant_driver_input = !driver.complete && sink.other && driver.other >= sink.other &&
+                    driver.any_nearby && !driver.all_nearby && withinSearchWindow(driver_at, sink_at, nearby) &&
+                    driver.farthest > sink.farthest + routeDistance(driver_at, sink_at);
+                if (distant_driver_input ||
+                    (driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
                     (!driver.complete && !sink.complete && driver.other > sink.other &&
                      (nearby_inputs || isolated_sink || single_input_same_tile)))
                 {
