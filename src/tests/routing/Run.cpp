@@ -338,6 +338,7 @@ void case8146();
 void case8147();
 void case8148();
 void case8149();
+void case8150();
 void case91();
 void case92();
 void case101();
@@ -690,6 +691,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.147_moving_changes_site_before_displacing_high_fanout_sink", case8147},
         Test{"8.148_moving_finishes_only_site_before_displacing_downstream_tree", case8148},
         Test{"8.149_moving_preserves_site_after_reconnecting_a_sibling", case8149},
+        Test{"8.150_moving_tests_high_fanout_sink_before_moving_siblings", case8150},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

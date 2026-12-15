@@ -687,7 +687,8 @@ struct RouteDesign
     // Let a placement search try another site before displacing a large downstream tree.
     // Called by moveSinkAndReconnect() and the three-argument rerouteMovedOutputs().
     bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
-                             MovingConnectionFailure &failure, bool *retry_placement);
+                             MovingConnectionFailure &failure, bool *retry_placement,
+                             bool prioritize_large_sinks);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
     // Used in 6.2_finish_retained_gap.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
     // Report unsuccessful whole-connection attempts without treating them as complete.

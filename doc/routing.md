@@ -272,9 +272,16 @@ for the active connection.
   The count only orders the search. A pin with no free direct DST can
   still use a JOINT, LOCAL or a compatible shared path.
   When rebuilding outputs of one physical driver with no surviving exit,
-  order the sinks by distance from that driver. Keep that order if any
-  sink is within the direction-switch distance. For at least 16 outputs
-  with all endpoints placed and no nearby sink, connect the sink nearest
+  order the sinks by distance from that driver.
+  For fewer than 16 outputs during destination placement, check whether
+  the triggering pin is the only ordinary input to reconnect. If so,
+  try sinks that drive at least 16 loads on a port first. Preserve
+  distance order within both groups. Testing these sinks early leaves
+  the driver free to try a different site before a sibling has moved.
+  With other ordinary inputs to restore, keep the distance order.
+  For at least 16 outputs, keep the distance order if any sink is
+  within the direction-switch distance. With all endpoints placed
+  and no nearby sink, connect the sink nearest
   their mean Tile coordinates first. Round down and use Manhattan
   distance. Break ties by driver distance and then original order.
   This first trunk can provide branch points that a short connection
