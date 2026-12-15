@@ -1555,6 +1555,11 @@ After a retained branch fails,
 check a separate free Forward Takeoff within the mapped driver's corridor.
 Its search must reach the output LOCAL through free resources. Reaching a
 leased retained DST only establishes a possible branch from that DST.
+For a remote held trunk with no retained route, share the wider free
+search allowance between tracing backward from the input and forward
+from the placed driver. The forward trace uses the work left when the
+backward trace fails. Both traces honor the same Tile corridor, visit
+limits and packed reservations.
 
 ## Constant Routing
 
