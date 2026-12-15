@@ -1625,8 +1625,10 @@ starts.
    first if moving the driver would disconnect at least as many inputs,
    with a minimum of two. Exclude clocks and distributed constants.
    A large tree gets the same preference regardless of its inputs.
-   If no alternative works, the last placement can still move the driver
-   and reconnect its inputs within the same call.
+   Apply this choice both when Moving follows a Fanout forward and when
+   Moving Trunks relocates a sink and reconnects its remaining inputs.
+   If there is no other site, reconnect at the current site with driver
+   relocation enabled. Complete the displaced routes in the same call.
    If the trunk uses the current driver placement and neither endpoint moved,
    an untouched input with an unstarted Fanout keeps its original request.
 6. Return success only after the moved cluster's inputs and affected outputs are complete.

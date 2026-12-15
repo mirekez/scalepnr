@@ -11559,7 +11559,7 @@ bool RouteDesign::routeWithDriverMoving(
     // Run one driver search policy and finish the placed route or incident work it returns.
     // Called by the current-site probe and by the route rooted at each sink placement.
 
-    const auto reconnect_sink = [&]
+    const auto reconnect_sink = [&](bool *retry_sink)
     {
         MovedRouteConnections incident;
         std::vector<rtl::Inst *> protected_sinks;
@@ -11581,7 +11581,7 @@ bool RouteDesign::routeWithDriverMoving(
 
         MovingConnectionFailure current_failure;
         bool connected = moveInputSources(incident.inputs, fail_reason, current_failure,
-                                          true, sink_move.displaced_outputs);
+                                          true, sink_move.displaced_outputs, retry_sink);
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, incident.inputs);
@@ -11593,8 +11593,8 @@ bool RouteDesign::routeWithDriverMoving(
                                            incident.inputs, sink_move.displaced_outputs);
         return connected;
     };
-    // Finish a moved sink's incoming and outgoing connections at its published placement.
-    // Called after the backward search connects the trigger at that sink.
+    // Reconnect a trunk sink, allowing another site before displacing a shared input driver.
+    // Called by route_from_grounding() on a connected placement and when no alternate site exists.
     // Each moved member has its own input bindings and placement protection.
 
     const auto route_from_grounding = [&](const auto &self) -> bool
@@ -11605,9 +11605,11 @@ bool RouteDesign::routeWithDriverMoving(
         if (stop_candidates || sink_move.members.empty() || route_stage_failed)
             return connected;
 
-        if (connected && reconnect_sink())
+        bool retry_sink = false;
+        const bool can_try_another = allow_sink_move && placements_left && routeSearchHasStackRoom();
+        if (connected && reconnect_sink(can_try_another ? &retry_sink : nullptr))
             return true;
-        if (!allow_sink_move || !placements_left || routeStageSearchCancelled() || !routeSearchHasStackRoom())
+        if (!can_try_another || routeStageSearchCancelled())
             return false;
 
         canonicalizeRouteTaskSource(task);
@@ -11616,7 +11618,7 @@ bool RouteDesign::routeWithDriverMoving(
         const auto previous_sink = std::pair{task.to->tile.peer, task.to->pos};
         if (!moveTrunkSink(*this, task, sink_move) ||
             previous_sink == std::pair{task.to->tile.peer, task.to->pos})
-            return false;
+            return retry_sink && !routeStageSearchCancelled() && reconnect_sink(nullptr);
 
         last_placement_trace.clear();
         rememberFailureDecision(std::format(
@@ -11625,7 +11627,7 @@ bool RouteDesign::routeWithDriverMoving(
             previous_sink.second, task.to->coord.x, task.to->coord.y, task.to->pos));
         return self(self);
     };
-    // Continue only from a different published sink when its predecessor cannot finish the trunk.
+    // Try another trunk sink placement before moving a shared driver, then finish the last available site.
     // Called after the one-time driver probe and recursively for the next sink's Grounding.
 
     bool completed = probe_current_site && trace_driver(DriverPlacementSearch::current_site_probe);
@@ -11691,7 +11693,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Preserve routed branches on feedback loops and finish all connections affected by a move.
+// Preserve feedback branches and shared input trees while completing a moved trunk and its connections.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
