@@ -11473,9 +11473,12 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         }
         if (needs_child_moves)
         {
-            if (probe == MovingForwardProbe::before_endpoint_relocation &&
-                route_preemption_enabled && reconnectPlacedConnection(output, MovingForwardProbe::normal,
-                                                                      &failure, needs_child_moves))
+            // This pass holds the output sink in place. Use the held endpoint
+            // allowance for its last Fanout attempt so the enclosing move can
+            // still try another placement or reconnect with its neighbors free.
+            if (probe == MovingForwardProbe::before_endpoint_relocation && route_preemption_enabled &&
+                reconnectPlacedConnection(output, MovingForwardProbe::protected_endpoint,
+                                          &failure, needs_child_moves))
             {
                 ++index;
                 continue;

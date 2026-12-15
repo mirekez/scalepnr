@@ -456,6 +456,11 @@ already reached by the first direction.
 > > > For a trunk, allow 4,000 states each for free and occupied paths after
 > > > the forward and mapped Takeoff checks. For a Fanout, allow 16,384
 > > > states for free paths and normally 8,000 for occupied paths.
+> > > During the pass that holds neighboring cells in place, use the held
+> > > endpoint limit of 32,768 forward states for the final Fanout retry.
+> > > This leaves time for another placement or for moving the sink in
+> > > the recursive pass. A retry after sink relocation fails still uses
+> > > the ordinary connection search.
 > > >
 > > > > ###### First and subsequent rebuilt siblings
 > > > >

@@ -362,6 +362,7 @@ void case8169();
 void case8170();
 void case8171();
 void case8172();
+void case8173();
 void case91();
 void case92();
 void case101();
@@ -738,6 +739,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.170_moving_preserves_distant_input_of_nearby_driver", case8170},
         Test{"8.171_moving_bounds_driver_sites_by_its_input_sources", case8171},
         Test{"8.172_moving_checks_packed_driver_grounding_before_relocation", case8172},
+        Test{"8.173_moving_bounds_fanout_retries_while_holding_neighbors", case8173},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
