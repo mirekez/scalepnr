@@ -155,13 +155,11 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     {
         require(route.source_tile == &mesh.tile(driver) && route.takeoff_needs_preemption,
                 "the reached path must require a replacement at the fixed driver");
-        ++refused_replacements;
+        require(++refused_replacements == 1, "retried the same rejected Takeoff at a fixed site");
         return false;
     };
     const pnr::TraceRouteBackward::ReachedDriver refuse_driver{refuse_replacement};
-    const pnr::BackwardTakeoffCancel stop_after_refusal = [&] { return refused_replacements != 0; };
     const pnr::TracePathLeases leases{nullptr, [] {}, [] { return true; }};
-    endpoints.search_cancel = &stop_after_refusal;
     trace.accept_route = nullptr;
     trace.try_reached_driver = &refuse_driver;
     trace.fixed_driver_retrace = true;
@@ -171,10 +169,25 @@ static void checkRejectedTakeoffKeepsFixedDriver()
             "the fixed Takeoff must reach its replacement proof and be rejected");
     require(trace.fixed_driver_position == driver && trace.fixed_driver_tiles.size() == starts.size(),
             "rejecting the fixed driver's replacement discarded its placement and corridor");
+
+    unsigned placement_attempts = 0;
+    const auto try_next_slot = [&](const pnr::BackwardTakeoffRoute &)
+    {
+        return ++placement_attempts == 2;
+    };
+    // Model an open placement with a rejected slot followed by a legal one.
+    // Called by acceptReachedDriver() through the open Takeoff callback.
+    const pnr::TraceRouteBackward::ReachedDriver open_driver{try_next_slot};
+    trace.fixed_driver_retrace = false;
+    trace.try_reached_driver = &open_driver;
+    require(trace.tryBlockedTakeoff(mesh.tile(sink), landing_node, driver, index, result,
+                                    ingress, nullptr, nullptr, &incoming.front(), &leases) &&
+                placement_attempts == 2,
+            "a rejected slot suppressed the second placement in the open driver search");
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Check that rejecting a path or its fixed driver replacement preserves the mapped Takeoff.
+// Keep the mapped driver after refusal and retry a slot only during open placement.
 // Called by case12() after the reverse transit cases.
 
 // Verify angle-ranked ingress and bounded handling of busy reverse arrivals.

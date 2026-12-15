@@ -361,7 +361,10 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
     if (RouteSearchBudget::expired(budget))
         return false;
     const bool accepted = trace_leases->withLiveLeases([&] { return (*try_reached_driver)(route); });
-    retry_position = !accepted && trace_leases->available && !docking->searchStopped();
+    // Only an open placement search can offer another slot for this Takeoff.
+    // A fixed retrace must advance to the next path after a rejected lease.
+    retry_position = !accepted && !fixed_driver_retrace && trace_leases->available &&
+                     !docking->searchStopped();
     if (!accepted && !fixed_driver_retrace)
     {
         // An attempted placement can move the driver away from its original Takeoff.
@@ -371,7 +374,7 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
 
     return accepted;
 }
-// Finish a reached route and discard the old Takeoff if a rejected relocation may have moved the driver.
+// Offer the reached path once at a fixed site or retry another slot during open placement.
 // Called by next() and tryBlockedTakeoff().
 
 bool TraceRouteBackward::tryBlockedTakeoff(

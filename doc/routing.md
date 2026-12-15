@@ -1022,7 +1022,10 @@ retained first arrival can reach that continuation. The fixed-site retrace
 proves occupied endpoint replacements while its own search is active. A
 refused replacement returns to another path within that allowance. If the
 fixed retrace exhausts its paths, the enclosing trace resumes at its reached
-driver candidate. The placement scan and fixed retrace each keep separate free
+driver candidate. Only an open placement search may retry the same
+Takeoff at another slot. During a fixed retrace, a refused Takeoff must
+advance to a different path because the driver cannot change slots.
+The placement scan and fixed retrace each keep separate free
 and occupied search allowances across driver placements for the same sink.
 Once fixed occupied Grounding work is exhausted, the placement search skips
 new driver sites that would require it for a retrace. Free arrivals, fixed-driver
