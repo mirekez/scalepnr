@@ -12199,14 +12199,16 @@ bool RouteDesign::driverMoving(
         const bool after_sibling = placement_search == DriverPlacementSearch::displaced_fanout_after_sibling;
         const bool displaced_probe = after_sibling ||
             placement_search == DriverPlacementSearch::displaced_fanout_probe;
-        // Even a single output can lead to a large tree of recursive relocations.
-        // Give its input the full occupied Grounding search before moving this sink.
+        // A single downstream route can justify a longer proof for the first sibling.
+        // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
+        constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;
+        const size_t minimum_downstream_sinks = after_sibling ? large_fanout : 1;
         const bool preserve_fanouts = displaced_probe && task.to &&
-            std::ranges::any_of(task.to->conns, [](rtl::Conn &port)
+            std::ranges::any_of(task.to->conns, [minimum_downstream_sinks](rtl::Conn &port)
             {
                 return port.port_ref.peer && port.port_ref->type == rtl::Port::PORT_OUT &&
                        !port.port_ref->is_global && !port.peer &&
-                       !rtl::Conn::getSinks(port).empty();
+                       rtl::Conn::getSinks(port).size() >= minimum_downstream_sinks;
             });
         if (displaced_probe)
         {

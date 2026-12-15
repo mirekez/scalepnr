@@ -242,9 +242,11 @@ for the active connection.
   trace backward from Grounding before relocating a movable sink.
   Keep both endpoints fixed during this probe. With preemption enabled,
   allow 16,384 states for free paths and normally 8,000 for occupied paths.
-  If the sink has a connected nonglobal output, allow 32,768 occupied
-  states. Even a single downstream connection can force a second cell
-  to move and displace a whole tree farther along the route.
+  For the first rebuilt sibling, allow 32,768 occupied states if the sink
+  drives any nonglobal connection. Even a single downstream connection can
+  force a second cell to move. Once the same physical output has rebuilt a
+  sibling, use that allowance only for a sink with at least 16 downstream
+  connections on one output.
   Keep the initial occupied Takeoff attempt within 8,000 so that it
   cannot exhaust the Grounding allowance. When an occupied incoming
   JUMP requires both SRC and DST, allow 16,384 states for its first
