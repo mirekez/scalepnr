@@ -720,9 +720,10 @@ every retained origin.
 For remote retained Grounding, check a connected retained DST first.
 Otherwise, start with the free direct predecessor whose live incoming JUMP
 brings the search closest to the retained origin. Leave part of the search
-allowance for other direct predecessors of the same SRC. Charge each attempt
-to its root. Try paths of up to eight JUMPs from the selected ingress before
-deepening, within the same ingress timer and search allowance.
+allowance for other direct predecessors of the same SRC. All deeper choices
+in the active branch draw from the same share. Charge the work spent to the
+root. Try paths of up to eight JUMPs from the selected ingress before deepening,
+within the same ingress timer and search allowance.
 At the hop limit, skip a Crossbar without a retained DST before tracing
 its internal paths. If the Crossbar has a retained DST, skip arrivals
 that cannot end the route there. A deeper pass can still use those
