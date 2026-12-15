@@ -4743,6 +4743,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Check short detours only when the sink's Grounding range is within reach.
         constexpr int short_trunk_hops = 4;
         const bool displaced_output_trunk = forward_probe == MovingForwardProbe::displaced_output_trunk;
+        const bool nearby_displaced_trunk = displaced_output_trunk && !task.fanout &&
+            anchors.empty() && single_remote_connection &&
+            withinSearchWindow(source_crossbar->coord, targets.front()->coord,
+                               2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
         const bool distant_placed_trunk = (routing_trunk || displaced_output_trunk) &&
             !task.fanout && anchors.empty() &&
             has_relocation_fallback && !protected_endpoint && single_remote_connection &&
@@ -4888,6 +4892,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
+        // Try the known wider first JUMP before moving this trunk's nearby sink.
+        if (nearby_displaced_trunk && !result.success && !result.timed_out &&
+            !free_source_disconnected && !stop_trace())
+            try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         if (distant_placed_trunk && !result.success && !result.timed_out &&
             !free_source_disconnected && docking_expansions && !stop_trace())
         {
