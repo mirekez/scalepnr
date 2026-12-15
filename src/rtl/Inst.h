@@ -46,8 +46,9 @@ struct CombStats
 
 struct OutlineInfo
 {
-    float x;
-    float y;
+    // Generated cells can be routed and saved before they receive an outline position.
+    float x = -1;
+    float y = -1;
     bool fixed = false;
 };
 
