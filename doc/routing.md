@@ -247,6 +247,8 @@ for the active connection.
   This lets the first pass use an occupied path with proven replacements
   without relocating the driver. If no placement completes and an incident
   connection needs a neighbor to move, restart from the original heading.
+  After that start, a change of trunk Grounding uses the driver's live
+  placement for the next Takeoff probe.
   In the second pass, try each incident connection at its placed endpoints
   before recursively moving its upstream driver or downstream sink.
   Each pass has the ordinary search limits and both use the original
