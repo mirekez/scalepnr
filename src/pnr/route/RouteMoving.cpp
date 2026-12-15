@@ -2754,7 +2754,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     // Prove a suffix from the exact landing before cutting an occupied Takeoff.
     // Called for retained branches and mapped driver LOCALs in traceMovingConnection().
-    auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result, bool direct_probe)
+    auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result,
+                           bool direct_probe, bool wider_corridor = false)
     {
         if (!router.route_preemption_enabled || !router.canCutRoutes() ||
             (forward_expansion_limit && !forward_expansions_left))
@@ -2775,7 +2776,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             return false;
         }
         const RouteTaskTiming timing("occupied Takeoff", task.net_name);
-        const bool direct_grounding_only = direct_probe || needs_direct_takeoff();
+        const bool direct_grounding_only = direct_probe || (!wider_corridor && needs_direct_takeoff());
         if (!direct_probe && direct_grounding_only && !starts.empty())
             connection_event(std::format(
                 "CONNECTION_LIMIT phase=occupied_takeoff reason=local_grounding_component net=\"{}\"",
@@ -2788,14 +2789,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         suffix.docking = &docking;
         suffix.engine = RouteSearchEngine::moving_destination;
         suffix.max_hops = fixed_trace_budget;
+        if (wider_corridor)
+            suffix.overshoot.tiles = held_route_overshoot_tiles;
         size_t work_limit = forward_expansion_limit ? forward_expansions_left : suffix.max_expansions;
-        if (reconnecting_moved_output && !direct_grounding_only && all_starts_remote(starts))
+        if (wider_corridor || (reconnecting_moved_output && !direct_grounding_only && all_starts_remote(starts)))
             work_limit = std::min(work_limit, initial_moving_placement_states);
         size_t work_used = 0;
         size_t disconnected_arrivals = 0;
         for (bool short_probe : {true, false})
         {
-            if (short_probe && direct_grounding_only)
+            if (short_probe && (direct_grounding_only || wider_corridor))
                 continue;
             for (size_t anchor = 0; anchor < starts.size(); ++anchor)
             {
@@ -2805,24 +2808,25 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 const auto [tile, node, type] = starts[anchor];
                 if (type == fpga::CB_NODE_DST && !router.fanout_preemption_enabled)
                     continue;
-                docking.approach = [&reverse_on_approach, short_probe, origin = tile->coord](
-                    Tile &reached, fpga::CBNodeNameType kind, int entry, std::vector<Wire> &path)
-                {
-                    return reverse_on_approach(reached, kind, entry, path, short_probe, &origin);
-                };
-                // Keep the occupied Takeoff's original corridor in reverse Grounding.
-                // Called by TraceRouteForward as the proved suffix approaches the sink.
+                if (!wider_corridor)
+                    docking.approach = [&reverse_on_approach, short_probe, origin = tile->coord](
+                        Tile &reached, fpga::CBNodeNameType kind, int entry, std::vector<Wire> &path)
+                    {
+                        return reverse_on_approach(reached, kind, entry, path, short_probe, &origin);
+                    };
+                // Use the ordinary reverse Grounding in its own corridor and trace wider suffixes forward.
+                // Called by TraceRouteForward as an ordinary Takeoff approaches the sink.
                 if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
                         sink_aim, [&](const Wire &takeoff, Tile &landing)
                         {
                             const bool needs_terminal_landing = direct_grounding_only ||
-                                tile->cb.src_deadend.nodes.testBit(takeoff.jump);
+                                (!wider_corridor && tile->cb.src_deadend.nodes.testBit(takeoff.jump));
                             if (work_used >= work_limit || replacement_unavailable() ||
                                 (suffix.cancelled && !suffix.budget_exhausted) ||
                                 (needs_terminal_landing &&
                                  std::ranges::find(targets, &landing) == targets.end()))
                                 return false;
-                            if (!direct_grounding_only && tile == checked_takeoff_source &&
+                            if (!wider_corridor && !direct_grounding_only && tile == checked_takeoff_source &&
                                 type == CB_NODE_LOCAL &&
                                 takeoff_suffix_revision == fpga::routeMutationRevision())
                             {
@@ -4774,10 +4778,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         const bool immediate_source_probe = immediate_source_only ||
             (reconnecting_moved_input && placed_grounding == PlacedGrounding::disconnected);
-        if (!result.success && protected_endpoint && !task.fanout && anchors.empty() &&
-            single_remote_connection && forward_expansions_left && !stop_trace() &&
-            !withinSearchWindow(source_crossbar->coord, targets.front()->coord,
-                                2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+        const bool remote_held_trunk = protected_endpoint && !task.fanout && anchors.empty() &&
+            single_remote_connection && !withinSearchWindow(source_crossbar->coord, targets.front()->coord,
+                                                           2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
+        if (!result.success && remote_held_trunk && forward_expansions_left && !stop_trace())
         {
             auto &target = *targets.front();
             auto index = router.backwardResolveIndex(target.coord, radius);
@@ -4859,9 +4863,19 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     ? MappedTakeoffProbe::wider_after_probe : MappedTakeoffProbe::prefer_wide);
             // A physical exit into the sink Crossbar can Ground without
             // spending the forward work needed for a remote suffix.
-            if (!result.success && can_continue_takeoff &&
-                !try_takeoff(source_starts, result, true) && !needs_direct_takeoff())
-                try_takeoff(source_starts, result, false);
+            if (!result.success && can_continue_takeoff)
+            {
+                if (!try_takeoff(source_starts, result, true) && !needs_direct_takeoff())
+                    try_takeoff(source_starts, result, false);
+                if (!result.success && remote_held_trunk && forward_expansions_left && !stop_trace())
+                {
+                    const auto before = forward_expansions_left;
+                    const bool joined = try_takeoff(source_starts, result, false, true);
+                    connection_event(std::format(
+                        "CONNECTION_END phase=source_wider_occupied_takeoff net=\"{}\" states_used={} success={}",
+                        task.net_name, before - forward_expansions_left, joined));
+                }
+            }
         }
     }
 
