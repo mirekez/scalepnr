@@ -11807,9 +11807,9 @@ bool RouteDesign::routeWithDriverMoving(
                 });
             };
             // Count ordinary inputs whose complete routes could be lost on relocation.
-            // Called by routeWithDriverMoving() for the two endpoints of a nearby trunk.
+            // Called by routeWithDriverMoving() for the nearby sink and the driver's placement owner.
             // Each input has its own binding and completion state.
-            const auto driver_inputs = completed_inputs(*task.from);
+            const auto driver_inputs = completed_inputs(*movingSourcePlacementOwner(task.from));
             if (driver_inputs > 0 && driver_inputs > completed_inputs(*task.to))
             {
                 sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
@@ -11863,7 +11863,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Keep a reached trunk at the original driver while finishing its affected connections.
+// Finish the trunk and its affected connections, counting the moved driver's inputs when comparing nearby endpoints.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 

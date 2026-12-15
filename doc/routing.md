@@ -1622,7 +1622,11 @@ starts.
    to a parent must not repeat its earlier placement probes. Keep all blocked
    arrivals encountered during free tracing, because a protected first owner
    must not hide another eligible transit edge.
-3. At a reached crossbar, test legal resource positions for the source's strict
+3. For a nearby trunk, try moving the sink first if relocating the driver
+   would disconnect more completed ordinary inputs. If a generated output
+   adapter drives the trunk, count the inputs of the cell that owns its
+   placement and feeds it through a dedicated connection.
+   At a reached Crossbar, test legal resource positions for the source's strict
    packing cluster. Packing includes connectivity and shared control-pin
    compatibility. `routeOutTry()` checks local takeoff availability for the
    connected outputs, including the selected trunk's exact SRC. It must not

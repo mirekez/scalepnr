@@ -324,6 +324,7 @@ set(routing_engine_cases
     8.140_moving_traces_from_driver_after_grounding_refusal
     8.141_moving_preserves_eight_branches_before_retrying_sink
     8.142_moving_keeps_reached_driver_for_distant_input
+    8.143_moving_preserves_driver_inputs_behind_adapter
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
