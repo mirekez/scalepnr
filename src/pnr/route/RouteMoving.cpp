@@ -11118,13 +11118,18 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                     if (binding.to != driver || !binding.from || netBindingIsVoid(*net, binding))
                         continue;
                     const auto *route = fpga::routeBindingStorage(binding);
-                    if (route && routeIsComplete(*route) && ++connected == std::max<size_t>(2, inputs.size()))
+                    if (!route || !routeIsComplete(*route))
+                        continue;
+                    // Moving this driver would also disconnect a branch of
+                    // a source that the current input transaction protects.
+                    if (preemption_protected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port)) ||
+                        ++connected == std::max<size_t>(2, inputs.size()))
                         return true;
                 }
             }
             return false;
         };
-        // Decide whether moving this input driver would displace a shared tree and multiple inputs.
+        // Prefer another site before disconnecting protected branches or several routed inputs.
         // Called by moveInputSources() after reconnection at the existing placement fails.
         // Each physical binding has independent route storage and completion state.
         if (retry_placement && newly_placed && input.fanout && input.from &&
@@ -11161,7 +11166,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease input Groundings, reconnect held outputs and preserve routed inputs of shared drivers.
+// Lease input Groundings and preserve shared sources while reconnecting inputs and held outputs.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 

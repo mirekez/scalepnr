@@ -1626,6 +1626,9 @@ starts.
    input routes with the inputs being reconnected here. Try another site
    first if moving the driver would disconnect at least as many inputs,
    with a minimum of two. Exclude clocks and distributed constants.
+   Even one routed input is enough when its source port is protected
+   by an active input connection. Moving that driver would disconnect
+   another branch of the same source during this move.
    A large tree gets the same preference regardless of its inputs.
    Apply this choice both when Moving follows a Fanout forward and when
    Moving Trunks relocates a sink and reconnects its remaining inputs.
