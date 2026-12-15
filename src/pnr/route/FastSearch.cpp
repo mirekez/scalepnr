@@ -697,10 +697,12 @@ bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_d
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
 // Exclude live LOCAL leases and mapped input reservations from transit.
-// Called by TraceRouteForward::next(), TraceRouteBackward::next() and GAP search.
-// Each packed input contributes its own reserved LOCAL node number.
+// Called by forward and backward tracing, Moving and the free-transit helpers.
+// Each packed input contributes a numeric LOCAL in the sparse reservation map.
 NodeMask blockedTransitLocals(fpga::Tile &tile)
 {
+    if (!tile.input_joint_reservations_initialized)
+        fpga::packedInputJointReservations(tile);
     NodeMask blocked = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
     for (const auto &reservation : tile.input_local_reservations)
         blocked.setBit(reservation.first);
