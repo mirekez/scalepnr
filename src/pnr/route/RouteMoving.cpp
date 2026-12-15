@@ -12295,8 +12295,10 @@ bool RouteDesign::driverMoving(
         const bool keep_driver_placement = !reconnect_driver_inputs || required_by_enclosing_move;
         const bool fixed_cluster_member = std::ranges::any_of(cluster, [](const rtl::Inst *member)
         {
-            return member->outline.fixed;
+            return member->outline.fixed && !member->pnr_completed && !member->pnr_reopened;
         });
+        // Apply the same distinction between fixed and previously admitted placements as moveTrunkSink().
+        // Called when driverMoving() selects a search for the current driver cluster.
         const bool fixed_driver = keep_driver_placement || fixed_cluster_member;
         const bool after_sibling = placement_search == DriverPlacementSearch::displaced_fanout_after_sibling;
         const bool displaced_probe = after_sibling ||

@@ -1111,6 +1111,11 @@ remain constrained. Moving selects a packable location along angle-guided
 tracing, then routes the moved cell's inputs by recursively moving their
 sources. It does not prove input routability with a separate broad search
 before selecting the location.
+An outline freeze alone does not make the driver a fixed endpoint for the
+backward search. A driver marked `pnr_completed` or `pnr_reopened` can
+also try a different position on its current Tile. A fixed member without
+either flag still prevents the cluster from changing lanes. An enclosing
+move that requires the existing driver placement still takes precedence.
 A committed move clears `pnr_completed` and updates the placement target.
 A reopened cell retains its outline freeze and stays eligible for later Moving
 requests until the run reconnects its affected ordinary and protected clock routes.
