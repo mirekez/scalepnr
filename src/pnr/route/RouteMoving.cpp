@@ -1890,6 +1890,88 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
 // Find a free route between held placements using ranked recursive Grounding in the wider corridor.
 // Called by traceMovingConnectionImpl() before the remote placed output's forward scan.
 
+static NodeMask localTrunkOutputNodes(const Tile &crossbar, const Tile &resource,
+    const rtl::Inst &driver, const std::string &port, int position)
+{
+    if (!crossbar.cb_type || !resource.tile_type || !driver.cell_ref.peer || position < 0)
+        return {};
+    const auto &type = driver.cell_ref.peer->type;
+    const auto outputs = resource.getPinNodesForRouteType(type, port, position,
+        TILE_PIN_OUTPUT, crossbar.cb_type->name, crossbar.coord - resource.coord);
+    return outputs == NodeMask{} && resource.tile_type->pin_map.endpoint_route_refs.empty()
+        ? resource.getOutputPinNodes(type, port, position) : outputs;
+}
+// Resolve a same-Crossbar output LOCAL, including outputs that have only local connections.
+// Called by groundLocalTrunk() and traceMovingConnectionImpl().
+
+static bool replaceHeldLocalGrounding(RouteDesign &router, const RouteDesign::RouteTask &task,
+    Tile &tile, int source, const NodeMask &pins, std::vector<Wire> &path)
+{
+    const auto reserved_joints = packedInputJointReservations(tile, task.to, task.to_port);
+    const auto blocked_locals = blockedTransitLocals(tile);
+    const auto path_nodes = localSearch(tile, CB_NODE_LOCAL, NodeMask{0, 1} << source, pins,
+        [&](const LocalEndpointNode &node)
+        {
+            return node.type == CB_NODE_JOINT ? !reserved_joints.testBit(node.value)
+                : pins.testBit(node.value) || !blocked_locals.testBit(node.value);
+        });
+    // Find a typed local path while allowing unreserved JOINTs with replaceable owners.
+    // Called by localSearch() for each reachable LOCAL or JOINT.
+    if (path_nodes.size() < 2)
+        return false;
+
+    std::vector<RouteCutNode> cuts;
+    std::vector<Wire> candidate;
+    for (size_t index = 1; index < path_nodes.size(); ++index)
+    {
+        const auto [from_type, from] = path_nodes[index - 1];
+        const auto [to_type, to] = path_nodes[index];
+        if (to_type == CB_NODE_JOINT && tile.cb.joint_busy.nodes.testBit(to))
+            cuts.push_back({tile.coord, to_type, to});
+        auto &edge = candidate.emplace_back();
+        edge.type = Wire::WIRE_ROUTE_EDGE;
+        edge.from = edge.to = tile.coord;
+        edge.from_node_type = from_type;
+        edge.from_node = from;
+        edge.to_node_type = to_type;
+        edge.to_node = to;
+    }
+    if (cuts.empty() || !canPreemptDuringFocusedMove(router.moving_stage,
+            router.moving_focus_inst != nullptr, router.moving_trunks_stage))
+        return false;
+    const auto victims = findNetRouteCutVictims(cuts);
+    if (victims.empty() || std::ranges::any_of(victims, [&](const NetRouteRef &victim)
+        {
+            auto &net = *victim.net;
+            const auto &binding = net.routes[victim.binding_index];
+            return net.distributed_source || !net.routeCanBePreempted() ||
+                !binding.from || !binding.to || binding.route_name.empty() ||
+                preemptionOwnerIsCurrentTree(&net == task.net, sourceRouteKey(task.from, task.from_port),
+                                             sourceRouteKey(binding.from, binding.from_port)) ||
+                preemptionOwnerIsProtected(&router, net, binding) ||
+                !canPreemptMovingRoute(router.moving_stage,
+                    movingInstIsFinished(router.move_finished_insts, binding.from) ||
+                    movingInstIsFinished(router.move_finished_insts, binding.to)) ||
+                !canPreemptNetRouteFromNodes(net, victim.binding_index, cuts);
+        }))
+        return false;
+
+    candidate.front().local = source;
+    prependSourceEndpoint(candidate, *task.from, task.from_port);
+    auto &endpoint = candidate.emplace_back();
+    endpoint.type = Wire::WIRE_TILE_PIN;
+    endpoint.from = endpoint.to = tile.coord;
+    endpoint.local = path_nodes.back().value;
+    fillTilePinEndpoint(endpoint, *task.to, task.to_port, TILE_PIN_INPUT);
+    if (!commitPreparedRouteWithPreemption(candidate, cuts, [&]
+        { return router.replacePreemptedRoutes(task, cuts, candidate); }))
+        return false;
+    path = std::move(candidate);
+    return true;
+}
+// Reconnect held LOCAL endpoints after proving replacements for the occupied JOINTs on their exact path.
+// Called by traceMovingConnectionImpl() when a held sink shares the driver's Crossbar.
+
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -4793,6 +4875,33 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result_starts = &anchors;
             result_prefixes = &prefixes;
         }
+    }
+
+    if (!result.success && protected_endpoint && !task.fanout && anchors.empty() && targets.size() == 1 &&
+        allow_complete_victim && router.route_preemption_enabled && router.canCutRoutes() && !stop_trace() &&
+        Device::current().routeTile(*task.from->tile) == targets.front())
+    {
+        auto &tile = *targets.front();
+        const auto pins = placed_input_pins(tile);
+        const auto outputs = localTrunkOutputNodes(tile, *task.from->tile, *task.from, task.from_port, task.from->pos);
+        outputs.for_each_set_bit([&](int local)
+        {
+            if (stop_trace())
+                return true;
+            if (tile.cb.local_busy.nodes.testBit(local) || tile.isPinNodeLeased(local) ||
+                sourceLocalOwnedByDifferentEndpoint(tile, local, *task.from, task.from_port, task.net) ||
+                !replaceHeldLocalGrounding(router, task, tile, local, pins, result.fragments))
+                return false;
+            result.anchor = source_starts.size();
+            source_starts.emplace_back(&tile, local, CB_NODE_LOCAL);
+            source_prefixes.emplace_back(nullptr, 0);
+            result.success = suffix_leased = true;
+            result_starts = &source_starts;
+            result_prefixes = &source_prefixes;
+            return true;
+        });
+        // Offer each mapped LOCAL to the held input without requiring a JUMP from the driver.
+        // Called from traceMovingConnectionImpl() once the ordinary placed probes fail.
     }
 
     if (!result.success || result.fragments.empty())
@@ -11279,13 +11388,7 @@ static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
     const RouteDesign::RouteTask &task, int driver_pos, const NodeMask &pins,
     const NodeMask &reserved_joints, std::span<const fpga::ElementPackingChoice> placements)
 {
-    if (!resource.tile_type || !task.from->cell_ref.peer || driver_pos < 0)
-        return {};
-    const auto &cell_type = task.from->cell_ref->type;
-    NodeMask outputs = resource.getPinNodesForRouteType(cell_type, task.from_port, driver_pos,
-        fpga::TILE_PIN_OUTPUT, crossbar.cb_type->name, crossbar.coord - resource.coord);
-    if (outputs == NodeMask{} && resource.tile_type->pin_map.endpoint_route_refs.empty())
-        outputs = resource.getOutputPinNodes(cell_type, task.from_port, driver_pos);
+    const auto outputs = localTrunkOutputNodes(crossbar, resource, *task.from, task.from_port, driver_pos);
 
     const auto input = std::ranges::find_if(task.to->conns, [&](const rtl::Conn &conn)
     {
