@@ -33,7 +33,7 @@ void checkPlacementTimer(bool marked, bool log_decisions)
     }};
     // Finish at the exact available input LOCAL on the candidate Crossbar.
     // Passed to RouteEndpoints as the Moving Grounding callback.
-    endpoints.sink_probe_runs_nested_work = true;
+    endpoints.sink_probe_mode = pnr::RouteEndpoints::SinkProbeMode::nested;
     endpoints.inspect_ineligible_arrivals = marked;
     bool delayed = false;
     endpoints.placement_allowed = [&](Tile &tile)

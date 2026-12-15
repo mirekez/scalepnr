@@ -1216,7 +1216,12 @@ abandons the placement.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers
-the reversal. The reversed search can explore the fabric within its
+the reversal. For a placed input, try direct Grounding only on a Crossbar
+that maps that input. Check the distance to each mapped Crossbar before
+pausing the Forward timer to start reverse Grounding. These filters apply
+to the placed input trace and its occupied Takeoff suffix. The immediate
+Takeoff probe keeps its separate long-JUMP checks, and a movable endpoint
+can still inspect candidate placements. The reversed search can explore the fabric within its
 ordinary time, depth, state and visit limits.
 When fixed Takeoff fails after a JUMP, it skips other chains to the same
 SRC if that attempt never returned to the departure Crossbar. In that case

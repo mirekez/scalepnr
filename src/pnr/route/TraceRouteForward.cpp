@@ -543,7 +543,12 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     const bool terminal_within_bounds = !placement_bounds || placement_bounds->contains(tile.coord);
     const size_t before_terminal = fragments.size();
     const bool owned_landing = before_terminal && fragments.back().owns_landing;
-    while (terminal_within_bounds)
+    // A mapped input cannot Ground directly on a transit Tile. Avoid
+    // suspending the search timer for a callback that would return immediately.
+    const bool mapped = docking->sink_probe_mode == RouteEndpoints::SinkProbeMode::mapped_grounding;
+    const bool probe_terminal = terminal_within_bounds &&
+        (!mapped || std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
+    while (probe_terminal)
     {
         if (diagnostic &&
             ((type == fpga::CB_NODE_DST && docking->canProbeSink(tile, net_budget)) ||
@@ -585,14 +590,23 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         if (!retry_position)
             break;
     }
-    if (RouteSearchBudget::expired(net_budget))
+    // enterExpansion() already checks transit. Recheck after a terminal callback.
+    if (probe_terminal && RouteSearchBudget::expired(net_budget))
     {
         cancelled = true;
         return false;
     }
 
     // The caller checks its endpoint window before any fast exit is tried.
-    const auto approach = finishApproach(tile, type, arrival, terminal_only, cursor, net_budget);
+    const bool check_approach = !mapped || probe_terminal ||
+        std::ranges::any_of(docking->terminal_tiles, [&](const auto *target)
+        {
+            return target && withinSearchWindow(tile.coord, target->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        });
+    // Test each mapped sink independently before pausing for reverse Grounding.
+    // Called by next() on transit Tiles during a placed Forward trace.
+    const auto approach = check_approach ? finishApproach(tile, type, arrival, terminal_only, cursor, net_budget)
+                                         : RouteEndpoints::ApproachResult::continue_trace;
     if (approach == RouteEndpoints::ApproachResult::connected)
         return true;
     const bool only_mapped_landing = approach == RouteEndpoints::ApproachResult::failed &&
@@ -660,7 +674,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
          std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
     if (diagnostic)
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
-    auto *placement_budget = docking->sink_probe_runs_nested_work ? net_budget : nullptr;
+    auto *placement_budget = docking->sink_probe_mode == RouteEndpoints::SinkProbeMode::simple ? nullptr : net_budget;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
                                  size_t branch_end, bool exact_join_only = false,
                                  bool *retry_bridge = nullptr)
@@ -1003,7 +1017,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace angle-ranked exits and avoid repeating a Grounding that cannot depend on this departure.
+// Trace angle-ranked exits and probe mapped Grounding only where its direct or reverse search can start.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

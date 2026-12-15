@@ -2665,7 +2665,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         RouteEndpoints docking{probe, local_probe};
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
-        docking.sink_probe_runs_nested_work = true;
+        docking.sink_probe_mode = RouteEndpoints::SinkProbeMode::mapped_grounding;
         size_t nearby_limit = traced.max_expansions;
         if (forward_expansion_limit)
         {
@@ -2731,7 +2731,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             grounding.search_cancel = &stop_trace;
             grounding.terminal_tiles = targets;
             grounding.require_mapped_last_landing = true;
-            grounding.sink_probe_runs_nested_work = true;
+            grounding.sink_probe_mode = RouteEndpoints::SinkProbeMode::nested;
             grounding.approach = [&](Tile &arrival, CBNodeNameType, int, std::vector<Wire> &)
             {
                 using Result = RouteEndpoints::ApproachResult;
@@ -2791,7 +2791,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Called by TraceRouteForward::next() during the immediate Takeoff scan.
         nearby.search_cancel = &stop_trace;
         nearby.terminal_tiles = targets;
-        nearby.sink_probe_runs_nested_work = true;
+        nearby.sink_probe_mode = RouteEndpoints::SinkProbeMode::nested;
         nearby.allow_long_takeoff = short_trunk_takeoff || held_driver;
         // One-JUMP retained probes can finish only on a mapped input Crossbar.
         nearby.require_mapped_last_landing = !starts_at_driver_outputs && !nearby.allow_long_takeoff;
@@ -2961,7 +2961,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         RouteEndpoints docking{probe, local_probe};
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
-        docking.sink_probe_runs_nested_work = true;
+        docking.sink_probe_mode = RouteEndpoints::SinkProbeMode::mapped_grounding;
         TraceRouteForward suffix;
         suffix.docking = &docking;
         suffix.engine = RouteSearchEngine::moving_destination;
@@ -8465,7 +8465,7 @@ bool RouteDesign::sinkMoving(
             docking.terminal_tiles = fixed_targets;
             if (fixed_sink)
                 docking.fixed_sink_position = aim;
-            docking.sink_probe_runs_nested_work = true;
+            docking.sink_probe_mode = RouteEndpoints::SinkProbeMode::nested;
             auto placement_resource = [&](const Tile &resource)
             {
                 // A different position on the original Tile can map this input to a new LOCAL.
@@ -8670,7 +8670,7 @@ bool RouteDesign::sinkMoving(
                 suffix_docking.terminal_tiles = docking.terminal_tiles;
                 suffix_docking.fixed_sink_position = docking.fixed_sink_position;
                 suffix_docking.placement_extent = docking.placement_extent;
-                suffix_docking.sink_probe_runs_nested_work = true;
+                suffix_docking.sink_probe_mode = RouteEndpoints::SinkProbeMode::nested;
                 TraceRouteForward suffix;
                 suffix.docking = &suffix_docking;
                 suffix.engine = RouteSearchEngine::moving_destination;

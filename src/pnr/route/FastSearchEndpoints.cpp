@@ -1791,7 +1791,7 @@ bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budg
 bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     return sink && (inspect_ineligible_arrivals ||
-        canPlaceIn(tile, sink_probe_runs_nested_work ? parent_budget : nullptr));
+        canPlaceIn(tile, sink_probe_mode == SinkProbeMode::simple ? nullptr : parent_budget));
 }
 // Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
 // Called by RouteEndpoints::appendTerminal() and TraceRouteForward::next().
@@ -1844,7 +1844,7 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     {
         if (!canProbeSink(tile, parent_budget))
             return false;
-        const RouteSearchBudget::Pause pause{sink_probe_runs_nested_work ? parent_budget : nullptr};
+        const RouteSearchBudget::Pause pause{sink_probe_mode == SinkProbeMode::simple ? nullptr : parent_budget};
         if (!sink(tile, node, root_dst, terminal))
             return false;
     }

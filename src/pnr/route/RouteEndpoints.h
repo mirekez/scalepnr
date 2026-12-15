@@ -657,7 +657,10 @@ struct RouteEndpoints
     // The Moving reporter classifies every reached candidate and checks
     // placement eligibility before trying to pack it.
     bool inspect_ineligible_arrivals = false;
-    bool sink_probe_runs_nested_work = false;
+    // Mapped Grounding tries direct connections on the sink Crossbars and
+    // starts the reverse trace only inside their direction-switch distance.
+    enum class SinkProbeMode : uint8_t { simple, nested, mapped_grounding };
+    SinkProbeMode sink_probe_mode = SinkProbeMode::simple;
     bool allow_long_takeoff = false;
     // The placed sink position when several Crossbars can reach its LOCALs.
     std::optional<fpga::Coord> fixed_sink_position;

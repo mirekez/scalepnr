@@ -7,7 +7,7 @@
 namespace routing_engines
 {
 
-void case321()
+static void checkDirectGrounding(bool mapped)
 {
     using namespace fpga;
     using pnr::RouteEndpoints;
@@ -24,10 +24,14 @@ void case321()
 
     auto &target = mesh.tile(sink);
     const std::array targets{&target};
+    bool tried_unmapped = false, reversed_outside_window = false, tried_reverse = false;
     RouteEndpoints endpoints{[&](Tile &tile, int dst, bool, std::vector<Wire> &terminal)
     {
         if (&tile != &target)
+        {
+            tried_unmapped = true;
             return false;
+        }
         const auto &entries = pnr::localSearchEntries(*tile.cb_type, input_local);
         const auto entry = std::ranges::find(entries, dst, &CBType::TerminalEntry::dst);
         if (entry == entries.end())
@@ -38,10 +42,17 @@ void case321()
     // Apply compact Grounding only to a physical arrival on the mapped sink.
     // Called by TraceRouteForward for candidate terminal DSTs in case321().
     endpoints.terminal_tiles = targets;
+    if (mapped)
+        endpoints.sink_probe_mode = RouteEndpoints::SinkProbeMode::mapped_grounding;
     endpoints.approach = [&](Tile &tile, CBNodeNameType, int, std::vector<Wire> &)
     {
-        return pnr::withinSearchWindow(tile.coord, sink, ROUTE_DIRECTION_SWITCH_DISTANCE)
-            ? RouteEndpoints::ApproachResult::failed : RouteEndpoints::ApproachResult::continue_trace;
+        if (pnr::withinSearchWindow(tile.coord, sink, ROUTE_DIRECTION_SWITCH_DISTANCE))
+        {
+            tried_reverse = true;
+            return RouteEndpoints::ApproachResult::failed;
+        }
+        reversed_outside_window = true;
+        return RouteEndpoints::ApproachResult::continue_trace;
     };
     // Exhaust the reverse Grounding probe at both candidate DSTs near the sink.
     // Called by TraceRouteForward when the Forward path reaches the switch window.
@@ -52,12 +63,23 @@ void case321()
     trace.max_hops = 4;
     require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink),
             "Moving discarded the last direct JUMP after the reverse Grounding probe failed");
+    require(tried_reverse, "the reachable relay did not try reverse Grounding");
+    require(tried_unmapped == !mapped && reversed_outside_window == !mapped,
+            "the Forward trace applied the wrong limits to the Grounding callbacks");
     trace.fragments.insert(trace.fragments.begin(), expected.front());
     expectPath(trace.fragments, expected);
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
 // Allow the exact last direct JUMP and skip longer continuations after a failed reverse probe.
+// Called by case321() with general and mapped Grounding callbacks.
+
+void case321()
+{
+    checkDirectGrounding(false);
+    checkDirectGrounding(true);
+}
+// Check that filtering unnecessary probes preserves the same final JUMP.
 // Called by runRoutingEngineRegression() for 3.21_forward_checks_direct_grounding_after_reverse_probe.
 
 } // namespace routing_engines
