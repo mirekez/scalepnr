@@ -12330,9 +12330,15 @@ bool RouteDesign::driverMoving(
                 move_tried_placements[source_cluster_key].push_back(position);
                 return false;
             }
-            // Use the same driver ownership in the placement call as at the search entry.
-            moving_input_cells.erase(source);
-            const on_return restore([&] { moving_input_cells.insert(source); });
+            // Only hand off a driver registered by this search. A feedback
+            // connection must leave its enclosing move in charge of the inputs.
+            if (!active_driver)
+                moving_input_cells.erase(source);
+            const on_return restore([&]
+            {
+                if (!active_driver)
+                    moving_input_cells.insert(source);
+            });
             MovedRouteConnections incident;
             std::vector<Wire> candidate_trace;
             bool moved = false;
@@ -12385,7 +12391,7 @@ bool RouteDesign::driverMoving(
             }
             return finished_reached_driver;
         };
-        // Finish the reached driver and its incident routes before advancing the backward trace.
+        // Install the reached driver without taking input ownership away from an enclosing move.
         // Called by the physical Takeoff and local Grounding candidate probes.
 
         struct CandidatePosition
@@ -15088,7 +15094,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Prove Takeoffs for held endpoints, bounded fixed-position probes and driver relocations.
+// Prove Takeoffs and finish only the driver inputs owned by this call.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

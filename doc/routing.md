@@ -810,6 +810,9 @@ Then recursively route or move the input drivers. Keep both endpoints of a
 completed enclosing connection in place during unrelated nested moves.
 Its immediate feedback connection can move the sink as its driver and
 reconnect both routes in the same call.
+If the feedback driver is already active, leave its input Groundings
+with the enclosing call. When installing an occupied Takeoff recursively,
+only the search that registered the driver may remove that registration.
 When a moved sink feeds its held driver, preserve the checked physical
 source on the feedback task after merging cut outputs, displaced bindings
 and pending tasks. Inserting another passthrough on the return connection
