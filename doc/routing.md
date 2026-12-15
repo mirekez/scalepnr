@@ -1039,6 +1039,12 @@ occupied scan up to 32,768 states before relocating that driver. Even
 a driver with few sinks may require moving its own input drivers and
 reconnecting their Fanouts. A rejected replacement can leave another
 Grounding available at the same placement.
+When probing a movable input driver at its existing site, first try
+a replaceable Takeoff toward a free Grounding. After a refusal try
+one more path. If both paths fail, use the remaining occupied states
+to check other Groundings, including those that need a replacement.
+This leaves all 32,768 states available to find the first candidate.
+Each replacement must still succeed before the router can take a lease.
 For an unpacked driver with fewer than 16 sinks on each nonglobal
 output, limit this occupied probe to eight JUMPs. Prefer relocation
 over a longer detour in this case. Retain the normal depth for packed

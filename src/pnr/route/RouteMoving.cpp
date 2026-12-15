@@ -13340,9 +13340,15 @@ bool RouteDesign::driverMoving(
                     const size_t work_limit = std::min(placed_only ? placed_probe_limit : trace_work_limit,
                                                        scan_work);
                     size_t work_left = work_limit;
+                    // After a refused Takeoff, try one alternative before spending
+                    // the remaining states on other Groundings at the same site.
+                    const bool probing_takeoff = probe_movable_input && occupied_phase &&
+                                                 !grounding && !fixed_placement;
+                    const size_t refusals_before = rejected_routes.size();
                     const auto stop_scan = [&]
                     {
                         return work_left == 0 ||
+                            (probing_takeoff && rejected_routes.size() >= refusals_before + 2) ||
                             changed_sink_in_candidate ||
                             (placements_left && *placements_left == 0) ||
                             (wider_held_route ? routeStageSearchCancelled() : stop_backward());
@@ -13499,8 +13505,8 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Prefer placements with free input Groundings before trying sites that require transit replacements.
-                // Called for placed probes, heading refinements, held Takeoff retries and occupied Grounding alternatives.
+                // Trace backward with the current placement and preserve work for alternate Groundings after Takeoff refusals.
+                // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =
                     [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)

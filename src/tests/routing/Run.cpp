@@ -303,6 +303,7 @@ void case8113();
 void case8114();
 void case8115();
 void case8116();
+void case8117();
 void case91();
 void case92();
 void case101();
@@ -620,6 +621,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.114_moving_preserves_packed_input_driver", case8114},
         Test{"8.115_moving_preserves_high_fanout_input_driver", case8115},
         Test{"8.116_moving_retains_driver_of_held_input", case8116},
+        Test{"8.117_moving_tries_another_grounding_after_takeoff_refusal", case8117},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
