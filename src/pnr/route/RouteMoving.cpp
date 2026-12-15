@@ -6030,6 +6030,7 @@ class MovingInputGroundings
     inline static thread_local MovingInputGroundings *current = nullptr;
     RouteDesign &router;
     MovingInputGroundings *previous;
+    std::span<const RouteDesign::RouteTask> displaced_outputs;
     std::vector<Claim> claims;
     static constexpr std::array types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
 
@@ -6087,12 +6088,25 @@ class MovingInputGroundings
     // A shared path can intersect leases acquired by several packed inputs.
 
 public:
-    explicit MovingInputGroundings(RouteDesign &router) : router(router), previous(current)
+    MovingInputGroundings(RouteDesign &router, std::span<const RouteDesign::RouteTask> outputs)
+        : router(router), previous(current), displaced_outputs(outputs)
     {
         current = this;
     }
     // Make this call's reservations visible to its recursive descendants.
     // Called by RouteDesign::moveInputSources().
+
+    static bool enclosingMoveReconnects(const RouteDesign &router, const RouteDesign::RouteTask &input)
+    {
+        for (auto *frame = current; frame; frame = frame->previous)
+            if (&frame->router == &router && std::ranges::any_of(frame->displaced_outputs,
+                [&](const auto &output) { return sameRouteTask(output, input); }))
+                return true;
+        return false;
+    }
+    // Identify feedback that an enclosing move must reconnect before it can return success.
+    // Called by RouteDesign::driverMoving() when the driver stays at its original site.
+    // Each recursive call owns a different output list identified by net, endpoints and ports.
 
     // Release claims remaining after the input recursion returns or aborts.
     // Called on exit from RouteDesign::moveInputSources().
@@ -6281,7 +6295,8 @@ bool RouteDesign::moveSinkAndReconnect(
             // Called by moveSinkAndReconnect() while reconnecting a selected placement.
             std::stable_partition(connections.inputs.begin(), connections.inputs.end(), nearby_fanout);
         }
-        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure, true);
+        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure,
+                                                       true, displaced_outputs);
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -10753,7 +10768,7 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
 
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason, MovingConnectionFailure &failure,
-                                   bool newly_placed)
+                                   bool newly_placed, std::span<const RouteTask> displaced_outputs)
 {
     if (const auto invalid = movingInputEndpointFailure(inputs);
         !invalid.empty())
@@ -10768,7 +10783,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
     InputRouteProtection protection(*this, inputs);
     if (!routeConstantTasksImmediately(inputs, reason))
         return false;
-    MovingInputGroundings groundings(*this);
+    MovingInputGroundings groundings(*this, displaced_outputs);
     if (newly_placed && !groundings.allocate(inputs))
     {
         if (reason)
@@ -11188,7 +11203,7 @@ bool RouteDesign::routeWithDriverMoving(
 
         MovingConnectionFailure current_failure;
         bool connected = moveInputSources(connections.inputs, fail_reason, current_failure,
-                                          connections.trigger_net != nullptr);
+                                          connections.trigger_net != nullptr, displaced_outputs);
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -11272,7 +11287,8 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(sink_move.displaced_outputs, output);
 
         MovingConnectionFailure current_failure;
-        bool connected = moveInputSources(incident.inputs, fail_reason, current_failure, true);
+        bool connected = moveInputSources(incident.inputs, fail_reason, current_failure,
+                                          true, sink_move.displaced_outputs);
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, incident.inputs);
@@ -14488,7 +14504,9 @@ bool RouteDesign::driverMoving(
             {
                 for (auto *member : cluster)
                     for (auto &input : movingInputTasks(*member))
-                        if (!has_unstarted_fanout(input))
+                        if (MovingInputGroundings::enclosingMoveReconnects(*this, input))
+                            logRouteTaskDecision("source.input.enclosing_output", input);
+                        else if (!has_unstarted_fanout(input))
                             appendUniqueRouteTask(connections.inputs, input);
                         else
                             logRouteTaskDecision("source.input.original_fanout", input);

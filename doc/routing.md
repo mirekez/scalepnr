@@ -813,6 +813,11 @@ reconnect both routes in the same call.
 If the feedback driver is already active, leave its input Groundings
 with the enclosing call. When installing an occupied Takeoff recursively,
 only the search that registered the driver may remove that registration.
+When a driver stays at its current site, its input can also be a displaced
+output of a move still reconnecting inputs on the call stack. Match the
+net, endpoints and ports against that move's outputs. Leave this feedback
+connection to the enclosing move, which must reconnect the output before
+returning success. Moving the driver itself still requires all its inputs.
 When a moved sink feeds its held driver, preserve the checked physical
 source on the feedback task after merging cut outputs, displaced bindings
 and pending tasks. Inserting another passthrough on the return connection

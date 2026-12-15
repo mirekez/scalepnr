@@ -669,10 +669,10 @@ struct RouteDesign
     // moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp and moving_test.cpp.
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason);
     // Finish each input at the parent placement and return failures to its placement search.
-    // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
-    // RouteDesign::moveTrunkForRequest() and RouteDesign::driverMoving().
+    // Called by moveInputSources(), moveSinkAndReconnect() and routeWithDriverMoving().
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason,
-                          MovingConnectionFailure &failure, bool newly_placed = false);
+                          MovingConnectionFailure &failure, bool newly_placed = false,
+                          std::span<const RouteTask> displaced_outputs = {});
     // Give a connection disrupted by Moving one complete Repair attempt at its current placements.
     // Called by moveInputSources() and rerouteMovedOutputs().
     bool reuseMovedConnection(RouteTask &task);

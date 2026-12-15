@@ -284,6 +284,7 @@ set(routing_engine_cases
     8.104_moving_prioritizes_nearby_fanout_inputs
     8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints
     8.106_moving_preserves_enclosing_driver_inputs
+    8.107_moving_reconnects_feedback_in_enclosing_move
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
