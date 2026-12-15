@@ -579,8 +579,9 @@ visit count at their join. A backward frame removes its trial edges on every
 return so a full retry starts from the same Grounding ingress with a clean path.
 Each root starts its own search timer. Forward and backward traces
 check the clock on entry and every 16 recursive Tile expansions.
-Crossbar scans, Takeoff distance measurements, reverse joins, replacement
-proofs and Moving route snapshots sample every 16 probes. State limits, stack
+Forward and reverse endpoint joins and replacement proofs sample the clock
+every 64 node probes. Other Crossbar scans, Takeoff distance measurements
+and Moving route snapshots sample every 16 probes. State limits, stack
 bounds and leases still apply on every probe. Search roots check their
 deadline before returning and preemption checks again before publishing
 any replacements. The caller

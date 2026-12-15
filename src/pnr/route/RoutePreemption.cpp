@@ -5347,7 +5347,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
     };
     // Leave room for the active typed hop and its lease cleanup before the stack guard.
     // Called by the replacement work guard and before publishing completed replacements.
-    RouteSearchBudget::ProbeTimer proof_timer;
+    RouteSearchBudget::NodeProbeTimer proof_timer;
     bool proof_interrupted = false;
     const auto stopped = [&]
     {
@@ -5357,7 +5357,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
             proof_interrupted = interrupted();
         return proof_interrupted;
     };
-    // Keep work and stack checks exact and remember a deadline reached during a replacement proof.
+    // Check work and stack on every node, and latch a deadline reached during the proof.
     // Called by the victim, pin and prefix scans and proveReplacementSuffix().
     if (preserve_transit_tail &&
         proveTransitReturn(router, victims, cuts, requester, work_left,

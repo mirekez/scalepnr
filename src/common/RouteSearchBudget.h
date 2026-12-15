@@ -132,14 +132,16 @@ struct RouteSearchBudget
 
     // Keep a separate counter in each scan. Root, callback and publication
     // boundaries always check the deadline directly.
-    class ProbeTimer
+    template<unsigned interval>
+    class PeriodicProbeTimer
     {
+        static_assert(interval > 0 && (interval & (interval - 1)) == 0);
     public:
         bool due()
         {
-            return (++probes & 15u) == 0;
+            return (++probes & (interval - 1)) == 0;
         }
-        // Share one clock read across up to sixteen consecutive candidate probes.
+        // Share a clock read across consecutive probes within one scan.
         // Called by expired() and replacePreemptionVictims().
 
         bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
@@ -147,11 +149,14 @@ struct RouteSearchBudget
             return due() && RouteSearchBudget::expired(budget, other);
         }
         // Check the enclosing connection and any active search clocks together.
-        // Called by the forward and backward traces, visitTypedGroundingPath() and both join searches.
+        // Called by the forward and backward traces, typed Grounding, both join searches and Moving scans.
 
     private:
         unsigned probes = 0;
     };
+
+    using ProbeTimer = PeriodicProbeTimer<16>;
+    using NodeProbeTimer = PeriodicProbeTimer<64>;
 
     static bool expiredAt(Clock::time_point now, RouteSearchBudget *budget = nullptr)
     {

@@ -89,7 +89,7 @@ struct ReverseJoinOptions
     bool compact_pass = false;
     const fpga::Coord *forward_origin = nullptr;
     GroundingDepartureCheck *departure_check = nullptr;
-    mutable RouteSearchBudget::ProbeTimer probe_timer{};
+    mutable RouteSearchBudget::NodeProbeTimer probe_timer{};
 
     // Record when Grounding can observe leases from the previous Forward hop.
     // Called by visitTypedGroundingEntries() and reverseFastSearchToAnchor().
@@ -1293,7 +1293,7 @@ struct ForwardJoinSearch
     size_t max_hops;
     bool &depth_cutoff;
     absl::FunctionRef<bool(fpga::Tile &, int)> may_reach_anchor;
-    mutable RouteSearchBudget::ProbeTimer probe_timer{};
+    mutable RouteSearchBudget::NodeProbeTimer probe_timer{};
 
     bool stopped(const TracePathLeases *leases = nullptr) const
     {
