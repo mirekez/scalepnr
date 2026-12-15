@@ -30,7 +30,16 @@ void case8105()
     const auto *original_tile = (*sibling)->tile.peer;
     const auto original_slot = (*sibling)->pos;
     std::array<std::optional<Task>, 6> sink_inputs;
-    std::optional<Task> displaced;
+    const auto original_inputs = router.movingInputTasks(**sibling);
+    const auto fanout = std::ranges::find_if(original_inputs, [&](const Task &task)
+    {
+        return task.to_port == "I1" && task.from && task.from_port == "Q" &&
+               task.from->makeName(FULL_NAME_LIMIT).ends_with("$12625") && router.routeTaskIsComplete(task);
+    });
+    require(fanout != original_inputs.end(), "missing completed 12625/Q to 29339/I1 before Moving");
+    const auto *driver_tile = fanout->from->tile.peer;
+    const auto driver_slot = fanout->from->pos;
+    bool reconnected = false;
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (entering || !task.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||
@@ -40,7 +49,7 @@ void case8105()
         if (task.to == trigger.to)
             sink_inputs[pin] = task;
         else if (task.to == *sibling && task.to_port == "I1")
-            displaced = task;
+            reconnected = task.from == fanout->from && task.from_port == fanout->from_port;
     };
     // Record which inputs actually finished while moving this sink.
     // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
@@ -53,14 +62,14 @@ void case8105()
     require(completed && !router.routeStageSearchCancelled(), "Moving failed to reconnect 28708: " + reason);
     require((*sibling)->tile.peer == original_tile && (*sibling)->pos == original_slot,
             "reconnecting 28708 caused an unnecessary move of 29339");
-    require(displaced && displaced->from && displaced->from->makeName(FULL_NAME_LIMIT).ends_with("$12625") &&
-                displaced->from_port == "Q" && router.routeTaskIsComplete(*displaced),
-            "12625/Q lost its Fanout to 29339/I1");
+    require(router.routeTaskIsComplete(*fanout), "12625/Q lost its Fanout to 29339/I1");
+    require(reconnected || (fanout->from->tile.peer == driver_tile && fanout->from->pos == driver_slot),
+            "12625 moved without reconnecting 29339/I1");
     for (const int pin : {0, 1, 2, 3})
         require(sink_inputs[pin] && router.routeTaskIsComplete(*sink_inputs[pin]),
                 "28708 lost a routed input after Moving");
 }
-// Keep a displaced Fanout connected without relocating its sink or disturbing the packed outputs.
+// Verify the original Fanout stays connected or is reconnected if its driver moves.
 // Called by runRoutingEngineRegression() for 8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints.
 // Each input needs a live binding check after the last nested move has returned.
 } // namespace routing_engines

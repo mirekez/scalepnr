@@ -1,17 +1,15 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
-#include "TraceRouteCommon.h"
 
 namespace routing_engines
 {
-static void checkLargeTree(bool second_position)
+static void checkRoutedTree(int count, bool second_position, bool nested)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(12, 10);
     constexpr Coord source{1, 5}, original{7, 5}, first{3, 5}, second{6, 5};
     constexpr Coord driver_site{5, 2}, spare{4, 2}, branch{5, 3};
-    constexpr int count = pnr::route_detail::moving_trace_budget / pnr::route_detail::full_search_states_per_hop;
     auto &trigger_driver = mesh.cell(source, "trigger_driver", {{"O", true}}, true);
     trigger_driver.outline.fixed = true;
     auto &driver = mesh.cell(driver_site, "tree_driver", {{"O", true}}, true);
@@ -82,11 +80,14 @@ static void checkLargeTree(bool second_position)
     startMovingStageTimers(router);
     router.moving_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    if (nested)
+        router.moving_input_cells.insert(&trigger_driver);
     std::string reason;
     const bool connected = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected && !router.routeStageSearchCancelled(), reason);
-    require(sink.coord == (second_position ? second : first), "wrong sink position");
-    require(driver.coord == (second_position ? driver_site : spare), "wrong tree driver position");
+    const bool preserve = second_position && (nested || count == 16);
+    require(sink.coord == (preserve ? second : first), "wrong sink position");
+    require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input), "incomplete moved input");
     for (const auto &sibling : siblings)
         require(router.routeTaskIsComplete(sibling), "disconnected tree output");
@@ -97,8 +98,11 @@ static void checkLargeTree(bool second_position)
 
 void case8121()
 {
-    checkLargeTree(true);
-    checkLargeTree(false);
+    checkRoutedTree(2, true, false);
+    checkRoutedTree(2, true, true);
+    checkRoutedTree(2, false, true);
+    checkRoutedTree(16, true, false);
+    checkRoutedTree(16, false, false);
 }
 // Exercise Moving with an existing tree and one or two reachable sink positions.
 // Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.

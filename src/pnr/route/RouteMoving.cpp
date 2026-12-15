@@ -11094,16 +11094,22 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             return fail_input("routing cancelled while reconnecting fixed placements");
         }
 
-        // Only a placement search can try another site. Count live branches on this
-        // physical output and stop as soon as the large Fanout threshold is reached.
+        // When another cell is held, displacing even two branches can force
+        // more nested moves. At the outer placement prefer finishing a small
+        // tree here while all the input Groundings are still available.
+        const size_t shared_tree_routes = moving_input_cells.size() > 1 ? 2 : large_fanout;
         if (retry_placement && newly_placed && input.fanout && input.from &&
             moving_input_cells.contains(movingPlacementTarget(input.to)) &&
             completeIndexedFanoutSeedBindings(*this, *input.from, input.from_port,
-                                               nullptr, nullptr, large_fanout).size() >= large_fanout)
+                                               nullptr, nullptr, shared_tree_routes).size() >= shared_tree_routes)
         {
             *retry_placement = true;
             repair.finish(false);
-            return fail_input("try another position before moving the driver of a large routed tree");
+            // This is a placement choice. Recording it as a failed input
+            // would blame this site if a later one cannot Ground its pins.
+            if (reason)
+                *reason = "try another position before moving the driver of a shared tree";
+            return false;
         }
 
         MovingConnectionFailure nested_failure;
@@ -11128,7 +11134,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease input Groundings, reconnect held outputs and flag any large driver tree at risk.
+// Lease input Groundings, reconnect held outputs and protect shared input trees.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
