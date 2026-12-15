@@ -1631,8 +1631,10 @@ starts.
    When a placed Fanout input cannot reconnect, check what moving its
    driver would disconnect. With at least two completed output branches,
    try another position for the current cell first if another move holds
-   a cell. At the outer placement, compare the driver's completed ordinary
-   input routes with the inputs being reconnected here. Try another site
+   a cell. Moving Trunks also tries another position when the shared
+   driver has even one completed ordinary input. At an outer Fanout
+   placement, compare the driver's completed ordinary input routes
+   with the inputs being reconnected here. Try another site
    first if moving the driver would disconnect at least as many inputs,
    with a minimum of two. Exclude clocks and distributed constants.
    Even one routed input is enough when its source port is protected
@@ -1642,7 +1644,11 @@ starts.
    Apply this choice both when Moving follows a Fanout forward and when
    Moving Trunks relocates a sink and reconnects its remaining inputs.
    If there is no other site, reconnect at the current site with driver
-   relocation enabled. Complete the displaced routes in the same call.
+   relocation enabled. A new sink position may have usable Grounding
+   but no path from the trunk driver. In that case recheck the previous
+   connected position for packing and Grounding, then reconnect the
+   trigger with both endpoints held before allowing input drivers to move.
+   Complete the displaced routes in the same call.
    If the trunk uses the current driver placement and neither endpoint moved,
    an untouched input with an unstarted Fanout keeps its original request.
 6. Return success only after the moved cluster's inputs and affected outputs are complete.

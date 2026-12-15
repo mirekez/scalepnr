@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-enum class DriverInputs { none, independent, shared };
+enum class DriverInputs { none, single, independent, shared };
 
 static void checkRoutedTree(int count, bool second_position, bool nested,
                             DriverInputs inputs = DriverInputs::none,
@@ -66,7 +66,8 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     }
     else if (routed_inputs)
     {
-        for (int pin = 0; pin < 2; ++pin)
+        const int input_count = inputs == DriverInputs::single ? 1 : 2;
+        for (int pin = 0; pin < input_count; ++pin)
         {
             const Coord at{2, 1 + pin};
             const auto name = "upstream" + std::to_string(pin);
@@ -125,7 +126,8 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     const bool connected = moving_trunks ? router.routeWithDriverMoving(trigger, nullptr, &reason)
                                          : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected && !router.routeStageSearchCancelled(), reason);
-    const bool preserve = second_position && (nested || count == 16 || routed_inputs);
+    const bool preserve_input = routed_inputs && (moving_trunks || inputs != DriverInputs::single);
+    const bool preserve = second_position && (nested || count == 16 || preserve_input);
     require(sink.coord == (preserve ? second : first), "wrong sink position");
     require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input), "incomplete moved input");
@@ -135,12 +137,15 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
         require(router.routeTaskIsComplete(task), "disconnected tree driver input");
     mesh.audit();
 }
-// Compare a shared input source, independent inputs and an inputless driver on the same mesh.
+// Compare tree preservation for zero, one and two connected inputs on the same mesh.
 // Called by case8121().
 
 void case8121()
 {
     checkRoutedTree(2, true, false);
+    checkRoutedTree(2, true, false, DriverInputs::single);
+    checkRoutedTree(2, true, false, DriverInputs::single, true);
+    checkRoutedTree(2, false, false, DriverInputs::single, true);
     checkRoutedTree(2, true, false, DriverInputs::shared);
     checkRoutedTree(2, true, false, DriverInputs::independent);
     checkRoutedTree(2, false, false, DriverInputs::independent);
@@ -151,6 +156,6 @@ void case8121()
     checkRoutedTree(16, true, false, DriverInputs::none, true);
     checkRoutedTree(16, false, false, DriverInputs::none, true);
 }
-// Exercise alternate sink placements when a driver input shares the triggering source.
+// Check alternate placements and the single-site fallback in both Moving stages.
 // Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 } // namespace routing_engines
