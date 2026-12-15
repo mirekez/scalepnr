@@ -1698,7 +1698,10 @@ starts.
    another site if the driver has at least two completed ordinary
    inputs and at least as many as the cell being reconnected.
    At an outer Fanout placement with two or more branches,
-   compare the driver's completed ordinary input routes
+   first compare the surviving branch count with the number of
+   input tasks plus displaced output tasks at this placement.
+   If there are more surviving branches, try another site before
+   disconnecting them. Otherwise compare the driver's completed ordinary input routes
    with the inputs being reconnected here. Try another site
    first if moving the driver would disconnect at least as many inputs,
    with a minimum of two. Exclude clocks and distributed constants.

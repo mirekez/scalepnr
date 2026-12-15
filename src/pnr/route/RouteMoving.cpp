@@ -11187,7 +11187,10 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                 return false;
             if (branches.size() >= 2)
             {
-                if (branches.size() >= large_fanout || moving_input_cells.size() > 1)
+                // Changing this placement can redo its inputs and displaced outputs.
+                // Moving the driver can break more routes just in its surviving branches.
+                if (branches.size() >= large_fanout || moving_input_cells.size() > 1 ||
+                    (!moving_trunks_stage && branches.size() > inputs.size() + displaced_outputs.size()))
                     return true;
                 if (std::ranges::any_of(branches, [](const auto &branch)
                     { return drivesAtLeast(branch.binding->to, large_fanout); }))
@@ -11264,7 +11267,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Try to reconnect inputs in place before displacing a distant driver or a driver with surviving loads.
+// Reconnect inputs and compare the routes affected by another placement with those of a driver move.
 // Called by moveInputSources(), moveSinkAndReconnect(), routeWithDriverMoving(),
 // finishUnfinishedMovedConnections() and finishLastPlacement().
 

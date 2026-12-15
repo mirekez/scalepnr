@@ -139,7 +139,8 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     const bool preserve_input = count == 1
         ? moving_trunks && inputs == DriverInputs::independent
         : routed_inputs && (moving_trunks || inputs != DriverInputs::single);
-    const bool preserve = second_position && (nested || count == 16 || downstream_loads == 16 || preserve_input);
+    const bool preserve = second_position && (nested || count == 16 || downstream_loads == 16 ||
+                                              (!moving_trunks && count > 2) || preserve_input);
     require(sink.coord == (preserve ? second : first), "wrong sink position");
     require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input), "incomplete moved input");
@@ -160,6 +161,9 @@ void case8121()
     checkRoutedTree(1, false, false, DriverInputs::independent, true);
     checkRoutedTree(1, true, false, DriverInputs::independent, false);
     checkRoutedTree(2, true, false);
+    checkRoutedTree(3, true, false);
+    checkRoutedTree(3, false, false);
+    checkRoutedTree(3, true, false, DriverInputs::none, true);
     checkRoutedTree(2, true, false, DriverInputs::none, false, 15);
     checkRoutedTree(2, true, false, DriverInputs::none, false, 16);
     checkRoutedTree(2, false, false, DriverInputs::none, false, 16);
