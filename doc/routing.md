@@ -1544,6 +1544,10 @@ starts.
    search fails, try the original depth with transit replacements allowed.
    All passes use the same state allowance and connection deadline. The
    placed driver still has to lease every input and prove each replacement.
+   When a rejected driver placement has already replaced the owner of its
+   Grounding, check the released input again with the remaining free scan
+   work. The replacement remains routed and the newly free arrival can
+   reach a different driver position.
    A rejected packing location does not reject the routing node: continue
    tracing from it. Direction-driven tracing does not prohibit revisiting a
    Tile through another routing node. A `direction change` object supplies the driver
