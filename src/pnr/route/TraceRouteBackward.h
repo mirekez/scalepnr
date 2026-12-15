@@ -238,6 +238,7 @@ struct TraceRouteBackward
               const RoutePlacementBounds *placement_bounds,
               size_t nearby_takeoff_limit,
               BackwardTakeoffStateView *path_states,
+              bool retained_branch_has_work_share,
               BridgeTakeoffWork *bridge_work = nullptr,
               BackwardRouteDepth *route_depth = nullptr,
               const TracePathLeases *trace_leases = nullptr);

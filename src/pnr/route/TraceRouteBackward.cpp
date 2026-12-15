@@ -717,7 +717,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               const RetainedBounds *retained_bounds,
                               const RoutePlacementBounds *placement_bounds,
                               size_t nearby_takeoff_limit,
-                              BackwardTakeoffStateView *path_states,
+                              BackwardTakeoffStateView *path_states, bool retained_branch_has_work_share,
                               BridgeTakeoffWork *bridge_work, BackwardRouteDepth *route_depth,
                               const TracePathLeases *trace_leases)
 {
@@ -1198,7 +1198,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
                 untried_direct_arrivals.clearBit(dst);
                 const size_t hops_left = limit - depth;
-                const bool share_retained_work = remote_retained && !retained_dst && hops_left > 1 &&
+                // Reserve work for siblings once. Deeper choices draw from the active branch's share.
+                const bool share_retained_work = !retained_branch_has_work_share &&
+                    remote_retained && !retained_dst && hops_left > 1 &&
                     untried_direct_arrivals != NodeMask{} && remaining_expansions > hops_left;
                 const size_t branch_allowance = share_retained_work
                     ? std::max(hops_left, remaining_expansions / 2) : 0;
@@ -1219,6 +1221,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                retained_bounds ? &predecessor_bounds : nullptr,
                                placement_bounds ? &predecessor_placement : nullptr,
                                nearby_takeoff_limit, path_states,
+                               retained_branch_has_work_share || share_retained_work,
                                share_bridge_work ? &approach_work : nullptr, route_depth, leases);
                 };
                 // Enter the next physical Tile and pass its temporary lease chain.
@@ -1396,7 +1399,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                           work_remaining, hops, depth_limit, pass_cutoff, takeoff_work_left,
                           trace.retained_anchors ? &retained_bounds : nullptr,
                           scan_placements ? &all_placements : nullptr, nearby_takeoff_limit,
-                          path_states, nullptr, distance_bound, ingress.trace_leases);
+                          path_states, false, nullptr, distance_bound, ingress.trace_leases);
     };
     // Start a bounded pass from the same Grounding ingress with the same root timer.
     // Called by IngressVisitor::operator() for shallow passes and deeper Grounding and placement traces.
