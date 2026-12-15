@@ -13243,8 +13243,8 @@ bool RouteDesign::driverMoving(
                     std::optional<Coord> fixed_driver_position;
                     if (mapped_takeoffs.size() == 1)
                         fixed_driver_position = mapped_takeoffs.front().tile->coord;
-                    // Keep the rebuilt Fanout tree's Takeoff choices available to its other siblings.
-                    if (after_sibling || (!occupied_phase && retracing_free_placement))
+                    // Retrace a proved free placement before considering occupied Takeoffs.
+                    if (!occupied_phase && retracing_free_placement)
                         blocked = {};
                     FixedTakeoffPreemptionProbe fixed_preemption;
                     if (blocked && !takeoffs.empty())
@@ -14491,6 +14491,10 @@ bool RouteDesign::driverMoving(
             if ((!reached || reached->retrace_current_site) && !fixed_driver && !proved_placed_takeoff &&
                 !search_trunk(true))
                 return fail("fixed driver routing failed at the selected placement");
+
+            // Preserve an occupied Takeoff before changing the previous branch or its leases.
+            if (after_sibling && backward_route.takeoff_needs_preemption)
+                return fail("the displaced Fanout probe kept the occupied Takeoff");
 
             if (existing_route && !existing_route->empty())
             {
