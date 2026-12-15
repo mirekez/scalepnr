@@ -308,6 +308,7 @@ set(routing_engine_cases
     8.126_moving_tries_free_driver_input_before_transit_replacement
     8.127_moving_bounds_free_scan_at_held_sink
     8.128_moving_stops_after_both_retraces_exhaust
+    8.129_moving_reopens_released_sink_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

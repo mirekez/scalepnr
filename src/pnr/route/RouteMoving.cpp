@@ -14237,12 +14237,29 @@ bool RouteDesign::driverMoving(
                                         .setBit(lease.node);
                             }
                             if (!endpoint.success)
+                            {
+                                // A rejected placement can leave its proved replacement installed.
+                                // Recheck the released input with the remaining free scan work.
+                                if (!fixed_placement && free_scan_work && !stop_backward() &&
+                                    !target_tile->isPinNodeLeased(grounding.ingress.pin) &&
+                                    canUseLocalInput(target_tile->cb, grounding.path.dst, grounding.ingress.pin,
+                                                     {grounding.path.joint, grounding.path.joint2}))
+                                {
+                                    free_ingress_disconnected = false;
+                                    backward_route = run_backward({});
+                                    if (backward_route.success)
+                                    {
+                                        occupied_grounding.reset();
+                                        return true;
+                                    }
+                                }
                                 return occupied_scan_work == 0 || stop_backward();
+                            }
                             backward_route = std::move(endpoint);
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
                         };
-                        // Check one occupied Grounding within the requested hop and state limits.
+                        // Check one occupied Grounding and retry the free scan when a rejected move releases it.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto verify_placement_grounding = [&](const BackwardBlockedTakeoffProbe &takeoff_probe)
