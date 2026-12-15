@@ -1712,6 +1712,10 @@ starts.
    driver and the sink's other ordinary input sources. If any of those sources
    is unplaced, skip this test. This gives an isolated sink a chance to move
    toward its sources before displacing the larger group of inputs.
+   When both endpoints share a Tile and neither has a completed ordinary
+   input, prefer moving a sink with only the requested signal input if
+   the driver has other signal inputs. Their distance does not matter.
+   A moved sink must still reconnect its controls and output branches.
    At a reached Crossbar, test legal resource positions for the source's strict
    packing cluster. Packing includes connectivity and shared control-pin
    compatibility. `routeOutTry()` checks local takeoff availability for the

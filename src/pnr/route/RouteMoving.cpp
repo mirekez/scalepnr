@@ -11988,9 +11988,12 @@ bool RouteDesign::routeWithDriverMoving(
                 const bool isolated_sink = sink.other && !withinSearchWindow(closest, sink_at, nearby);
                 const bool nearby_inputs = driver.all_nearby && sink.all_nearby &&
                     withinSearchWindow(driver_at, sink_at, nearby);
+                // On the same Tile a sink with only the requested signal input
+                // can move without reconnecting the driver's distant inputs.
+                const bool single_input_same_tile = driver_at == sink_at && !sink.other;
                 if ((driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
                     (!driver.complete && !sink.complete && driver.other > sink.other &&
-                     (nearby_inputs || isolated_sink)))
+                     (nearby_inputs || isolated_sink || single_input_same_tile)))
                 {
                     sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
                     completed = trace_sink(task);
