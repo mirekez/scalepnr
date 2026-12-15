@@ -11604,9 +11604,25 @@ bool RouteDesign::routeWithDriverMoving(
     bool completed = probe_current_site && trace_driver(DriverPlacementSearch::current_site_probe);
     if (!probe_current_site || (!completed && !stop_candidates && !routeStageSearchCancelled()))
     {
-        if (probe_current_site)
+        // At a root with an existing output branch, moving the driver
+        // breaks both the tree and the feedback input from this sink.
+        // Try a forward branch first and finish the feedback in this call.
+        if (probe_current_site && allow_sink_move && task.to && task.to->tile.peer)
+        {
+            const auto inputs = movingInputTasks(*task.from);
+            if (std::ranges::any_of(inputs, [&](const RouteTask &input) { return input.from == task.to; }))
+            {
+                auto fanout = task;
+                fanout.fanout = true;
+                completed = routeWithSinkMoving(fanout, moved_tasks, fail_reason,
+                                                /*allow_source_relocation=*/false, &input_failure);
+            }
+        }
+        if (!completed && !input_failure.published_move && !routeStageSearchCancelled())
+        {
             fail_reason->clear();
-        completed = route_from_grounding(route_from_grounding);
+            completed = route_from_grounding(route_from_grounding);
+        }
     }
 
     if (!completed && retry_placement && !stop_candidates && sink_move.members.empty())
@@ -11648,7 +11664,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Complete driver placement and retry its last position if preserving a large input tree failed.
+// Preserve routed branches on feedback loops and finish all connections affected by a move.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -15508,7 +15524,7 @@ bool RouteDesign::routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *m
         task, moved_tasks, fail_reason, allow_source_relocation, parent_failure));
 }
 // Move a downstream sink, finish its cuts, and return unresolved connections to its parent.
-// Called by RouteDesign::moveUnfinishedDestination(), rerouteMovedOutputs(), routeMovingConnections() and routeTaskOrFail().
+// Called by moveUnfinishedDestination(), rerouteMovedOutputs(), routeWithDriverMoving(), routeMovingConnections() and routeTaskOrFail().
 
 bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
                                                  std::vector<RouteTask> *moved_tasks,

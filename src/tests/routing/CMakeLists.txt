@@ -303,6 +303,7 @@ set(routing_engine_cases
     8.121_moving_tries_another_position_before_displacing_large_tree
     8.122_moving_centers_sink_search_toward_held_driver
     8.123_moving_prefers_driver_near_held_input
+    8.124_moving_keeps_feedback_driver_tree
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
