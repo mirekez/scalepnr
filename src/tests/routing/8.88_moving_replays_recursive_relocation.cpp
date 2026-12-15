@@ -158,6 +158,19 @@ void case888()
     // the same defaults as routeDesign(). The production move starts the
     // connection timer and each nested search starts its own timer.
     auto &router = checkpoint.tech.route;
+    std::vector<RouteDesign::RouteTask> previously_complete;
+    for (auto &net : checkpoint.module->nets)
+        for (const auto &binding : net.routes)
+        {
+            if (!binding.from || !binding.to || !binding.owner)
+                continue;
+            RouteDesign::RouteTask task{.from = binding.from, .to = binding.to, .net = &net,
+                                        .from_port = binding.from_port, .to_port = binding.to_port,
+                                        .net_name = binding.route_name};
+            if (router.routeTaskIsComplete(task))
+                previously_complete.push_back(std::move(task));
+        }
+    require(!previously_complete.empty(), "missing the original completed routes");
     startMovingStageTimers(router);
     const auto start_wall = scalepnr::ElapsedClock::now();
     const auto start_cpu = scalepnr::processCpuMicroseconds();
@@ -167,6 +180,12 @@ void case888()
     const auto stopped_cpu = scalepnr::processCpuMicroseconds();
     require(completed && router.routeTaskIsComplete(checkpoint.trigger) && !router.routeStageSearchCancelled(),
             std::format("the captured recursive move did not finish: {}", reason));
+    for (auto &task : previously_complete)
+    {
+        router.canonicalizeRouteTaskSource(task);
+        require(router.routeTaskIsComplete(task),
+                std::format("Moving disconnected an existing route on {}", task.net_name));
+    }
     const size_t fragments = verifyRecursiveMove(checkpoint, completions, original_sites);
     for (const auto &completion : completions)
     {
@@ -181,7 +200,7 @@ void case888()
         completions.size(), fragments, checkpoint.expected_positions.size(), (stopped_cpu - start_cpu) / 1000.0,
         std::chrono::duration<double, std::milli>(stopped_wall - start_wall).count());
 }
-// Replay the original Example 1 recursive move through completion and measure the routing time.
+// Measure recursive Moving and check that every previously complete connection survives.
 // Called by runRoutingEngineRegression() for 8.88_moving_replays_recursive_relocation.
 
 } // namespace routing_engines

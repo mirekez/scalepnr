@@ -12279,9 +12279,14 @@ bool RouteDesign::driverMoving(
         }
         if (probe_existing_site)
         {
-            // The full search follows a failed current-site probe even when the driver must stay placed.
+            // Keep the free scan short because the driver search follows a failed probe.
             placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
-            placement_scan.occupied = std::min(placement_scan.occupied, initial_moving_placement_states);
+            // Relocating a packed driver also displaces the other members' incident routes.
+            // Check the occupied paths at this site before starting that recursive work.
+            const bool moving_cluster = cluster.size() > 1 && !fixed_cluster_member &&
+                !required_by_enclosing_move && moving_input_cells.contains(movingPlacementTarget(task.to));
+            const size_t occupied_limit = moving_cluster ? moving_trace_budget : initial_moving_placement_states;
+            placement_scan.occupied = std::min(placement_scan.occupied, occupied_limit);
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
         bool changed_sink_in_candidate = false;
