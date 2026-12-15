@@ -6477,16 +6477,18 @@ bool RouteDesign::moveSinkAndReconnect(
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
-            const bool no_other_inputs = std::ranges::none_of(connections.inputs, [&](const RouteTask &input)
+            const bool no_local_input = std::ranges::none_of(connections.inputs, [&](const RouteTask &input)
             {
                 return input.net && !input.net->distributed_source &&
-                       (input.to != task.to || input.to_port != task.to_port);
+                       (input.to != task.to || input.to_port != task.to_port) &&
+                       input.from && input.to && input.from->tile.peer && input.to->tile.peer &&
+                       input.from->tile.peer == input.to->tile.peer;
             });
-            // Check whether trying another driver site would reopen any other ordinary inputs.
+            // Keep distance order if changing sites would separate a locally connected input.
             // Called by finish_placement() before ordering the displaced output branches.
-            // Distributed sources are identified by each input's logical net.
+            // Each input has its own physical source placement and net.
             if (rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure,
-                                    &retry_placement, no_other_inputs) &&
+                                    &retry_placement, no_local_input) &&
                 finishUnfinishedMovedConnections(*this, connection_failure, fail_reason, current_failure) &&
                 !routeStageSearchCancelled())
             {
@@ -11497,7 +11499,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Test high fanout sinks early when a change of placement would only reopen the triggering input.
+// Test high fanout sinks early when no other input shares the new site with its driver.
 // Called by moveSinkAndReconnect() and the three-argument rerouteMovedOutputs().
 
 struct RouteDesign::TrunkSinkMove
