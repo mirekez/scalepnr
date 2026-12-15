@@ -290,6 +290,7 @@ set(routing_engine_cases
     8.109_moving_checks_held_driver_inputs_first
     8.110_moving_preserves_single_routed_output_at_occupied_grounding
     8.111_moving_checks_constrained_input_groundings_first
+    8.112_moving_preserves_fanout_input_order
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -324,6 +325,7 @@ set_tests_properties(8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints
 set_tests_properties(8.108_moving_preserves_high_fanout_sink_at_occupied_grounding PROPERTIES TIMEOUT 90)
 set_tests_properties(8.110_moving_preserves_single_routed_output_at_occupied_grounding PROPERTIES TIMEOUT 90)
 set_tests_properties(8.111_moving_checks_constrained_input_groundings_first PROPERTIES TIMEOUT 90)
+set_tests_properties(8.112_moving_preserves_fanout_input_order PROPERTIES TIMEOUT 90)
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
 set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY

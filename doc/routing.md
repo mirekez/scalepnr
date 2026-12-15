@@ -231,8 +231,12 @@ for the active connection.
   before testing simultaneous Grounding of the candidate's inputs.
   This avoids repeating that search for an exit already rejected by
   the preemption check.
-  When testing a proposed input route, check the remaining independent
-  signals in order of increasing free direct DST count at their pins.
+  For Moving Fanouts, check a new sink's other inputs in the signal
+  order used when reserving their Groundings. Changing that order can
+  admit a placement where an existing driver then fails to reconnect.
+  For Moving Trunks, check the remaining independent signals in order
+  of increasing free direct DST count at their pins. This avoids spending
+  the check's state budget on flexible inputs before testing a blocked pin.
   Exclude occupied DSTs and the proposed route from this count.
   Keep the triggering signal first and preserve input order on ties.
   When multiple pins share a signal, retain the original signal groups.

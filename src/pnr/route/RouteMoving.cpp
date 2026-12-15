@@ -5794,10 +5794,13 @@ static bool placementInputsCanGround(
         if (released.tile == tile->coord)
             live[released.type].clearBit(released.node);
 
-    // Try the most constrained pins before enumerating the other inputs' alternatives.
+    // Moving Trunks can exhaust the check on flexible pins before reaching a constrained pin.
+    // For Fanouts keep the signal order used by MovingInputGroundings::allocate() so a
+    // placement does not depend on checking the same inputs in a different order.
     // Direct DSTs only rank the pins. The search still considers every legal Grounding.
     // Repeated signals keep their original grouping so their pins can share a path.
-    if (trigger && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
+    if (router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+        trigger && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
         inputs.size() == signal_order.size() && type.backward_masks)
     {
         const auto available = tile->incoming_dst_nodes & ~live[CB_NODE_DST] & ~(*selected_nodes)[CB_NODE_DST];
@@ -6032,7 +6035,7 @@ static bool placementInputsCanGround(
     return ground_next(ground_next, 0, inputs.size(),
         applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
 }
-// Check simultaneous Grounding, trying constrained pins first around a selected input route.
+// Check simultaneous Grounding in signal order, ranking constrained pins first for Moving Trunks.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings

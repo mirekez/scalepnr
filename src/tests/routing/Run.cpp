@@ -297,6 +297,7 @@ void case8108();
 void case8109();
 void case8110();
 void case8111();
+void case8112();
 void case91();
 void case92();
 void case101();
@@ -608,6 +609,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.109_moving_checks_held_driver_inputs_first", case8109},
         Test{"8.110_moving_preserves_single_routed_output_at_occupied_grounding", case8110},
         Test{"8.111_moving_checks_constrained_input_groundings_first", case8111},
+        Test{"8.112_moving_preserves_fanout_input_order", case8112},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
