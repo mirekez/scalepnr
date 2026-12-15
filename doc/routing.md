@@ -261,8 +261,10 @@ for the active connection.
   For Moving Fanouts, check a new sink's other inputs in the signal
   order used when reserving their Groundings. Changing that order can
   admit a placement where an existing driver then fails to reconnect.
-  For Moving Trunks, check the remaining independent signals in order
-  of increasing free direct DST count at their pins. This avoids spending
+  In Moving Trunks, rank independent inputs at candidate sink and
+  driver sites by increasing free direct DST count. Driver probes have
+  no triggering input because the trunk leaves the cell. Keep the actual
+  Grounding lease order unchanged. This ranking avoids spending
   the check's state budget on flexible inputs before testing a blocked pin.
   Exclude occupied DSTs and the proposed route from this count.
   Keep the triggering signal first and preserve input order on ties.

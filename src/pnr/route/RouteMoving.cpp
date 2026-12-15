@@ -5865,10 +5865,11 @@ static bool placementInputsCanGround(
     // Moving Trunks can exhaust the check on flexible pins before reaching a constrained pin.
     // For Fanouts keep the signal order used by MovingInputGroundings::allocate() so a
     // placement does not depend on checking the same inputs in a different order.
-    // Direct DSTs only rank the pins. The search still considers every legal Grounding.
+    // Rank pins in both sink and driver placement checks. Driver probes pass
+    // a refusal record without a trigger. Keep the actual lease order unchanged.
     // Repeated signals keep their original grouping so their pins can share a path.
     if (router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
-        trigger && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
+        (trigger || refusal) && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
         inputs.size() == signal_order.size() && type.backward_masks)
     {
         const auto available = tile->incoming_dst_nodes & ~live[CB_NODE_DST] & ~(*selected_nodes)[CB_NODE_DST];
@@ -6154,7 +6155,7 @@ static bool placementInputsCanGround(
     }
     return success;
 }
-// Check simultaneous input Groundings and retain completed local refusals during a free driver scan.
+// Check constrained inputs first on trunk placement probes and retain completed local driver refusals.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings
