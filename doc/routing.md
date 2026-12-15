@@ -1618,7 +1618,13 @@ starts.
    driver has no other completed exit. Each replacement proof in this
    preliminary search gets at most 4,000 states, including when several
    routes share the contested JUMP. A smaller enclosing allowance still
-   applies. If the probe fails, continue to placement search in this call.
+   applies. With preemption enabled, check a newly placed cell's trunk
+   input from Grounding before relocating its movable driver if the two
+   placements are within twice the direction-switch distance. Use the
+   displaced output search with both endpoints fixed, even when there
+   is no retained prefix. Allow 4,000 free and 4,000 occupied states.
+   Prove every replacement before changing ownership. More distant
+   drivers keep the existing remote probes and placement search.
    When a placed Fanout input cannot reconnect, check what moving its
    driver would disconnect. With at least two completed output branches,
    try another position for the current cell first if another move holds

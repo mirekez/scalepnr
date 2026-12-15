@@ -11079,7 +11079,21 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             ? MovingForwardProbe::protected_endpoint
             : MovingForwardProbe::before_endpoint_relocation;
         groundings.handoff(input);
-        if (reuseMovedConnection(input) || reconnectPlacedConnection(input, probe))
+        const auto try_placed_trunk = [&]
+        {
+            if (!newly_placed || input.fanout || !route_preemption_enabled ||
+                probe == MovingForwardProbe::protected_endpoint || !input.from || !input.to ||
+                !input.from->tile.peer || !input.to->tile.peer ||
+                !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
+                                    2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                routeStageSearchCancelled())
+                return false;
+            const RouteReplacementBudget replacements(moving_trace_budget, RouteReplacementBudget::Limit::cap);
+            return probePlacedDriverGrounding(*this, input, nullptr, false) && routeTaskIsComplete(input);
+        };
+        // Check nearby input trunks from Grounding before allowing driver relocation.
+        // Called by moveInputSources() after the placed connection fails.
+        if (reuseMovedConnection(input) || reconnectPlacedConnection(input, probe) || try_placed_trunk())
         {
             if (!repair.finish(true))
                 return false;
@@ -11166,7 +11180,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease input Groundings and preserve shared sources while reconnecting inputs and held outputs.
+// Reconnect at the placed driver before moving a trunk input or breaking a shared source.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -11356,7 +11370,7 @@ static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTa
     return request.finish(routed);
 }
 // Check a placed output from Grounding with both endpoints fixed.
-// Called by traceMovingConnectionImpl() and RouteDesign::rerouteMovedOutputs().
+// Called by traceMovingConnectionImpl(), RouteDesign::moveInputSources() and RouteDesign::rerouteMovedOutputs().
 }
 
 // Prove a free local trunk and leave enough resources for the packing candidate's Const inputs.
