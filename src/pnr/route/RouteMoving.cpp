@@ -7087,11 +7087,17 @@ bool RouteDesign::sinkMoving(
         // Bindings may survive without a logical connection; include both
         // forms. Outputs confined to the moving cluster do not require a fabric
         // takeoff.
+        bool has_nearby_output = false;
         for (const RouteTask &other : candidate_route_tasks)
         {
             if (moved_endpoint(other.from) && !moved_endpoint(other.to) &&
                 (!other.net || !other.net->void_net))
+            {
                 add_external_output(other.from, other.from_port);
+                if (!has_nearby_output && other.to && other.to->tile.peer &&
+                    withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                    has_nearby_output = routeTaskIsComplete(other);
+            }
         }
 
         for (rtl::Inst *member : move_cluster)
@@ -8597,8 +8603,11 @@ bool RouteDesign::sinkMoving(
                          resource.coord.y == forced_move_y));
             };
 
+            int preferred_distance = 0;
             docking.placement_allowed = [&](Tile &route_tile)
             {
+                if (preferred_distance && routeDistance(route_tile.coord, old_coord) > preferred_distance)
+                    return false;
                 if (fixed_sink)
                     return std::ranges::find(fixed_targets, &route_tile) != fixed_targets.end();
                 if (placement_resource(route_tile) && can_pack_at_resource(route_tile))
@@ -8609,6 +8618,9 @@ bool RouteDesign::sinkMoving(
                         return true;
                 return false;
             };
+            // Check proximity to the original site during the first trace, then check packing at any reachable site.
+            // Called by the Forward placement trace through RouteEndpoints::canPlaceIn().
+            // Each attached resource has a separate packing preview and placement constraints.
 
             const auto valid_start = [&](const RouteStartNodes &starts, size_t index)
             {
@@ -8690,12 +8702,35 @@ bool RouteDesign::sinkMoving(
                 // Called by the bounded, full, and alternate-heading passes in trace_anchors().
 
                 TraceRouteForward nearby;
+                size_t immediate_work = 0;
+                // Moving a sink to the first exit of a distant driver can pull a whole chain
+                // of connected cells across the mesh. First try to cover half the distance
+                // to the old site. If that fails, keep every ordinary placement eligible.
+                if (has_nearby_output && !fixed_sink && !replaying && !rejected_placements && first < starts.size())
+                {
+                    int nearest = std::numeric_limits<int>::max();
+                    for (size_t i = first; i < starts.size(); ++i)
+                        nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, old_coord));
+                    if (nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
+                    {
+                        preferred_distance = nearest / 2;
+                        docking.inspect_ineligible_arrivals = false;
+                        nearby = run(hop_limit, aim, initial_moving_placement_states);
+                        docking.inspect_ineligible_arrivals = true;
+                        preferred_distance = 0;
+                        if (nearby.success || nearby.cancelled)
+                            return nearby;
+                    }
+                }
                 // A single LOCAL or retained DST can have several free exits.
                 // Check their Grounding before descending through any one exit.
                 if (!replaying && starts.size() > first)
                 {
                     docking.inspect_ineligible_arrivals = false;
-                    nearby = run(std::min<size_t>(1, hop_limit), aim);
+                    auto immediate = run(std::min<size_t>(1, hop_limit), aim);
+                    immediate_work = immediate.expansions_used;
+                    count_work(immediate, nearby);
+                    nearby = std::move(immediate);
                     docking.inspect_ineligible_arrivals = !fixed_sink;
                     if (nearby.success || nearby.cancelled)
                         return nearby;
@@ -8708,11 +8743,11 @@ bool RouteDesign::sinkMoving(
                     docking.placement_extent = packing_extent;
                 }
 
-                if (nearby.expansions_used > starts.size() + 1)
+                if (immediate_work > starts.size() + 1)
                 {
                     // Give the reachable first landings a turn before spending full work on any one start.
                     constexpr size_t initial_work = initial_moving_placement_states;
-                    const size_t average_states = nearby.expansions_used / starts.size();
+                    const size_t average_states = immediate_work / starts.size();
                     const size_t landing_work = std::clamp(initial_work / average_states,
                         size_t{1}, full_search_states_per_hop);
                     auto bounded = run(hop_limit, aim, initial_work, landing_work);
@@ -8733,7 +8768,7 @@ bool RouteDesign::sinkMoving(
                 count_work(deeper, nearby);
                 return deeper;
             };
-            // Check immediate and bounded Grounding before selecting or retracing a sink placement.
+            // Prefer short output reconnections before falling back to all reachable sink placements.
             // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
             forward = trace_anchors(anchors);
             remember_scan("indexed_branches");

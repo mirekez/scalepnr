@@ -271,6 +271,14 @@ for the active connection.
   When multiple pins share a signal, retain the original signal groups.
   The count only orders the search. A pin with no free direct DST can
   still use a JOINT, LOCAL or a compatible shared path.
+  When a sink already drives a nearby routed output, moving it to the
+  first reachable site can force the downstream cell to move as well.
+  If every start in the Forward trace is more than twice the direction
+  switch distance from the old site, first try to reduce the Manhattan
+  distance to that site by at least half. Measure from the closest start.
+  Use the initial placement state budget for this trace and the usual
+  packing and Grounding checks. If it fails, restore the full placement
+  range and try the ordinary search in the same call.
   When rebuilding outputs of one physical driver with no surviving exit,
   order the sinks by distance from that driver.
   For fewer than 16 outputs during destination placement, check whether
