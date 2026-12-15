@@ -349,6 +349,8 @@ void case8156();
 void case8157();
 void case8158();
 void case8159();
+void case8160();
+void case8161();
 void case91();
 void case92();
 void case101();
@@ -712,6 +714,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.157_moving_retries_nearby_first_trunk_input", case8157},
         Test{"8.158_moving_bounds_held_fanout_input_scan", case8158},
         Test{"8.159_moving_driver_restarts_placement_search", case8159},
+        Test{"8.160_moving_preserves_input_driver_feedback", case8160},
+        Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

@@ -18,12 +18,13 @@ void case891()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
     moving_checkpoint::MovingCheckpoint checkpoint;
-    checkpoint.load(std::filesystem::path(__FILE__).replace_extension("jsonl.gz"));
+    checkpoint.load(std::filesystem::path(__FILE__).replace_extension("driver.jsonl.gz"));
     const SharedOutputSite shared_output(*checkpoint.device.getTile(52, 86));
     auto &router = checkpoint.tech.route;
     auto &trigger = checkpoint.trigger;
-    require(trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28037") && trigger.to_port == "I1",
-            "the checkpoint must start before Moving reconnects 28037/I1");
+    require(trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$29372") && trigger.to_port == "I1" &&
+            trigger.from && trigger.from_port == "O" && !router.routeTaskIsComplete(trigger),
+            "expected the unsatisfied input 29372/I1 before Moving its driver");
     const auto physical_driver = std::ranges::find_if(checkpoint.insts, [](auto *inst)
     {
         return inst && inst->makeName(FULL_NAME_LIMIT).ends_with("$29375");
@@ -32,12 +33,10 @@ void case891()
     const auto &driver = **physical_driver;
     const auto &crossbar = *checkpoint.device.getTile(57, 85);
 
-    // Keep the short retrace reachable when the earlier fanout could otherwise
-    // finish locally and avoid the nested move that exercises this regression.
-    auto &busy = checkpoint.device.getTile(53, 86)->cb.joint_busy.nodes;
-    require(!busy.testBit(15), "expected an available JOINT_15 before the extra lease");
-    busy.setBit(15);
-
+    require(pnr::route_detail::movingSourcePlacementOwner(trigger.from) == &driver,
+            "expected 29375/O to drive 29372/I1");
+    require(crossbar.cb.dst_busy.nodes.testBit(21) || crossbar.cb.joint_busy.nodes.testBit(35),
+            "expected an occupied Grounding at (57,85)");
     std::uint64_t trunk_work_at_entry = 0;
     std::uint64_t trunk_work = 0;
     bool observed = false;
@@ -74,7 +73,8 @@ void case891()
     startMovingStageTimers(router);
     try
     {
-        router.moveSinkAndReconnect(trigger, nullptr, &trigger);
+        pnr::RouteDesign::MovingConnectionFailure parent;
+        router.routeWithDriverMoving(trigger, nullptr, nullptr, nullptr, nullptr, nullptr, &parent);
     }
     catch (const ObservedFixedRetrace &)
     {
