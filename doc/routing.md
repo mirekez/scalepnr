@@ -238,6 +238,15 @@ for the active connection.
   before testing simultaneous Grounding of the candidate's inputs.
   This avoids repeating that search for an exit already rejected by
   the preemption check.
+  During the free driver scan, keep a failed simultaneous input check
+  with that exact packing choice. Record which busy nodes and proposed
+  Takeoff nodes prevented Grounding. Another path can reuse the failure
+  only if all of those nodes remain blocked in their respective masks
+  and the published routing revision is unchanged. Preserve the indication
+  that a transit replacement might help. Always check again in the pass
+  that allows those replacements. Discard incomplete checks and checks
+  that inspected a busy node on another Tile. The record lasts only for
+  the current driver search.
   For Moving Fanouts, check a new sink's other inputs in the signal
   order used when reserving their Groundings. Changing that order can
   admit a placement where an existing driver then fails to reconnect.

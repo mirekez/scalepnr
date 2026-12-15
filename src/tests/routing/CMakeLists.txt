@@ -310,6 +310,7 @@ set(routing_engine_cases
     8.128_moving_stops_after_both_retraces_exhaust
     8.129_moving_reopens_released_sink_grounding
     8.130_moving_keeps_nested_takeoff_work
+    8.131_moving_rechecks_driver_input_blockers
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -352,6 +353,7 @@ set_tests_properties(8.116_moving_retains_driver_of_held_input PROPERTIES TIMEOU
 set_tests_properties(8.117_moving_tries_another_grounding_after_takeoff_refusal PROPERTIES TIMEOUT 90)
 set_tests_properties(8.125_moving_stops_exhausted_grounding_scan PROPERTIES TIMEOUT 90)
 set_tests_properties(8.128_moving_stops_after_both_retraces_exhaust PROPERTIES TIMEOUT 90)
+set_tests_properties(8.131_moving_rechecks_driver_input_blockers PROPERTIES TIMEOUT 90)
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
 set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY
