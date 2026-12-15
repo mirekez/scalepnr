@@ -12063,8 +12063,8 @@ static PlacementGroundingNodes trunkRouteNodesOnTile(std::span<const Wire> route
     }
     return nodes;
 }
-// Collect the nodes a proved trunk uses on the candidate sink Crossbar.
-// Called by moveTrunkSink() to check the rest of the candidate's inputs.
+// Collect the nodes a proved trunk uses on a candidate Crossbar.
+// Called by moveTrunkSink() and driverMoving() to check the candidate's other inputs.
 // Compact JUMPs and typed edges encode their node use on different Tiles.
 
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -15040,9 +15040,26 @@ bool RouteDesign::driverMoving(
                 (selected_local_path && first.type == Wire::WIRE_TILE_PIN))
                 prependSourceEndpoint(backward_route.fragments, *task.from, task.from_port);
             size_t failed_fragment = backward_route.fragments.size();
+            const auto preserves_input_groundings = [&](std::span<const fpga::RouteCutNode> releases)
+            {
+                if (detached_source_cluster.empty())
+                    return true;
+                auto *crossbar = fpga->routeTile(*selected_resource);
+                if (!crossbar)
+                    return true;
+                const auto used = trunkRouteNodesOnTile(backward_route.fragments, crossbar->coord);
+                return placementInputsCanGround(*this, *selected_resource, selected_placements,
+                                                *crossbar, &used, nullptr, releases);
+            };
+            // Check the packed driver's inputs with the exact trunk's nodes excluded.
+            // Called by lease_trunk() for free and preempting routes before taking ownership.
             if (!occupied_grounding && !backward_route.takeoff_needs_preemption)
+            {
+                if (!preserves_input_groundings({}))
+                    return log_trunk_lease_rejection("driver_input_grounding", failed_fragment);
                 return commitPreparedRoute(backward_route.fragments, &failed_fragment) ||
                        log_trunk_lease_rejection("lease", failed_fragment);
+            }
 
             const auto &takeoff = backward_route.fragments.front();
             std::vector<fpga::RouteCutNode> planned_cuts;
@@ -15094,6 +15111,8 @@ bool RouteDesign::driverMoving(
             if (!cut_grounding(&ground_releases))
                 return log_trunk_lease_rejection("grounding_preview", failed_fragment);
             released.insert(released.end(), ground_releases.begin(), ground_releases.end());
+            if (!preserves_input_groundings(released))
+                return log_trunk_lease_rejection("driver_input_grounding", failed_fragment);
             std::string_view phase = "lease_with_cuts";
             return commitPreparedRouteWithPreemption(backward_route.fragments, released, [&]
             {
@@ -15647,21 +15666,6 @@ bool RouteDesign::driverMoving(
         }
 
         RouteSearchBudget::expired(nullptr);
-        // Packing can reserve additional input JOINTs at the selected site.
-        // Check the live reservations before leasing the new trunk or cutting its owners.
-        if (auto *crossbar = fpga->routeTile(*selected_resource))
-        {
-            const PlacementGroundingNodes unused;
-            if (!placementInputsCanGround(*this, *selected_resource, selected_placements,
-                                          *crossbar, &unused))
-            {
-                logRouteTaskDecision("source.packed_inputs_reject", task,
-                                     "the packed inputs cannot Ground together");
-                restore_rejected_driver_placement();
-                return fail("the reached driver's packed inputs failed Grounding");
-            }
-        }
-
         route_first_states.clear();
         const auto lease_direct_placement_route = [&]
         {
@@ -15886,7 +15890,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Check the placed driver before relocating it and finish each reached placement in the active move.
+// Finish each reached driver placement with a trunk that leaves compatible input Groundings.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

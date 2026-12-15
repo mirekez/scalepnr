@@ -1654,6 +1654,9 @@ starts.
    the input LOCAL. Check reserved JOINTs and intermediate LOCALs against
    the live packing. Commit all leases together or roll them back.
    A route requiring preemption still needs a replacement proof.
+   Before leasing a retraced trunk, check that the packed driver's
+   inputs can still Ground with the exact trunk's nodes in use. If the
+   shorter retrace blocks an input, recheck the original placement path.
 
    For multi-JUMP routes, start with short fixed searches using the direction switch and the
    placement search's original heading before a deeper scan. Both searches

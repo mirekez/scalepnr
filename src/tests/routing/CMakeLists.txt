@@ -326,6 +326,7 @@ set(routing_engine_cases
     8.142_moving_keeps_reached_driver_for_distant_input
     8.143_moving_preserves_driver_inputs_behind_adapter
     8.144_moving_rebuilds_seventy_outputs_from_central_sink
+    8.145_moving_preserves_input_grounding_on_retrace
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
