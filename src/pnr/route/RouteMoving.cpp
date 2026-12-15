@@ -6435,7 +6435,7 @@ bool RouteDesign::moveSinkAndReconnect(
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
     MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
-    std::pair<Coord, int> origin)
+    std::pair<Coord, int> origin, bool allow_child_moves)
 {
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
@@ -6443,7 +6443,7 @@ bool RouteDesign::moveSinkAndReconnect(
     if (parent_failure)
         std::swap(connection_failure, *parent_failure);
     bool needs_child_moves = false;
-    bool *held_neighbors = &needs_child_moves;
+    bool *held_neighbors = allow_child_moves ? nullptr : &needs_child_moves;
     auto *sink = task.to;
     const uintptr_t cluster_key = sink ? movingClusterKey(sink) : 0;
     auto &tried = move_tried_placements[cluster_key];
@@ -6558,7 +6558,7 @@ bool RouteDesign::moveSinkAndReconnect(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Search sink placements with neighboring cells held, then restart if a disconnected neighbor needs to move.
+// Trace sink placements using the movement policy of the current pass, including a forward trunk restart.
 // Called by moveUnfinishedDestinationImpl(), routeWithDriverMoving(), Fanout routing and the Moving regressions.
 
 bool RouteDesign::sinkMoving(
@@ -11809,7 +11809,8 @@ bool RouteDesign::routeWithDriverMoving(
         if (!routeTaskIsComplete(trigger))
             return moveSinkAndReconnect(trigger, moved_tasks, &trigger, fail_reason, false, nullptr,
                                         &input_failure, held_neighbors,
-                                        std::pair{sink_move.origin, sink_move.origin_pos});
+                                        std::pair{sink_move.origin, sink_move.origin_pos},
+                                        /*allow_child_moves=*/held_neighbors == nullptr);
 
         MovingConnectionFailure current_failure;
         if (finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure, held_neighbors))
@@ -11818,8 +11819,9 @@ bool RouteDesign::routeWithDriverMoving(
         return false;
     };
     // Hold the trunk driver during the forward fallback and finish any connections its move reopened.
-    // Called by search_placements() and route_from_grounding() when the trunk sink may move.
+    // Called by search_placements(), route_from_grounding() and the forward restart in routeWithDriverMoving().
 
+    bool restart_forward_search = false;
     const auto route_from_grounding = [&](const auto &self) -> bool
     {
         const auto placement_search = fixed_endpoints ? DriverPlacementSearch::held_endpoints
@@ -11835,6 +11837,7 @@ bool RouteDesign::routeWithDriverMoving(
             fail_reason->clear();
             if (trace_sink(task))
                 return true;
+            restart_forward_search = input_failure.published_move && needs_child_moves;
             if (input_failure.published_move || routeStageSearchCancelled() || !routeSearchHasStackRoom())
                 return false;
             fail_reason->clear();
@@ -11892,25 +11895,46 @@ bool RouteDesign::routeWithDriverMoving(
                     completed = trace_sink(fanout);
                 }
             }
-            // A nearby sink can often move without disturbing the driver's inputs.
-            // Prefer moving the endpoint with fewer completed ordinary inputs.
+            // Preserve completed inputs first. If both endpoints and their other
+            // inputs are close together, disturb the smaller group of inputs.
             if (!completed && !probe_current_site && allow_sink_move && placed_sink &&
                 !task.fanout && task.from && task.from->tile.peer &&
                 withinSearchWindow(task.from->tile->coord, task.to->tile->coord,
                                    2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
             {
-                const auto completed_inputs = [&](rtl::Inst &cell)
+                struct InputCost
                 {
-                    return std::ranges::count_if(movingInputTasks(cell), [&](const RouteTask &input)
-                    {
-                        return input.net && !input.net->distributed_source && routeTaskIsComplete(input);
-                    });
+                    size_t complete = 0;
+                    size_t other = 0;
+                    bool all_nearby = true;
                 };
-                // Count ordinary inputs whose complete routes could be lost on relocation.
+                const auto input_cost = [&](rtl::Inst &cell)
+                {
+                    InputCost cost;
+                    for (const auto &input : movingInputTasks(cell))
+                    {
+                        if (!input.net || input.net->distributed_source)
+                            continue;
+                        cost.complete += routeTaskIsComplete(input);
+                        if (input.to == task.to && input.to_port == task.to_port)
+                            continue;
+                        ++cost.other;
+                        cost.all_nearby &= input.from && input.from->tile.peer && cell.tile.peer &&
+                            withinSearchWindow(input.from->tile->coord, cell.tile->coord,
+                                               fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                    }
+                    return cost;
+                };
+                // Count the routes at risk and check whether every other input has a nearby source.
                 // Called by routeWithDriverMoving() for the nearby sink and the driver's placement owner.
-                // Each input has its own binding and completion state.
-                const auto driver_inputs = completed_inputs(*movingSourcePlacementOwner(task.from));
-                if (driver_inputs > 0 && driver_inputs > completed_inputs(*task.to))
+                // Each input has its own binding and physical coordinates.
+                const auto driver = input_cost(*movingSourcePlacementOwner(task.from));
+                const auto sink = input_cost(*task.to);
+                if (driver.complete > sink.complete ||
+                    (!driver.complete && !sink.complete && driver.all_nearby && sink.all_nearby &&
+                     driver.other > sink.other &&
+                     withinSearchWindow(task.from->tile->coord, task.to->tile->coord,
+                                        fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)))
                 {
                     sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
                     completed = trace_sink(task);
@@ -11925,7 +11949,7 @@ bool RouteDesign::routeWithDriverMoving(
 
         return completed;
     };
-    // Start the trunk placement search with its usual placed-driver and Grounding checks.
+    // Choose an endpoint and search placements while protecting the larger group of nearby inputs.
     // Called once with neighbors held and again when an incident connection requires relocation.
 
     bool completed = search_placements();
@@ -11947,9 +11971,12 @@ bool RouteDesign::routeWithDriverMoving(
         restart_origin.emplace(driver_origin, driver_origin_pos);
         fail_reason->clear();
         logRouteTaskDecision("source.placement.restart_allow_child_moves", task);
-        if (!sink_move.members.empty() && !routeStageSearchCancelled())
+        if (!restart_forward_search && !sink_move.members.empty() && !routeStageSearchCancelled())
             moveTrunkSink(*this, task, sink_move);
-        completed = !routeStageSearchCancelled() && search_placements();
+        // A forward trace has already rejected its last sink site. Restart
+        // from the original heading before trying to move an input there.
+        completed = !routeStageSearchCancelled() &&
+            (restart_forward_search ? trace_sink(task) : search_placements());
         input_failure.published_move |= already_published;
     }
     if (completed)
@@ -11988,7 +12015,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Search driver placements with neighboring cells held, then restart if a disconnected neighbor needs to move.
+// Search trunk placements and restart in the direction that reached sites requiring a neighbor to move.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -14695,9 +14722,14 @@ bool RouteDesign::driverMoving(
                             if (backward_route.success ||
                                 !occupied_scan_work || stop_backward() || !backward_route.free_terminal_ingress)
                                 return;
-                            // Keep the original Takeoff allowance so Grounding can use the rest.
+                            // When relocating a held input's driver, leave half the remaining
+                            // work for occupied Groundings, even if Takeoff keeps finding paths.
+                            const bool share_work = (held_fanout_input || held_trunk_input) &&
+                                !fixed_driver && !fixed_placement && !occupied_grounding_probe_work;
+                            const auto takeoff_work = share_work ? occupied_scan_work / 2 : occupied_scan_work;
                             auto endpoint = run_backward(blocked_takeoff, nullptr, false, true,
-                                preserve_fanouts ? 2 * initial_moving_placement_states : moving_trace_budget);
+                                preserve_fanouts ? 2 * initial_moving_placement_states : moving_trace_budget,
+                                false, 0, false, std::numeric_limits<size_t>::max(), takeoff_work);
                             if (endpoint.success)
                                 backward_route = std::move(endpoint);
                         };

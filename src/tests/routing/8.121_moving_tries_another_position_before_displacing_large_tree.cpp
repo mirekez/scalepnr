@@ -136,13 +136,9 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     const bool connected = moving_trunks ? router.routeWithDriverMoving(trigger, nullptr, &reason)
                                          : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected && !router.routeStageSearchCancelled(), reason);
-    const bool preserve_input = count == 1
-        ? moving_trunks && inputs == DriverInputs::independent
-        : routed_inputs && (moving_trunks || inputs != DriverInputs::single);
-    const bool preserve = second_position && (nested || count == 16 || downstream_loads == 16 ||
-                                              (!moving_trunks && count > 2) || preserve_input);
-    require(sink.coord == (preserve ? second : first), "wrong sink position");
-    require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
+    // All neighbors stay in place during the first pass, independent of tree size.
+    require(sink.coord == (second_position ? second : first), "wrong sink position");
+    require(driver.coord == (second_position ? driver_site : spare), "wrong tree driver position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input), "incomplete moved input");
     for (const auto &sibling : siblings)
         require(router.routeTaskIsComplete(sibling), "disconnected tree output");

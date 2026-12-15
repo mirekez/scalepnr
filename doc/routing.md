@@ -248,6 +248,14 @@ for the active connection.
   before recursively moving its upstream driver or downstream sink.
   Each pass has the ordinary search limits and both use the original
   connection deadline. Finish all affected connections inside the active call.
+  When a backward trunk search switches to forward sink placement and
+  those sites require a neighboring cell to move, restart the forward
+  search with the original sink heading. Allow neighbor moves immediately
+  on this second pass. Starting backward from the last rejected sink
+  position can force an input driver to rebuild its entire output tree.
+  If a driver placement left inputs or outputs disconnected, a later
+  forward trace to a new sink must finish those connections too. Keep
+  the driver's unfinished bindings when a sink attempt fails.
   When tracing backward to a candidate driver, check an occupied Takeoff
   before testing simultaneous Grounding of the candidate's inputs.
   This avoids repeating that search for an exit already rejected by
@@ -1103,10 +1111,13 @@ Takeoff at another slot. During a fixed retrace, a refused Takeoff must
 advance to a different path because the driver cannot change slots.
 The placement scan and fixed retrace each keep separate free
 and occupied search allowances across driver placements for the same sink.
-For a movable driver feeding a sink held by an enclosing Moving Trunks
-call, share 32,768 free placement states across all Grounding entries
-and passes. Limit the occupied placement scan to 8,000 states. Share
-32,768 occupied retrace states across reached driver positions. This leaves
+For a movable driver feeding a sink held by either Moving stage,
+share 32,768 free placement states across all Grounding entries and
+passes. Limit the occupied placement scan to 8,000 states. When
+trying an occupied Takeoff with a free sink arrival, use at most
+half the remaining placement states so the search can also try
+occupied Groundings. Share 32,768 occupied retrace states across
+reached driver positions. This leaves
 the enclosing call time to try another sink position.
 Check the remaining occupied retrace states both before entering a
 Grounding scan and inside the trace after trying a driver. Once these
@@ -1663,6 +1674,10 @@ starts.
    would disconnect more completed ordinary inputs. If a generated output
    adapter drives the trunk, count the inputs of the cell that owns its
    placement and feeds it through a dedicated connection.
+   When the endpoints are within five Tiles and neither has a completed
+   ordinary input, check the other input drivers. If all are within five
+   Tiles of the cells they drive, try moving the sink first if it has
+   fewer other inputs to reconnect. Exclude the requested connection.
    At a reached Crossbar, test legal resource positions for the source's strict
    packing cluster. Packing includes connectivity and shared control-pin
    compatibility. `routeOutTry()` checks local takeoff availability for the

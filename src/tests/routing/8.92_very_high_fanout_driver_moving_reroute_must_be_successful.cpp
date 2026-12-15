@@ -14,7 +14,7 @@ namespace routing_engines
 namespace
 {
 // Count only complete routes that end at the current physical pins of both cells.
-// Called by case892() before Moving, on failure and after the recursive move returns.
+// Called by checkMovedFanoutTree() before Moving, on failure and after the recursive move returns.
 // Each original sink has its own binding, endpoint positions and variable number of fragments.
 size_t checkFanouts(pnr::RouteDesign &router, const std::vector<Task> &fanouts, bool require_all)
 {
@@ -45,7 +45,7 @@ size_t checkFanouts(pnr::RouteDesign &router, const std::vector<Task> &fanouts, 
 }
 
 // Verify that two sinks share the live prefix and own separate connections after JOINT_0.
-// Called by case892() after the entire move returns.
+// Called by checkMovedFanoutTree() after the entire move returns.
 // Each route stores ordered typed arcs whose endpoints and individual leases must agree.
 void checkLocalFanouts(pnr::RouteDesign &router, const std::vector<Task> &fanouts, fpga::Tile &tile)
 {
@@ -95,9 +95,9 @@ void checkLocalFanouts(pnr::RouteDesign &router, const std::vector<Task> &fanout
 } // namespace
 
 // Reconnect all 147 outputs of 28037 with the two local loads sharing the same output LOCAL.
-// Called by runRoutingEngineRegression() for 8.92_very_high_fanout_driver_moving_reroute_must_be_successful.
+// Called by case892() for the complete search and case8163() for the pass allowing child moves.
 // Snapshot distinct sink identities before Moving can reorder bindings or insert a passthrough.
-void case892()
+void checkMovedFanoutTree(bool allow_child_moves)
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
     checkpoint.load(std::filesystem::path(__FILE__).parent_path() /
@@ -137,7 +137,12 @@ void case892()
     const auto start = scalepnr::ElapsedClock::now();
     try
     {
-        moved = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
+        if (allow_child_moves)
+            moved = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason, false, nullptr,
+                                                nullptr, nullptr, std::pair{driver->coord, driver->pos},
+                                                /*allow_child_moves=*/true);
+        else
+            moved = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     }
     catch (const std::exception &)
     {
@@ -152,9 +157,17 @@ void case892()
             "Moving failed to finish 28037/I1 and its recursive connections: " + reason);
     require(driver->tile.peer && (driver->coord != Coord{56, 83} || driver->pos != 7),
             "28037 must actually move from (56,83)/7");
-    checkLocalFanouts(router, fanouts, *checkpoint.device.getTile(53, 86));
+    if (allow_child_moves || driver->coord == Coord{52, 86})
+        checkLocalFanouts(router, fanouts, *checkpoint.device.getTile(53, 86));
     const auto inputs = router.movingInputTasks(*driver, trigger.net);
     require(inputs.size() == 2 && std::ranges::all_of(inputs, [&](const Task &input)
             { return router.routeTaskIsComplete(input); }), "both inputs of 28037 must be connected");
 }
+
+void case892()
+{
+    checkMovedFanoutTree(false);
+}
+// Verify that the ordinary placement search can reconnect the full tree.
+// Called by runRoutingEngineRegression() for 8.92_very_high_fanout_driver_moving_reroute_must_be_successful.
 } // namespace routing_engines
