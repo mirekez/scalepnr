@@ -21,6 +21,22 @@ void case8101()
                 trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28686") && trigger.to_port == "I2",
             "expected the captured move of 14213/Q to 28686/I2");
 
+    // Start I0 without a retained prefix so Moving exercises driver placement.
+    // The unmodified prefix case is covered separately by 8.102.
+    bool removed = false;
+    for (auto &net : checkpoint.module->nets)
+    {
+        const auto binding = std::ranges::find_if(net.routes, [&](const auto &route)
+        {
+            return route.to == trigger.to && route.to_port == "I0";
+        });
+        if (binding == net.routes.end())
+            continue;
+        removed = fpga::unrouteNetRoute(net, binding - net.routes.begin());
+        break;
+    }
+    require(removed, "the captured I0 route must exist before the relocation case");
+
     std::array<std::optional<Task>, 5> sink_inputs, driver_inputs;
     rtl::Inst *driver = nullptr;
     const auto observe = [&](const Task &task, std::string_view, bool entering)

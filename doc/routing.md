@@ -1441,6 +1441,12 @@ starts.
    try normal angle-guided routing at the existing source location. When an
    enclosing move holds the input's driver in place, also try the fixed
    Moving connection from its mapped output LOCAL before tracing backward.
+   If moving the sink left an unfinished input route with a retained
+   prefix, try the current driver position from Grounding even when the
+   driver has no other completed exit. Each replacement proof in this
+   preliminary search gets at most 4,000 states, including when several
+   routes share the contested JUMP. A smaller enclosing allowance still
+   applies. If the probe fails, continue to placement search in this call.
    For each remaining input it calls the same `moveUnfinishedTrunk()` method,
    which may move that driver and recursively process its own inputs.
    If the trunk uses the current driver placement and neither endpoint moved,

@@ -281,6 +281,7 @@ void case896();
 void case897();
 void case899();
 void case8101();
+void case8102();
 void case91();
 void case92();
 void case101();
@@ -576,6 +577,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.97_moving_replays_fixed_driver_budget", case897},
         Test{"8.99_moving_preserves_checked_feedback_source", case899},
         Test{"8.101_moving_limits_input_grounding_replacements", case8101},
+        Test{"8.102_moving_retries_driver_with_retained_input", case8102},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

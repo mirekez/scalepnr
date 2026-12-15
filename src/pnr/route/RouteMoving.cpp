@@ -10642,9 +10642,6 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and RouteDesign::routeWithDriverMoving().
 // Each queue entry has independent endpoint placement, stage and route storage.
 
-// Route backward from Grounding and finish the connections affected by any relocation.
-// Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), routeWithSinkMoving(),
-// routeMovingConnections() and routeTaskOrFail().
 bool RouteDesign::routeWithDriverMoving(
     RouteTask &task, std::vector<RouteTask> *moved_tasks, std::string *fail_reason,
     size_t *released_prefixes, bool *source_moved, bool *candidate_retryable,
@@ -10663,9 +10660,15 @@ bool RouteDesign::routeWithDriverMoving(
     std::vector<RouteTask> displaced_outputs;
     std::vector<Wire> last_placement_trace;
     const bool allow_sink_move = parent_failure == nullptr && !fixed_endpoints;
+    // Moving a sink can leave only a prefix of its driver's last complete
+    // route. Try the existing driver from Grounding before displacing it.
+    const auto *retained_input = parent_failure && task.net
+        ? findBoundRoute(task.net, task.from, task.to, task.from_port, task.to_port, task.net_name)
+        : nullptr;
     const bool probe_current_site = !fixed_endpoints && task.from &&
         !moving_input_cells.contains(movingSourcePlacementOwner(task.from)) &&
-        sourceTreeHasCompleteExit(*task.from, task.from_port);
+        ((retained_input && !retained_input->empty()) ||
+         sourceTreeHasCompleteExit(*task.from, task.from_port));
     if (!source_moved)
         source_moved = &driver_moved;
     *source_moved = false;
@@ -10864,7 +10867,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Finish driver candidates within their backward trace and complete any required sink move.
+// Try the current driver for retained inputs, then complete any relocation within the backward trace.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -13842,6 +13845,11 @@ bool RouteDesign::driverMoving(
             {
                 failed_fragment = backward_route.fragments.size();
                 phase = "replacement_proof";
+                // A speculative probe at the old site can try several cuts.
+                // A shared victim must not turn each probe into a full relocation search.
+                std::optional<RouteReplacementBudget> current_site_work;
+                if (probe_existing_site)
+                    current_site_work.emplace(initial_moving_placement_states, RouteReplacementBudget::Limit::cap);
                 replacement_rejected = !replacePreemptedRoutes(task, planned_cuts, backward_route.fragments);
                 return !replacement_rejected;
             }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
