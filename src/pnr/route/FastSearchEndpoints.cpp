@@ -1385,7 +1385,8 @@ struct ForwardJoinSearch
               size_t hops, const Path *path,
               bool occupied_takeoff_landing = false, const TracePathLeases *leases = nullptr)
     {
-        if (!RouteSearchBudget::enterSearch(net_budget) || stopped(leases) || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
+        // fastSearchToTakeoffAnchor starts the timer before the first depth pass.
+        if (stopped(leases) || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
             return false;
         if (isAnchor(tile, type, node))
         {

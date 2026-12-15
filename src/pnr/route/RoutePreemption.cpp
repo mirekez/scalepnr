@@ -5164,7 +5164,8 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 
 static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRef> &victims,
     const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester,
-    size_t &work_left, absl::FunctionRef<bool()> interrupted, bool diagnose, bool publish)
+    size_t &work_left, absl::FunctionRef<bool()> interrupted,
+    absl::FunctionRef<bool()> scan_stopped, bool diagnose, bool publish)
 {
     if (victims.empty() || requester.empty())
         return false;
@@ -5288,7 +5289,9 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     size_t probe = std::min(work_left - work_left / 4,
                             3 * route_detail::full_search_states_per_hop / 2);
     const auto before = probe;
-    const auto stopped = [&] { return probe == 0 || interrupted(); };
+    const auto stopped = [&] { return probe == 0 || scan_stopped(); };
+    // Check the transit allowance on every node and share the replacement scan's clock.
+    // Called by proveReplacementSuffix() while reconnecting the retained tail.
     const size_t hop_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
     const bool found = proveReplacementSuffix(router, start, end, binding, released, reserved,
         distances, path, probe, stopped, hop_limit, nullptr, nullptr, std::move(tail_visits));
@@ -5361,7 +5364,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
     // Called by the victim, pin and prefix scans and proveReplacementSuffix().
     if (preserve_transit_tail &&
         proveTransitReturn(router, victims, cuts, requester, work_left,
-                           interrupted, diagnose, publish_replacements))
+                           interrupted, stopped, diagnose, publish_replacements))
         return true;
 
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, false);

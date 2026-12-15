@@ -1386,7 +1386,7 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
 
     size_t keep = 0;
     const Wire *previous = nullptr;
-    RouteSearchBudget::ProbeTimer prefix_timer;
+    RouteSearchBudget::NodeProbeTimer prefix_timer;
     for (size_t i = 0; i < route->size(); ++i)
     {
         prefix_timer.expired(nullptr);
@@ -2602,7 +2602,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         router.rememberFailureDecision(std::move(event));
     };
 
-    RouteSearchBudget::ProbeTimer trace_timer;
+    RouteSearchBudget::NodeProbeTimer trace_timer;
     const std::function<bool()> stop_trace = [&]
     {
         return router.route_stage_failed || InputRepairBudget::stopped() ||
@@ -12287,7 +12287,7 @@ bool RouteDesign::driverMoving(
         bool changed_sink_in_candidate = false;
         bool finished_reached_driver = false;
         bool leased_retraced_path = false;
-        RouteSearchBudget::ProbeTimer scan_timer;
+        RouteSearchBudget::NodeProbeTimer scan_timer;
         const auto scan_cancelled = [&]
         {
             return route_stage_failed || InputRepairBudget::stopped() ||

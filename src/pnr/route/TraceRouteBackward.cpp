@@ -865,7 +865,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         return false;
     }
 
-    RouteSearchBudget::ProbeTimer probe_timer;
+    RouteSearchBudget::NodeProbeTimer probe_timer;
     const auto search_stopped = [&]
     {
         return stopped || (trace_leases && !trace_leases->available) ||
