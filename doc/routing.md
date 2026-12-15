@@ -301,6 +301,14 @@ for the active connection.
   After the move reconnects a sibling of the same physical output, this
   probe can still prove Grounding replacements. Leave occupied Takeoff
   replacements to ordinary Fanout routing and Moving.
+  When Moving destinations places a cell and an output cannot reach
+  a movable sink that drives at least 16 loads on one port, try another
+  site for the newly placed cell before moving that downstream sink.
+  Once a sibling has needed recursive Moving, keep the site to avoid
+  reopening the routes just completed for the sibling and the inputs.
+  Keep all its displaced branches in the same placement call. If no
+  other site works, restore the trigger at the last site and allow
+  the downstream sink to move. Use the original connection deadline.
   A sink held by an enclosing move keeps its full fixed-position search.
   After reserving the new placement's input Groundings, reconnect its
   outputs to sinks held by the current or enclosing moves before moving

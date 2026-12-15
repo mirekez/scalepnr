@@ -680,10 +680,14 @@ struct RouteDesign
     // Route an open incident connection through the ordinary dispatch at its current placements.
     // Called by moveInputSources() and rerouteMovedOutputs() after Repair returns.
     bool reconnectPlacedConnection(RouteTask &task, route_detail::MovingForwardProbe probe);
-    // Restore the outputs disrupted when their driver was moved.
-    // Called by routeWithDriverMoving() and moveSinkAndReconnect().
+    // Restore displaced outputs when the driver must remain at its current placement.
+    // Called by moveInputSources(), routeWithDriverMoving(), routeNetTask() and the placement completion helpers.
     bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                              MovingConnectionFailure &failure);
+    // Let a placement search try another site before displacing a large downstream tree.
+    // Called by moveSinkAndReconnect() and the three-argument rerouteMovedOutputs().
+    bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
+                             MovingConnectionFailure &failure, bool *retry_placement);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
     // Used in 6.2_finish_retained_gap.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
     // Report unsuccessful whole-connection attempts without treating them as complete.

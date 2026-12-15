@@ -6477,7 +6477,7 @@ bool RouteDesign::moveSinkAndReconnect(
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
-            if (rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure) &&
+            if (rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure, &retry_placement) &&
                 finishUnfinishedMovedConnections(*this, connection_failure, fail_reason, current_failure) &&
                 !routeStageSearchCancelled())
             {
@@ -6507,7 +6507,7 @@ bool RouteDesign::moveSinkAndReconnect(
         }
         return false;
     };
-    // Finish the reached sink's incident connections or clear its private trigger branch on rejection.
+    // Finish the incident routes or release this branch to try another placement for its inputs or outputs.
     // Called by sinkMoving() before advancing from the reached placement.
     bool completed = sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
                                 already_complete, recursive_connection_failure, finish_placement);
@@ -6538,7 +6538,7 @@ bool RouteDesign::moveSinkAndReconnect(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Reconnect a moved sink and try alternate positions before displacing a large input tree.
+// Reconnect a moved sink and try other positions before displacing large upstream or downstream trees.
 // Called by RouteDesign::moveUnfinishedDestinationImpl(), Fanout routing and the Moving regressions.
 
 bool RouteDesign::sinkMoving(
@@ -11029,7 +11029,7 @@ static bool drivesAtLeast(rtl::Inst *cell, size_t minimum)
     });
 }
 // Check whether moving this cell could displace many downstream connections.
-// Called by moveInputSources(), routeWithDriverMoving() and driverMoving().
+// Called by moveInputSources(), rerouteMovedOutputs(), routeWithDriverMoving() and driverMoving().
 // Each output has a distinct logical sink list, independent of the Crossbar masks.
 
 static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
@@ -11275,6 +11275,17 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                                       MovingConnectionFailure &failure)
 {
+    return rerouteMovedOutputs(outputs, reason, failure, nullptr);
+}
+// Finish all displaced outputs when the enclosing placement has no alternative.
+// Called by moveInputSources(), routeWithDriverMoving(), routeNetTask(), finishLastPlacement(),
+// finishUnfinishedMovedConnections() and the placed output regressions.
+
+bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
+                                      MovingConnectionFailure &failure, bool *retry_placement)
+{
+    if (retry_placement)
+        *retry_placement = false;
     const auto placed_distance = [](const RouteTask &output)
     {
         if (!output.from || !output.to || !output.from->tile.peer || !output.to->tile.peer)
@@ -11418,12 +11429,24 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             if (routeStageSearchCancelled())
                 return fail_output("routing cancelled during backward search with fixed endpoints");
         }
+        // A different placement for this driver can save a whole downstream
+        // tree. finishLastPlacement() still allows this sink to move if no other site works.
+        if (retry_placement && can_move_sink && drivesAtLeast(sink, large_fanout))
+        {
+            *retry_placement = true;
+            if (reason)
+                *reason = "try another position before moving a sink with a large output tree";
+            return false;
+        }
         std::string relocation_reason;
         MovingConnectionFailure downstream_failure;
         logRouteTaskDecision("moving.output.sink.begin", output);
         if (routeWithSinkMoving(output, nullptr, &relocation_reason, false, &downstream_failure) &&
             routeTaskIsComplete(output))
         {
+            // A sibling now depends on this placement after recursive Moving.
+            // Changing the site again would reopen its route and the driver's inputs.
+            retry_placement = nullptr;
             // A sink move can invalidate an earlier sibling on this same driver.
             index = 0;
             continue;
@@ -11455,9 +11478,8 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Prefer nearby loads, start remote trees near their center and try fixed routes before moving sinks.
-// Called by moveInputSources(), routeWithDriverMoving(), moveSinkAndReconnect(), routeNetTask(), finishUnfinishedMovedConnections()
-// and regressions 7.19, 7.27, 7.33, 7.34, 7.35, 7.62 and 7.78.
+// Try another site for a high fanout sink until a sibling has needed recursive Moving.
+// Called by moveSinkAndReconnect() and the three-argument rerouteMovedOutputs().
 
 struct RouteDesign::TrunkSinkMove
 {

@@ -328,6 +328,9 @@ set(routing_engine_cases
     8.144_moving_rebuilds_seventy_outputs_from_central_sink
     8.145_moving_preserves_input_grounding_on_retrace
     8.146_moving_reconnects_shared_input_after_changing_driver_site
+    8.147_moving_changes_site_before_displacing_high_fanout_sink
+    8.148_moving_finishes_only_site_before_displacing_downstream_tree
+    8.149_moving_preserves_site_after_reconnecting_a_sibling
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -353,6 +356,8 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.149_moving_preserves_site_after_reconnecting_a_sibling PROPERTIES TIMEOUT 90)
+set_tests_properties(8.147_moving_changes_site_before_displacing_high_fanout_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.146_moving_reconnects_shared_input_after_changing_driver_site PROPERTIES TIMEOUT 90)
 set_tests_properties(8.144_moving_rebuilds_seventy_outputs_from_central_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.141_moving_preserves_eight_branches_before_retrying_sink PROPERTIES TIMEOUT 90)
