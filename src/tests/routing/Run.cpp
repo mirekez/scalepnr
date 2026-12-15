@@ -341,6 +341,7 @@ void case8149();
 void case8150();
 void case8151();
 void case8152();
+void case8153();
 void case91();
 void case92();
 void case101();
@@ -696,6 +697,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.150_moving_tests_high_fanout_sink_before_moving_siblings", case8150},
         Test{"8.151_moving_prioritizes_large_tree_with_remote_input", case8151},
         Test{"8.152_moving_preserves_nearby_output_on_distant_input", case8152},
+        Test{"8.153_moving_reconnects_distant_input_after_routing_siblings", case8153},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

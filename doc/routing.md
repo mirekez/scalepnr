@@ -1730,8 +1730,11 @@ starts.
    input really cannot be routed, the search can still reject the site.
    When a relocated driver has no displaced outputs to reconnect and an
    ordinary trunk input fails beyond twice the direction-switch distance,
-   try another available placement before moving that input's driver.
-   A different site can avoid a sequence of upstream relocations.
+   try another available placement before moving that input's driver
+   if no other ordinary input has connected yet. A different site can
+   avoid a sequence of upstream relocations. Once a sibling connects,
+   keep the site and try moving the distant input driver. Recheck the
+   connected inputs after each recursive move. Constants do not count.
    On the last allowed driver placement, keep the trunk leased and
    reconnect inputs with upstream driver relocation enabled. Requesting
    another position here would release the trunk with no attempt left.

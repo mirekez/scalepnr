@@ -11135,14 +11135,19 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         if (!held_outputs.empty() && !rerouteMovedOutputs(held_outputs, reason, failure))
             return false;
     }
+    bool connected_ordinary_input = false;
     for (size_t index = 0; index < inputs.size();)
     {
+        // A recursive move can invalidate a sibling. Recheck it when the scan starts over.
+        if (!index)
+            connected_ordinary_input = false;
         auto &input = inputs[index];
         canonicalizeRouteTaskSource(input);
         // Recursive endpoint legalization may introduce a new physical source.
         protection.protect(input.from, input.from_port);
         if (routeTaskIsComplete(input))
         {
+            connected_ordinary_input |= input.net && !input.net->distributed_source;
             groundings.handoff(input);
             groundings.reclaimShared();
             ++index;
@@ -11274,7 +11279,10 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         // With no displaced outputs to rebuild, another site can avoid a
         // chain of upstream relocations for a distant trunk input. Nearby
         // trunks already received the placed Grounding probe above.
-        const bool distant_trunk = !input.fanout && moving_trunks_stage && displaced_outputs.empty() &&
+        // Once another signal has connected here, changing sites would discard that work.
+        // Keep this placement and try moving the distant input driver in the current call.
+        const bool distant_trunk = !connected_ordinary_input && !input.fanout &&
+            moving_trunks_stage && displaced_outputs.empty() &&
             input.from && input.to && input.from->tile.peer && input.to->tile.peer &&
             !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
                                 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
@@ -11314,7 +11322,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Reconnect inputs and compare the routes affected by another placement with those of a driver move.
+// Reconnect inputs while preserving ordinary siblings already routed at the new site.
 // Called by moveInputSources(), moveSinkAndReconnect(), routeWithDriverMoving(),
 // finishUnfinishedMovedConnections() and finishLastPlacement().
 
