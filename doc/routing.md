@@ -1628,6 +1628,10 @@ fail, trace backward toward its mapped driver LOCALs. Reserve half of the
 bounded wider allowance for a forward trace from those LOCALs if the backward
 trace fails. Both traces keep the endpoint placements and complete sibling
 leases in place.
+When these probes fail for a Fanout input held by an enclosing move, the
+remaining allowance can also prove typed Grounding through one occupied
+sink JOINT. Keep the sink and completed sibling placements while checking
+the incumbent's replacement.
 If the free paths fail, a remote held trunk or Fanout can use bounded
 remaining work to prove a path through one occupied interior JUMP. A held
 Fanout may draw from its Forward allowance when more work remains there.

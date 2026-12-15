@@ -4323,6 +4323,48 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Keep the complete route under its exact driver start and mapped input pin.
     // Called by try_mapped_takeoff() and try_held_partial_takeoff().
 
+    const auto try_held_grounding_joint = [&](const Tile &driver, Tile &target,
+                                              size_t &work_left, size_t allowance)
+    {
+        if (result.success || !allow_complete_victim ||
+            !router.route_preemption_enabled || !router.canCutRoutes() || !allowance || stop_trace())
+            return false;
+        auto index = router.backwardResolveIndex(target.coord, radius);
+        const auto pins = placed_input_pins(target);
+        const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+        const auto cuts = occupiedHeldGroundingJoints(target, pins, reserved, stop_trace);
+        size_t remaining = allowance;
+        cuts.for_each_set_bit([&](int joint)
+        {
+            if (!remaining || stop_trace())
+                return true;
+            auto route = traceWiderHeldConnection(source_starts, driver, target,
+                pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward, joint);
+            if (!route.success)
+                return false;
+            if (!routeUsesNode(route.fragments, target, CB_NODE_JOINT, joint, false, false))
+                return finish_placed_takeoff(target, route);
+            route.fragments.back() = endpoint(target, route.fragments.back().local);
+            prependSourceEndpoint(route.fragments, *task.from, task.from_port);
+            const std::vector<RouteCutNode> cut{{target.coord, CB_NODE_JOINT, joint}};
+            if (!commitHeldRouteReplacement(router, task, route.fragments, cut))
+                return false;
+            result.fragments = std::move(route.fragments);
+            result.anchor = route.anchor_id;
+            result.success = suffix_leased = true;
+            return true;
+        });
+        // Prove a whole route through one contested terminal JOINT before replacing its owner.
+        // Called from traceMovingConnectionImpl() for each eligible JOINT under one Forward allowance.
+        work_left -= allowance - remaining;
+        connection_event(std::format(
+            "CONNECTION_END phase=source_wider_occupied_typed_grounding net=\"{}\" states_used={} success={}",
+            task.net_name, allowance - remaining, result.success));
+        return result.success;
+    };
+    // Try a typed Grounding through one occupied JOINT under the caller's remaining work.
+    // Called for a held trunk or Fanout with a disconnected free approach.
+
     const auto try_wider_transit_jump = [&](const Tile &driver, Tile &target, size_t &work_left)
     {
         if (result.success || result.timed_out || !allow_complete_victim ||
@@ -5039,44 +5081,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 "CONNECTION_END phase=source_wider_held_route net=\"{}\" states_used={} success={}",
                 task.net_name, allowance - remaining, joined));
         }
-        if (!result.success && remote_held_trunk && free_forward_disconnected &&
-            allow_complete_victim && router.route_preemption_enabled && router.canCutRoutes() &&
-            forward_expansions_left && !stop_trace())
-        {
-            auto &target = *targets.front();
-            auto index = router.backwardResolveIndex(target.coord, radius);
-            const auto pins = placed_input_pins(target);
-            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
-            const auto cuts = occupiedHeldGroundingJoints(target, pins, reserved, stop_trace);
-            const size_t allowance = 3 * forward_expansions_left / 4;
-            size_t remaining = allowance;
-            cuts.for_each_set_bit([&](int joint)
-            {
-                if (!remaining || stop_trace())
-                    return true;
-                auto route = traceWiderHeldConnection(source_starts, *source_crossbar, target,
-                    pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward, joint);
-                if (!route.success)
-                    return false;
-                if (!routeUsesNode(route.fragments, target, CB_NODE_JOINT, joint, false, false))
-                    return finish_placed_takeoff(target, route);
-                route.fragments.back() = endpoint(target, route.fragments.back().local);
-                prependSourceEndpoint(route.fragments, *task.from, task.from_port);
-                const std::vector<RouteCutNode> cut{{target.coord, CB_NODE_JOINT, joint}};
-                if (!commitHeldRouteReplacement(router, task, route.fragments, cut))
-                    return false;
-                result.fragments = std::move(route.fragments);
-                result.anchor = route.anchor_id;
-                result.success = suffix_leased = true;
-                return true;
-            });
-            // Prove a whole route through one contested terminal JOINT before replacing its owner.
-            // Called from traceMovingConnectionImpl() for each eligible JOINT under one Forward allowance.
-            forward_expansions_left -= allowance - remaining;
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_occupied_typed_grounding net=\"{}\" states_used={} success={}",
-                task.net_name, allowance - remaining, result.success));
-        }
+        if (remote_held_trunk && free_forward_disconnected)
+            try_held_grounding_joint(*source_crossbar, *targets.front(), forward_expansions_left,
+                                     3 * forward_expansions_left / 4);
         if (!result.success && (!free_forward_disconnected || immediate_source_probe) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
@@ -5215,7 +5222,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             // The retained Grounding trace can spend its entire allowance before this proof starts.
             auto &transit_work = docking_expansions >= forward_expansions_left
                 ? docking_expansions : forward_expansions_left;
-            if (joined || try_wider_transit_jump(*driver, target, transit_work))
+            if (joined || try_wider_transit_jump(*driver, target, transit_work) ||
+                (held_moved_input() && try_held_grounding_joint(*driver, target, transit_work,
+                                                               std::min(transit_work, initial_moving_placement_states))))
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;

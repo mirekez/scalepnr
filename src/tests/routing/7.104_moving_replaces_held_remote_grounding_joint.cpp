@@ -1,11 +1,13 @@
 #include "Mesh.h"
 
+#include <optional>
+
 namespace routing_engines
 {
 namespace
 {
 
-void checkHeldRemoteGrounding(bool has_bypass)
+void checkHeldRemoteGrounding(bool has_bypass, bool fanout = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -46,7 +48,20 @@ void checkHeldRemoteGrounding(bool has_bypass)
         replacement.push_back(tail);
         mesh.ground(replacement, owner_sink, landing_node);
     }
+    std::optional<Task> sibling;
+    Route sibling_route;
+    if (fanout)
+    {
+        constexpr Coord sibling_site{13, 69};
+        auto &other = mesh.cell(sibling_site, "request_sibling", {{"I0", false}});
+        mesh.net(from, "O", other, "I0", "held_input");
+        sibling = mesh.task(*request.net, from, other);
+        sibling_route = mesh.line({driver, sibling_site});
+        request.fanout = true;
+    }
     mesh.finalize();
+    if (sibling)
+        mesh.store(*sibling, sibling_route);
     mesh.store(parent, parent_route);
     mesh.store(owner, incumbent);
 
@@ -55,7 +70,8 @@ void checkHeldRemoteGrounding(bool has_bypass)
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(&held);
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
-    const bool complete = router.reconnectPlacedConnection(request, MovingForwardProbe::protected_endpoint);
+    const auto probe = fanout ? MovingForwardProbe::before_endpoint_relocation : MovingForwardProbe::protected_endpoint;
+    const bool complete = router.reconnectPlacedConnection(request, probe);
     require(complete == has_bypass,
             has_bypass ? "the held remote input missed its replaceable three-JOINT Grounding"
                        : "the held remote input displaced an incumbent with no replacement");
@@ -77,10 +93,12 @@ void checkHeldRemoteGrounding(bool has_bypass)
     require(enclosing.finish(true) && held.coord == sink && from.coord == driver,
             "the replacement changed the held placements or their enclosing move");
     expectPath(mesh.route(parent), parent_route);
+    if (sibling)
+        expectPath(mesh.route(*sibling), sibling_route);
     mesh.audit();
 }
 // Prove remote Grounding through an occupied transit JOINT and check both committed routes.
-// Called by case7104() with and without a legal detour for the incumbent.
+// Called by case7104() for a trunk and a Fanout, with and without a legal incumbent detour.
 
 } // namespace
 
@@ -88,6 +106,8 @@ void case7104()
 {
     checkHeldRemoteGrounding(true);
     checkHeldRemoteGrounding(false);
+    checkHeldRemoteGrounding(true, true);
+    checkHeldRemoteGrounding(false, true);
 }
 // Check that a remote held input uses a typed Grounding only when its incumbent can reconnect.
 // Called by runRoutingEngineRegression() for 7.104_moving_replaces_held_remote_grounding_joint.
