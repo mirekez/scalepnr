@@ -429,26 +429,6 @@ BlockedTakeoff blockedTakeoffFromEdge(const fpga::Wire &edge,
     return blocker;
 }
 
-// Select a free Grounding bridge, with an occupied bridge available for a proof or diagnostic.
-// Called by reverseFastSearchToAnchor() and freeAnchorLandings().
-int selectGroundingJoint(const fpga::Tile &tile, fpga::CBNodeNameType type,
-                         int node, int src, int &joint2, bool allow_occupied)
-{
-    const int joint = selectJointToSrc(tile, type, node, src, &joint2);
-    const auto &busy = tile.cb.joint_busy.nodes;
-    if (joint < 0 || (!busy.testBit(joint) && !busy.testBit(joint2)))
-        return joint;
-
-    const int occupied_joint2 = joint2;
-    const int alternate = selectJointToSrc(tile, type, node, src, &joint2, true);
-    if (alternate != -2 || !allow_occupied)
-        return alternate;
-
-    joint2 = occupied_joint2;
-    return joint;
-}
-
-
 int findGroundingLocalRelay(const fpga::CBType &crossbar, int src, const NodeMask &available,
                             absl::FunctionRef<bool(int)> already_used)
 {
@@ -765,7 +745,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             }
 
             int joint2 = -1;
-            const int joint = selectGroundingJoint(
+            const int joint = selectPreferredJointToSrc(
                 anchor_tile, anchor_type, anchor_node, source.src, joint2, may_preempt);
             if (!options.source_local &&
                 active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node))
@@ -903,7 +883,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 }
 
                 int joint2 = -1;
-                const int joint = selectGroundingJoint(tile, fpga::CB_NODE_DST, dst,
+                const int joint = selectPreferredJointToSrc(tile, fpga::CB_NODE_DST, dst,
                     source.src, joint2, options.trace_backward_attempts);
                 if (joint == -2)
                 {
@@ -1168,7 +1148,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             {
                 int second_joint = -1;
                 return links.sources.testBit(src) ||
-                    (has_free_joint && selectGroundingJoint(tile, kind, node, src,
+                    (has_free_joint && selectPreferredJointToSrc(tile, kind, node, src,
                                                           second_joint, false) != -2) ||
                     findGroundingLocalRelay(crossbar, src, available_locals,
                                             [](int) { return false; }) >= 0;

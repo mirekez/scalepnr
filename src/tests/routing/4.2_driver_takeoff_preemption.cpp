@@ -181,12 +181,53 @@ void checkOccupiedTakeoffOvershoot()
 // Require the occupied Takeoff to stay within the driver's overshoot bounds.
 // Called by case42() with a closer angle that would escape those bounds.
 
+void checkTakeoffJointChoice()
+{
+    using namespace fpga;
+    Mesh mesh(6, 6);
+    constexpr Coord driver{2, 2}, target{3, 2};
+    constexpr int first = 2, second = 3;
+    const auto jump = mesh.jump(driver, target, output_local, landing_node, 0, true, first);
+    mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, second);
+    mesh.arc(driver, CB_NODE_JOINT, second, CB_NODE_SRC, jump.jump);
+    mesh.arc(target, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    auto &source = mesh.tile(driver);
+    source.cb.src_busy.nodes.setBit(jump.jump);
+    mesh.tile(target).cb.dst_busy.nodes.setBit(jump.dst);
+    const auto chosen_joint = [&]
+    {
+        int choice = -2;
+        const bool found = pnr::RouteDesign::visitTakeoffJumps(
+            mesh.router, source, output_local, CB_NODE_LOCAL, target,
+            [&](const Wire &candidate, Tile &arrival)
+            {
+                if (candidate.jump != jump.jump || &arrival != &mesh.tile(target))
+                    return false;
+                choice = candidate.joint;
+                return true;
+            });
+        require(found, "the occupied JUMP must remain available for a replacement proof");
+        return choice;
+    };
+    // Read the proposed JOINT for the same occupied SRC and DST without committing a cut.
+    // Called by checkTakeoffJointChoice() for each change in local occupancy.
+    const int original = chosen_joint();
+    require(original == first || original == second, "Takeoff skipped both wired JOINTs");
+    const int alternate = original == first ? second : first;
+    source.cb.joint_busy.nodes.setBit(original);
+    require(chosen_joint() == alternate, "Takeoff requested an occupied JOINT despite a free alternative");
+    source.cb.joint_busy.nodes.setBit(alternate);
+    require(chosen_joint() == original, "Takeoff lost its occupied fallback when both JOINTs were busy");
+}
+// Keep an unrelated JOINT owner out of an occupied JUMP replacement whenever a free arc exists.
+// Called by case42().
+
 } // namespace
 
-// Require a complete driver RouteEndpoints path before cutting an occupied first Takeoff.
-// Used by runRoutingEngineRegression() for 4.2_docking_driver_preemption.
 void case42()
 {
+    checkTakeoffJointChoice();
     checkOccupiedTakeoffOvershoot();
     checkDriverPreemption(TakeoffBlocker::src);
     checkDriverPreemption(TakeoffBlocker::joint);
@@ -194,5 +235,7 @@ void case42()
     checkDriverPreemption(TakeoffBlocker::disconnected);
     checkDriverPreemption(TakeoffBlocker::no_repair);
 }
+// Verify driver Takeoff selection and require a complete route before replacing an incumbent.
+// Called by runRoutingEngineRegression() for 4.2_driver_takeoff_preemption.
 
 } // namespace routing_engines

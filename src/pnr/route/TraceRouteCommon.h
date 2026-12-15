@@ -118,8 +118,7 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 }
 
 // Select exact JOINTs before a Takeoff or transit jump to an SRC.
-// Called by RouteDesign::visitTakeoffJumps(),
-// dumpBackwardTerminalReport(), routeBackwardToTakeoff() and selectGroundingJoint().
+// Called by dumpBackwardTerminalReport(), routeBackwardToTakeoff() and selectPreferredJointToSrc().
 inline int selectJointToSrc(const fpga::Tile &tile,
                             fpga::CBNodeNameType from_type, int from_node,
                             int src, int *joint2, bool free_joints_only = false)
@@ -192,6 +191,25 @@ inline int selectJointToSrc(const fpga::Tile &tile,
                 .firstSetBit();
     return joint >= 0 ? joint : -2;
 }
+
+inline int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
+                                     int node, int src, int &joint2, bool allow_occupied)
+{
+    const int joint = selectJointToSrc(tile, type, node, src, &joint2);
+    const auto &busy = tile.cb.joint_busy.nodes;
+    if (joint < 0 || (!busy.testBit(joint) && !busy.testBit(joint2)))
+        return joint;
+
+    const int occupied_joint2 = joint2;
+    const int alternate = selectJointToSrc(tile, type, node, src, &joint2, true);
+    if (alternate != -2 || !allow_occupied)
+        return alternate;
+
+    joint2 = occupied_joint2;
+    return joint;
+}
+// Prefer a free path to the selected SRC and retain the original JOINTs for an optional replacement proof.
+// Called by reverseFastSearchToAnchor(), freeAnchorLandings() and RouteDesign::visitTakeoffJumps().
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
 // Called by ReverseTraceHop::appendSuffix(), ForwardJoinSearch::visitBlockedJumps(),

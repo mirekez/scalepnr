@@ -6393,7 +6393,7 @@ bool RouteDesign::visitTakeoffJumps(
         if (router.routeStageSearchCancelled())
             return false;
         int joint2 = -1;
-        const int joint = selectJointToSrc(tile, type, node, src, &joint2);
+        const int joint = selectPreferredJointToSrc(tile, type, node, src, joint2, /*allow_occupied=*/true);
         if (joint == -2)
             continue;
         fpga::Device::JumpTargetCursor landings;
@@ -6428,8 +6428,8 @@ bool RouteDesign::visitTakeoffJumps(
 
     return false;
 }
-// Visit eligible first JUMPs in angle order using the resolved overshoot limit.
-// Called by sinkMoving(), repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
+// Visit eligible first JUMPs in angle order, avoiding unnecessary JOINT preemption.
+// Called by sinkMoving(), traceMovingConnectionImpl() and checkTakeoffJointChoice().
 
 // Return the occupied DST and JOINTs of one exact Grounding path.
 // Called by RouteDesign::preemptGroundingTerminal(), with calls in basic_grounding_detour.cpp, fanout_gap_replay.cpp and source_fallback_precedence.cpp.
