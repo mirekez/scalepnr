@@ -5177,13 +5177,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
     }
 
-    // A distant Fanout can reuse its placed driver after the retained and ordinary Takeoff probes fail.
+    // A held Fanout can reuse its placed driver after the retained and ordinary Takeoff probes fail.
     if (!result.success && !result.timed_out && task.fanout && (held_fanout || held_moved_input()) &&
         (forward_expansions_left || docking_expansions) && !stop_trace())
     {
         auto *driver = mapped_driver_crossbar();
-        if (mapped_driver_is_remote(driver) &&
-            !withinSearchWindow(driver->coord, targets.front()->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+        const bool remote = mapped_driver_is_remote(driver);
+        if (remote && !withinSearchWindow(driver->coord, targets.front()->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
         {
             auto &target = *targets.front();
             auto index = router.backwardResolveIndex(target.coord, radius);
@@ -5216,6 +5216,17 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto &transit_work = docking_expansions >= forward_expansions_left
                 ? docking_expansions : forward_expansions_left;
             if (joined || try_wider_transit_jump(*driver, target, transit_work))
+            {
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+        }
+        else if (remote && held_moved_input())
+        {
+            // A nearby held input can also need an occupied JUMP between its endpoints.
+            auto &transit_work = docking_expansions >= forward_expansions_left
+                ? docking_expansions : forward_expansions_left;
+            if (try_wider_transit_jump(*driver, *targets.front(), transit_work))
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;

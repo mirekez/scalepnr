@@ -1631,6 +1631,8 @@ leases in place.
 If the free paths fail, a remote held trunk or Fanout can use bounded
 remaining work to prove a path through one occupied interior JUMP. A held
 Fanout may draw from its Forward allowance when more work remains there.
+For a held Fanout just beyond the direction-switch distance, try the same
+bounded interior proof after the ordinary placed searches fail.
 The requester takes both leases only when all affected routes have complete
 replacements. The requester's own tree stays protected.
 

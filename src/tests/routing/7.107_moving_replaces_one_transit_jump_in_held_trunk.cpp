@@ -10,20 +10,22 @@ namespace
 
 enum class TransitOwner { detour, trapped, protected_by_parent };
 
-void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false)
+void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool nearby = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(24, 76);
-    constexpr Coord driver{12, 73}, sink{12, 4};
-    constexpr Coord departure{5, 28}, arrival{5, 24};
+    const Coord driver = nearby ? Coord{12, 13} : Coord{12, 73};
+    constexpr Coord sink{12, 4};
+    const Coord departure = nearby ? Coord{7, 10} : Coord{5, 28};
+    const Coord arrival = nearby ? Coord{7, 9} : Coord{5, 24};
     auto request = connection(mesh, driver, sink);
     std::optional<Task> sibling;
     Route sibling_path;
     int request_local = output_local;
     if (fanout)
     {
-        constexpr Coord sibling_site{13, 73};
+        const Coord sibling_site = driver + Coord{1, 0};
         constexpr int alternate_output = 11;
         auto &other = mesh.cell(sibling_site, "request_sibling", {{"I0", false}});
         mesh.net(*request.from, "O", other, "I0", "request");
@@ -36,14 +38,19 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false)
         request.fanout = true;
         request_local = alternate_output;
     }
-    const auto path = mesh.line({driver, {12, 69}, {12, 65}, {12, 61}, {12, 57},
+    const auto path = nearby
+        ? mesh.line({driver, {12, 12}, {10, 11}, departure, arrival,
+                     {8, 7}, {10, 6}, {12, 5}, sink}, request_local)
+        : mesh.line({driver, {12, 69}, {12, 65}, {12, 61}, {12, 57},
         {12, 53}, {12, 49}, {12, 45}, {12, 41}, {5, 40}, {5, 36}, {5, 32}, departure,
         arrival, {5, 20}, {11, 16}, {12, 12}, {12, 8}, sink}, request_local);
     const auto wanted = std::ranges::find_if(path,
         [&](const Wire &wire) { return wire.from == departure && wire.to == arrival; });
     require(wanted != path.end(), "the request must cross the incumbent's transit JUMP");
 
-    constexpr Coord owner_source{7, 29}, owner_sink{6, 22}, bypass{6, 26};
+    const Coord owner_source = nearby ? Coord{6, 10} : Coord{7, 29};
+    const Coord owner_sink = nearby ? Coord{6, 8} : Coord{6, 22};
+    const Coord bypass = nearby ? Coord{6, 9} : Coord{6, 26};
     constexpr int owner_entry = 70, alternate_terminal = 71;
     auto owner = connection(mesh, owner_source, owner_sink);
     const auto first = mesh.jump(owner_source, departure, output_local, owner_entry, 0, true);
@@ -94,7 +101,7 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false)
     mesh.audit();
 }
 // Check a held trunk or Fanout that needs a transit JUMP owned by another live route.
-// Called by case7107() with a free detour, a trapped incumbent and a protected incumbent.
+// Called by case7107() for nearby and remote endpoints with eligible and ineligible incumbents.
 
 } // namespace
 
@@ -105,6 +112,8 @@ void case7107()
     checkHeldTransitJump(TransitOwner::protected_by_parent);
     checkHeldTransitJump(TransitOwner::detour, true);
     checkHeldTransitJump(TransitOwner::trapped, true);
+    checkHeldTransitJump(TransitOwner::detour, true, true);
+    checkHeldTransitJump(TransitOwner::trapped, true, true);
 }
 // Accept one paired transit cut only after a legal incumbent replacement is proved.
 // Called by runRoutingEngineRegression() for 7.107_moving_replaces_one_transit_jump_in_held_trunk.
