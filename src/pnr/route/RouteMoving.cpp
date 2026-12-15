@@ -13133,6 +13133,7 @@ bool RouteDesign::driverMoving(
 
         // Check local Grounding or search for a trunk from a legal driver placement.
         // Called by driverMoving() before relocating either endpoint and before leasing a moved trunk.
+        size_t wider_held_placed_work = 2 * initial_moving_placement_states;
         const auto search_trunk = [&](bool fixed_placement,
                                       std::span<rtl::Inst *const> detached_cluster = {},
                                       bool local_grounding_only = false)
@@ -14193,13 +14194,12 @@ bool RouteDesign::driverMoving(
                     const bool remote_input = !nearby_held_driver && wider_held_landing_seen &&
                         shortTakeoffCanReachGrounding(*this, starts, target_crossbars, remote_held_suffix_hops + 1);
                     retry_remote_held_arrivals = remote_input && held_trunk_input;
-                    // Moving Fanouts can accept a replacement driver site during the first scan.
-                    // Check the original driver first. Fixed drivers have their own Takeoff checks.
+                    // Check the mapped driver without spending the states needed to find a new site.
                     if (remote_input && held_fanout_input && !fixed_driver && !probe_existing_site &&
-                        !backward_route.success && can_trace_free())
+                        !backward_route.success && wider_held_placed_work && can_trace_free())
                     {
                         const auto &driver = *placed_takeoffs.front().tile;
-                        const size_t allowance = std::min(free_scan_work, moving_trace_budget);
+                        const size_t allowance = std::min(free_scan_work, wider_held_placed_work);
                         size_t remaining = allowance / 2;
                         backward_route = traceWiderHeldConnection(starts, driver, *target_tile, pin_nodes,
                             reserved, backward_index, remaining, stop_backward, HeldConnectionDirection::backward);
@@ -14207,15 +14207,17 @@ bool RouteDesign::driverMoving(
                         if (!backward_route.success && remaining && !stop_backward())
                             backward_route = traceWiderHeldConnection(starts, driver, *target_tile, pin_nodes,
                                 reserved, backward_index, remaining, stop_backward, HeldConnectionDirection::forward);
-                        free_scan_work -= allowance - remaining;
+                        const size_t used = allowance - remaining;
+                        wider_held_placed_work -= used;
+                        free_scan_work -= used;
                         if (backward_route.success && finish_candidate && reconnect_driver_inputs &&
                             !finish_placed_driver(backward_route))
                             backward_route = {};
                         proved_placed_takeoff = backward_route.success;
                         trunk_scan_limit_reached |= free_scan_work == 0;
                         rememberFailureDecision(std::format(
-                            "CONNECTION_END phase=held_input_free_route net=\"{}\" states_used={} success={}",
-                            task.net_name, allowance - remaining, proved_placed_takeoff));
+                            "CONNECTION_END phase=held_input_free_route net=\"{}\" states_used={} placement_work_left={} success={}",
+                            task.net_name, used, free_scan_work, proved_placed_takeoff));
                     }
                     if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {

@@ -76,8 +76,9 @@ In Moving Fanouts, the first driver placement scan can move the driver
 and disconnect its other inputs. When the same narrow check sees a
 wider predecessor for a remote held input with a movable driver, first
 trace a free route between the placed endpoints. Fixed drivers keep
-their direct Takeoff check. Spend at most 32,768 remaining free states, with
-half reserved for tracing forward if the backward trace fails. Submit
+their direct Takeoff check. Charge up to 8,000 states across Groundings
+to the shared free placement allowance. Give each direction half of the
+placed proof allowance and let Forward use any unspent Backward states. Submit
 a complete route through the same placement checks as any other
 Takeoff. If it fails, continue the placement search in this call.
 A moved input trunk with a retained prefix can use remaining Forward work
