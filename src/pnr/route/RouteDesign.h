@@ -672,7 +672,8 @@ struct RouteDesign
     // Called by moveInputSources(), moveSinkAndReconnect() and routeWithDriverMoving().
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason,
                           MovingConnectionFailure &failure, bool newly_placed = false,
-                          std::span<const RouteTask> displaced_outputs = {});
+                          std::span<const RouteTask> displaced_outputs = {},
+                          bool *retry_placement = nullptr);
     // Give a connection disrupted by Moving one complete Repair attempt at its current placements.
     // Called by moveInputSources() and rerouteMovedOutputs().
     bool reuseMovedConnection(RouteTask &task);

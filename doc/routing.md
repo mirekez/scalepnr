@@ -227,6 +227,13 @@ for the active connection.
   ordering. Keep the order within both groups. A held driver cannot move,
   so test these connections before relocating other drivers for a
   placement that may fail. Lease all input Groundings before routing.
+  If an input cannot reconnect from a driver with at least 16 completed
+  routes on that output, try other placements of the cell being moved
+  before relocating the driver. Use the same large Fanout threshold as
+  the driver search. Count completed physical routes, since unused loads
+  have no tree branches to lose. If no alternative works, reconnect the
+  trigger at the last placement and allow the input driver to move.
+  Finish these connections inside the original call with its deadline.
   When tracing backward to a candidate driver, check an occupied Takeoff
   before testing simultaneous Grounding of the candidate's inputs.
   This avoids repeating that search for an exit already rejected by

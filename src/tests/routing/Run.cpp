@@ -307,6 +307,7 @@ void case8117();
 void case8118();
 void case8119();
 void case8120();
+void case8121();
 void case91();
 void case92();
 void case101();
@@ -628,6 +629,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.118_moving_checks_dedicated_input_source", case8118},
         Test{"8.119_moving_reopens_admitted_driver_lane", case8119},
         Test{"8.120_moving_preserves_completed_output_to_held_sink", case8120},
+        Test{"8.121_moving_tries_another_position_before_displacing_large_tree", case8121},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

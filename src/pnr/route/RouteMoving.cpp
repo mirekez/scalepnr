@@ -6353,6 +6353,40 @@ static size_t movingTraceHops(std::span<const Wire> trace)
 // Called by sinkMoving() and driverMoving() to bound retracing and deepen placement retries.
 // Each fragment carries its own resolved coordinates, including arcs that stay inside a Crossbar.
 
+static bool finishLastPlacement(RouteDesign &router, RouteDesign::RouteTask trigger,
+                                rtl::Inst *cell, RouteDesign::MovingConnectionFailure &prior,
+                                std::string *reason)
+{
+    if (!cell || !cell->tile.peer || router.routeStageSearchCancelled())
+        return false;
+    const bool protect = router.moving_input_cells.insert(cell).second;
+    const on_return restore([&]
+    {
+        if (protect)
+            router.moving_input_cells.erase(cell);
+    });
+    if (!router.routeTaskIsComplete(trigger) &&
+        !router.reconnectPlacedConnection(trigger, MovingForwardProbe::normal))
+        return false;
+    RouteDesign::MovingConnectionFailure failure;
+    const bool inputs_complete = router.moveInputSources(prior.unfinished_inputs, reason, failure,
+                                                         true, prior.unfinished_outputs);
+    if (inputs_complete)
+    {
+        const InputRouteProtection inputs(router, prior.unfinished_inputs);
+        if (router.rerouteMovedOutputs(prior.unfinished_outputs, reason, failure) &&
+            router.routeTaskIsComplete(trigger) && !router.routeStageSearchCancelled())
+        {
+            reason->clear();
+            return true;
+        }
+    }
+    keepUnfinishedMovedConnections(router, prior, std::move(failure), {}, {});
+    return false;
+}
+// When no other placement worked, finish the last position with driver relocation enabled.
+// Called by moveSinkAndReconnect() and routeWithDriverMoving() after exhausting placement choices.
+
 bool RouteDesign::moveSinkAndReconnect(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
@@ -6362,6 +6396,8 @@ bool RouteDesign::moveSinkAndReconnect(
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
     MovingConnectionFailure connection_failure;
+    bool retry_placement = false;
+    std::vector<RouteTask> last_affected;
     std::string local_reason, recursive_connection_failure;
     if (!fail_reason)
         fail_reason = &local_reason;
@@ -6390,7 +6426,7 @@ bool RouteDesign::moveSinkAndReconnect(
             std::stable_partition(connections.inputs.begin(), connections.inputs.end(), nearby_fanout);
         }
         const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure,
-                                                       true, displaced_outputs);
+                                                       true, displaced_outputs, &retry_placement);
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -6406,6 +6442,8 @@ bool RouteDesign::moveSinkAndReconnect(
             }
         }
 
+        if (retry_placement && moved_tasks)
+            last_affected = affected;
         recursive_connection_failure = fail_reason->empty()
             ? "recursive destination connection did not complete" : *fail_reason;
         logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
@@ -6424,8 +6462,16 @@ bool RouteDesign::moveSinkAndReconnect(
     };
     // Finish the reached sink's incident connections or clear its private trigger branch on rejection.
     // Called by sinkMoving() before advancing from the reached placement.
-    const bool completed = sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
-                                      already_complete, recursive_connection_failure, finish_placement);
+    bool completed = sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
+                                already_complete, recursive_connection_failure, finish_placement);
+    if (!completed && retry_placement)
+    {
+        completed = finishLastPlacement(*this, task, movingPlacementTarget(task.to),
+                                        connection_failure, fail_reason);
+        if (completed && moved_tasks)
+            for (const auto &connection : last_affected)
+                appendUniqueRouteTask(*moved_tasks, connection);
+    }
     if (!completed && already_complete)
         *already_complete = false;
     if (!completed && parent_failure)
@@ -6445,7 +6491,7 @@ bool RouteDesign::moveSinkAndReconnect(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Move the sink, reconnect nearby Fanout inputs first, then finish the remaining inputs and outputs.
+// Reconnect a moved sink and try alternate positions before displacing a large input tree.
 // Called by RouteDesign::moveUnfinishedDestinationImpl(), Fanout routing and the Moving regressions.
 
 bool RouteDesign::sinkMoving(
@@ -10921,6 +10967,8 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
 // Route a still-open incident connection at the placed endpoints with the requested probe policy.
 // Called by moveInputSources(), rerouteMovedOutputs(), and case512().
 
+static constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;
+
 static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
                                  rtl::Inst *sink)
 {
@@ -10933,8 +10981,11 @@ static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::R
 
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason, MovingConnectionFailure &failure,
-                                   bool newly_placed, std::span<const RouteTask> displaced_outputs)
+                                   bool newly_placed, std::span<const RouteTask> displaced_outputs,
+                                   bool *retry_placement)
 {
+    if (retry_placement)
+        *retry_placement = false;
     if (const auto invalid = movingInputEndpointFailure(inputs);
         !invalid.empty())
     {
@@ -11043,6 +11094,18 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             return fail_input("routing cancelled while reconnecting fixed placements");
         }
 
+        // Only a placement search can try another site. Count live branches on this
+        // physical output and stop as soon as the large Fanout threshold is reached.
+        if (retry_placement && newly_placed && input.fanout && input.from &&
+            moving_input_cells.contains(movingPlacementTarget(input.to)) &&
+            completeIndexedFanoutSeedBindings(*this, *input.from, input.from_port,
+                                               nullptr, nullptr, large_fanout).size() >= large_fanout)
+        {
+            *retry_placement = true;
+            repair.finish(false);
+            return fail_input("try another position before moving the driver of a large routed tree");
+        }
+
         MovingConnectionFailure nested_failure;
         std::string relocation_reason;
         logRouteTaskDecision("moving.input.source.begin", input);
@@ -11065,7 +11128,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease input Groundings and reconnect held outputs and inputs before relocating other sources.
+// Lease input Groundings, reconnect held outputs and flag any large driver tree at risk.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -11380,6 +11443,7 @@ bool RouteDesign::routeWithDriverMoving(
     *source_moved = false;
     size_t placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
     bool stop_candidates = false;
+    bool retry_placement = false;
     const auto reconnect_driver = [&](MovedRouteConnections &connections)
     {
         const bool was_moving = moving_stage, was_moving_trunks = moving_trunks_stage;
@@ -11398,7 +11462,8 @@ bool RouteDesign::routeWithDriverMoving(
 
         MovingConnectionFailure current_failure;
         bool connected = moveInputSources(connections.inputs, fail_reason, current_failure,
-                                          connections.trigger_net != nullptr, displaced_outputs);
+                                          connections.trigger_net != nullptr, displaced_outputs,
+                                          &retry_placement);
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -11538,6 +11603,9 @@ bool RouteDesign::routeWithDriverMoving(
         completed = route_from_grounding(route_from_grounding);
     }
 
+    if (!completed && retry_placement && !stop_candidates && sink_move.members.empty())
+        completed = finishLastPlacement(*this, task, movingSourcePlacementOwner(task.from),
+                                        input_failure, fail_reason);
     if (completed)
     {
         canonicalizeRouteTaskSource(task);
@@ -11574,7 +11642,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Try the current driver for retained inputs, then complete any relocation within the backward trace.
+// Complete driver placement and retry its last position if preserving a large input tree failed.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -12321,7 +12389,6 @@ bool RouteDesign::driverMoving(
             placement_search == DriverPlacementSearch::displaced_fanout_probe;
         // A single downstream route can justify a longer proof for the first sibling.
         // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
-        constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;
         const auto drives_sinks = [](rtl::Inst *cell, size_t minimum)
         {
             return cell && std::ranges::any_of(cell->conns, [minimum](rtl::Conn &port)
