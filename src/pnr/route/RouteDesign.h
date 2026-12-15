@@ -596,6 +596,10 @@ struct RouteDesign
     // numeric_transit_annotations.cpp, recursive_moving.cpp and source_candidate_inputs.cpp.
     bool routeNetTask(RouteTask &task, int depth = 0,
                       route_detail::MovingForwardProbe probe = route_detail::MovingForwardProbe::normal);
+    // Return displaced endpoint connections to an enclosing Moving placement when they cannot be routed.
+    // Called by routeNetTask() and reconnectPlacedConnection().
+    bool routeNetTask(RouteTask &task, int depth, route_detail::MovingForwardProbe probe,
+                      MovingConnectionFailure *placement_failure, bool *needs_child_moves);
     // Query the live physical binding, not a cached whole-net completion flag.
     // Called by RouteDesign::ActiveRouteRequest::finish(), RouteDesign::collectMovingSeedSources(),
     // RouteDesign::firstUnfinishedTask(), RouteDesign::moveInputSources(),
@@ -673,21 +677,25 @@ struct RouteDesign
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason,
                           MovingConnectionFailure &failure, bool newly_placed = false,
                           std::span<const RouteTask> displaced_outputs = {},
-                          bool *retry_placement = nullptr);
+                          bool *needs_child_moves = nullptr);
     // Give a connection disrupted by Moving one complete Repair attempt at its current placements.
     // Called by moveInputSources() and rerouteMovedOutputs().
     bool reuseMovedConnection(RouteTask &task);
     // Route an open incident connection through the ordinary dispatch at its current placements.
     // Called by moveInputSources() and rerouteMovedOutputs() after Repair returns.
     bool reconnectPlacedConnection(RouteTask &task, route_detail::MovingForwardProbe probe);
+    // Reconnect a placed route with the same neighbor policy for any displaced adapter branches.
+    // Called by moveInputSources(), rerouteMovedOutputs() and reconnectPlacedConnection().
+    bool reconnectPlacedConnection(RouteTask &task, route_detail::MovingForwardProbe probe,
+                                   MovingConnectionFailure *placement_failure, bool *needs_child_moves);
     // Restore displaced outputs when the driver must remain at its current placement.
     // Called by moveInputSources(), routeWithDriverMoving(), routeNetTask() and the placement completion helpers.
     bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                              MovingConnectionFailure &failure);
-    // Let a placement search try another site before displacing a large downstream tree.
-    // Called by moveSinkAndReconnect() and the three-argument rerouteMovedOutputs().
+    // Keep displaced outputs at their placed endpoints during the first placement pass.
+    // Called by both placement completions, moveInputSources(), finishUnfinishedMovedConnections() and rerouteMovedOutputs().
     bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
-                             MovingConnectionFailure &failure, bool *retry_placement,
+                             MovingConnectionFailure &failure, bool *needs_child_moves,
                              bool prioritize_large_sinks);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
     // Used in 6.2_finish_retained_gap.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
@@ -834,7 +842,15 @@ struct RouteDesign
                               std::string *fail_reason = nullptr,
                               bool replay_failed_candidates = false,
                               bool *already_complete = nullptr,
-                              MovingConnectionFailure *parent_failure = nullptr);
+                              MovingConnectionFailure *parent_failure = nullptr,
+                              bool *parent_needs_child_moves = nullptr);
+    // Trace sink placements using the enclosing trunk's original sink heading.
+    // Called by routeWithDriverMoving() and moveSinkAndReconnect().
+    bool moveSinkAndReconnect(const RouteTask &task, std::vector<RouteTask> *moved_tasks,
+                              const RouteTask *trigger_task, std::string *fail_reason,
+                              bool replay_failed_candidates, bool *already_complete,
+                              MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
+                              std::pair<fpga::Coord, int> search_origin);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -924,7 +940,7 @@ struct RouteDesign
     // Called by moveUnfinishedDestination(), rerouteMovedOutputs(), routeMovingConnections() and routeTaskOrFail().
     bool routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
                     std::string *fail_reason = nullptr, bool allow_source_relocation = true,
-                    MovingConnectionFailure *parent_failure = nullptr);
+                    MovingConnectionFailure *parent_failure = nullptr, bool *needs_child_moves = nullptr);
     // Free one exact grounding path atomically, trying later paths after rejection.
     // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(),
     // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
@@ -988,7 +1004,6 @@ struct RouteDesign
         rtl::Net *trigger_net = nullptr;
         uint64_t trigger_route_id = 0;
         std::optional<size_t> retained_prefix;
-        bool driver_stays_placed = false;
     };
 
     using FinishSinkPlacement = absl::FunctionRef<bool(MovedRouteConnections &, const std::vector<RouteTask> &)>;
@@ -997,7 +1012,8 @@ struct RouteDesign
     bool sinkMoving(
         const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
-        const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement);
+        const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement,
+        std::pair<fpga::Coord, int> search_origin);
 
     struct TrunkSinkMove;
     enum class DriverPlacementSearch
@@ -1020,7 +1036,7 @@ struct RouteDesign
         bool allow_sink_move, DriverPlacementSearch placement_search,
         std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_grounding_probe_work = nullptr,
         const FinishDriverPlacement *finish_candidate = nullptr, size_t *placements_left = nullptr,
-        const ReachedDriverPlacement *reached = nullptr);
+        const ReachedDriverPlacement *reached = nullptr, std::optional<std::pair<fpga::Coord, int>> search_origin = std::nullopt);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink().
@@ -1032,7 +1048,7 @@ struct RouteDesign
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, bool allow_source_relocation,
-        MovingConnectionFailure *parent_failure);
+        MovingConnectionFailure *parent_failure, bool *needs_child_moves);
 
     png_draw image;
 };

@@ -192,6 +192,7 @@ void case7108();
 void case7109();
 void case7110();
 void case7111();
+void case7112();
 void case81();
 void case82();
 void case83();
@@ -347,6 +348,7 @@ void case8155();
 void case8156();
 void case8157();
 void case8158();
+void case8159();
 void case91();
 void case92();
 void case101();
@@ -553,6 +555,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.109_moving_replaces_typed_grounding_jump", case7109},
         Test{"7.110_moving_preserves_checked_output_source", case7110},
         Test{"7.111_moving_input_preserves_held_takeoff", case7111},
+        Test{"7.112_moving_sink_restarts_placement_search", case7112},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -708,6 +711,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.156_moving_keeps_first_branching_sink_in_place", case8156},
         Test{"8.157_moving_retries_nearby_first_trunk_input", case8157},
         Test{"8.158_moving_bounds_held_fanout_input_scan", case8158},
+        Test{"8.159_moving_driver_restarts_placement_search", case8159},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

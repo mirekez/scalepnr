@@ -238,16 +238,14 @@ for the active connection.
   ordering. Keep the order within both groups. A held driver cannot move,
   so test these connections before relocating other drivers for a
   placement that may fail. Lease all input Groundings before routing.
-  When another cell is held in the recursion, try another placement
-  before displacing an input driver with two or more completed routes
-  on its output. Each displaced branch can require another nested move.
-  At the outer placement also check whether a shared driver feeds
-  a load with at least 16 logical sinks on one output. Moving that load
-  could disconnect its entire tree. Use the same preference for a
-  driver with at least 16 completed branches or the routed inputs
-  described in the Moving stage rules. If no alternative works, reconnect the
-  trigger at the last placement and allow the input driver to move.
-  Finish these connections inside the original call with its deadline.
+  For both driver and sink Moving, first trace candidate placements and
+  reconnect the affected inputs and outputs with their neighboring cells held
+  in place. If no placement completes and an incident connection needs a
+  neighbor to move, restart the placement trace from its original heading.
+  In the second pass, try each incident connection at its placed endpoints
+  before recursively moving its upstream driver or downstream sink.
+  Each pass has the ordinary search limits and both use the original
+  connection deadline. Finish all affected connections inside the active call.
   When tracing backward to a candidate driver, check an occupied Takeoff
   before testing simultaneous Grounding of the candidate's inputs.
   This avoids repeating that search for an exit already rejected by
@@ -327,19 +325,6 @@ for the active connection.
   After the move reconnects a sibling of the same physical output, this
   probe can still prove Grounding replacements. Leave occupied Takeoff
   replacements to ordinary Fanout routing and Moving.
-  When Moving destinations places a cell and an output cannot reach
-  a movable sink that drives at least 16 loads on one port, try another
-  site for the newly placed cell before moving that downstream sink.
-  Also check one connection farther downstream when reconnecting the
-  first branch of a port. If the sink drives two or more loads on a
-  port and one of them drives at least 16 loads, try another site first.
-  Do this only with fewer than 16 displaced outputs and when changing
-  sites would keep other ordinary inputs with their local drivers.
-  Once a sibling has needed recursive Moving, keep the site to avoid
-  reopening the routes just completed for the sibling and the inputs.
-  Keep all its displaced branches in the same placement call. If no
-  other site works, restore the trigger at the last site and allow
-  the downstream sink to move. Use the original connection deadline.
   A sink held by an enclosing move keeps its full fixed-position search.
   After reserving the new placement's input Groundings, reconnect its
   outputs to sinks held by the current or enclosing moves before moving
@@ -1746,56 +1731,11 @@ starts.
    check free backward Takeoff from the new input placement to its mapped
    driver LOCAL. Use the remaining Grounding allowance and the seven-Tile
    corridor before asking Moving for another placement.
-   When a relocated driver has no displaced outputs to reconnect and an
-   ordinary trunk input fails before any ordinary sibling connects,
-   try another available site before moving that input's driver.
-   This applies even to nearby inputs after their placed Grounding
-   probe fails. A different site can avoid a chain of upstream moves.
-   Once a sibling connects, keep the site and try moving the driver.
-   Recheck connected inputs after each recursive move. Constants do not count.
-   On the last allowed driver placement, keep the trunk leased and
-   reconnect inputs with upstream driver relocation enabled. Requesting
-   another position here would release the trunk with no attempt left.
-   This also applies when Moving has already relocated the trunk sink.
-   When a placed Fanout input cannot reconnect, check what moving its
-   driver would disconnect. With at least two completed output branches,
-   try another position for the current cell first if another move holds
-   a cell. Moving Trunks also tries another position when the shared
-   driver has even one completed ordinary input.
-   With exactly one completed output branch, Moving Trunks tries
-   another site if the driver has at least two completed ordinary
-   inputs and at least as many as the cell being reconnected.
-   At an outer Fanout placement with two or more branches,
-   first compare the surviving branch count with the number of
-   input tasks plus displaced output tasks at this placement.
-   If there are more surviving branches, try another site before
-   disconnecting them. Otherwise compare the driver's completed ordinary input routes
-   with the inputs being reconnected here. Try another site
-   first if moving the driver would disconnect at least as many inputs,
-   with a minimum of two. Exclude clocks and distributed constants.
-   Even one routed input is enough when its source port is protected
-   by an active input connection. Moving that driver would disconnect
-   another branch of the same source during this move.
-   A large tree gets the same preference regardless of its inputs.
-   When relocating a trunk driver with just one ordinary input,
-   remember the net that requested another site in this call.
-   If the next connected site needs a Fanout of that same net
-   within the direction switch distance, try the placed connection
-   first. If it fails, keep the new trunk leased and allow the
-   upstream driver to move before looking for another site.
-   This exception excludes drivers with 16 or more sinks on any
-   output. Distributed constants do not count as ordinary inputs.
-   With at least two completed branches, also try another site if any
-   completed branch reaches a cell that drives at least 16 sinks on
-   one output. Check just this next cell without following its tree.
-   Apply this choice both when Moving follows a Fanout forward and when
-   Moving Trunks relocates a sink and reconnects its remaining inputs.
-   If there is no other site, reconnect at the current site with driver
-   relocation enabled. A new sink position may have usable Grounding
-   but no path from the trunk driver. In that case recheck the previous
-   connected position for packing and Grounding, then reconnect the
-   trigger with both endpoints held before allowing input drivers to move.
-   Complete the displaced routes in the same call.
+   If an input or output cannot reconnect during the held placement pass,
+   continue the driver trace from the reached Grounding. If that pass
+   exhausts its placement choices, restart before allowing recursive Moving
+   of the driver of a failed input or the sink of a failed output. Recheck the
+   other connections after each recursive move.
    If the trunk uses the current driver placement and neither endpoint moved,
    an untouched input with an unstarted Fanout keeps its original request.
 6. Return success only after the moved cluster's inputs and affected outputs are complete.

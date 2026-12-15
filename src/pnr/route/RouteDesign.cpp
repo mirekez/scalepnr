@@ -5338,19 +5338,42 @@ bool RouteDesign::routeTaskIsComplete(const RouteTask &task) const
 // recursive_moving.cpp and source_candidate_inputs.cpp.
 bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
+    return routeNetTask(task, depth, probe, nullptr, nullptr);
+}
+// Route a placed task and report a hard failure if a displaced endpoint connection cannot be restored.
+// Called by ordinary routing dispatch, endpoint repair, and the routing regressions.
+
+bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe probe,
+                               MovingConnectionFailure *placement_failure, bool *needs_child_moves)
+{
     ActiveRouteRequest repair(*this, task, moving_stage || moving_trunks_stage);
     std::vector<RouteTask> displaced;
     const bool routed = routeNetTaskImpl(task, depth, probe,
         moving_stage || moving_trunks_stage ? &displaced : nullptr);
-    if (!displaced.empty() && !routeStageSearchCancelled())
+    if (displaced.empty() || routeStageSearchCancelled())
+        return repair.finish(routed);
+
+    MovingConnectionFailure local_failure;
+    auto &failure = placement_failure ? *placement_failure : local_failure;
+    if (rerouteMovedOutputs(displaced, nullptr, failure, needs_child_moves, false))
+        return repair.finish(routed);
+
+    if (placement_failure)
     {
-        MovingConnectionFailure failure;
-        if (!rerouteMovedOutputs(displaced, nullptr, failure) &&
-            !routeStageSearchCancelled())
-            failRouting(failure.task ? &*failure.task : &task, failure.reason);
+        failure.published_move = true;
+        if (!failure.task)
+            failure.task = task;
+        for (const auto &output : displaced)
+            if (!routeTaskIsComplete(output))
+                appendUniqueRouteTask(failure.unfinished_outputs, output);
     }
-    return repair.finish(routed);
+    else if (!routeStageSearchCancelled())
+        failRouting(failure.task ? &*failure.task : &task, failure.reason);
+    return repair.finish(false);
 }
+// Finish connections displaced by endpoint preparation under the caller's Moving pass policy.
+// Called by routeNetTask() and reconnectPlacedConnection().
+// Each displaced route has independent completion and must remain available to the enclosing placement.
 
 bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProbe probe,
                                   std::vector<RouteTask> *displaced)

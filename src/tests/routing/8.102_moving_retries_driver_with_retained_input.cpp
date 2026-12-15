@@ -21,17 +21,21 @@ void case8102()
                 trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28606") && trigger.to_port == "I4",
             "expected the captured move of 14203/Q to 28606/I4");
 
-    bool saw_prefix = false;
+    bool saw_prefix = false, tried_driver_move = false;
     std::array<std::optional<Task>, 5> inputs;
     std::optional<Task> output;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
-        if (entering && operation == "routeWithDriverMoving" && task.to == trigger.to && task.to_port == "I0")
+        if (entering && task.to == trigger.to && task.to_port == "I0")
         {
-            const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port, task.to_port,
-                                                    task.net_name);
-            saw_prefix |= route && !route->empty() && !router.routeTaskIsComplete(task) &&
-                          !router.sourceTreeHasCompleteExit(*task.from, task.from_port);
+            tried_driver_move |= operation == "routeWithDriverMoving";
+            if (operation == "routeNetTask")
+            {
+                const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port, task.to_port,
+                                                        task.net_name);
+                saw_prefix |= route && !route->empty() && !router.routeTaskIsComplete(task) &&
+                              !router.sourceTreeHasCompleteExit(*task.from, task.from_port);
+            }
         }
         if (entering || !router.routeTaskIsComplete(task))
             return;
@@ -41,7 +45,7 @@ void case8102()
         if (task.from == trigger.to && task.to_port == "I0" && task.to->makeName(FULL_NAME_LIMIT).ends_with("$28621"))
             output = task;
     };
-    // Observe the unfinished input at driver entry and the bindings that must survive the move.
+    // Observe the retained prefix at placed routing entry and the bindings that must survive the move.
     // Called by TaskCongestionDiagnostic on entry to and return from routing calls.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
@@ -50,7 +54,8 @@ void case8102()
     std::string reason;
     const bool completed = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(completed && !router.routeStageSearchCancelled(), "Moving failed to reconnect 28606: " + reason);
-    require(saw_prefix, "the input must retain a prefix without a completed sibling");
+    require(saw_prefix, "the placed input search must see a prefix without a completed sibling");
+    require(!tried_driver_move, "a placement can reconnect I0 while keeping its driver held");
     for (const auto &input : inputs)
         require(input && router.routeTaskIsComplete(*input), "28606 lost a routed input");
     auto &driver = *inputs[0]->from;
