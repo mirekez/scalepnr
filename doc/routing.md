@@ -1741,6 +1741,11 @@ probe fails, examine those JOINTs under the remaining Forward state allowance.
 Permit one occupied JOINT per candidate path and keep other leases and
 packed reservations in force. Transfer the JOINT only after the complete
 requester and its incumbent replacements can coexist.
+If a remote held trunk still has no free route, the wider backward
+probe can consider one occupied interior JUMP. Use only the Grounding
+work left by the ordinary search. Check both leases and all live owners
+at the reached JUMP and keep the requester and the replacement on their
+existing endpoint placements.
 
 For a held Fanout input in Moving Trunks, the retained reverse search can
 start before an eligible occupied final JUMP after the short approaches
