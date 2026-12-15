@@ -9973,15 +9973,18 @@ bool RouteDesign::sinkMoving(
                 appendUniqueRouteTask(moved_endpoint(affected.from) ? connections.outputs : connections.inputs,
                                       affected);
             }
+            const size_t displaced_output_count = connections.outputs.size();
             collectMovedConnections(move_cluster, route_task, connections);
-            // Feedback must return to the driver held by this move. Cut and
-            // pending outputs can bypass moved_tasks or clear its prepared
-            // flag during merging. Preserve the checked Takeoff for that return.
+            // Cut bindings and pending tasks can lose the prepared flag during merging.
+            // Keep the checked Takeoff of displaced routes and of feedback to the held driver.
             const auto *held_driver = routeSourceEndpoint(route_task.from, route_task.from_port).first;
-            if (held_driver)
-                for (auto &output : connections.outputs)
-                    if (moved_endpoint(output.from) && movingPlacementTarget(output.to) == held_driver)
-                        output.endpoints_prepared = true;
+            for (size_t index = 0; index < connections.outputs.size(); ++index)
+            {
+                auto &output = connections.outputs[index];
+                if (moved_endpoint(output.from) &&
+                    (index < displaced_output_count || (held_driver && movingPlacementTarget(output.to) == held_driver)))
+                    output.endpoints_prepared = true;
+            }
             connections.cell = inst;
             connections.trigger_net = route_task.net;
             connections.trigger_route_id = trigger_route_id;
@@ -10097,7 +10100,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Protect completed inputs of enclosing moves, check sink placement and reconnect affected routes.
+// Check sink placement, preserve checked output endpoints and reconnect the affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

@@ -878,12 +878,10 @@ output of a move still reconnecting inputs on the call stack. Match the
 net, endpoints and ports against that move's outputs. Leave this feedback
 connection to the enclosing move, which must reconnect the output before
 returning success. Moving the driver itself still requires all its inputs.
-When a moved sink feeds its held driver, preserve the checked physical
-source on the feedback task after merging cut outputs, displaced bindings
-and pending tasks. Inserting another passthrough on the return connection
-can change the Takeoff and tie the cell to a rejected site. Regression
-`8.99_moving_preserves_checked_feedback_source` checks both directions
-of a feedback connection after the move.
+Preserve the checked physical source when reconnecting a displaced output
+after merging cut outputs, displaced bindings and pending tasks. When
+placement rehomes a generated endpoint, its relocated output supplies the
+Takeoff for the reconnection. This also applies to feedback into the held driver.
 
 **Deadends:** each Tile has persistent, symmetric `CBState::src_deadend` and `CBState::dst_deadend` masks, separate from occupancy.
 Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST marks. A mark requires every eligible SRC in each next Tile, or every eligible DST in each predecessor Tile for reverse tracing, to be persistently marked already. An empty eligible mask also qualifies. Occupancy blocks a hop during the current search, but leases can be released when a recursive branch returns or by later preemption; occupancy alone cannot prove a deadend that must never be rolled back.
