@@ -262,6 +262,11 @@ for the active connection.
   probe can still prove Grounding replacements. Leave occupied Takeoff
   replacements to ordinary Fanout routing and Moving.
   A sink held by an enclosing move keeps its full fixed-position search.
+  After reserving the new placement's input Groundings, reconnect its
+  outputs to sinks held by the current or enclosing moves before moving
+  other input drivers. If a held output fails, reject this candidate
+  immediately. On success, recheck all displaced outputs after input
+  routing because nested moves can change their bindings.
   If a nested attempt leaves a cell
   at a new placement, carry its unfinished inputs and outputs through the
   enclosing move's retries. The enclosing move finishes those connections

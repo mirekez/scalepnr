@@ -10826,6 +10826,16 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
 // Route a still-open incident connection at the placed endpoints with the requested probe policy.
 // Called by moveInputSources(), rerouteMovedOutputs(), and case512().
 
+static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
+                                 rtl::Inst *sink)
+{
+    return (sink && router.moving_input_cells.contains(sink)) ||
+           (router.active_route_request && output.to && output.to->tile.peer &&
+            enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*output.to), true));
+}
+// Identify a displaced output whose sink must stay at its current placement during this move.
+// Called by RouteDesign::moveInputSources() and RouteDesign::rerouteMovedOutputs().
+
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason, MovingConnectionFailure &failure,
                                    bool newly_placed, std::span<const RouteTask> displaced_outputs)
@@ -10856,6 +10866,19 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         if (reason)
             *reason = "the new placement could not lease Grounding for all of its inputs";
         return false;
+    }
+    // An output back to a held sink cannot be rescued by moving that sink.
+    // Keep the new input leases while testing it, before displacing other drivers.
+    // The caller still checks all outputs after the input recursion returns.
+    if (newly_placed && !inputs.empty() && !displaced_outputs.empty())
+    {
+        std::vector<RouteTask> held_outputs;
+        for (const auto &output : displaced_outputs)
+            if (movingOutputSinkHeld(*this, output, movingPlacementTarget(output.to)) &&
+                !routeTaskIsComplete(output))
+                held_outputs.push_back(output);
+        if (!held_outputs.empty() && !rerouteMovedOutputs(held_outputs, reason, failure))
+            return false;
     }
     for (size_t index = 0; index < inputs.size();)
     {
@@ -10947,7 +10970,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease all input Groundings and reconnect held drivers before relocating other input sources.
+// Lease input Groundings and reconnect held outputs and inputs before relocating other sources.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -11006,13 +11029,10 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             continue;
         }
         auto *sink = movingPlacementTarget(output.to);
-        const bool active_sink = sink && moving_input_cells.contains(sink);
+        const bool protected_sink = movingOutputSinkHeld(*this, output, sink);
         const bool can_move_sink = sink && sink->tile.peer &&
             (!sink->outline.fixed || sink->pnr_completed || sink->pnr_reopened) &&
-            !active_sink && !isIoBuffer(*sink, Tech::current().buffers_ports);
-        const bool protected_sink = active_sink ||
-            (active_route_request && output.to && output.to->tile.peer &&
-             enclosingMoveUsesPlacementFrom(*this, destinationMoveCluster(*output.to), true));
+            !protected_sink && !isIoBuffer(*sink, Tech::current().buffers_ports);
         auto probe = MovingForwardProbe::normal;
         if (protected_sink)
             probe = MovingForwardProbe::protected_endpoint;
@@ -11110,8 +11130,8 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Reconnect displaced Fanouts without moving held sinks or taking occupied Takeoffs from a rebuilt tree.
-// Called by routeWithDriverMoving(), moveSinkAndReconnect(), routeNetTask(), finishUnfinishedMovedConnections()
+// Reconnect displaced outputs at held sinks or try relocation for movable sinks.
+// Called by moveInputSources(), routeWithDriverMoving(), moveSinkAndReconnect(), routeNetTask(), finishUnfinishedMovedConnections()
 // and regressions 7.19, 7.27, 7.33, 7.34, 7.35, 7.62 and 7.78.
 
 struct RouteDesign::TrunkSinkMove
