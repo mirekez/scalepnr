@@ -1295,11 +1295,12 @@ driver fixed during this attempt and reconnect the sink in this call.
 If no placement was installed and the attempt failed, continue with
 the ordinary backward placement search.
 
-When the sink belongs to a completed group and the driver has no
-existing output tree, a refused Grounding replacement can require a
-different sink position. At the root of Moving Trunks, unwind the
-backward trace and try tracing from the placed driver to a movable
-sink once. Skip this attempt if the nearby sink rule already tried it.
+When the driver has no existing output tree and a Grounding replacement
+is refused, the sink may need a different position. This applies to sinks
+in the active placement group and in completed groups. At the root of
+Moving Trunks, unwind the backward trace and try tracing forward from
+the placed driver to a movable sink once. Skip this attempt if the nearby
+sink rule already tried it.
 If the forward trace cannot install a placement, resume the backward
 search with this option disabled. A successful move must finish all
 affected connections before returning.

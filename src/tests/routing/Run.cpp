@@ -353,6 +353,7 @@ void case8160();
 void case8161();
 void case8162();
 void case8163();
+void case8164();
 void case91();
 void case92();
 void case101();
@@ -720,6 +721,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
         Test{"8.162_moving_restarts_forward_trunk_placement", case8162},
         Test{"8.163_moving_extends_shared_branch_with_child_moves", case8163},
+        Test{"8.164_moving_traces_forward_after_grounding_refusal", case8164},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
