@@ -8349,10 +8349,9 @@ bool RouteDesign::sinkMoving(
 
                     }
 
-                    // Keep diagnostics for reached Tiles that reject packing.
-                    // An ordinary trace skips actual placement on these Tiles.
+                    // A candidate rejection needs no per-slot replay after detailed tracing stops.
                     if (!replaying && !audit_candidate &&
-                        !packing_trace_enabled() &&
+                        !packing_details_enabled() &&
                         !can_pack_at_resource(*resource))
                     {
                         trace_placement("cluster does not fit");
@@ -10035,7 +10034,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Prove the trigger and Const paths for a placed input or a sink relocation, then reconnect its affected routes.
+// Check packing and Grounding, trace the trigger, then reconnect all routes affected by a sink move.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

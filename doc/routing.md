@@ -1284,7 +1284,10 @@ Stage cancellation ends the remaining anchors and records the active connection.
 Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
 Automatic Moving packing traces record every candidate and its result. Full
 Crossbar snapshots and per-slot packing diagnostics are included until the
-trace reaches 1 MiB. Set `SCALEPNR_ROUTE_PACKING_TRACE=1` or use candidate
+trace reaches 1 MiB. After that, when the packing preview rules out a Tile,
+record the rejection without trying its individual slots. A recursive move
+can change occupancy, so discard the preview results when that call returns.
+Set `SCALEPNR_ROUTE_PACKING_TRACE=1` or use candidate
 replay to keep full details throughout the scan.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
 Report the active output connection and its enclosing Moving request when the
