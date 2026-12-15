@@ -2034,6 +2034,10 @@ When Moving holds both endpoints, try Grounding through different occupied
 resources before searching another approach to a refused cut. This order also
 applies when the refused route needed a Takeoff cut. The caller can
 still retry that cut after exploring the other entries.
+For a Fanout with both endpoints held, share 8,000 occupied search states
+across the Groundings. The enclosing move needs time to try another site
+when this placement fails. A caller that supplies its own occupied probe
+allowance keeps that allowance. The free search is unchanged.
 If a nested Moving Trunks call holds the sink, continue the search at
 the existing driver within the remaining scan allowance after a refusal.
 

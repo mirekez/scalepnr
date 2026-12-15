@@ -322,6 +322,7 @@ void case8130();
 void case8131();
 void case8132();
 void case8133();
+void case8134();
 void case91();
 void case92();
 void case101();
@@ -658,6 +659,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.131_moving_rechecks_driver_input_blockers", case8131},
         Test{"8.132_moving_revalidates_free_driver_path", case8132},
         Test{"8.133_moving_finishes_last_driver_placement", case8133},
+        Test{"8.134_moving_finishes_displaced_fanout_at_held_sink", case8134},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

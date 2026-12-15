@@ -315,6 +315,7 @@ set(routing_engine_cases
     8.131_moving_rechecks_driver_input_blockers
     8.132_moving_revalidates_free_driver_path
     8.133_moving_finishes_last_driver_placement
+    8.134_moving_finishes_displaced_fanout_at_held_sink
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -357,6 +358,7 @@ set_tests_properties(8.116_moving_retains_driver_of_held_input PROPERTIES TIMEOU
 set_tests_properties(8.117_moving_tries_another_grounding_after_takeoff_refusal PROPERTIES TIMEOUT 90)
 set_tests_properties(8.125_moving_stops_exhausted_grounding_scan PROPERTIES TIMEOUT 90)
 set_tests_properties(8.128_moving_stops_after_both_retraces_exhaust PROPERTIES TIMEOUT 90)
+set_tests_properties(8.134_moving_finishes_displaced_fanout_at_held_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.133_moving_finishes_last_driver_placement PROPERTIES TIMEOUT 90)
 set_tests_properties(8.132_moving_revalidates_free_driver_path PROPERTIES TIMEOUT 90)
 set_tests_properties(8.131_moving_rechecks_driver_input_blockers PROPERTIES TIMEOUT 90)

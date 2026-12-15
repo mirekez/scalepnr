@@ -12572,6 +12572,11 @@ bool RouteDesign::driverMoving(
                 placement_scan.occupied = initial_moving_placement_states;
             }
         }
+        // Neither endpoint can move in this call. Leave time for the enclosing
+        // move to try a different site if occupied Groundings cannot connect.
+        if (placement_search == DriverPlacementSearch::held_endpoints && task.fanout &&
+            !occupied_grounding_probe_work)
+            placement_scan.occupied = 2 * initial_moving_placement_states;
         const bool probe_movable_input = probe_existing_site && !fixed_cluster_member &&
             !required_by_enclosing_move && moving_input_cells.contains(movingPlacementTarget(task.to));
         const bool short_input_probe = probe_movable_input && cluster.size() == 1 &&
@@ -15735,7 +15740,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Check driver placements, retrace each packed trunk and validate its free placement path if needed.
+// Bound held Fanout searches, check driver placements and retrace each packed trunk.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
