@@ -230,8 +230,11 @@ for the active connection.
   When another cell is held in the recursion, try another placement
   before displacing an input driver with two or more completed routes
   on its output. Each displaced branch can require another nested move.
-  With only the current cell held, use the large Fanout threshold of 16.
-  Count completed routes. If no alternative works, reconnect the
+  At the outer placement also check whether a shared driver feeds
+  a load with at least 16 logical sinks on one output. Moving that load
+  could disconnect its entire tree. Use the same preference for a
+  driver with at least 16 completed branches or the routed inputs
+  described in the Moving stage rules. If no alternative works, reconnect the
   trigger at the last placement and allow the input driver to move.
   Finish these connections inside the original call with its deadline.
   When tracing backward to a candidate driver, check an occupied Takeoff
@@ -1650,6 +1653,9 @@ starts.
    by an active input connection. Moving that driver would disconnect
    another branch of the same source during this move.
    A large tree gets the same preference regardless of its inputs.
+   With at least two completed branches, also try another site if any
+   completed branch reaches a cell that drives at least 16 sinks on
+   one output. Check just this next cell without following its tree.
    Apply this choice both when Moving follows a Fanout forward and when
    Moving Trunks relocates a sink and reconnects its remaining inputs.
    If there is no other site, reconnect at the current site with driver

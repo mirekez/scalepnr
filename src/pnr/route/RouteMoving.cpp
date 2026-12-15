@@ -11011,6 +11011,19 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
 
 static constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;
 
+static bool drivesAtLeast(rtl::Inst *cell, size_t minimum)
+{
+    return cell && std::ranges::any_of(cell->conns, [minimum](rtl::Conn &port)
+    {
+        return port.port_ref.peer && port.port_ref->type == rtl::Port::PORT_OUT &&
+               !port.port_ref->is_global && !port.peer &&
+               rtl::Conn::getSinks(port).size() >= minimum;
+    });
+}
+// Check whether moving this cell could displace many downstream connections.
+// Called by moveInputSources() and driverMoving().
+// Each output has a distinct logical sink list, independent of the Crossbar masks.
+
 static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
                                  rtl::Inst *sink)
 {
@@ -11155,10 +11168,13 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         const auto preserve_driver = [&]
         {
             const auto branches = completeIndexedFanoutSeedBindings(
-                *this, *input.from, input.from_port, nullptr, nullptr, large_fanout).size();
-            if (branches < 2)
+                *this, *input.from, input.from_port, nullptr, nullptr, large_fanout);
+            if (branches.size() < 2)
                 return false;
-            if (branches >= large_fanout || moving_input_cells.size() > 1)
+            if (branches.size() >= large_fanout || moving_input_cells.size() > 1)
+                return true;
+            if (std::ranges::any_of(branches, [](const auto &branch)
+                { return drivesAtLeast(branch.binding->to, large_fanout); }))
                 return true;
             auto *driver = movingSourcePlacementOwner(input.from);
             if (!driver)
@@ -11184,7 +11200,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             }
             return false;
         };
-        // Prefer a new trunk site before disconnecting a shared driver with a completed input.
+        // Prefer another site before displacing a shared driver or a branch feeding a large tree.
         // Called by moveInputSources() after reconnection at the existing placement fails.
         // Each physical binding has independent route storage and completion state.
         if (retry_placement && newly_placed && input.fanout && input.from &&
@@ -11221,7 +11237,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Reconnect trunk inputs in place and try alternate sites before moving a shared driver with routed inputs.
+// Reconnect inputs while protecting shared drivers and their high-fanout loads.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -12528,19 +12544,7 @@ bool RouteDesign::driverMoving(
             placement_search == DriverPlacementSearch::displaced_output_probe;
         // A single downstream route can justify a longer proof for the first sibling.
         // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
-        const auto drives_sinks = [](rtl::Inst *cell, size_t minimum)
-        {
-            return cell && std::ranges::any_of(cell->conns, [minimum](rtl::Conn &port)
-            {
-                return port.port_ref.peer && port.port_ref->type == rtl::Port::PORT_OUT &&
-                       !port.port_ref->is_global && !port.peer &&
-                       rtl::Conn::getSinks(port).size() >= minimum;
-            });
-        };
-        // Identify a placement whose relocation would displace many downstream connections.
-        // Called by driverMoving() for displaced Fanouts and the existing input driver.
-        // Each output has its own sink list, which is independent of the Crossbar masks.
-        const bool preserve_fanouts = displaced_probe && drives_sinks(task.to, after_sibling ? large_fanout : 1);
+        const bool preserve_fanouts = displaced_probe && drivesAtLeast(task.to, after_sibling ? large_fanout : 1);
         if (displaced_probe || (can_move_sink && required_by_enclosing_move))
         {
             // A held driver cannot move closer. Bound both scans at each
@@ -12558,7 +12562,7 @@ bool RouteDesign::driverMoving(
         const bool probe_movable_input = probe_existing_site && !fixed_cluster_member &&
             !required_by_enclosing_move && moving_input_cells.contains(movingPlacementTarget(task.to));
         const bool short_input_probe = probe_movable_input && cluster.size() == 1 &&
-            !drives_sinks(source, large_fanout);
+            !drivesAtLeast(source, large_fanout);
         if (probe_existing_site)
         {
             placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
@@ -15668,7 +15672,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Check driver packing choices, reuse proven input failures and finish displaced connections.
+// Check driver placements and bound searches according to the outputs a move could displace.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

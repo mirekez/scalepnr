@@ -7,7 +7,7 @@ enum class DriverInputs { none, single, independent, shared };
 
 static void checkRoutedTree(int count, bool second_position, bool nested,
                             DriverInputs inputs = DriverInputs::none,
-                            bool moving_trunks = false)
+                            bool moving_trunks = false, int downstream_loads = 0)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -47,8 +47,18 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     for (int n = 0; n < count; ++n)
     {
         const Coord at{6 + n % 4, n / 4};
-        auto &load = mesh.cell(at, "load" + std::to_string(n), {{"I0", false}});
-        load.outline.fixed = true;
+        const bool feeds_tree = !n && downstream_loads;
+        auto &load = feeds_tree
+            ? mesh.cell(at, "downstream", {{"I0", false}, {"O", true}}, true)
+            : mesh.cell(at, "load" + std::to_string(n), {{"I0", false}});
+        load.outline.fixed = !feeds_tree;
+        if (feeds_tree)
+            for (int child = 0; child < downstream_loads; ++child)
+            {
+                auto &leaf = mesh.cell({child % 8, 8 + child / 8}, "leaf" + std::to_string(child),
+                                       {{"I0", false}});
+                mesh.net(load, "O", leaf, "I0", "downstream_signal");
+            }
         mesh.net(driver, "O", load, "I0", "tree");
         siblings.push_back(mesh.task(tree_net, driver, load));
         Route tail{mesh.jump(branch, at, landing_node)};
@@ -127,7 +137,7 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
                                          : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected && !router.routeStageSearchCancelled(), reason);
     const bool preserve_input = routed_inputs && (moving_trunks || inputs != DriverInputs::single);
-    const bool preserve = second_position && (nested || count == 16 || preserve_input);
+    const bool preserve = second_position && (nested || count == 16 || downstream_loads == 16 || preserve_input);
     require(sink.coord == (preserve ? second : first), "wrong sink position");
     require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input), "incomplete moved input");
@@ -137,12 +147,15 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
         require(router.routeTaskIsComplete(task), "disconnected tree driver input");
     mesh.audit();
 }
-// Compare tree preservation for zero, one and two connected inputs on the same mesh.
+// Compare alternate placements for trees with different upstream inputs and downstream loads.
 // Called by case8121().
 
 void case8121()
 {
     checkRoutedTree(2, true, false);
+    checkRoutedTree(2, true, false, DriverInputs::none, false, 15);
+    checkRoutedTree(2, true, false, DriverInputs::none, false, 16);
+    checkRoutedTree(2, false, false, DriverInputs::none, false, 16);
     checkRoutedTree(2, true, false, DriverInputs::single);
     checkRoutedTree(2, true, false, DriverInputs::single, true);
     checkRoutedTree(2, false, false, DriverInputs::single, true);
@@ -156,6 +169,6 @@ void case8121()
     checkRoutedTree(16, true, false, DriverInputs::none, true);
     checkRoutedTree(16, false, false, DriverInputs::none, true);
 }
-// Check alternate placements and the single-site fallback in both Moving stages.
+// Test tree protection at the downstream fanout threshold and when no alternative is available.
 // Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 } // namespace routing_engines
