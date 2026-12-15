@@ -717,6 +717,9 @@ limit for this search at the current placements. Prove
 every displaced route under a shared limit of 65,536 replacement states.
 For a remote displaced trunk, use the remaining Grounding allowance for
 wider first arrivals when the placed Forward trace fails.
+A displaced trunk with endpoints six to ten Tiles apart also tries the
+bounded Takeoff if its mapped output has a free first JUMP that needs
+the seven-Tile allowance.
 If this fails, Moving can relocate the sink in the same call. Do not repeat
 the same placed search after a failed relocation.
 A recursive input with a protected driver and a displaced output with a

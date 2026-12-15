@@ -131,11 +131,46 @@ void checkNearbyNestedOutput()
 // Reconnect a moved driver's output at the existing sink through a free JUMP in the wider corridor.
 // Called by case793() alongside the remote held output fixture.
 
+void checkDisplacedOutputWithWiderFirstJump()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{7, 7}, sink{7, 1};
+    auto output = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, {1, 8}, {1, 2}, sink});
+    auto &parent_from = mesh.cell({7, 8}, "parent_driver", {{"O", true}});
+    auto &parent_to = mesh.cell({8, 8}, "parent_sink", {{"I0", false}});
+    const auto parent = mesh.task(mesh.net(parent_from, "O", parent_to, "I0", "parent"),
+                                  parent_from, parent_to);
+    const auto parent_route = mesh.line({{7, 8}, {8, 8}});
+    mesh.finalize();
+    mesh.store(parent, parent_route);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(output.from);
+    pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
+    require(router.reconnectPlacedConnection(output, MovingForwardProbe::displaced_output_trunk),
+            "the displaced trunk missed a free wider first JUMP to its placed sink");
+    require(enclosing.finish(true), "the enclosing move lost its completed trunk");
+    require(output.from->coord == driver && output.to->coord == sink &&
+                router.route_stats.preempt_success == 0,
+            "the free reconnect moved an endpoint or cut another route");
+    expectPath(mesh.route(output), expected);
+    expectPath(mesh.route(parent), parent_route);
+    mesh.audit();
+}
+// Reconnect a displaced trunk when its only Takeoff must leave the ordinary bounds.
+// Called by case793() for a placed sink six Tiles from the moved driver.
+
 } // namespace
 
 void case793()
 {
     checkNearbyNestedOutput();
+    checkDisplacedOutputWithWiderFirstJump();
     checkRemoteHeldOutput(RemoteTakeoff::free);
     checkRemoteHeldOutput(RemoteTakeoff::replaceable);
     checkRemoteHeldOutput(RemoteTakeoff::blocked);
