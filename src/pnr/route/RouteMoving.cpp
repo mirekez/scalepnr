@@ -11864,10 +11864,9 @@ bool RouteDesign::routeWithDriverMoving(
 
     const auto search_placements = [&]
     {
-        // Moving a completed sink can disturb routes from an earlier group.
-        // Keep the driver in place if its output has no other branch to rebuild.
-        if (allow_sink_move && !probe_current_site && placed_sink && !task.fanout &&
-            task.to->pnr_completed && task.from && task.from->tile.peer)
+        // A refused Grounding can make us change both endpoints repeatedly.
+        // First let the driver trace to another sink position in either group.
+        if (allow_sink_move && !probe_current_site && placed_sink && !task.fanout && task.from && task.from->tile.peer)
             sink_move.forward = TrunkSinkMove::ForwardAttempt::available;
         bool completed = probe_current_site && driver && driver->tile.peer &&
                 driver->tile->coord == driver_origin && driver->pos == driver_origin_pos &&
@@ -11941,7 +11940,7 @@ bool RouteDesign::routeWithDriverMoving(
 
         return completed;
     };
-    // Choose an endpoint and search placements while protecting the larger group of nearby inputs.
+    // Choose the first endpoint and allow a forward trace after a refused Grounding replacement.
     // Called once with neighbors held and again when an incident connection requires relocation.
 
     bool completed = search_placements();
