@@ -13616,12 +13616,11 @@ bool RouteDesign::driverMoving(
                     };
                     // Skip a Grounding whose replacement was refused earlier at the same sink.
                     // Called by traceBackwardToTakeoff() before a physical Takeoff is accepted.
-                    // Prefer sites with free input paths only over a short distance. A remote
-                    // relocation can displace more routes than a nearby transit replacement.
+                    // Start with nearby sites that can Ground their inputs without a cut.
                     constexpr size_t nearby_input_hops = initial_moving_placement_hops / 2;
                     const bool choosing_site = !fixed_driver && !fixed_placement && !placed_only && !initial_depth;
                     const size_t free_depth = choosing_site ? std::min(hop_limit, nearby_input_hops) : hop_limit;
-                    const auto trace_placements = [&]
+                    const auto trace_placements = [&](size_t search_hops)
                     {
                         return traceBackwardToTakeoff(
                             *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
@@ -13639,19 +13638,18 @@ bool RouteDesign::driverMoving(
                             held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                             accept_candidate_path,
                             &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit,
-                            allow_input_cuts ? hop_limit : free_depth,
+                            search_hops,
                             prefer_shallow_placement, initial_depth,
                             install_reached ? &reached_driver : nullptr, fixed_placement);
                     };
                     // Search the same Grounding and heading with the remaining scan work.
-                    // Called by run_backward() before and, if needed, after allowing input cuts.
+                    // Called by run_backward() at the requested depth before and after allowing input cuts.
                     skipped_input_cuts = skipped_remote_site = false;
                     allow_input_cuts = false;
-                    auto route = trace_placements();
-                    if (!route.success && (skipped_input_cuts || skipped_remote_site || free_depth < hop_limit) && !stop_scan())
+                    auto route = trace_placements(free_depth);
+                    const auto retry_placements = [&](size_t search_hops)
                     {
-                        allow_input_cuts = true;
-                        auto retry = trace_placements();
+                        auto retry = trace_placements(search_hops);
                         retry.expanded += route.expanded;
                         retry.expansions_used += route.expansions_used;
                         retry.incoming_edges += route.incoming_edges;
@@ -13659,6 +13657,17 @@ bool RouteDesign::driverMoving(
                         retry.probe_calls += route.probe_calls;
                         retry.tile_visit_reject_count += route.tile_visit_reject_count;
                         route = std::move(retry);
+                    };
+                    // Count all passes against the same scan work and diagnostic counters.
+                    // Called from run_backward() when deepening the free scan or allowing input cuts.
+                    const size_t deeper_free_depth = std::min(hop_limit, initial_moving_placement_hops);
+                    if (!route.success && !occupied_phase && skipped_input_cuts &&
+                        free_depth < deeper_free_depth && !stop_scan())
+                        retry_placements(deeper_free_depth);
+                    if (!route.success && (skipped_input_cuts || skipped_remote_site || free_depth < hop_limit) && !stop_scan())
+                    {
+                        allow_input_cuts = true;
+                        retry_placements(hop_limit);
                     }
                     free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
