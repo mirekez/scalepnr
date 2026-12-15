@@ -11813,6 +11813,7 @@ bool RouteDesign::routeWithDriverMoving(
     // Called by route_from_grounding() on a connected placement.
     // Each moved member has its own input bindings and placement protection.
 
+    bool restart_forward_search = false;
     const auto trace_sink = [&](RouteTask &trigger)
     {
         auto *source = movingSourcePlacementOwner(trigger.from);
@@ -11823,10 +11824,13 @@ bool RouteDesign::routeWithDriverMoving(
                 moving_input_cells.erase(source);
         });
         if (!routeTaskIsComplete(trigger))
-            return moveSinkAndReconnect(trigger, moved_tasks, &trigger, fail_reason, false, nullptr,
-                                        &input_failure, held_neighbors,
-                                        std::pair{sink_move.origin, sink_move.origin_pos},
-                                        /*allow_child_moves=*/held_neighbors == nullptr);
+        {
+            const bool connected = moveSinkAndReconnect(trigger, moved_tasks, &trigger, fail_reason, false, nullptr,
+                &input_failure, held_neighbors, std::pair{sink_move.origin, sink_move.origin_pos},
+                /*allow_child_moves=*/held_neighbors == nullptr);
+            restart_forward_search = !connected && input_failure.published_move && needs_child_moves;
+            return connected;
+        }
 
         MovingConnectionFailure current_failure;
         if (finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure, held_neighbors))
@@ -11834,10 +11838,9 @@ bool RouteDesign::routeWithDriverMoving(
         keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure), {}, {});
         return false;
     };
-    // Hold the trunk driver during the forward fallback and finish any connections its move reopened.
+    // Keep the driver fixed and remember when a forward sink search needs to move a neighbor.
     // Called by search_placements(), route_from_grounding() and the forward restart in routeWithDriverMoving().
 
-    bool restart_forward_search = false;
     const auto route_from_grounding = [&](const auto &self) -> bool
     {
         const auto placement_search = fixed_endpoints ? DriverPlacementSearch::held_endpoints
@@ -11853,7 +11856,6 @@ bool RouteDesign::routeWithDriverMoving(
             fail_reason->clear();
             if (trace_sink(task))
                 return true;
-            restart_forward_search = input_failure.published_move && needs_child_moves;
             if (input_failure.published_move || routeStageSearchCancelled() || !routeSearchHasStackRoom())
                 return false;
             fail_reason->clear();
@@ -12004,8 +12006,12 @@ bool RouteDesign::routeWithDriverMoving(
             moveTrunkSink(*this, task, sink_move);
         // A forward trace has already rejected its last sink site. Restart
         // from the original heading before trying to move an input there.
+        // Feedback must extend the same tree on both passes.
+        auto trigger = task;
+        if (probe_current_site)
+            trigger.fanout = true;
         completed = !routeStageSearchCancelled() &&
-            (restart_forward_search ? trace_sink(task) : search_placements());
+            (restart_forward_search ? trace_sink(trigger) : search_placements());
         input_failure.published_move |= already_published;
     }
     if (completed)

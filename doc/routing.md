@@ -1327,8 +1327,12 @@ At the root of Moving Trunks, a sink can also drive an input of the
 same driver. If that driver already has a completed branch and the
 current positions fail, try Moving destinations from the existing
 tree. Keep the driver in place and reconnect the feedback and other
-affected connections before returning. If the forward search installs
-no position, continue with the normal backward placement search.
+affected connections before returning. If a forward trace installs a sink
+but needs a neighbor to move, restart that trace from the original heading
+with child moves enabled. Extend the same tree on both passes. Starting
+a backward search at the last rejected sink can force a distant input
+driver to move. If the forward search installs no position, continue
+with the normal backward placement search.
 When a completed enclosing route holds the source of a driver's input,
 aim the backward placement search toward that source. The driver must
 reconnect both the sink and the held input. First try driver sites in
