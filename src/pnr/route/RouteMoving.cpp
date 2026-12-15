@@ -13479,6 +13479,12 @@ bool RouteDesign::driverMoving(
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
                 const bool held_fanout_input = route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
+                // A nested driver must leave time to try other positions
+                // for the sink held by its parent. Share the occupied
+                // retrace allowance across all reached driver positions.
+                if (held_trunk_input && !fixed_driver && !occupied_grounding_probe_work)
+                    occupied_scan_work = std::min(occupied_scan_work, fixed_placement
+                        ? moving_trace_budget : 2 * initial_moving_placement_states);
                 const bool probe_wider_fanout_grounding = held_fanout_input && !fixed_driver &&
                     !fixed_placement && !placed_takeoffs.empty();
                 bool wider_landing_seen = false;
@@ -13489,6 +13495,13 @@ bool RouteDesign::driverMoving(
                 };
                 // Keep a disconnected sink out of further free traces with the same leases.
                 // Called before placed, wider and alternate-heading free passes.
+                const auto occupied_retrace_exhausted = [&]
+                {
+                    return !fixed_driver && !fixed_placement && !occupied_grounding_probe_work &&
+                           !fixed_scan.occupied;
+                };
+                // A new placement through a busy Grounding must retrace that Grounding.
+                // Called by search_grounding() and stop_scan() after nested driver attempts.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
                                               bool original_heading = false,
@@ -13520,7 +13533,7 @@ bool RouteDesign::driverMoving(
                     const size_t refusals_before = rejected_routes.size();
                     const auto stop_scan = [&]
                     {
-                        return work_left == 0 ||
+                        return work_left == 0 || (grounding && occupied_retrace_exhausted()) ||
                             (probing_takeoff && rejected_routes.size() >= refusals_before + 2) ||
                             changed_sink_in_candidate ||
                             (placements_left && *placements_left == 0) ||
@@ -14308,8 +14321,7 @@ bool RouteDesign::driverMoving(
                             // Every new driver site found through an occupied Grounding must
                             // retrace it after packing. Keep free arrivals and in-place proofs
                             // available when only the fixed occupied scan has run out of work.
-                            if (!fixed_driver && !fixed_placement && !fixed_scan.occupied &&
-                                !occupied_grounding_probe_work)
+                            if (occupied_retrace_exhausted())
                             {
                                 trunk_scan_limit_reached = true;
                                 return;
@@ -15500,7 +15512,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Prove Takeoffs, prefer sites near held inputs and reconnect the installed placements.
+// Prove Takeoffs, bound occupied retraces for nested drivers and finish the installed placements.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

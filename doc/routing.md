@@ -1038,8 +1038,13 @@ Takeoff at another slot. During a fixed retrace, a refused Takeoff must
 advance to a different path because the driver cannot change slots.
 The placement scan and fixed retrace each keep separate free
 and occupied search allowances across driver placements for the same sink.
-Once fixed occupied Grounding work is exhausted, the placement search skips
-new driver sites that would require it for a retrace. Free arrivals, fixed-driver
+For a movable driver feeding a sink held by an enclosing Moving Trunks
+call, limit the occupied placement scan to 8,000 states. Share 32,768
+occupied retrace states across its reached driver positions. This leaves
+the enclosing call time to try another sink position.
+Check the remaining occupied retrace states both before entering a
+Grounding scan and inside the trace after trying a driver. Once these
+states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
 proofs and separate occupied Grounding probes can use their own allowances.
 Moving the sink starts a new search at its new Grounding.
 When the driver has a complete source exit or the input retains a route
