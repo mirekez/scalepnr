@@ -1647,6 +1647,10 @@ starts.
    An additional displaced output search can release the prefix on failure.
    Prove every replacement before changing ownership. More distant
    drivers keep the existing remote probes and placement search.
+   On the last allowed driver placement, keep the trunk leased and
+   reconnect inputs with upstream driver relocation enabled. Requesting
+   another position here would release the trunk with no attempt left.
+   This also applies when Moving has already relocated the trunk sink.
    When a placed Fanout input cannot reconnect, check what moving its
    driver would disconnect. With at least two completed output branches,
    try another position for the current cell first if another move holds

@@ -11581,9 +11581,12 @@ bool RouteDesign::routeWithDriverMoving(
                 appendUniqueRouteTask(displaced_outputs, output);
 
         MovingConnectionFailure current_failure;
+        // The last placement cannot defer an input to a different site.
+        // Keep this trunk leased while completing its inputs in the current call.
+        retry_placement = false;
         bool connected = moveInputSources(connections.inputs, fail_reason, current_failure,
                                           connections.trigger_net != nullptr, displaced_outputs,
-                                          &retry_placement);
+                                          placements_left ? &retry_placement : nullptr);
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -11618,8 +11621,8 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return false;
     };
-    // Reconnect the live placement's incident routes and release its trigger on rejection.
-    // Called under a reached backward placement and for completed held-driver routes.
+    // Allow a new driver position only when the placement search still has an attempt left.
+    // Called by trace_driver() and driverMoving() through finish_candidate.
     // Displaced outputs retain distinct bindings and may still require recursive routing.
     const FinishDriverPlacement finish_candidate = reconnect_driver;
 
@@ -11791,7 +11794,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Reconnect a moved trunk and its branches, retaining a reachable sink when alternate positions fail.
+// Reconnect both ends of the trunk and finish the last driver position without asking for another site.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
