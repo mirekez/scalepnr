@@ -720,9 +720,11 @@ every retained origin.
 For remote retained Grounding, check a connected retained DST first.
 Otherwise, start with the free direct predecessor whose live incoming JUMP
 brings the search closest to the retained origin. Leave part of the search
-allowance for other direct predecessors of the same SRC. All deeper choices
-in the active branch draw from the same share. Charge the work spent to the
-root. Try paths of up to eight JUMPs from the selected ingress before deepening,
+allowance for other direct predecessors of the same SRC. At deeper forks,
+reserve a share for alternatives only while more than one short trace
+(200 states) remains. Below that limit, spend the active branch's share
+without splitting it again. Charge only the states used to the root.
+Try paths of up to eight JUMPs from the selected ingress before deepening,
 within the same ingress timer and search allowance.
 At the hop limit, skip a Crossbar without a retained DST before tracing
 its internal paths. If the Crossbar has a retained DST, skip arrivals
@@ -1617,12 +1619,20 @@ starts.
    driver has no other completed exit. Each replacement proof in this
    preliminary search gets at most 4,000 states, including when several
    routes share the contested JUMP. A smaller enclosing allowance still
-   applies. If the probe fails, continue to placement search in this call.
+   applies. With preemption enabled, check a newly placed cell's trunk
+   input from Grounding before relocating its movable driver if the two
+   placements are within twice the direction-switch distance. Use the
+   displaced output search with both endpoints fixed, even when there
+   is no retained prefix. Allow 4,000 free and 4,000 occupied states.
+   Prove every replacement before changing ownership. More distant
+   drivers keep the existing remote probes and placement search.
    When a placed Fanout input cannot reconnect, check what moving its
    driver would disconnect. With at least two completed output branches,
    try another position for the current cell first if another move holds
-   a cell. At the outer placement, compare the driver's completed ordinary
-   input routes with the inputs being reconnected here. Try another site
+   a cell. Moving Trunks also tries another position when the shared
+   driver has even one completed ordinary input. At an outer Fanout
+   placement, compare the driver's completed ordinary input routes
+   with the inputs being reconnected here. Try another site
    first if moving the driver would disconnect at least as many inputs,
    with a minimum of two. Exclude clocks and distributed constants.
    Even one routed input is enough when its source port is protected
@@ -1632,7 +1642,11 @@ starts.
    Apply this choice both when Moving follows a Fanout forward and when
    Moving Trunks relocates a sink and reconnects its remaining inputs.
    If there is no other site, reconnect at the current site with driver
-   relocation enabled. Complete the displaced routes in the same call.
+   relocation enabled. A new sink position may have usable Grounding
+   but no path from the trunk driver. In that case recheck the previous
+   connected position for packing and Grounding, then reconnect the
+   trigger with both endpoints held before allowing input drivers to move.
+   Complete the displaced routes in the same call.
    If the trunk uses the current driver placement and neither endpoint moved,
    an untouched input with an unstarted Fanout keeps its original request.
 6. Return success only after the moved cluster's inputs and affected outputs are complete.

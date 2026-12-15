@@ -11082,7 +11082,21 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             ? MovingForwardProbe::protected_endpoint
             : MovingForwardProbe::before_endpoint_relocation;
         groundings.handoff(input);
-        if (reuseMovedConnection(input) || reconnectPlacedConnection(input, probe))
+        const auto try_placed_trunk = [&]
+        {
+            if (!newly_placed || input.fanout || !route_preemption_enabled ||
+                probe == MovingForwardProbe::protected_endpoint || !input.from || !input.to ||
+                !input.from->tile.peer || !input.to->tile.peer ||
+                !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
+                                    2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                routeStageSearchCancelled())
+                return false;
+            const RouteReplacementBudget replacements(moving_trace_budget, RouteReplacementBudget::Limit::cap);
+            return probePlacedDriverGrounding(*this, input, nullptr, false) && routeTaskIsComplete(input);
+        };
+        // Check nearby input trunks from Grounding before allowing driver relocation.
+        // Called by moveInputSources() after the placed connection fails.
+        if (reuseMovedConnection(input) || reconnectPlacedConnection(input, probe) || try_placed_trunk())
         {
             if (!repair.finish(true))
                 return false;
@@ -11097,9 +11111,8 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             return fail_input("routing cancelled while reconnecting fixed placements");
         }
 
-        // Moving a shared driver can also disconnect its own input routes.
-        // If at least as many inputs need reconnecting upstream as here,
-        // try another site before taking apart the driver's tree.
+        // Relocating a shared driver disconnects its own inputs and every completed branch.
+        // A trunk placement can try another site before starting that recursion.
         const auto preserve_driver = [&]
         {
             const auto branches = completeIndexedFanoutSeedBindings(
@@ -11123,16 +11136,16 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                     const auto *route = fpga::routeBindingStorage(binding);
                     if (!route || !routeIsComplete(*route))
                         continue;
-                    // Moving this driver would also disconnect a branch of
-                    // a source that the current input transaction protects.
-                    if (preemption_protected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port)) ||
+                    // Fanouts also protect branches of sources held by this move.
+                    if (moving_trunks_stage ||
+                        preemption_protected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port)) ||
                         ++connected == std::max<size_t>(2, inputs.size()))
                         return true;
                 }
             }
             return false;
         };
-        // Prefer another site before disconnecting protected branches or several routed inputs.
+        // Prefer a new trunk site before disconnecting a shared driver with a completed input.
         // Called by moveInputSources() after reconnection at the existing placement fails.
         // Each physical binding has independent route storage and completion state.
         if (retry_placement && newly_placed && input.fanout && input.from &&
@@ -11169,7 +11182,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Lease input Groundings and preserve shared sources while reconnecting inputs and held outputs.
+// Reconnect trunk inputs in place and try alternate sites before moving a shared driver with routed inputs.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveSinkAndReconnect()
 // and RouteDesign::routeWithDriverMoving().
 
@@ -11359,7 +11372,7 @@ static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTa
     return request.finish(routed);
 }
 // Check a placed output from Grounding with both endpoints fixed.
-// Called by traceMovingConnectionImpl() and RouteDesign::rerouteMovedOutputs().
+// Called by traceMovingConnectionImpl(), RouteDesign::moveInputSources() and RouteDesign::rerouteMovedOutputs().
 }
 
 // Prove a free local trunk and leave enough resources for the packing candidate's Const inputs.
@@ -11385,7 +11398,8 @@ struct PlacedDriverTrunkProof
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                          RouteDesign::TrunkSinkMove &sink_move,
                          TrunkSinkSearch search = TrunkSinkSearch::nearby,
-                         const PlacedDriverTrunkProof *proof = nullptr);
+                         const PlacedDriverTrunkProof *proof = nullptr,
+                         Tile *previous_tile = nullptr, int previous_pos = -1);
 
 // Route an unfinished trunk with Moving enabled and finish its displaced routes.
 // Called by RouteDesign::moveUnfinishedDestinationImpl(),
@@ -11633,9 +11647,20 @@ bool RouteDesign::routeWithDriverMoving(
             "MOVING_TRUNK_SINK_CONTINUE net=\"{}\" from=({},{})/{} to=({},{})/{}",
             task.net_name, previous_sink.first->coord.x, previous_sink.first->coord.y,
             previous_sink.second, task.to->coord.x, task.to->coord.y, task.to->pos));
-        return self(self);
+        if (self(self))
+            return true;
+        // Grounding alone does not guarantee that the driver can reach the new site.
+        // Recheck the previously connected site once with input relocation enabled.
+        if (!retry_sink || stop_candidates || routeStageSearchCancelled() || route_stage_failed ||
+            hasCutRoutes() || routeTaskIsComplete(task) ||
+            !moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::nearby, nullptr,
+                           previous_sink.first, previous_sink.second))
+            return false;
+        last_placement_trace.clear();
+        fail_reason->clear();
+        return trace_driver(DriverPlacementSearch::held_endpoints) && reconnect_sink(nullptr);
     };
-    // Try another trunk sink placement before moving a shared driver, then finish the last available site.
+    // Try alternate positions and recheck the last connected site if the driver cannot reach them.
     // Called after the one-time driver probe and recursively for the next sink's Grounding.
 
     bool completed = probe_current_site && trace_driver(DriverPlacementSearch::current_site_probe);
@@ -11701,7 +11726,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Preserve feedback branches and shared input trees while completing a moved trunk and its connections.
+// Reconnect a moved trunk and its branches, retaining a reachable sink when alternate positions fail.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -11879,7 +11904,8 @@ static PlacementGroundingNodes trunkRouteNodesOnTile(std::span<const Wire> route
 
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                          RouteDesign::TrunkSinkMove &sink_move, TrunkSinkSearch search,
-                         const PlacedDriverTrunkProof *proof)
+                         const PlacedDriverTrunkProof *proof,
+                         Tile *previous_tile, int previous_pos)
 {
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
@@ -11931,7 +11957,8 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         fpga::ElementPackingPreview preview(candidate);
         return movingPackingFits(candidate, preview, cluster, 0, [&]
         {
-            if (placementWasTried(sink_move.tried, candidate.coord, task.to->pos))
+            if (previous_tile ? task.to->pos != previous_pos
+                              : placementWasTried(sink_move.tried, candidate.coord, task.to->pos))
                 return false;
             placements.clear();
             for (auto *member : cluster)
@@ -12032,9 +12059,11 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
             return false;
         }, nullptr, true);
     };
-    // Preview legal sink positions and require local or inter-Tile Grounding according to the pass.
+    // Verify packing and Grounding for an alternate sink site or the previous connected position.
     // Called by moveTrunkSink() for the current resource Tile or by visitTrunkSinkTiles().
-    if (search == TrunkSinkSearch::nearby)
+    if (previous_tile)
+        probe_sink_tile(*previous_tile);
+    else if (search == TrunkSinkSearch::nearby)
     {
         auto center = sink_move.origin;
         // A completed enclosing branch pins the driver. Start halfway to
@@ -12121,7 +12150,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
              selected->coord.x, selected->coord.y, task.to->pos);
     return true;
 }
-// Search sink positions near the original sink or toward a held driver, retaining displaced routes.
+// Check alternate sink positions or revalidate one previously connected position and keep displaced routes.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 
 static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,

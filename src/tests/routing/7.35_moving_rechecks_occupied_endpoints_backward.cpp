@@ -1,6 +1,10 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
 #include "RouteTaskTiming.h"
+#include "RouteTaskObserver.h"
+#include "on_return.h"
+
+#include <utility>
 
 namespace routing_engines
 {
@@ -10,6 +14,7 @@ namespace
 enum class RecoveryEntry
 {
     displaced_trunk,
+    moved_input,
     scheduler,
     active_task,
     fixed_endpoints,
@@ -58,6 +63,17 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
         feedback = mesh.task(enclosing, load, driver);
         feedback_path = mesh.line({sink, source}, output_local, input_local, 3);
     }
+    else if (entry == RecoveryEntry::moved_input)
+    {
+        auto &driver = mesh.cell(source, "driver", {{"O", true}}, true);
+        auto &load = mesh.cell(sink, "load", {{"I0", false}}, true);
+        auto &signal = mesh.net(driver, "O", load, "I0", "request");
+        task = mesh.task(signal, driver, load);
+        const Coord spare{5, 5};
+        mesh.packable(spare);
+        Route alternate{mesh.jump(spare, sink, output_local, 96, 1, true)};
+        mesh.ground(alternate, sink, 96, input_local);
+    }
     else
         task = connection(mesh, source, sink);
     const auto expected = mesh.line({source, first, last, sink});
@@ -70,7 +86,8 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     const auto trunk = mesh.task(*task.net, *task.from, sibling);
     const auto trunk_path = mesh.line({source, peer});
     mesh.finalize();
-    const bool displaced_trunk = entry == RecoveryEntry::displaced_trunk;
+    const bool moved_input = entry == RecoveryEntry::moved_input;
+    const bool displaced_trunk = moved_input || entry == RecoveryEntry::displaced_trunk;
     if (!displaced_trunk)
         mesh.store(trunk, trunk_path);
     if (!feedback_path.empty())
@@ -83,15 +100,36 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     if (displaced_trunk)
     {
         startMovingStageTimers(router);
-        router.moving_trunks_stage = true;
-        router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
-        router.moving_input_cells.insert(task.from);
-        std::vector outputs{task};
+        router.moving_trunks_stage = !moved_input;
+        router.route_progress_stage = moved_input ? pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX
+                                                   : pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+        router.moving_input_cells.insert(moved_input ? task.to : task.from);
+        std::vector connections{task};
         pnr::RouteDesign::MovingConnectionFailure failure;
         std::string reason;
-        const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
+        bool started_relocation = false;
+        bool checked_driver = false;
+        const auto observe = [&](const Task &active, std::string_view operation, bool entering)
+        {
+            if (entering && active.to == task.to)
+            {
+                started_relocation |= operation == "routeWithDriverMoving";
+                checked_driver |= operation == "driverMoving";
+            }
+        };
+        // Check that the input finishes without opening driver relocation.
+        // Called by the route task observer on entry and exit of each operation.
+        using pnr::route_detail::RouteTaskObserver;
+        const RouteTaskObserver::Callback callback(observe);
+        const auto old = std::exchange(RouteTaskObserver::current, &callback);
+        const on_return restore([&] { RouteTaskObserver::current = old; });
+        const bool complete = moved_input ? router.moveInputSources(connections, &reason, failure, true)
+                                          : router.rerouteMovedOutputs(connections, &reason, failure);
         require(complete && !router.routeStageSearchCancelled(),
                 "failed to reconnect the displaced trunk at its existing sink: " + reason);
+        if (moved_input)
+            require(checked_driver && !started_relocation,
+                    "the backward input check must complete before driver relocation starts");
     }
     else if (entry == RecoveryEntry::held_output || entry == RecoveryEntry::active_feedback_sink)
     {
@@ -157,7 +195,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     }
     mesh.audit();
 }
-// Verify both endpoint replacements for a displaced trunk or Fanout and protect fixed owners.
+// Verify both endpoint replacements and preserve placements for moved inputs and outputs.
 // Called by case735() for trunk and Fanout reconnection, active dispatch and held endpoints.
 
 } // namespace
@@ -165,6 +203,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
 void case735()
 {
     checkPlacedEndpoints(false, RecoveryEntry::displaced_trunk);
+    checkPlacedEndpoints(false, RecoveryEntry::moved_input);
     checkPlacedEndpoints(false, RecoveryEntry::scheduler);
     checkPlacedEndpoints(false, RecoveryEntry::active_task);
     checkPlacedEndpoints(true, RecoveryEntry::fixed_endpoints);
@@ -172,7 +211,7 @@ void case735()
     checkPlacedEndpoints(true, RecoveryEntry::held_output);
     checkPlacedEndpoints(false, RecoveryEntry::active_feedback_sink);
 }
-// Recover displaced trunks and Fanouts by proving both endpoint replacements together.
+// Check both directions of trunk reconnection and the Fanout controls.
 // Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.
 
 } // namespace routing_engines
