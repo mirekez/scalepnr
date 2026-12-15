@@ -1731,6 +1731,14 @@ starts.
    by an active input connection. Moving that driver would disconnect
    another branch of the same source during this move.
    A large tree gets the same preference regardless of its inputs.
+   When relocating a trunk driver with just one ordinary input,
+   remember the net that requested another site in this call.
+   If the next connected site needs a Fanout of that same net
+   within the direction switch distance, try the placed connection
+   first. If it fails, keep the new trunk leased and allow the
+   upstream driver to move before looking for another site.
+   This exception excludes drivers with 16 or more sinks on any
+   output. Distributed constants do not count as ordinary inputs.
    With at least two completed branches, also try another site if any
    completed branch reaches a cell that drives at least 16 sinks on
    one output. Check just this next cell without following its tree.

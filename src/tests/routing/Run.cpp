@@ -334,6 +334,7 @@ void case8142();
 void case8143();
 void case8144();
 void case8145();
+void case8146();
 void case91();
 void case92();
 void case101();
@@ -682,6 +683,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.143_moving_preserves_driver_inputs_behind_adapter", case8143},
         Test{"8.144_moving_rebuilds_seventy_outputs_from_central_sink", case8144},
         Test{"8.145_moving_preserves_input_grounding_on_retrace", case8145},
+        Test{"8.146_moving_reconnects_shared_input_after_changing_driver_site", case8146},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

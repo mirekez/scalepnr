@@ -11029,7 +11029,7 @@ static bool drivesAtLeast(rtl::Inst *cell, size_t minimum)
     });
 }
 // Check whether moving this cell could displace many downstream connections.
-// Called by moveInputSources() and driverMoving().
+// Called by moveInputSources(), routeWithDriverMoving() and driverMoving().
 // Each output has a distinct logical sink list, independent of the Crossbar masks.
 
 static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
@@ -11614,6 +11614,7 @@ bool RouteDesign::routeWithDriverMoving(
     size_t placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
     bool stop_candidates = false;
     bool retry_placement = false;
+    const rtl::Net *retried_input = nullptr;
     const auto reconnect_driver = [&](MovedRouteConnections &connections)
     {
         const bool was_moving = moving_stage, was_moving_trunks = moving_trunks_stage;
@@ -11631,13 +11632,35 @@ bool RouteDesign::routeWithDriverMoving(
                 appendUniqueRouteTask(displaced_outputs, output);
 
         MovingConnectionFailure current_failure;
-        // Keep a trunk reached at its original driver while reconnecting the inputs.
-        // Only a relocated driver with another site left can request a placement retry.
+        // If the only ordinary input forced a change of site, give its driver
+        // a chance to move at the next nearby site with a usable trunk.
+        // Keep looking for sites for distant inputs and large output trees.
+        const RouteTask *only_input = nullptr;
+        for (const auto &input : connections.inputs)
+        {
+            if (!input.net || input.net->distributed_source)
+                continue;
+            if (only_input)
+            {
+                only_input = nullptr;
+                break;
+            }
+            only_input = &input;
+        }
+        // moveInputSources may reorder these tasks. Remember the net before the call.
+        const auto *input_net = only_input ? only_input->net : nullptr;
+        const bool retried_nearby = only_input && retried_input == input_net &&
+            only_input->fanout && only_input->from && only_input->to &&
+            only_input->from->tile.peer && only_input->to->tile.peer &&
+            withinSearchWindow(only_input->from->tile->coord, only_input->to->tile->coord,
+                               fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+            !drivesAtLeast(only_input->from, large_fanout);
         retry_placement = false;
-        const bool can_retry = placements_left && !connections.driver_stays_placed;
+        const bool can_retry = placements_left && !connections.driver_stays_placed && !retried_nearby;
         bool connected = moveInputSources(connections.inputs, fail_reason, current_failure,
                                           connections.trigger_net != nullptr, displaced_outputs,
                                           can_retry ? &retry_placement : nullptr);
+        retried_input = retry_placement ? input_net : nullptr;
         if (connected)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
@@ -11672,9 +11695,9 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return false;
     };
-    // Finish the original driver in place and allow another site for a relocated driver with attempts left.
+    // Keep the original driver or a nearby second placement for a single shared input.
     // Called by trace_driver() and driverMoving() through finish_candidate.
-    // Displaced outputs retain distinct bindings and may still require recursive routing.
+    // Input tasks distinguish constants from ordinary nets and each output has a separate route binding.
     const FinishDriverPlacement finish_candidate = reconnect_driver;
 
     const auto trace_driver = [&](DriverPlacementSearch placement_search)
@@ -11891,7 +11914,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Finish the trunk and its affected connections, counting the moved driver's inputs when comparing nearby endpoints.
+// Finish the trunk and its affected connections, remembering which input requested a change of site.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
