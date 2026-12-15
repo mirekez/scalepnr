@@ -13915,7 +13915,8 @@ bool RouteDesign::driverMoving(
                 // Collect the mapped driver LOCALs for reverse traces to exact first arrivals.
                 // Called by the fixed-driver and nearby-sink proofs in search_trunk().
                 // Each mapped Crossbar can contribute a different set of outputs.
-                constexpr size_t remote_wider_suffix_hops = 3 * initial_moving_placement_hops / 2;
+                constexpr size_t remote_first_arrival_suffix_hops = 3 * initial_moving_placement_hops / 2;
+                constexpr size_t remote_held_suffix_hops = 20;
                 bool retry_remote_held_arrivals = false;
                 // A held input can reach its existing driver through an exact first
                 // arrival even when other nearby joins obscure this short path.
@@ -13960,7 +13961,7 @@ bool RouteDesign::driverMoving(
                     const std::array target_crossbars{target_tile};
                     retry_remote_held_arrivals = !nearby_held_driver && held_trunk_input &&
                         wider_held_landing_seen && shortTakeoffCanReachGrounding(*this, starts, target_crossbars,
-                            remote_wider_suffix_hops + 1);
+                            remote_held_suffix_hops + 1);
                     if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {
                         const size_t later_work_before = free_scan_work;
@@ -14035,7 +14036,7 @@ bool RouteDesign::driverMoving(
                             const auto starts = mapped_output_starts();
                             const size_t arrival_allowance = std::min(wider_work_left / 2, free_scan_work);
                             size_t arrival_work = arrival_allowance;
-                            const size_t suffix_hops = remote ? remote_wider_suffix_hops : short_reverse_hops - 1;
+                            const size_t suffix_hops = remote ? remote_first_arrival_suffix_hops : short_reverse_hops - 1;
                             auto from_arrival = trace_placed_arrivals(starts, arrival_work,
                                 PlacedTakeoffArrivalPass::wider_first_jump, suffix_hops, arrival_allowance,
                                 remote ? 0 : arrival_allowance);
@@ -14137,15 +14138,17 @@ bool RouteDesign::driverMoving(
                         retry_remote_held_arrivals = false;
                         const auto starts = mapped_output_starts();
                         const size_t before = free_scan_work;
+                        // A long free corridor can need more JUMPs than the first-arrival screen permits.
+                        // Keep the same state allowance so congested alternatives still stop promptly.
                         auto wider_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::wider_corridor,
-                            remote_wider_suffix_hops);
+                            remote_held_suffix_hops);
                         proved_placed_takeoff = wider_route.success;
                         if (wider_route.success)
                             backward_route = std::move(wider_route);
                         trunk_scan_limit_reached |= free_scan_work == 0;
                         rememberFailureDecision(std::format(
-                            "CONNECTION_END phase=source_wider_held_arrivals net=\"{}\" states_used={} success={}",
-                            task.net_name, before - free_scan_work, proved_placed_takeoff));
+                            "CONNECTION_END phase=source_wider_held_arrivals net=\"{}\" suffix_hops={} states_used={} success={}",
+                            task.net_name, remote_held_suffix_hops, before - free_scan_work, proved_placed_takeoff));
                     }
 
                     if (!backward_route.success && check_free_sink_lane &&
@@ -14210,8 +14213,8 @@ bool RouteDesign::driverMoving(
                     }
                     return false;
                 };
-                // Check free driver placements or report a proved move to a nearby sink.
-                // Called before the general occupied scan or after a failed placed Grounding probe.
+                // Try free placements and the wider proof for a held input, or connect it to a nearby sink.
+                // Called by search_trunk() around the placed Grounding and occupied scans.
                 const bool check_placed_grounding = !fixed_placement && !held_placement &&
                     direct_wider_takeoff && route_preemption_enabled && occupied_scan_work &&
                     wider_placed_grounding_work && rejected_grounding_cuts.empty() &&

@@ -327,6 +327,7 @@ void case8135();
 void case8136();
 void case8137();
 void case8138();
+void case8139();
 void case91();
 void case92();
 void case101();
@@ -668,6 +669,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.136_moving_accepts_reconnected_feedback_sink", case8136},
         Test{"8.137_moving_preserves_inputs_of_local_trunk_driver", case8137},
         Test{"8.138_moving_preserves_single_input_for_nearby_trunk", case8138},
+        Test{"8.139_moving_routes_remote_held_input", case8139},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
