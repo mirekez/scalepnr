@@ -11291,26 +11291,22 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         // Compare the cost of moving a driver with one surviving branch or a larger shared tree.
         // Called by moveInputSources() after reconnection at the existing placement fails.
         // Each physical binding has independent route storage and completion state.
-        // With no displaced outputs to rebuild, another site can avoid a
-        // chain of upstream relocations for a distant trunk input. Nearby
-        // trunks already received the placed Grounding probe above.
-        // Once another signal has connected here, changing sites would discard that work.
-        // Keep this placement and try moving the distant input driver in the current call.
-        const bool distant_trunk = !connected_ordinary_input && !input.fanout &&
+        // With no sibling input connected and no displaced outputs to rebuild,
+        // another site can avoid moving a chain of upstream drivers. A nearby
+        // input can fail its placed Grounding probe just as a distant one can.
+        const bool first_trunk = !connected_ordinary_input && !input.fanout &&
             moving_trunks_stage && displaced_outputs.empty() &&
-            input.from && input.to && input.from->tile.peer && input.to->tile.peer &&
-            !withinSearchWindow(input.from->tile->coord, input.to->tile->coord,
-                                2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            input.from && input.to && input.from->tile.peer && input.to->tile.peer;
         if (retry_placement && newly_placed && input.from &&
             moving_input_cells.contains(movingPlacementTarget(input.to)) &&
-            (distant_trunk || (input.fanout && preserve_driver())))
+            (first_trunk || (input.fanout && preserve_driver())))
         {
             *retry_placement = true;
             repair.finish(false);
             // This is a placement choice. Recording it as a failed input
             // would blame this site if a later one cannot Ground its pins.
             if (reason)
-                *reason = distant_trunk ? "try another position before moving a distant trunk input driver"
+                *reason = first_trunk ? "try another position before moving the first trunk input driver"
                                         : "try another position before moving the driver of a shared tree";
             return false;
         }
@@ -11337,7 +11333,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Reconnect inputs while preserving ordinary siblings already routed at the new site.
+// Try another site if the first trunk input fails before any ordinary sibling connects.
 // Called by moveInputSources(), moveSinkAndReconnect(), routeWithDriverMoving(),
 // finishUnfinishedMovedConnections() and finishLastPlacement().
 
@@ -11510,11 +11506,37 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         }
         // A different placement for this driver can save a whole downstream
         // tree. finishLastPlacement() still allows this sink to move if no other site works.
-        if (retry_placement && can_move_sink && drivesAtLeast(sink, large_fanout))
+        // Moving a branching sink can also displace the large trees on its outputs.
+        // Only look ahead while a different site would preserve the other local routes.
+        const auto feeds_large_tree = [&]()
+        {
+            if (!prioritize_large_sinks || outputs.size() >= large_fanout || output.fanout)
+                return false;
+            for (auto &port : sink->conns)
+            {
+                if (!port.port_ref.peer || port.port_ref->type != rtl::Port::PORT_OUT ||
+                    port.port_ref->is_global || port.peer)
+                    continue;
+                const auto &loads = rtl::Conn::getSinks(port);
+                if (loads.size() < 2)
+                    continue;
+                for (auto *ref : loads)
+                {
+                    auto *load = ref ? rtl::Conn::fromBase(ref) : nullptr;
+                    if (load && drivesAtLeast(load->inst_ref.peer, large_fanout))
+                        return true;
+                }
+            }
+            return false;
+        };
+        // Detect a branching cell feeding a large tree one connection farther downstream.
+        // Called by rerouteMovedOutputs() after both fixed searches fail on the first branch.
+        // Every output has an independent logical sink list and fanout count.
+        if (retry_placement && can_move_sink && (drivesAtLeast(sink, large_fanout) || feeds_large_tree()))
         {
             *retry_placement = true;
             if (reason)
-                *reason = "try another position before moving a sink with a large output tree";
+                *reason = "try another position before displacing a large downstream tree";
             return false;
         }
         std::string relocation_reason;
@@ -11557,7 +11579,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Test high fanout sinks early when no other input shares the new site with its driver.
+// Reconnect displaced outputs and try another site before moving a large downstream tree.
 // Called by moveSinkAndReconnect() and the three-argument rerouteMovedOutputs().
 
 struct RouteDesign::TrunkSinkMove

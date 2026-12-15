@@ -327,6 +327,11 @@ for the active connection.
   When Moving destinations places a cell and an output cannot reach
   a movable sink that drives at least 16 loads on one port, try another
   site for the newly placed cell before moving that downstream sink.
+  Also check one connection farther downstream when reconnecting the
+  first branch of a port. If the sink drives two or more loads on a
+  port and one of them drives at least 16 loads, try another site first.
+  Do this only with fewer than 16 displaced outputs and when changing
+  sites would keep other ordinary inputs with their local drivers.
   Once a sibling has needed recursive Moving, keep the site to avoid
   reopening the routes just completed for the sibling and the inputs.
   Keep all its displaced branches in the same placement call. If no
@@ -1739,12 +1744,12 @@ starts.
    driver LOCAL. Use the remaining Grounding allowance and the seven-Tile
    corridor before asking Moving for another placement.
    When a relocated driver has no displaced outputs to reconnect and an
-   ordinary trunk input fails beyond twice the direction-switch distance,
-   try another available placement before moving that input's driver
-   if no other ordinary input has connected yet. A different site can
-   avoid a sequence of upstream relocations. Once a sibling connects,
-   keep the site and try moving the distant input driver. Recheck the
-   connected inputs after each recursive move. Constants do not count.
+   ordinary trunk input fails before any ordinary sibling connects,
+   try another available site before moving that input's driver.
+   This applies even to nearby inputs after their placed Grounding
+   probe fails. A different site can avoid a chain of upstream moves.
+   Once a sibling connects, keep the site and try moving the driver.
+   Recheck connected inputs after each recursive move. Constants do not count.
    On the last allowed driver placement, keep the trunk leased and
    reconnect inputs with upstream driver relocation enabled. Requesting
    another position here would release the trunk with no attempt left.
