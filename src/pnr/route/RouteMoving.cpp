@@ -4323,6 +4323,58 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Keep the complete route under its exact driver start and mapped input pin.
     // Called by try_mapped_takeoff() and try_held_partial_takeoff().
 
+    const auto try_wider_transit_jump = [&](const Tile &driver, Tile &target, size_t &work_left)
+    {
+        if (result.success || result.timed_out || !allow_complete_victim ||
+            !router.route_preemption_enabled || !router.canCutRoutes() || !work_left || stop_trace())
+            return false;
+        auto index = router.backwardResolveIndex(target.coord, radius);
+        const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+        const size_t allowance = std::min(work_left, initial_moving_placement_states);
+        size_t remaining = allowance;
+        const BackwardTakeoffCancel stop_transit = [&]
+        { return RouteReplacementBudget::exhausted() || stop_trace(); };
+        const AcceptHeldTransitCut publish = [&](BackwardTakeoffRoute &candidate, const HeldTransitCut &cut)
+        {
+            if (stop_transit() || router.routeStageSearchCancelled())
+                return false;
+            for (const auto &node : cut)
+            {
+                auto &tile = *Device::current().getTile(node.tile.x, node.tile.y);
+                const auto owners = findNetOwnersByNode(tile, node.type, node.node);
+                if (owners.empty() || std::ranges::any_of(owners, [&](const NetRouteRef &owner)
+                    {
+                        const auto &binding = owner.net->routes[owner.binding_index];
+                        return bindingToTile(binding, tile) || bindingFromTile(binding, tile);
+                    }))
+                    return false;
+            }
+            candidate.fragments.push_back(endpoint(target, candidate.fragments.back().to_node));
+            prependSourceEndpoint(candidate.fragments, *task.from, task.from_port);
+            return commitHeldRouteReplacement(router, task, candidate.fragments, {cut.begin(), cut.end()});
+        };
+        // Transfer the paired JUMP leases only when every live transit owner can reconnect.
+        // Called from the recursive trace at the placed driver of a complete requester path.
+        // Each end of the JUMP has distinct physical route owners whose endpoints must be checked.
+        auto route = traceWiderHeldConnection(source_starts, driver, target,
+            placed_input_pins(target), reserved, index, remaining, stop_transit,
+            HeldConnectionDirection::backward, -1, &publish);
+        work_left -= allowance - remaining;
+        if (route.success)
+        {
+            result = {};
+            result.fragments = std::move(route.fragments);
+            result.anchor = route.anchor_id;
+            result.success = suffix_leased = true;
+        }
+        connection_event(std::format(
+            "CONNECTION_END phase=source_wider_transit_jump net=\"{}\" states_used={} success={}",
+            task.net_name, allowance - remaining, route.success));
+        return route.success;
+    };
+    // Try one occupied interior JUMP and commit it only after proving every affected route.
+    // Called by traceMovingConnectionImpl() after the free probes for remote held trunks and Fanouts.
+
     enum class MappedTakeoffProbe
     {
         ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe,
@@ -5033,53 +5085,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (nearby_displaced_trunk && !result.success && !result.timed_out &&
             !free_source_disconnected && !stop_trace())
             try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
-        if (!result.success && !result.timed_out && remote_held_trunk && allow_complete_victim &&
-            router.route_preemption_enabled && router.canCutRoutes() &&
-            docking_expansions && !stop_trace())
-        {
-            auto &target = *targets.front();
-            auto index = router.backwardResolveIndex(target.coord, radius);
-            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
-            const size_t allowance = std::min(docking_expansions, initial_moving_placement_states);
-            size_t remaining = allowance;
-            const BackwardTakeoffCancel stop_transit = [&]
-            { return RouteReplacementBudget::exhausted() || stop_trace(); };
-            const AcceptHeldTransitCut publish = [&](BackwardTakeoffRoute &candidate, const HeldTransitCut &cut)
-            {
-                if (stop_transit() || router.routeStageSearchCancelled())
-                    return false;
-                for (const auto &node : cut)
-                {
-                    auto &tile = *Device::current().getTile(node.tile.x, node.tile.y);
-                    const auto owners = findNetOwnersByNode(tile, node.type, node.node);
-                    if (owners.empty() || std::ranges::any_of(owners, [&](const NetRouteRef &owner)
-                        {
-                            const auto &binding = owner.net->routes[owner.binding_index];
-                            return bindingToTile(binding, tile) || bindingFromTile(binding, tile);
-                        }))
-                        return false;
-                }
-                candidate.fragments.push_back(endpoint(target, candidate.fragments.back().to_node));
-                prependSourceEndpoint(candidate.fragments, *task.from, task.from_port);
-                return commitHeldRouteReplacement(router, task, candidate.fragments, {cut.begin(), cut.end()});
-            };
-            // Transfer the paired JUMP leases only when every live transit owner can reconnect.
-            // Called from the recursive trace at the placed driver of a complete requester path.
-            auto route = traceWiderHeldConnection(source_starts, *source_crossbar, target,
-                placed_input_pins(target), reserved, index, remaining, stop_transit,
-                HeldConnectionDirection::backward, -1, &publish);
-            docking_expansions -= allowance - remaining;
-            if (route.success)
-            {
-                result = {};
-                result.fragments = std::move(route.fragments);
-                result.anchor = route.anchor_id;
-                result.success = suffix_leased = true;
-            }
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_transit_jump net=\"{}\" states_used={} success={}",
-                task.net_name, allowance - remaining, route.success));
-        }
+        if (remote_held_trunk)
+            try_wider_transit_jump(*source_crossbar, *targets.front(), docking_expansions);
         if (distant_placed_trunk && !result.success && !result.timed_out &&
             !free_source_disconnected && docking_expansions && !stop_trace())
         {
@@ -5172,7 +5179,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     // A distant Fanout can reuse its placed driver after the retained and ordinary Takeoff probes fail.
     if (!result.success && !result.timed_out && task.fanout && (held_fanout || held_moved_input()) &&
-        forward_expansions_left && !stop_trace())
+        (forward_expansions_left || docking_expansions) && !stop_trace())
     {
         auto *driver = mapped_driver_crossbar();
         if (mapped_driver_is_remote(driver) &&
@@ -5186,8 +5193,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             // Keep part of the same allowance for a sparse Takeoff behind dense Grounding.
             const size_t backward_allowance = allowance / 2;
             size_t remaining = backward_allowance;
-            auto route = traceWiderHeldConnection(source_starts, *driver, target,
-                pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
+            BackwardTakeoffRoute route;
+            if (remaining)
+                route = traceWiderHeldConnection(source_starts, *driver, target,
+                    pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
             remaining += allowance - backward_allowance;
             if (!route.success && remaining && !stop_trace())
             {
@@ -5200,14 +5209,17 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             }
             forward_expansions_left -= allowance - remaining;
             const bool joined = finish_placed_takeoff(target, route);
-            if (joined)
+            connection_event(std::format(
+                "CONNECTION_END phase=source_wider_held_fanout net=\"{}\" states_used={} success={}",
+                task.net_name, allowance - remaining, joined));
+            // The retained Grounding trace can spend its entire allowance before this proof starts.
+            auto &transit_work = docking_expansions >= forward_expansions_left
+                ? docking_expansions : forward_expansions_left;
+            if (joined || try_wider_transit_jump(*driver, target, transit_work))
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;
             }
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_held_fanout net=\"{}\" states_used={} success={}",
-                task.net_name, allowance - remaining, joined));
         }
     }
 
