@@ -348,6 +348,7 @@ set(routing_engine_cases
     8.163_moving_extends_shared_branch_with_child_moves
     8.164_moving_traces_forward_after_grounding_refusal
     8.165_moving_keeps_driver_near_its_inputs
+    8.166_moving_traces_to_sink_with_fewer_inputs
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -373,6 +374,7 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.166_moving_traces_to_sink_with_fewer_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.165_moving_keeps_driver_near_its_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.164_moving_traces_forward_after_grounding_refusal PROPERTIES TIMEOUT 90)
 set_tests_properties(8.163_moving_extends_shared_branch_with_child_moves PROPERTIES TIMEOUT 90)

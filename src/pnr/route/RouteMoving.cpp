@@ -11910,12 +11910,10 @@ bool RouteDesign::routeWithDriverMoving(
                     completed = trace_sink(fanout);
                 }
             }
-            // Preserve completed inputs first. If both endpoints and their other
-            // inputs are close together, disturb the smaller group of inputs.
+            // Preserve completed inputs first. For an isolated sink, try moving
+            // it toward its sources before moving the larger group of inputs.
             if (!completed && !probe_current_site && allow_sink_move && placed_sink &&
-                !task.fanout && task.from && task.from->tile.peer &&
-                withinSearchWindow(task.from->tile->coord, task.to->tile->coord,
-                                   2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                !task.fanout && task.from && task.from->tile.peer)
             {
                 struct InputCost
                 {
@@ -11923,6 +11921,9 @@ bool RouteDesign::routeWithDriverMoving(
                     size_t other = 0;
                     bool all_nearby = true;
                 };
+                const Coord driver_at = task.from->tile->coord;
+                const Coord sink_at = task.to->tile->coord;
+                RoutePlacementBounds sources{driver_at, driver_at};
                 const auto input_cost = [&](rtl::Inst &cell)
                 {
                     InputCost cost;
@@ -11934,22 +11935,35 @@ bool RouteDesign::routeWithDriverMoving(
                         if (input.to == task.to && input.to_port == task.to_port)
                             continue;
                         ++cost.other;
-                        cost.all_nearby &= input.from && input.from->tile.peer && cell.tile.peer &&
-                            withinSearchWindow(input.from->tile->coord, cell.tile->coord,
-                                               fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                        const bool placed = input.from && input.from->tile.peer;
+                        // An unknown source cannot establish that the sink is isolated.
+                        const Coord at = placed ? input.from->tile->coord : sink_at;
+                        cost.all_nearby &= placed && cell.tile.peer &&
+                            withinSearchWindow(at, cell.tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                        if (&cell == task.to)
+                        {
+                            sources.minimum.x = std::min(sources.minimum.x, at.x);
+                            sources.minimum.y = std::min(sources.minimum.y, at.y);
+                            sources.maximum.x = std::max(sources.maximum.x, at.x);
+                            sources.maximum.y = std::max(sources.maximum.y, at.y);
+                        }
                     }
                     return cost;
                 };
-                // Count the routes at risk and check whether every other input has a nearby source.
-                // Called by routeWithDriverMoving() for the nearby sink and the driver's placement owner.
+                // Count the inputs at risk and enclose the sink's ordinary sources.
+                // Called by search_placements() for the sink and the driver's placement owner.
                 // Each input has its own binding and physical coordinates.
                 const auto driver = input_cost(*movingSourcePlacementOwner(task.from));
                 const auto sink = input_cost(*task.to);
-                if (driver.complete > sink.complete ||
-                    (!driver.complete && !sink.complete && driver.all_nearby && sink.all_nearby &&
-                     driver.other > sink.other &&
-                     withinSearchWindow(task.from->tile->coord, task.to->tile->coord,
-                                        fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)))
+                const Coord closest{std::clamp(sink_at.x, sources.minimum.x, sources.maximum.x),
+                                    std::clamp(sink_at.y, sources.minimum.y, sources.maximum.y)};
+                constexpr int nearby = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+                const bool isolated_sink = sink.other && !withinSearchWindow(closest, sink_at, nearby);
+                const bool nearby_inputs = driver.all_nearby && sink.all_nearby &&
+                    withinSearchWindow(driver_at, sink_at, nearby);
+                if ((driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
+                    (!driver.complete && !sink.complete && driver.other > sink.other &&
+                     (nearby_inputs || isolated_sink)))
                 {
                     sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
                     completed = trace_sink(task);

@@ -355,6 +355,7 @@ void case8162();
 void case8163();
 void case8164();
 void case8165();
+void case8166();
 void case91();
 void case92();
 void case101();
@@ -724,6 +725,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.163_moving_extends_shared_branch_with_child_moves", case8163},
         Test{"8.164_moving_traces_forward_after_grounding_refusal", case8164},
         Test{"8.165_moving_keeps_driver_near_its_inputs", case8165},
+        Test{"8.166_moving_traces_to_sink_with_fewer_inputs", case8166},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

@@ -1317,8 +1317,8 @@ When the driver has no existing output tree and a Grounding replacement
 is refused, the sink may need a different position. This applies to sinks
 in the active placement group and in completed groups. At the root of
 Moving Trunks, unwind the backward trace and try tracing forward from
-the placed driver to a movable sink once. Skip this attempt if the nearby
-sink rule already tried it.
+the placed driver to a movable sink once. Skip this attempt if the
+input comparison already selected a forward trace.
 If the forward trace cannot install a placement, resume the backward
 search with this option disabled. A successful move must finish all
 affected connections before returning.
@@ -1697,6 +1697,12 @@ starts.
    ordinary input, check the other input drivers. If all are within five
    Tiles of the cells they drive, try moving the sink first if it has
    fewer other inputs to reconnect. Exclude the requested connection.
+   Also try the sink first when neither endpoint has completed signal inputs,
+   the sink has at least one other input and fewer to reconnect than the driver,
+   and the sink is more than five Tiles outside the rectangle containing the
+   driver and the sink's other ordinary input sources. If any of those sources
+   is unplaced, skip this test. This gives an isolated sink a chance to move
+   toward its sources before displacing the larger group of inputs.
    At a reached Crossbar, test legal resource positions for the source's strict
    packing cluster. Packing includes connectivity and shared control-pin
    compatibility. `routeOutTry()` checks local takeoff availability for the
