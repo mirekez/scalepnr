@@ -1378,6 +1378,12 @@ starts.
    position, continue the driver trace from the original sink.
    Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
    the same direction. Use existing numeric mappings, not wire-name lookups.
+   When choosing a new driver position, try sites within four JUMPs
+   whose inputs can Ground together without displacing transit routes.
+   Keep same-signal sharing available. If no site works, try the original
+   depth with transit replacements allowed. Both searches use the same
+   remaining state allowance and connection deadline. The placed driver
+   still has to lease every input and prove each required replacement.
    A rejected packing location does not reject the routing node: continue
    tracing from it. Direction-driven tracing does not prohibit revisiting a
    Tile through another routing node. A `direction change` object supplies the driver

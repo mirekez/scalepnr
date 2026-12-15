@@ -5352,7 +5352,7 @@ static bool placementInputsCanGround(
     std::span<const fpga::RouteCutNode> releases = {},
     std::span<const RouteDesign::RouteTask> live_inputs = {},
     std::vector<InputGroundingAllocation> *groundings = nullptr,
-    bool allocate_with_transit_cuts = false)
+    bool allocate_with_transit_cuts = false, bool *skipped_transit = nullptr)
 {
     auto *tile = Device::current().routeTile(resource);
     if (!tile || !tile->cb_type)
@@ -5503,8 +5503,8 @@ static bool placementInputsCanGround(
                         input.driver->inst_ref.peer, input.driver->port_ref->makeName()))
                         return true;
 
-                    // A driver placement may need to cut a transit arrival when
-                    // the recursive input route proves its Grounding and repair.
+                    // Check a new driver site without displacing transit routes first.
+                    // The caller can then allow transit cuts under the same scan allowance.
                     const bool cuttable = (!groundings || allocate_with_transit_cuts) &&
                         !trigger && kind == CB_NODE_DST && router.moving_trunks_stage &&
                         router.route_preemption_enabled && router.canCutRoutes() &&
@@ -5513,6 +5513,11 @@ static bool placementInputsCanGround(
                         (!groundings || !preemptionOwnerIsProtected(&router, *owner.net, binding)) &&
                         fpga::canPreemptNetRouteFromNodes(*owner.net, owner.binding_index,
                                                        {{tile->coord, kind, id}});
+                    if (cuttable && skipped_transit)
+                    {
+                        *skipped_transit = true;
+                        return false;
+                    }
                     if (cuttable && groundings)
                         transit_cuts.setBit(id);
                     return cuttable;
@@ -5663,7 +5668,7 @@ static bool placementInputsCanGround(
     return ground_next(ground_next, 0, inputs.size(),
         applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
 }
-// Check packing candidates or select live Groundings which can be leased together.
+// Check simultaneous Grounding, reporting any transit cuts excluded during a free placement scan.
 // Called by sinkMoving(), moveTrunkSink(), driverMoving() and MovingInputGroundings::allocate().
 
 class MovingInputGroundings
@@ -12447,6 +12452,8 @@ bool RouteDesign::driverMoving(
                 const BackwardTerminalIngress *projected_grounding = nullptr;
                 const TrunkGrounding *candidate_grounding = nullptr;
                 std::span<const fpga::RouteCutNode> candidate_grounding_cuts;
+                bool allow_input_cuts = false;
+                bool skipped_input_cuts = false;
                 auto placement_probe =
                     [&](Tile &route_tile, int src,
                         BackwardTakeoffChoice &choice,
@@ -12559,9 +12566,12 @@ bool RouteDesign::driverMoving(
                             used[CB_NODE_LOCAL] = takeoff_locals;
                             used[CB_NODE_JOINT] = takeoff_joints;
                             used[CB_NODE_SRC].setBit(src);
-                            if (!placementInputsCanGround(*this, *candidate_pos.tile,
-                                                          candidate_pos.placements, route_tile, &used))
+                            bool skipped_transit = false;
+                            if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
+                                                          route_tile, &used, nullptr, {}, {}, nullptr, false,
+                                                          allow_input_cuts ? nullptr : &skipped_transit))
                             {
+                                skipped_input_cuts |= skipped_transit;
                                 last_probe_failure = "candidate inputs cannot ground together";
                                 continue;
                             }
@@ -12613,7 +12623,7 @@ bool RouteDesign::driverMoving(
 
                     return false;
                 };
-                // Select a packed driver position and validate its exact Takeoff, including any occupied entrance.
+                // Check Takeoff and simultaneous input Grounding for each candidate driver slot.
                 // Called by run_backward() for free placement and by its blocked Takeoff callbacks.
 
                 const NodeMask reserved = fpga::packedInputJointReservations(
@@ -12817,24 +12827,50 @@ bool RouteDesign::driverMoving(
                     };
                     // Skip a Grounding whose replacement was refused earlier at the same sink.
                     // Called by traceBackwardToTakeoff() before a physical Takeoff is accepted.
-                    auto route = traceBackwardToTakeoff(
-                        *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
-                        [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
-                        {
-                            return !placed_only && (current_placement_probe(tile, src, choice) ||
-                                                    placement_probe(tile, src, choice));
-                        },
-                        stop_scan,
-                        &route_first_states, debug_source() ? &std::cout : nullptr,
-                        expansion_limit, [&](Tile &tile)
-                        { return !placed_only && !candidate_positions(tile).empty(); },
-                        RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
-                        std::move(fixed_preemption), grounding, reserved,
-                        held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
-                        accept_candidate_path,
-                        &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit,
-                        prefer_shallow_placement, initial_depth,
-                        install_reached ? &reached_driver : nullptr, fixed_placement);
+                    // Prefer sites with free input paths only over a short distance. A remote
+                    // relocation can displace more routes than a nearby transit replacement.
+                    constexpr size_t nearby_input_hops = initial_moving_placement_hops / 2;
+                    const bool choosing_site = !fixed_driver && !fixed_placement && !placed_only && !initial_depth;
+                    const size_t free_depth = choosing_site ? std::min(hop_limit, nearby_input_hops) : hop_limit;
+                    const auto trace_placements = [&]
+                    {
+                        return traceBackwardToTakeoff(
+                            *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
+                            [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
+                            {
+                                return !placed_only && (current_placement_probe(tile, src, choice) ||
+                                                        placement_probe(tile, src, choice));
+                            },
+                            stop_scan,
+                            &route_first_states, debug_source() ? &std::cout : nullptr,
+                            expansion_limit, [&](Tile &tile)
+                            { return !placed_only && !candidate_positions(tile).empty(); },
+                            RouteSearchEngine::moving_trunk, blocked, takeoffs,
+                            fixed_preemption, grounding, reserved,
+                            held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
+                            accept_candidate_path,
+                            &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit,
+                            allow_input_cuts ? hop_limit : free_depth,
+                            prefer_shallow_placement, initial_depth,
+                            install_reached ? &reached_driver : nullptr, fixed_placement);
+                    };
+                    // Search the same Grounding and heading with the remaining scan work.
+                    // Called by run_backward() before and, if needed, after allowing input cuts.
+                    skipped_input_cuts = false;
+                    allow_input_cuts = false;
+                    auto route = trace_placements();
+                    if (!route.success && (skipped_input_cuts || free_depth < hop_limit) && !stop_scan())
+                    {
+                        allow_input_cuts = true;
+                        auto retry = trace_placements();
+                        retry.expanded += route.expanded;
+                        retry.expansions_used += route.expansions_used;
+                        retry.incoming_edges += route.incoming_edges;
+                        retry.source_neighborhood_edges += route.source_neighborhood_edges;
+                        retry.probe_calls += route.probe_calls;
+                        retry.tile_visit_reject_count += route.tile_visit_reject_count;
+                        route = std::move(retry);
+                    }
                     free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
@@ -12866,7 +12902,7 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace and time Grounding and Takeoff within the corridor, with short placement depths for held inputs.
+                // Prefer placements with free input Groundings before trying sites that require transit replacements.
                 // Called for placed probes, heading refinements, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =

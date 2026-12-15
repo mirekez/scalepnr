@@ -276,6 +276,7 @@ set(routing_engine_cases
     8.99_moving_preserves_checked_feedback_source
     8.101_moving_limits_input_grounding_replacements
     8.102_moving_retries_driver_with_retained_input
+    8.103_moving_prefers_nearby_free_input_groundings
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -304,6 +305,7 @@ set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES 
 set_tests_properties(8.99_moving_preserves_checked_feedback_source PROPERTIES TIMEOUT 90)
 set_tests_properties(8.101_moving_limits_input_grounding_replacements PROPERTIES TIMEOUT 90)
 set_tests_properties(8.102_moving_retries_driver_with_retained_input PROPERTIES TIMEOUT 90)
+set_tests_properties(8.103_moving_prefers_nearby_free_input_groundings PROPERTIES TIMEOUT 90)
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
 set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY
