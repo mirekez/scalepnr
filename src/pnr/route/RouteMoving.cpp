@@ -12127,14 +12127,14 @@ bool RouteDesign::driverMoving(
         });
         const bool fixed_driver = keep_driver_placement || fixed_cluster_member;
         const bool displaced_probe = placement_search == DriverPlacementSearch::displaced_fanout_probe;
-        // Spending one trace allowance costs less than a separate search for each displaced sink.
-        constexpr auto fanout_threshold = moving_trace_budget / full_search_states_per_hop;
+        // Even a single output can lead to a large tree of recursive relocations.
+        // Give its input the full occupied Grounding search before moving this sink.
         const bool preserve_fanouts = displaced_probe && task.to &&
             std::ranges::any_of(task.to->conns, [](rtl::Conn &port)
             {
                 return port.port_ref.peer && port.port_ref->type == rtl::Port::PORT_OUT &&
                        !port.port_ref->is_global && !port.peer &&
-                       rtl::Conn::getSinks(port).size() >= fanout_threshold;
+                       !rtl::Conn::getSinks(port).empty();
             });
         if (displaced_probe)
         {
