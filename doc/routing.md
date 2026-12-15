@@ -252,6 +252,9 @@ for the active connection.
   Verify the replacement routes before transferring the JUMP.
   Within the direction-switch distance, limit the backward trace to
   eight JUMPs so that a nearby sink does not take a long detour.
+  After the move reconnects a sibling of the same physical output, this
+  probe can still prove Grounding replacements. Leave occupied Takeoff
+  replacements to ordinary Fanout routing and Moving.
   A sink held by an enclosing move keeps its full fixed-position search.
   If a nested attempt leaves a cell
   at a new placement, carry its unfinished inputs and outputs through the
