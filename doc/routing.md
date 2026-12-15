@@ -1734,6 +1734,10 @@ starts.
    keep that trunk while reconnecting its inputs. A distant or shared
    input alone does not justify discarding a working trunk. If an
    input really cannot be routed, the search can still reject the site.
+   When the placed Forward trace for a distant, unstarted trunk input fails,
+   check free backward Takeoff from the new input placement to its mapped
+   driver LOCAL. Use the remaining Grounding allowance and the seven-Tile
+   corridor before asking Moving for another placement.
    When a relocated driver has no displaced outputs to reconnect and an
    ordinary trunk input fails beyond twice the direction-switch distance,
    try another available placement before moving that input's driver

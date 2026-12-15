@@ -336,6 +336,7 @@ set(routing_engine_cases
     8.152_moving_preserves_nearby_output_on_distant_input
     8.153_moving_reconnects_distant_input_after_routing_siblings
     8.154_moving_bounds_input_checks_at_each_sink_position
+    8.155_moving_tries_free_backward_for_distant_input
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

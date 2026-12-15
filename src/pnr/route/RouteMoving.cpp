@@ -2254,11 +2254,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     const bool probe_held_input_trunk = !task.fanout && held_input_placement && anchors.empty() &&
         router.moving_trunks_stage && allow_complete_victim &&
         router.route_preemption_enabled && router.canCutRoutes();
-    const bool placed_driver_already_tried =
+    const bool placed_forward_tried =
         forward_probe == MovingForwardProbe::after_placed_driver_probe && anchors.empty();
-    // The fixed-position trace has already searched from the driver LOCAL.
-    // A held input may still need a separate proof through occupied Grounding.
-    if (placed_driver_already_tried && !probe_held_input_trunk)
+    const bool probe_distant_input_backward = placed_forward_tried && held_input_placement &&
+        router.moving_trunks_stage && !task.fanout &&
+        !withinSearchWindow(task.from->tile->coord, task.to->tile->coord,
+                            2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+    // A Forward failure can leave a free backward Takeoff or an occupied Grounding to prove.
+    if (placed_forward_tried && !probe_held_input_trunk && !probe_distant_input_backward)
         return false;
 
     const bool held_fanout = task.fanout &&
@@ -4229,7 +4232,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         source_gathered = true;
         placed_grounding = check_placed_grounding(nullptr, true);
     }
-    if (placed_driver_already_tried && placed_grounding != PlacedGrounding::disconnected)
+    if (placed_forward_tried && !probe_distant_input_backward &&
+        placed_grounding != PlacedGrounding::disconnected)
         return false;
     if (disconnected_placement)
     {
@@ -4585,6 +4589,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 
     bool placed_takeoff_tried = false;
+    if (probe_distant_input_backward && placed_grounding != PlacedGrounding::disconnected)
+    {
+        if (stop_trace() || !try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wider_after_probe))
+            return false;
+
+        result_starts = &source_starts;
+        result_prefixes = &source_prefixes;
+    }
+
     if (nearby_wider_only)
     {
         gather_source_starts();
@@ -5325,7 +5338,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Reconnect placed endpoints, including occupied Grounding probes and wider arrivals for distant trunks.
+// Reconnect placed endpoints using free backward Takeoff for a distant moved trunk input and proved occupied Grounding when needed.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
