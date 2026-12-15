@@ -456,7 +456,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
 {
     if (!routeSearchHasStackRoom())
         return false;
-    if (!RouteSearchBudget::enterSearch(net_budget))
+    if (!RouteSearchBudget::enterExpansion(net_budget, depth == 1, expansions_used))
     {
         cancelled = true;
         return false;

@@ -1386,9 +1386,10 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
 
     size_t keep = 0;
     const Wire *previous = nullptr;
+    RouteSearchBudget::ProbeTimer prefix_timer;
     for (size_t i = 0; i < route->size(); ++i)
     {
-        RouteSearchBudget::expired(nullptr);
+        prefix_timer.expired(nullptr);
         const auto &wire = (*route)[i];
         const size_t following = i + 1;
         const bool ends_at_boundary = following == route->size();
@@ -2014,9 +2015,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
         const std::int64_t started = profile_anchors ? scalepnr::processCpuMicroseconds() : 0;
         MovingPrefixOwnerProofs owner_proofs;
+        RouteSearchBudget::ProbeTimer binding_timer;
         auto append_route = [&](rtl::NetRouteBinding &binding)
         {
-            RouteSearchBudget::expired(nullptr);
+            binding_timer.expired(nullptr);
             if (!samePhysicalSource(binding.from, binding.from_port, task.from,
                                     task.from_port))
                 return;
@@ -2432,7 +2434,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         router.rememberFailureDecision(std::move(event));
     };
 
-    const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
+    RouteSearchBudget::ProbeTimer trace_timer;
+    const std::function<bool()> stop_trace = [&]
+    {
+        return router.route_stage_failed || InputRepairBudget::stopped() ||
+               (trace_timer.due() && router.routeStageSearchCancelled());
+    };
+    // Poll the connection deadline across successive endpoint probes in this trace.
+    // Called by traceMovingConnectionImpl() and its nested Grounding and Takeoff searches.
     // Leave search work for endpoint relocation or the parent's next placement.
     const bool protected_endpoint = forward_probe == MovingForwardProbe::protected_endpoint;
     const bool has_relocation_fallback =
@@ -6090,14 +6099,20 @@ bool RouteDesign::sinkMoving(
                                               std::ftell(packing_trace.get()));
     };
 
+    bool automatic_detail_exhausted = false;
     const auto packing_details_enabled = [&]()
     {
-        return audit_candidate || (packing_trace &&
-            pnr::movingPackingDetailsEnabled(replaying || detailed_packing_trace,
-                                            std::ftell(packing_trace.get()))) ||
-            (replaying && replay_report.is_open());
+        if (audit_candidate || (replaying && replay_report.is_open()))
+            return true;
+        if (!packing_trace)
+            return false;
+        if (detailed_packing_trace || replaying)
+            return true;
+        if (!automatic_detail_exhausted)
+            automatic_detail_exhausted = !pnr::movingPackingDetailsEnabled(false, std::ftell(packing_trace.get()));
+        return !automatic_detail_exhausted;
     };
-    // Keep full packing snapshots within the automatic detail allowance or for explicit diagnostics.
+    // The automatic trace only grows. Stop querying its length once detailed output is disabled.
     // Called by packing detail notes, slot packing and the Forward placement trace in sinkMoving().
 
     auto packing_note = [&](auto &&message)
@@ -11731,9 +11746,17 @@ bool RouteDesign::driverMoving(
         bool changed_sink_in_candidate = false;
         bool finished_reached_driver = false;
         bool leased_retraced_path = false;
+        RouteSearchBudget::ProbeTimer scan_timer;
+        const auto scan_cancelled = [&]
+        {
+            return route_stage_failed || InputRepairBudget::stopped() ||
+                   (scan_timer.due() && routeStageSearchCancelled());
+        };
+        // Check cancellation flags immediately and sample the deadline across driver probes.
+        // Called by stop_backward(), candidate_positions() and placement_probe().
         const auto stop_backward = [&]
         {
-            return routeStageSearchCancelled() || (held_placement && held_takeoff_work_left == 0) ||
+            return scan_cancelled() || (held_placement && held_takeoff_work_left == 0) ||
                    changed_sink_in_candidate || finished_reached_driver || leased_retraced_path ||
                    (reached && reached->try_other_sink) ||
                    (!reached && placements_left && *placements_left == 0);
@@ -12281,7 +12304,7 @@ bool RouteDesign::driverMoving(
 
                         for (Tile *candidate : resource_candidates)
                         {
-                            if (routeStageSearchCancelled())
+                            if (scan_cancelled())
                             {
                                 break;
                             }
@@ -12464,7 +12487,7 @@ bool RouteDesign::driverMoving(
                     // location are cheap skips, not failed
                     // placement/takeoff probes.
                     choice.counts_toward_probe_limit = false;
-                    if (routeStageSearchCancelled())
+                    if (scan_cancelled())
                     {
                         return false;
                     }
@@ -14402,12 +14425,13 @@ bool RouteDesign::driverMoving(
 
         if (source_module)
         {
+            RouteSearchBudget::ProbeTimer snapshot_timer;
             for (auto &net_ref : source_module->nets)
             {
                 rtl::Net &net = net_ref;
                 for (size_t index = 0; index < net.routes.size(); ++index)
                 {
-                    RouteSearchBudget::expired(nullptr);
+                    snapshot_timer.expired(nullptr);
                     rtl::NetRouteBinding &binding = net.routes[index];
                     if (!should_snapshot_binding(net, binding))
                     {

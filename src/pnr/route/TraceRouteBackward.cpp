@@ -741,7 +741,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         trace_leases = &visited;
 
     stopped = docking->searchStopped() || remaining_expansions == 0;
-    if (stopped || !RouteSearchBudget::enterSearch(root_budget))
+    if (stopped || !RouteSearchBudget::enterExpansion(root_budget, depth == 0, result.expanded))
     {
         result.expansion_limit_reached = remaining_expansions == 0;
         retain_failure(result, arrival_tile, arrival_dst, reverse_edges,

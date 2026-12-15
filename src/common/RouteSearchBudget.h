@@ -110,6 +110,15 @@ struct RouteSearchBudget
     // Start the individual search clock and check the enclosing connection deadline.
     // Called by the recursive search engines at an expansion.
 
+    static bool enterExpansion(RouteSearchBudget *budget, bool root, size_t expanded)
+    {
+        if (root || !budget || !budget->started || (expanded & 15u) == 0)
+            return enterSearch(budget);
+        return !budget->timed_out;
+    }
+    // Start each root immediately and check the timer every sixteen recursive expansions.
+    // Called by TraceRouteForward::next() and TraceRouteBackward::next().
+
     static bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
     {
         if ((!Connection::active || Connection::active->deadline == Clock::time_point{}) &&

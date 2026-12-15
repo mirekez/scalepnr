@@ -527,10 +527,10 @@ A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
 visit count at their join. A backward frame removes its trial edges on every
 return so a full retry starts from the same Grounding ingress with a clean path.
-Each root starts its own search timer. The forward and backward traces
-check the clock at each recursive Tile expansion. During Crossbar scans,
-Takeoff distance measurements, reverse joins and replacement proofs,
-inner loops sample elapsed time every 16 probes. State limits, stack
+Each root starts its own search timer. Forward and backward traces
+check the clock on entry and every 16 recursive Tile expansions.
+Crossbar scans, Takeoff distance measurements, reverse joins, replacement
+proofs and Moving route snapshots sample every 16 probes. State limits, stack
 bounds and leases still apply on every probe. Search roots check their
 deadline before returning and preemption checks again before publishing
 any replacements. The caller
