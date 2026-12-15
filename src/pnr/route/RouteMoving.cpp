@@ -12288,15 +12288,15 @@ bool RouteDesign::driverMoving(
             placement_scan.free = moving_trace_budget / 2;
             placement_scan.occupied = preserve_fanouts ? moving_trace_budget : 2 * initial_moving_placement_states;
         }
+        const bool probe_movable_input = probe_existing_site && !fixed_cluster_member &&
+            !required_by_enclosing_move && moving_input_cells.contains(movingPlacementTarget(task.to));
+        const bool short_input_probe = probe_movable_input && cluster.size() == 1 &&
+            !drives_sinks(source, large_fanout);
         if (probe_existing_site)
         {
-            // Keep the free scan short because the driver search follows a failed probe.
             placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
-            // Check occupied paths before displacing a packed group or a large Fanout tree.
-            const bool preserve_driver = !fixed_cluster_member && !required_by_enclosing_move &&
-                moving_input_cells.contains(movingPlacementTarget(task.to)) &&
-                (cluster.size() > 1 || drives_sinks(source, large_fanout));
-            const size_t occupied_limit = preserve_driver ? moving_trace_budget : initial_moving_placement_states;
+            // Try other occupied entries before displacing a held sink's input driver.
+            const size_t occupied_limit = probe_movable_input ? moving_trace_budget : initial_moving_placement_states;
             placement_scan.occupied = std::min(placement_scan.occupied, occupied_limit);
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
@@ -13330,6 +13330,9 @@ bool RouteDesign::driverMoving(
                     const auto scan_started = profile_source ? scalepnr::ElapsedClock::now()
                                                              : scalepnr::ElapsedClock::time_point{};
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
+                    // Prefer relocation over a long detour when it would displace few routes.
+                    if (short_input_probe && occupied_phase)
+                        hop_limit = std::min(hop_limit, initial_moving_placement_hops);
                     if (displaced_probe &&
                         withinSearchWindow(old_coord, target_tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                         hop_limit = std::min(hop_limit, initial_moving_placement_hops);

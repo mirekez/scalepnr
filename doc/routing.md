@@ -1031,11 +1031,15 @@ Moving the sink starts a new search at its new Grounding.
 When the driver has a complete source exit or the input retains a route
 prefix, check the existing site before relocating the driver. Normally
 the free and occupied scans each get the initial 4,000 states. If the
-enclosing move holds the sink, give the occupied scan up to 32,768 states
-for a movable driver packed with other cells or driving at least 16 sinks
-on a nonglobal output. Use the same Fanout threshold as the displaced
-sibling check. Relocating such a driver can displace a whole route tree
-or the other group members' incident routes.
+enclosing move holds the sink and the input driver can move, give the
+occupied scan up to 32,768 states before relocating that driver. Even
+a driver with few sinks may require moving its own input drivers and
+reconnecting their Fanouts. A rejected replacement can leave another
+Grounding available at the same placement.
+For an unpacked driver with fewer than 16 sinks on each nonglobal
+output, limit this occupied probe to eight JUMPs. Prefer relocation
+over a longer detour in this case. Retain the normal depth for packed
+groups and large Fanouts, whose relocation can disrupt many routes.
 Keep the free scan and the individual replacement proofs at 4,000 states.
 A fixed or held group still gets only the initial scan allowances.
 If the proof fails, start the full driver search.
