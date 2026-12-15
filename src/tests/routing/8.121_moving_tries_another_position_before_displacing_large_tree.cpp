@@ -136,7 +136,9 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     const bool connected = moving_trunks ? router.routeWithDriverMoving(trigger, nullptr, &reason)
                                          : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected && !router.routeStageSearchCancelled(), reason);
-    const bool preserve_input = routed_inputs && (moving_trunks || inputs != DriverInputs::single);
+    const bool preserve_input = count == 1
+        ? moving_trunks && inputs == DriverInputs::independent
+        : routed_inputs && (moving_trunks || inputs != DriverInputs::single);
     const bool preserve = second_position && (nested || count == 16 || downstream_loads == 16 || preserve_input);
     require(sink.coord == (preserve ? second : first), "wrong sink position");
     require(driver.coord == (preserve ? driver_site : spare), "wrong tree driver position");
@@ -147,11 +149,16 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
         require(router.routeTaskIsComplete(task), "disconnected tree driver input");
     mesh.audit();
 }
-// Compare alternate placements for trees with different upstream inputs and downstream loads.
+// Compare the displaced input and output routes for each candidate placement.
 // Called by case8121().
+// Each load has separate route storage, ownership and completion checks.
 
 void case8121()
 {
+    checkRoutedTree(1, true, false, DriverInputs::single, true);
+    checkRoutedTree(1, true, false, DriverInputs::independent, true);
+    checkRoutedTree(1, false, false, DriverInputs::independent, true);
+    checkRoutedTree(1, true, false, DriverInputs::independent, false);
     checkRoutedTree(2, true, false);
     checkRoutedTree(2, true, false, DriverInputs::none, false, 15);
     checkRoutedTree(2, true, false, DriverInputs::none, false, 16);
@@ -169,6 +176,6 @@ void case8121()
     checkRoutedTree(16, true, false, DriverInputs::none, true);
     checkRoutedTree(16, false, false, DriverInputs::none, true);
 }
-// Test tree protection at the downstream fanout threshold and when no alternative is available.
+// Test when to preserve one or more branches and when the only viable placement must move the driver.
 // Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 } // namespace routing_engines

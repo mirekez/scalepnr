@@ -1685,8 +1685,12 @@ starts.
    driver would disconnect. With at least two completed output branches,
    try another position for the current cell first if another move holds
    a cell. Moving Trunks also tries another position when the shared
-   driver has even one completed ordinary input. At an outer Fanout
-   placement, compare the driver's completed ordinary input routes
+   driver has even one completed ordinary input.
+   With exactly one completed output branch, Moving Trunks tries
+   another site if the driver has at least two completed ordinary
+   inputs and at least as many as the cell being reconnected.
+   At an outer Fanout placement with two or more branches,
+   compare the driver's completed ordinary input routes
    with the inputs being reconnected here. Try another site
    first if moving the driver would disconnect at least as many inputs,
    with a minimum of two. Exclude clocks and distributed constants.

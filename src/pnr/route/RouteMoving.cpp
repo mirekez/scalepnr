@@ -11179,13 +11179,16 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         {
             const auto branches = completeIndexedFanoutSeedBindings(
                 *this, *input.from, input.from_port, nullptr, nullptr, large_fanout);
-            if (branches.size() < 2)
+            if (branches.empty() || (branches.size() == 1 && !moving_trunks_stage))
                 return false;
-            if (branches.size() >= large_fanout || moving_input_cells.size() > 1)
-                return true;
-            if (std::ranges::any_of(branches, [](const auto &branch)
-                { return drivesAtLeast(branch.binding->to, large_fanout); }))
-                return true;
+            if (branches.size() >= 2)
+            {
+                if (branches.size() >= large_fanout || moving_input_cells.size() > 1)
+                    return true;
+                if (std::ranges::any_of(branches, [](const auto &branch)
+                    { return drivesAtLeast(branch.binding->to, large_fanout); }))
+                    return true;
+            }
             auto *driver = movingSourcePlacementOwner(input.from);
             if (!driver)
                 return false;
@@ -11201,16 +11204,17 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                     const auto *route = fpga::routeBindingStorage(binding);
                     if (!route || !routeIsComplete(*route))
                         continue;
-                    // Fanouts also protect branches of sources held by this move.
-                    if (moving_trunks_stage ||
-                        preemption_protected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port)) ||
-                        ++connected == std::max<size_t>(2, inputs.size()))
+                    // A single surviving branch can still cost several routed inputs.
+                    // For larger trees also protect sources already held by this move.
+                    if (++connected == std::max<size_t>(2, inputs.size()) ||
+                        (branches.size() >= 2 && (moving_trunks_stage ||
+                            preemption_protected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port)))))
                         return true;
                 }
             }
             return false;
         };
-        // Prefer another site before displacing a shared driver or a branch feeding a large tree.
+        // Compare the cost of moving a driver with one surviving branch or a larger shared tree.
         // Called by moveInputSources() after reconnection at the existing placement fails.
         // Each physical binding has independent route storage and completion state.
         // With no displaced outputs to rebuild, another site can avoid a
@@ -11256,7 +11260,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
-// Reconnect inputs and try alternate placements before displacing shared or distant drivers.
+// Try to reconnect inputs in place before displacing a distant driver or a driver with surviving loads.
 // Called by moveInputSources(), moveSinkAndReconnect(), routeWithDriverMoving(),
 // finishUnfinishedMovedConnections() and finishLastPlacement().
 
