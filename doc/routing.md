@@ -2401,12 +2401,12 @@ starts. Basic is called Generic routing in the implementation.
 > > > other inputs and no completed ordinary input, trace forward to a
 > > > new sink position first. This applies even to distant endpoints.
 > > >
-> > > ##### Compare nearby endpoints without completed inputs
+> > > ##### Choose the driver first for nearby endpoints
 > > >
-> > > When the endpoints are within five Tiles and neither has a completed
-> > > ordinary input, check the other input drivers. If all are within five
-> > > Tiles of the cells they drive, try moving the sink first if it has
-> > > fewer other inputs to reconnect. Exclude the requested connection.
+> > > When neither endpoint has a completed ordinary input, the driver
+> > > remains the first choice even if the sink has fewer nearby inputs.
+> > > The separate rules for feedback and a sink on the same Tile still
+> > > apply.
 > > >
 > > > ##### Preserve the input trees of a distant driver
 > > >

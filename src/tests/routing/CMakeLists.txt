@@ -343,7 +343,7 @@ set(routing_engine_cases
     8.158_moving_bounds_held_fanout_input_scan
     8.159_moving_driver_restarts_placement_search
     8.160_moving_preserves_input_driver_feedback
-    8.161_moving_preserves_larger_nearby_input_group
+    8.161_moving_reconnects_driver_and_keeps_nearby_sink_fixed
     8.162_moving_restarts_forward_trunk_placement
     8.163_moving_extends_shared_branch_with_child_moves
     8.164_moving_traces_forward_after_grounding_refusal
@@ -407,7 +407,7 @@ set_tests_properties(8.165_moving_keeps_driver_near_its_inputs PROPERTIES TIMEOU
 set_tests_properties(8.164_moving_traces_forward_after_grounding_refusal PROPERTIES TIMEOUT 90)
 set_tests_properties(8.163_moving_extends_shared_branch_with_child_moves PROPERTIES TIMEOUT 90)
 set_tests_properties(8.162_moving_restarts_forward_trunk_placement PROPERTIES TIMEOUT 90)
-set_tests_properties(8.161_moving_preserves_larger_nearby_input_group PROPERTIES TIMEOUT 90)
+set_tests_properties(8.161_moving_reconnects_driver_and_keeps_nearby_sink_fixed PROPERTIES TIMEOUT 90)
 set_tests_properties(8.160_moving_preserves_input_driver_feedback PROPERTIES TIMEOUT 90)
 set_tests_properties(8.157_moving_retries_nearby_first_trunk_input PROPERTIES TIMEOUT 90)
 set_tests_properties(8.156_moving_keeps_first_branching_sink_in_place PROPERTIES TIMEOUT 90)
