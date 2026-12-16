@@ -358,6 +358,7 @@ set(routing_engine_cases
     8.173_moving_bounds_fanout_retries_while_holding_neighbors
     8.174_moving_preserves_branches_when_closing_feedback
     8.175_moving_preserves_connected_input_of_displaced_sink
+    8.176_moving_ranks_branches_for_unrouted_feedback
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -383,6 +384,7 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.176_moving_ranks_branches_for_unrouted_feedback PROPERTIES TIMEOUT 90)
 set_tests_properties(8.175_moving_preserves_connected_input_of_displaced_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.174_moving_preserves_branches_when_closing_feedback PROPERTIES TIMEOUT 90)
 set_tests_properties(8.173_moving_bounds_fanout_retries_while_holding_neighbors PROPERTIES TIMEOUT 90)

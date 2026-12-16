@@ -1875,8 +1875,13 @@ already reached by the first direction.
 > has a completed route or a free Grounding in the local search table.
 > Otherwise try the backward driver placement search first. A longer
 > JOINT chain or a replacement may still work, so the check only chooses
-> the search direction. When extending the existing tree, keep the
-> driver in place and reconnect the feedback and other
+> the search direction. When a return connection still needs routing
+> in Moving Trunks, rank branch points by distance to the feedback
+> receiver. Keep the retained prefix ahead of sibling branches. This
+> lets a new sink reach the driver even when the tree extends far
+> from it. With completed feedback, continue ranking by distance to
+> the old sink. When extending the existing tree, keep the driver
+> in place and reconnect the feedback and other
 > affected connections before returning. If a forward trace installs a sink
 > but needs a neighbor to move, restart that trace from the original heading
 > with child moves enabled. Extend the same tree on both passes. Starting

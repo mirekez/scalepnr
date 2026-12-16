@@ -7723,6 +7723,15 @@ bool RouteDesign::sinkMoving(
         {
             if (anchors.size() - first < 2)
                 return;
+            // A sink that drives its own source must also reach that source on the return path.
+            Coord branch_target = search_origin.first;
+            if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer && route_task.from)
+                for (const RouteTask &input : movingInputTasks(*route_task.from))
+                    if (moved_endpoint(input.from) && !routeTaskIsComplete(input))
+                    {
+                        branch_target = trigger_driver->coord;
+                        break;
+                    }
             struct Branch
             {
                 RouteStartNodes::value_type start;
@@ -7736,7 +7745,7 @@ bool RouteDesign::sinkMoving(
             std::ranges::stable_sort(ranked, {}, [&](const Branch &entry)
             {
                 const auto *tile = std::get<0>(entry.start);
-                return std::pair{!entry.retains_trigger, routeDistance(tile->coord, search_origin.first)};
+                return std::pair{!entry.retains_trigger, routeDistance(tile->coord, branch_target)};
             });
             for (size_t i = 0; i < ranked.size(); ++i)
             {
@@ -7745,7 +7754,7 @@ bool RouteDesign::sinkMoving(
                 anchor_retains_trigger[first + i] = ranked[i].retains_trigger;
             }
         };
-        // Try nearby branches first within the trigger's retained prefix and the sibling starts.
+        // Rank starts by distance to the feedback receiver or the old sink, keeping the retained prefix first.
         // Called after collecting indexed branches and after finding additional unindexed branches.
         // Each start must move with its own prefix and ownership flag, which masks cannot reorder together.
 
