@@ -361,6 +361,7 @@ set(routing_engine_cases
     8.176_moving_ranks_branches_for_unrouted_feedback
     8.177_moving_preserves_trees_feeding_a_distant_driver
     8.178_moving_detects_unrouted_feedback_on_a_packed_driver
+    8.179_moving_preserves_driver_with_multiple_routed_inputs
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -386,6 +387,7 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.179_moving_preserves_driver_with_multiple_routed_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.178_moving_detects_unrouted_feedback_on_a_packed_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.177_moving_preserves_trees_feeding_a_distant_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.176_moving_ranks_branches_for_unrouted_feedback PROPERTIES TIMEOUT 90)

@@ -7114,14 +7114,31 @@ bool RouteDesign::sinkMoving(
         // takeoff.
         bool has_nearby_output = false;
         size_t connected_inputs = 0;
+        size_t most_upstream_inputs = 0;
+        Coord upstream_site = search_origin.first;
         for (const RouteTask &other : candidate_route_tasks)
         {
             // Keep the heading of a forward trunk restart. During destination moves,
             // count completed inputs that would have to follow the sink.
-            if (route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && connected_inputs < 2 &&
+            if (route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && other.from &&
                 !moved_endpoint(other.from) && moved_endpoint(other.to) && other.net &&
                 !other.net->distributed_source && routeTaskIsComplete(other))
+            {
                 ++connected_inputs;
+                auto *owner = movingSourcePlacementOwner(other.from);
+                if (owner && owner->tile.peer)
+                {
+                    size_t upstream_inputs = 0;
+                    for (const auto &input : movingInputTasks(*owner))
+                        if (input.net && !input.net->distributed_source && routeTaskIsComplete(input))
+                            ++upstream_inputs;
+                    if (upstream_inputs > most_upstream_inputs)
+                    {
+                        most_upstream_inputs = upstream_inputs;
+                        upstream_site = owner->coord;
+                    }
+                }
+            }
             if (moved_endpoint(other.from) && !moved_endpoint(other.to) &&
                 (!other.net || !other.net->void_net))
             {
@@ -8644,10 +8661,13 @@ bool RouteDesign::sinkMoving(
                          resource.coord.y == forced_move_y));
             };
 
+            // Shift the heading only when a single driver has more routed inputs at risk than the sink.
+            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
+                ? upstream_site : search_origin.first;
             int preferred_distance = 0;
             docking.placement_allowed = [&](Tile &route_tile)
             {
-                if (preferred_distance && routeDistance(route_tile.coord, search_origin.first) > preferred_distance)
+                if (preferred_distance && routeDistance(route_tile.coord, preferred_site) > preferred_distance)
                     return false;
                 if (fixed_sink)
                     return std::ranges::find(fixed_targets, &route_tile) != fixed_targets.end();
@@ -8659,7 +8679,7 @@ bool RouteDesign::sinkMoving(
                         return true;
                 return false;
             };
-            // Check proximity to the original site during the first trace, then check packing at any reachable site.
+            // Check proximity to the preferred site during the first trace, then check packing at any reachable site.
             // Called by the Forward placement trace through RouteEndpoints::canPlaceIn().
             // Each attached resource has a separate packing preview and placement constraints.
 
@@ -8746,18 +8766,18 @@ bool RouteDesign::sinkMoving(
                 size_t immediate_work = 0;
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
-                // to the old site. If that fails, keep every ordinary placement eligible.
+                // to the preferred site. If that fails, keep every ordinary placement eligible.
                 if ((has_nearby_output || connected_inputs > 1) && !fixed_sink &&
                     !replaying && !rejected_placements && first < starts.size())
                 {
                     int nearest = std::numeric_limits<int>::max();
                     for (size_t i = first; i < starts.size(); ++i)
-                        nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, search_origin.first));
+                        nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, preferred_site));
                     if (nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
                     {
                         preferred_distance = nearest / 2;
                         docking.inspect_ineligible_arrivals = false;
-                        nearby = run(hop_limit, aim, initial_moving_placement_states);
+                        nearby = run(hop_limit, preferred_site, initial_moving_placement_states);
                         docking.inspect_ineligible_arrivals = true;
                         preferred_distance = 0;
                         if (nearby.success || nearby.cancelled)

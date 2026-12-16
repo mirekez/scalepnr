@@ -415,13 +415,15 @@ already reached by the first direction.
 > > >
 > > > > ###### Placement near the old sink
 > > > >
-> > > > Favor the old site when the sink already drives a nearby routed
-> > > > output. During Moving destinations, also favor the old site if at
+> > > > Favor the old site when the sink drives a nearby routed output.
+> > > > During Moving destinations, also use a preferred site when at
 > > > > least two connected inputs come from outside the moving cluster.
-> > > > Ignore distributed inputs. Moving to the first reachable site can
-> > > > force an input driver or a downstream cell to move too.
+> > > > Count the connected inputs of each of their drivers, ignoring
+> > > > distributed signals throughout. Aim at the driver with the most
+> > > > connected inputs only if it has more than the sink itself. Otherwise
+> > > > aim at the old sink site. This helps keep upstream routes intact.
 > > > > If every start in the Forward trace is more than twice the direction
-> > > > switch distance from the old site, first try to reduce the Manhattan
+> > > > switch distance from the preferred site, first try to reduce the Manhattan
 > > > > distance to that site by at least half. Measure from the closest start.
 > > > > Use the initial placement state budget for this trace and the usual
 > > > > packing and Grounding checks. If it fails, restore the full placement
