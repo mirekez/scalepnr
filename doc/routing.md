@@ -2389,9 +2389,10 @@ starts. Basic is called Generic routing in the implementation.
 > >
 > > > ##### Close a feedback pair
 > > >
-> > > If the sink already drives an input of the driver, moving either
-> > > endpoint disturbs that connection. Exclude both directions of the
-> > > pair when comparing the remaining inputs. When the sink has fewer
+> > > Check whether the sink drives an input of the driver or its packed
+> > > placement owner. Use the logical connection even if the return route
+> > > has yet to be built. Exclude both directions of the pair when
+> > > comparing the remaining inputs. When the sink has fewer
 > > > other inputs and no completed ordinary input, trace forward to a
 > > > new sink position first. This applies even to distant endpoints.
 > > >

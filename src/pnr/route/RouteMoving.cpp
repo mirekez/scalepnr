@@ -11984,7 +11984,7 @@ bool RouteDesign::routeWithDriverMoving(
                             continue;
                         const bool complete = routeTaskIsComplete(input);
                         cost.complete += complete;
-                        cost.has_feedback |= complete && input.from == task.to;
+                        cost.has_feedback |= input.from == task.to;
                         if (input.to == task.to && input.to_port == task.to_port)
                             continue;
                         ++cost.other;
@@ -12029,9 +12029,9 @@ bool RouteDesign::routeWithDriverMoving(
                 const bool distant_driver_input = !driver.complete && sink.other && driver.other >= sink.other &&
                     driver.any_nearby && !driver.all_nearby && withinSearchWindow(driver_at, sink_at, nearby) &&
                     driver.farthest > sink.farthest + routeDistance(driver_at, sink_at);
-                // When the sink feeds this driver, moving either endpoint
-                // disturbs the feedback. Move the endpoint with fewer other
-                // inputs first if it has no completed inputs to preserve.
+                // Recognize feedback even before the return route exists.
+                // Compare the remaining inputs to keep the driver in place
+                // when the sink has fewer signals to reconnect.
                 const bool feedback = driver.has_feedback && !sink.complete && driver.other > sink.other + 1;
                 // Avoid dragging established input trees toward a distant sink with no connected inputs.
                 const bool shared_inputs = !driver.complete && !sink.complete && driver.other >= 2 &&
