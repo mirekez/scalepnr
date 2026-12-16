@@ -415,8 +415,11 @@ already reached by the first direction.
 > > >
 > > > > ###### Placement near the old sink
 > > > >
-> > > > When a sink already drives a nearby routed output, moving it to the
-> > > > first reachable site can force the downstream cell to move as well.
+> > > > Favor the old site when the sink already drives a nearby routed
+> > > > output. During Moving destinations, also favor the old site if at
+> > > > least two connected inputs come from outside the moving cluster.
+> > > > Ignore distributed inputs. Moving to the first reachable site can
+> > > > force an input driver or a downstream cell to move too.
 > > > > If every start in the Forward trace is more than twice the direction
 > > > > switch distance from the old site, first try to reduce the Manhattan
 > > > > distance to that site by at least half. Measure from the closest start.

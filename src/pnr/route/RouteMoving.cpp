@@ -7113,8 +7113,15 @@ bool RouteDesign::sinkMoving(
         // forms. Outputs confined to the moving cluster do not require a fabric
         // takeoff.
         bool has_nearby_output = false;
+        size_t connected_inputs = 0;
         for (const RouteTask &other : candidate_route_tasks)
         {
+            // Keep the heading of a forward trunk restart. During destination moves,
+            // count completed inputs that would have to follow the sink.
+            if (route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && connected_inputs < 2 &&
+                !moved_endpoint(other.from) && moved_endpoint(other.to) && other.net &&
+                !other.net->distributed_source && routeTaskIsComplete(other))
+                ++connected_inputs;
             if (moved_endpoint(other.from) && !moved_endpoint(other.to) &&
                 (!other.net || !other.net->void_net))
             {
@@ -8731,7 +8738,8 @@ bool RouteDesign::sinkMoving(
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
                 // to the old site. If that fails, keep every ordinary placement eligible.
-                if (has_nearby_output && !fixed_sink && !replaying && !rejected_placements && first < starts.size())
+                if ((has_nearby_output || connected_inputs > 1) && !fixed_sink &&
+                    !replaying && !rejected_placements && first < starts.size())
                 {
                     int nearest = std::numeric_limits<int>::max();
                     for (size_t i = first; i < starts.size(); ++i)
