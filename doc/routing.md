@@ -419,12 +419,12 @@ already reached by the first direction.
 > > > > On a retry, check for routed loads near both the original sink site
 > > > > and its current position. This preserves the original preference
 > > > > while accounting for short branches built during the first attempt.
-> > > > During Moving destinations, if at least two connected inputs come
-> > > > from outside the moving cluster, count each driver's connected inputs.
-> > > > Ignore distributed signals. If the driver with the most connected inputs
-> > > > has more than the sink, prefer that driver's site. Otherwise, use the
-> > > > old sink site only for a nearby routed output. Without either reason
-> > > > to prefer a site, start with the ordinary forward search.
+> > > > During Moving destinations, also use a preferred site when at
+> > > > least two connected inputs come from outside the moving cluster.
+> > > > Count the connected inputs of each of their drivers, ignoring
+> > > > distributed signals throughout. Aim at the driver with the most
+> > > > connected inputs only if it has more than the sink itself. Otherwise
+> > > > aim at the old sink site. This helps keep upstream routes intact.
 > > > > If every start in the Forward trace is more than twice the direction
 > > > > switch distance from the preferred site, first try to reduce the Manhattan
 > > > > distance to that site by at least half. Measure from the closest start.

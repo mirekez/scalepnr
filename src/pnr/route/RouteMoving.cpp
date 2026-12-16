@@ -8665,8 +8665,8 @@ bool RouteDesign::sinkMoving(
             };
 
             // Shift the heading only when a single driver has more routed inputs at risk than the sink.
-            const bool prefer_upstream = connected_inputs > 1 && most_upstream_inputs > connected_inputs;
-            const Coord preferred_site = prefer_upstream ? upstream_site : search_origin.first;
+            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
+                ? upstream_site : search_origin.first;
             int preferred_distance = 0;
             docking.placement_allowed = [&](Tile &route_tile)
             {
@@ -8770,7 +8770,7 @@ bool RouteDesign::sinkMoving(
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
                 // to the preferred site. If that fails, keep every ordinary placement eligible.
-                if ((has_nearby_output || prefer_upstream) && !fixed_sink &&
+                if ((has_nearby_output || connected_inputs > 1) && !fixed_sink &&
                     !replaying && !rejected_placements && first < starts.size())
                 {
                     int nearest = std::numeric_limits<int>::max();
