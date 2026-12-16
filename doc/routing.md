@@ -2402,6 +2402,15 @@ starts. Basic is called Generic routing in the implementation.
 > > > Tiles of the cells they drive, try moving the sink first if it has
 > > > fewer other inputs to reconnect. Exclude the requested connection.
 > > >
+> > > ##### Preserve the input trees of a distant driver
+> > >
+> > > When neither endpoint has completed ordinary inputs and their separation
+> > > exceeds twice the direction switch distance, check their input sources.
+> > > Try the sink first if the driver has at least two ordinary inputs and
+> > > every one comes from a source with a routed exit, while some other sink
+> > > input lacks one. This avoids moving a shared source and reconnecting its
+> > > other branches when the driver cannot receive that signal at a new site.
+> > >
 > > > ##### Give an isolated sink a chance to move
 > > >
 > > > Also try the sink first when neither endpoint has completed signal inputs,

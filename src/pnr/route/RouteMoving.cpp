@@ -11970,6 +11970,7 @@ bool RouteDesign::routeWithDriverMoving(
                     bool any_nearby = false;
                     bool all_nearby = true;
                     bool has_feedback = false;
+                    bool all_routed_sources = true;
                 };
                 const Coord driver_at = task.from->tile->coord;
                 const Coord sink_at = task.to->tile->coord;
@@ -11987,6 +11988,9 @@ bool RouteDesign::routeWithDriverMoving(
                         if (input.to == task.to && input.to_port == task.to_port)
                             continue;
                         ++cost.other;
+                        if (cost.all_routed_sources && (!input.from ||
+                            !sourceTreeHasCompleteExit(*input.from, input.from_port)))
+                            cost.all_routed_sources = false;
                         const bool placed = input.from && input.from->tile.peer;
                         // An unknown source cannot establish that the sink is isolated.
                         const Coord at = placed ? input.from->tile->coord : sink_at;
@@ -12029,7 +12033,11 @@ bool RouteDesign::routeWithDriverMoving(
                 // disturbs the feedback. Move the endpoint with fewer other
                 // inputs first if it has no completed inputs to preserve.
                 const bool feedback = driver.has_feedback && !sink.complete && driver.other > sink.other + 1;
-                if (feedback || distant_driver_input ||
+                // Avoid dragging established input trees toward a distant sink with no connected inputs.
+                const bool shared_inputs = !driver.complete && !sink.complete && driver.other >= 2 &&
+                    driver.all_routed_sources && !sink.all_routed_sources &&
+                    !withinSearchWindow(driver_at, sink_at, 2 * nearby);
+                if (feedback || distant_driver_input || shared_inputs ||
                     (driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
                     (!driver.complete && !sink.complete && driver.other > sink.other &&
                      (nearby_inputs || isolated_sink || single_input_same_tile)))
