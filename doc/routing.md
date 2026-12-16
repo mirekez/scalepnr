@@ -416,6 +416,9 @@ already reached by the first direction.
 > > > > ###### Placement near the old sink
 > > > >
 > > > > Favor the old site when the sink drives a nearby routed output.
+> > > > On a retry, check for routed loads near both the original sink site
+> > > > and its current position. This preserves the original preference
+> > > > while accounting for short branches built during the first attempt.
 > > > > During Moving destinations, also use a preferred site when at
 > > > > least two connected inputs come from outside the moving cluster.
 > > > > Count the connected inputs of each of their drivers, ignoring

@@ -7143,8 +7143,11 @@ bool RouteDesign::sinkMoving(
                 (!other.net || !other.net->void_net))
             {
                 add_external_output(other.from, other.from_port);
+                // Preserve both the original nearby loads and short branches connected during a previous attempt.
                 if (!has_nearby_output && other.to && other.to->tile.peer &&
-                    withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                    (withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                     (old_coord != search_origin.first &&
+                      withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))))
                     has_nearby_output = routeTaskIsComplete(other);
             }
         }
