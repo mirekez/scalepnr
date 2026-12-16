@@ -734,7 +734,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.158_moving_bounds_held_fanout_input_scan", case8158},
         Test{"8.159_moving_driver_restarts_placement_search", case8159},
         Test{"8.160_moving_preserves_input_driver_feedback", case8160},
-        Test{"8.161_moving_reconnects_driver_and_keeps_nearby_sink_fixed", case8161},
+        Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
         Test{"8.162_moving_restarts_forward_trunk_placement", case8162},
         Test{"8.163_moving_extends_shared_branch_with_child_moves", case8163},
         Test{"8.164_moving_traces_forward_after_grounding_refusal", case8164},
