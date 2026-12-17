@@ -983,10 +983,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             bool placement_allowed = false;
             if (direct && (!src_busy || docking->blocked_driver_probe || result.blocked_reverse_cut.empty()))
             {
-                // Eligibility belongs to the trace. Pause only for an actual
-                // driver probe below, once this Tile has a possible placement.
+                // Charge bounds checks to the trace. Only a Moving placement
+                // callback can suspend the parent timer inside canPlaceIn().
                 placement_allowed = (!placement_bounds || predecessor_placement.contains(tile.coord)) &&
-                                    docking->canPlaceIn(tile);
+                                    docking->canPlaceIn(tile, probe_parent_budget);
             }
 
             if (src_busy)
