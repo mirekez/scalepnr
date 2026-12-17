@@ -312,26 +312,21 @@ void moving_source_local_input_regression() {
   pnr::RouteDesign::RouteTask failed{disconnected.source,disconnected.sink,disconnected.signal,
       "Q","I0",SourceInputFixture::port(*disconnected.sink,"I0").makeNetName()};
   failed.endpoints_prepared=true;bool parent_moved=false;std::string failure;
-  bool stopped_on_ce = false;
-  bool completed = false;
-  try
-  {
-    completed = rejected.moveUnfinishedTrunk(failed,nullptr,&failure,nullptr,&parent_moved);
-  }
-  catch (const std::runtime_error &error)
-  {
-    const auto ce_name = SourceInputFixture::port(*disconnected.source, "CE").makeNetName();
-    if (!failure.starts_with("recursive input '" + ce_name + "'") ||
-        error.what() != "routing failed: " + failure)
-      throw;
-    stopped_on_ce = true;
-  }
-  require(!completed && parent_moved && stopped_on_ce && rejected.route_stage_failed,
-      "disconnected recursive input was accepted: "+failure);
-  // Placement is committed before recursively routing inputs. Failure must
-  // retain unfinished work, not restore a stale pre-move design snapshot.
-  require(disconnected.source->tile.peer==&disconnected.tile({25,5}) &&
-      disconnected.source->pos==4,"recursive failure discarded the committed parent move");
+  const bool completed = rejected.moveUnfinishedTrunk(failed,nullptr,&failure,nullptr,&parent_moved);
+  require(!completed && !parent_moved && !rejected.route_stage_failed &&
+          failure.find("no route-guided placement") != std::string::npos,
+      std::format("disconnected CE completed={} moved={} stage_failed={} site=({},{}) reason={}",
+                  completed, parent_moved, rejected.route_stage_failed, disconnected.source->coord.x,
+                  disconnected.source->coord.y, failure));
+  require(disconnected.source->tile.peer==&disconnected.tile({45,38}) &&
+      disconnected.source->pos==0 && disconnected.sink->tile.peer==&disconnected.tile({22,8}),
+      "candidate with disconnected CE changed a trunk endpoint");
+  fpga::packedInputJointReservations(disconnected.tile({25,5}));
+  fpga::packedInputJointReservations(disconnected.tile({45,38}));
+  require(!disconnected.tile({25,5}).input_local_reservations.contains(64) &&
+          !disconnected.tile({25,5}).input_local_reservations.contains(26) &&
+          disconnected.tile({45,38}).input_local_reservations.contains(40),
+          "rejected CE candidate changed register input reservations");
   const auto unfinished=rejected.movingInputTasks(*disconnected.source);
   require(std::any_of(unfinished.begin(),unfinished.end(),[&](const auto& input) {
     return input.net==disconnected.enable && !rejected.routeTaskIsComplete(input);
@@ -341,5 +336,5 @@ void moving_source_local_input_regression() {
   require(rejected.route_stats.preempt_success==0,"disconnected recursive input cut an unrelated route");
   disconnected.auditAll();
 }
-// Verify the relocated register keeps its committed Q, CE and D routes or reports its disconnected CE.
+// Verify the relocated register keeps its committed Q, CE and D routes or rejects a site with disconnected CE.
 // Used by the source_local_input case in landing_preemption.

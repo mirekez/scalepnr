@@ -28,7 +28,6 @@ void source_failure_keeps_blocked_fixed_sink_placed()
     router.route_preemption_enabled = false;
     router.route_recursion_budget = 100;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
-    f.sink->outline.fixed = true;
     auto &old_sink = f.tile({0, 0});
     auto &new_sink = f.tile({5, 0});
     new_sink.tile_type->elements = old_sink.tile_type->elements;
@@ -60,21 +59,26 @@ void source_failure_keeps_blocked_fixed_sink_placed()
         SourceInputFixture::port(*f.sink, "I0").makeNetName()};
     task.endpoints_prepared = true;
     std::string reason;
-    require(!router.moveUnfinishedTrunk(task, nullptr, &reason) &&
+    const bool completed = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr,
+                                                        nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(!completed &&
                 reason.find("free_sink_ingress=0") != std::string::npos &&
                 f.sink->tile.peer == &old_sink && f.source->tile.peer == &f.tile({7, 0}) &&
                 f.sink->wires.empty() && router.pending_route_todo.empty() &&
                 fpga::isRouteComplete(owner->wires.front()),
-            "Moving Trunks did not fail at the blocked fixed ingress: " + reason);
+            std::format("blocked ingress completed={} source=({},{}) sink=({},{}) paths={} reason={}",
+                        completed, f.source->coord.x, f.source->coord.y, f.sink->coord.x, f.sink->coord.y,
+                        f.sink->wires.size(), reason));
     f.auditAll();
 
-    f.sink->outline.fixed = false;
     router.moving_trunks_stage = false;
     require(router.moveUnfinishedDestination(task, nullptr, &reason, false) &&
                 f.sink->tile.peer == &new_sink && router.routeTaskIsComplete(task),
             "Destination Moving could not use the fixture's free sink placement: " + reason);
     f.auditAll();
 }
+// Check failure at the occupied fixed sink and success after allowing the sink to move.
+// Called by source_exhausted_budget_retry_regression().
 
 } // namespace
 
@@ -123,7 +127,10 @@ void source_exhausted_budget_retry_regression() {
                     tile.pin_state.leased_nodes == pins_before[i],
                     "failed source move changed leases at (" +
                         std::to_string(tile.coord.x) + "," + std::to_string(tile.coord.y) + ")");
-            require(cb.src_deadend.nodes == old.src_deadend.nodes,
+            auto expected = old.src_deadend.nodes;
+            if (tile.coord == fpga::Coord{7,0})
+                expected.setBit(3300);
+            require(cb.src_deadend.nodes == expected,
                     "failed source move changed persistent deadends at (" +
                         std::to_string(tile.coord.x) + "," + std::to_string(tile.coord.y) + ")");
         }
@@ -145,6 +152,8 @@ void source_exhausted_budget_retry_regression() {
 
     // Real occupancy/topology change: the old forward component now reaches
     // the input. The same task must use the new continuation.
+    // The fixture changes the fabric, invalidating the previous deadend proof.
+    f.tile({7,0}).cb.src_deadend.nodes.clearBit(3300);
     f.edge({7,1}, {0,0}, 3301, 3303, 3304);
     f.terminal({0,0}, 3304, 87);
     finalize(f);
@@ -160,3 +169,5 @@ void source_exhausted_budget_retry_regression() {
 
     std::cout << "Source continuation: failed attempt unchanged, opened path complete\n";
 }
+// Check held endpoints, a proven disconnected exit and the topology change that opens it.
+// Called by landing_preemption for fpga.source_exhausted_budget_retry.

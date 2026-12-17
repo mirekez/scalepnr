@@ -20,9 +20,10 @@ Verify Moving Trunks can complete a moved register's CE through a long resolved 
 - Run Moving Trunks and require the register to move to slot 4.
 - Require Q, CE and D to be routed and leave fixed peers in place.
 - Require no unrelated preemption and audit route ownership.
-- In the disconnected control, require explicit failure at CE.
+- In the disconnected control, require rejection before the move and unchanged input reservations.
 
 ## History
 
 - Captured a long resolved LOCAL Landing after a register move.
 - Moved the unrelated D relay from x16 to x20 to respect the fixed endpoint bound.
+- Check that the missing CE relay prevents committing the candidate.

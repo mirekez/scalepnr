@@ -5,7 +5,7 @@ This is the open control case for `fpga.source_input_preflight`.
 
 ## Fixture
 
-Place the register at (7,2), with separate control and data drivers.
+Place the register at (7,2), with the two drivers at (5,1) and (6,1).
 Expose a preferred Takeoff at (2,0) and a backup at (1,1).
 Both candidates have routes to the output sink.
 Give the first candidate an additional data ingress connected to its driver.

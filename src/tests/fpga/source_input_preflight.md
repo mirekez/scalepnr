@@ -6,9 +6,9 @@ Its data input has a free terminal disconnected from its driver.
 
 ## Fixture
 
-Place the register at (7,2), with its data and control drivers on the same row.
+Place the register at (7,2), with the two drivers at (5,1) and (6,1).
 Expose two register slots with distinct Takeoff directions from the sink.
-The exit at (2,0) has the better angle toward the old driver.
+The exit at (2,0) points toward the center of the two input drivers.
 The fallback at (1,1) has free routes from both input drivers.
 Keep the fixture's existing control tree registered as background traffic.
 

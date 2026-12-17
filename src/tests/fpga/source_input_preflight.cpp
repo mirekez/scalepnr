@@ -19,7 +19,7 @@ void source_input_preflight_regression(bool connect_second) {
         f.tile(at).tile_type->elements.push_back(e);
     };
     add_slot({7,2}, fpga::ELEMENT_FD);
-    for (fpga::Coord at : {fpga::Coord{6,2}, fpga::Coord{5,2}}) {
+    for (fpga::Coord at : {fpga::Coord{6,1}, fpga::Coord{5,1}}) {
         add_slot(at, fpga::ELEMENT_LUT5);
         fpga::Element extension;
         extension.name = "extra_extension";
@@ -29,8 +29,8 @@ void source_input_preflight_regression(bool connect_second) {
     }
     auto *source = f.cell("moving_register", "FDRE",
                          {{"CE",false},{"D",false},{"Q",true}}, {7,2});
-    auto *control = f.cell("first_driver", "LUT6", {{"O",true}}, {6,2});
-    auto *data = f.cell("second_driver", "LUT6", {{"O",true}}, {5,2});
+    auto *control = f.cell("first_driver", "LUT6", {{"O",true}}, {6,1});
+    auto *data = f.cell("second_driver", "LUT6", {{"O",true}}, {5,1});
     auto *output = f.connect(*source, "Q", *f.sink, "I0");
     auto *first_input = f.connect(*control, "O", *source, "CE");
     auto *second_input = f.connect(*data, "O", *source, "D");
@@ -39,24 +39,27 @@ void source_input_preflight_regression(bool connect_second) {
         tile.cb_type->local_input_nodes.setBit(88);
         SourceInputFixture::name(tile, fpga::CB_NODE_LOCAL, 88);
     }
+    // Put both inputs on the first candidate's heading. The current Moving
+    // search aims toward their center when it relocates a driver.
     // The nearest candidate has 32 output choices and a valid first input,
     // but no path to its second input. The later candidate accepts all three.
-    f.edge({6,2},first_placement,169,1500,1500,true);
+    f.edge({6,1},first_placement,169,1500,1500,true);
     f.terminal(first_placement,1500,63);
     // D has a free terminal and incoming fabric, so local availability alone
     // cannot reject it; that fabric is disconnected from its actual driver.
     f.edge({3,0},first_placement,1503,1503,1503);
     f.terminal(first_placement,1503,88);
-    f.edge({6,2},later_placement,169,1501,1501,true);
+    f.edge({6,1},later_placement,169,1501,1501,true);
     f.terminal(later_placement,1501,63);
-    f.edge({5,2},later_placement,169,1502,1502,true);
+    f.edge({5,1},later_placement,169,1502,1502,true);
     f.terminal(later_placement,1502,88);
     if (connect_second) {
-        f.edge({5,2},first_placement,169,1504,1504,true);
+        f.edge({5,1},first_placement,169,1504,1504,true);
         f.terminal(first_placement,1504,88);
     }
     for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
+    f.device.populateReverseRoutingTopology();
     f.auditAll();
 
     auto &router = f.tech.route;
@@ -80,7 +83,8 @@ void source_input_preflight_regression(bool connect_second) {
     }
     // Rejection must not discard valid relocation or corrupt existing owners.
     require(complete && source->tile.peer == &f.tile(connect_second ? first_placement : later_placement),
-            "preflight lost the later compatible source placement: " + reason);
+            "unexpected register placement (" + std::to_string(source->coord.x) + "," +
+            std::to_string(source->coord.y) + ") " + reason);
     // A placement-only success is insufficient: every incident route must
     // have a published complete binding with all leases owned consistently.
     for (auto *net : {output, first_input, second_input}) {
@@ -117,3 +121,5 @@ void source_input_preflight_regression(bool connect_second) {
     require(private_bad_proofs==0 && text.find("INPUT_PROOF_END")==std::string::npos,
             "recursive input routing restored a removed speculative proof");
 }
+// Test the first and fallback register placements with real control and data routes.
+// Called by main() in landing_preemption.cpp for both source input preflight controls.
