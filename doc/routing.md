@@ -624,6 +624,13 @@ starts. Basic is called Generic routing in the implementation.
 
 # 3. Routing engines. They can use each other. Dont break numbers here! Dont make chapters too long!
 
+    The ordinary and held-route overshoot limits are both 12 Tiles per axis.
+    A JUMP more than 12 Tiles beyond the start or target on either axis is
+    rejected. The five- and seven-Tile overshoot limits described in older
+    search examples were the previous settings. With equal limits, a wider
+    retry cannot admit any extra JUMPs. The five-Tile distance for switching
+    search direction is unchanged.
+
 ## 3.1. Backward tracing (test family 1) - to fixed anchor or moving driver
 
     Start at the mapped sink LOCAL. Ground through available
@@ -686,27 +693,18 @@ starts. Basic is called Generic routing in the implementation.
         with a bounded Backward trace before tracing forward from that driver.
         If a moved Generic input's retained prefix fails to reach the new LOCAL,
         check its mapped driver with a free Backward trace even when it is remote.
-        Retry within seven Tiles using the remaining work when an eligible JUMP needs it.
-        If a held connection fails within five Tiles of overshoot and the trace
-        encountered a JUMP that fits within seven, try one free search with
-        seven Tiles of overshoot before trying occupied Takeoff or Landing.
 
 ### 3.1.6. Overshoot and bounded driver probes
 
-        Apply the same held Takeoff allowance when the driver is fixed and the
-        enclosing move holds the sink in place.
-        A held Fanout can keep its first arrival within five Tiles when a later
-        JUMP needs seven. If the fixed trace encounters that wider JUMP and no
-        work was reserved for a wider first arrival, check all free first arrivals
-        across the seven-Tile corridor using the remaining placed Takeoff allowance.
+        Use the same 12-Tile overshoot limit for a held connection and for
+        an ordinary connection. A free JUMP within that limit is eligible
+        on the first pass, including the first JUMP from a placed driver.
 
 #### 3.1.6.1. Mapped-driver free scan
 
             Before a deep Landing scan, give the current mapped driver a bounded
-            free search when an endpoint is held or a direct Takeoff needs seven
-            Tiles of overshoot. Check five Tiles first. If a JUMP at Takeoff or
-            later in the shallow trace needs seven Tiles, retry within the original
-            scan allowance. A fixed driver can use up to 8,000 states for this pass.
+            free search when an endpoint is held. A fixed driver can use up to
+            8,000 states for this pass.
 
 ## 3.2. Forward tracing (test family 2) - to fixed anchor or moving sink
 
@@ -934,7 +932,7 @@ starts. Basic is called Generic routing in the implementation.
         passes. Limit the occupied placement scan to 8,000 states. When
         trying an occupied Takeoff with a free sink arrival, use at most
         half the remaining placement states so the search can also try
-        occupied Landings. Share 32,768 occupied retrace states across
+        occupied Landings. Share 65,536 occupied retrace states across
         reached driver positions. This leaves
         the enclosing call time to try another sink position.
 
@@ -957,7 +955,7 @@ starts. Basic is called Generic routing in the implementation.
         prefix, check the existing site before relocating the driver. Normally
         the free and occupied scans each get the initial 4,000 states. If the
         enclosing move holds the sink and the input driver can move, give the
-        occupied scan up to 32,768 states before relocating that driver. Even
+        occupied scan up to 65,536 states before relocating that driver. Even
         a driver with few sinks may require moving its own input drivers and
         reconnecting their Fanouts. A rejected replacement can leave another
         Landing available at the same placement.
