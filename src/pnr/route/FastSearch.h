@@ -372,8 +372,8 @@ bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks 
 // Called by both traces, GAP search and iterativeFastSearch().
 size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 
-inline constexpr int route_overshoot_tiles = 5;
-inline constexpr int held_route_overshoot_tiles = 7;
+inline constexpr int route_overshoot_tiles = 12;
+inline constexpr int held_route_overshoot_tiles = route_overshoot_tiles;
 
 // Check a resolved JUMP against an overshoot allowance on each axis.
 // Called by both fast traces and GAP Repair when following a JUMP in search order.

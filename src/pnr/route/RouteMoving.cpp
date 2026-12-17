@@ -12904,6 +12904,8 @@ bool RouteDesign::driverMoving(
                     return fail(invalid);
             }
         }
+        // The current driver site and the fixed retrace after a move each get this allowance.
+        constexpr size_t occupied_input_scan_budget = 2 * moving_trace_budget;
         const bool probe_existing_site = placement_search == DriverPlacementSearch::current_site_probe;
         const bool required_by_enclosing_move = (reconnect_driver_inputs || probe_existing_site) &&
                                                 enclosingMoveUsesPlacementFrom(*this, cluster);
@@ -12948,7 +12950,7 @@ bool RouteDesign::driverMoving(
         {
             placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
             // Try other occupied entries before displacing a held sink's input driver.
-            const size_t occupied_limit = probe_movable_input ? moving_trace_budget : initial_moving_placement_states;
+            const size_t occupied_limit = probe_movable_input ? occupied_input_scan_budget : initial_moving_placement_states;
             placement_scan.occupied = std::min(placement_scan.occupied, occupied_limit);
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
@@ -14047,7 +14049,7 @@ bool RouteDesign::driverMoving(
                     if (!fixed_placement)
                         free_scan_work = std::min(free_scan_work, moving_trace_budget);
                     occupied_scan_work = std::min(occupied_scan_work, fixed_placement
-                        ? moving_trace_budget : 2 * initial_moving_placement_states);
+                        ? occupied_input_scan_budget : 2 * initial_moving_placement_states);
                 }
                 const bool probe_wider_fanout_grounding = held_fanout_input && !fixed_driver &&
                     !fixed_placement && !placed_takeoffs.empty();
@@ -16223,7 +16225,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving() and recursively when a sink actually moves.
     return route_from_sink(route_from_sink);
 }
-// Finish a trunk and its input Groundings while bounding the driver-placement work of nested Moving calls.
+// Route a trunk and reconnect its inputs with separate occupied scans for the current site and fixed retrace.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverGrounding() and driverMoving() itself.
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

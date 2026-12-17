@@ -370,6 +370,7 @@ void case8177();
 void case8178();
 void case8179();
 void case8180();
+void case8181();
 void case91();
 void case92();
 void case101();
@@ -754,6 +755,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.178_moving_detects_unrouted_feedback_on_a_packed_driver", case8178},
         Test{"8.179_moving_preserves_driver_with_multiple_routed_inputs", case8179},
         Test{"8.180_moving_restarts_near_the_original_output_loads", case8180},
+        Test{"8.181_moving_reconnects_driver_inputs_after_sink_retry", case8181},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
