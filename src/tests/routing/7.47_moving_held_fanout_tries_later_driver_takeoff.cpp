@@ -32,7 +32,7 @@ static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
         for (auto &tile : corridor)
             tile = tile + Coord{5, 2};
     mesh.jump(shared_takeoff ? takeoff : source, corridor.front(),
-              shared_takeoff ? landing_node : output_local, decoy_a, 0, !shared_takeoff);
+              shared_takeoff ? anchor_node : output_local, decoy_a, 0, !shared_takeoff);
     for (size_t i = 1; i < corridor.size(); ++i)
         for (int entry : {decoy_a, decoy_b, decoy_c})
         {
@@ -51,10 +51,10 @@ static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
     require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
-            "the first driver landing exhausted the placed search for a held Fanout sink");
+            "the first driver anchor exhausted the placed search for a held Fanout sink");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= fixed_trace_budget + 60,
-            "the shallow driver route waited for a deep search of the dead first landing: " +
+            "the shallow driver route waited for a deep search of the dead first anchor: " +
                 std::to_string(expanded) + " states");
     require(task.from->coord == source && task.to->coord == sink,
             "the wire search changed a fixed placement");
@@ -62,11 +62,11 @@ static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Finish a shallow driver route before a deep search of the dead first landing.
+// Finish a shallow driver route before a deep search of the dead first anchor.
 // Called by case747() with competing routes that leave the driver or its first arrival.
 // Different physical lanes create distinct paths at the same angle.
 
-static void checkGroundingWorkForLaterTakeoff()
+static void checkLandingWorkForLaterTakeoff()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -81,12 +81,12 @@ static void checkGroundingWorkForLaterTakeoff()
     const auto trunk = mesh.line({driver, sibling}, output_local, input_local, 8);
     const auto detour = mesh.line({driver, {6, 2}, {6, 8}, {6, 14}, sink});
 
-    constexpr Coord false_landing{12, 11}, false_exit{12, 12}, unrelated{13, 13};
+    constexpr Coord false_anchor{12, 11}, false_exit{12, 12}, unrelated{13, 13};
     constexpr int decoy_dst = 80, false_dst = 97, unrelated_dst = 190;
     for (int lane = 0; lane < 7; ++lane)
     {
-        mesh.jump(driver, false_landing, output_local, decoy_dst + lane, lane, true);
-        mesh.jump(false_landing, false_exit, decoy_dst + lane, false_dst);
+        mesh.jump(driver, false_anchor, output_local, decoy_dst + lane, lane, true);
+        mesh.jump(false_anchor, false_exit, decoy_dst + lane, false_dst);
     }
     mesh.arc(false_exit, CB_NODE_DST, false_dst, CB_NODE_LOCAL, 187);
     mesh.jump(unrelated, sink, output_local, unrelated_dst, 0, true);
@@ -105,17 +105,17 @@ static void checkGroundingWorkForLaterTakeoff()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::backward_join);
     require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
-            "near driver landings spent all Grounding work before the free detour");
+            "near driver anchors spent all Landing work before the free detour");
     require(work(Engine::backward_join) - before <= 5 * full_search_states_per_hop,
-            "the later Takeoff exceeded the held Fanout's Grounding allowance");
+            "the later Takeoff exceeded the held Fanout's Landing allowance");
     expectPath(mesh.route(trunk_task), trunk);
     expectPath(mesh.route(task), detour);
     require(task.from->coord == driver && task.to->coord == sink,
             "routing the held Fanout changed its placements");
     mesh.audit();
 }
-// Give a later first landing enough Grounding work to complete a held Fanout.
-// Called by case747() with disconnected early landings and a free four-JUMP detour.
+// Give a later first anchor enough Landing work to complete a held Fanout.
+// Called by case747() with disconnected early anchors and a free four-JUMP detour.
 // Each decoy lane and JOINT contributes different arcs that the search must inspect.
 
 static void checkShortRouteThroughSharedTakeoff()
@@ -123,7 +123,7 @@ static void checkShortRouteThroughSharedTakeoff()
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(30, 12);
-    constexpr Coord driver{4, 3}, first_landing{5, 3}, sink{24, 9}, sibling{4, 1};
+    constexpr Coord driver{4, 3}, first_anchor{5, 3}, sink{24, 9}, sibling{4, 1};
     constexpr int east_lane = 90, alternate_lane = 91;
     auto task = connection(mesh, driver, sink);
     task.fanout = true;
@@ -132,9 +132,9 @@ static void checkShortRouteThroughSharedTakeoff()
     mesh.net(*task.from, "O", other, "I0", "request");
     const auto trunk_task = mesh.task(*task.net, *task.from, other);
     const auto trunk = mesh.line({driver, sibling});
-    const auto expected = mesh.line({driver, first_landing, {5, 7}, {14, 9}, sink});
-    mesh.jump(first_landing, {6, 3}, landing_node, east_lane);
-    mesh.jump(first_landing, {6, 3}, landing_node, alternate_lane, 1);
+    const auto expected = mesh.line({driver, first_anchor, {5, 7}, {14, 9}, sink});
+    mesh.jump(first_anchor, {6, 3}, anchor_node, east_lane);
+    mesh.jump(first_anchor, {6, 3}, anchor_node, alternate_lane, 1);
     for (int x = 6; x < 17; ++x)
         for (int arrival : {east_lane, alternate_lane})
         {
@@ -151,7 +151,7 @@ static void checkShortRouteThroughSharedTakeoff()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
     require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
-            "the shared first landing exhausted its allowance before the four-JUMP route");
+            "the shared first anchor exhausted its allowance before the four-JUMP route");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= fixed_trace_budget,
             "the four-JUMP route waited for a deeper detour: " + std::to_string(expanded) + " states");
@@ -161,7 +161,7 @@ static void checkShortRouteThroughSharedTakeoff()
             "the shared Takeoff changed an endpoint placement");
     mesh.audit();
 }
-// Check a short turn through the same first landing that leads to a deeper disconnected corridor.
+// Check a short turn through the same first anchor that leads to a deeper disconnected corridor.
 // Called by case747() for a free four-JUMP route from a held endpoint.
 // Each lane adds a different Crossbar path to the shared departure.
 
@@ -217,11 +217,11 @@ void case747()
 {
     checkForwardWorkForLaterTakeoff(false);
     checkForwardWorkForLaterTakeoff(true);
-    checkGroundingWorkForLaterTakeoff();
+    checkLandingWorkForLaterTakeoff();
     checkShortRouteThroughSharedTakeoff();
     checkExhaustedTakeoffIsNotRepeated();
 }
-// Bound the Forward and Grounding work spent on early Takeoffs for a held Fanout.
+// Bound the Forward and Landing work spent on early Takeoffs for a held Fanout.
 // Called by runRoutingEngineRegression() for 7.47_moving_held_fanout_tries_later_driver_takeoff.
 
 } // namespace routing_engines

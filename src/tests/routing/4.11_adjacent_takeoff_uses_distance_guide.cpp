@@ -19,7 +19,7 @@ static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
         const auto middle_exit = mesh.jump(dead_second, dead_third, second_arrival,
                                            third_arrival + lane, lane);
         const auto dead_exit = mesh.jump(dead_third, dead_fourth, third_arrival,
-                                         landing_node + lane, lane);
+                                         anchor_node + lane, lane);
         for (int arrival = 1; arrival < lanes; ++arrival)
         {
             mesh.arc(dead_first, CB_NODE_DST, first_arrival + arrival, CB_NODE_SRC, early_exit.jump);
@@ -46,14 +46,14 @@ static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
     constexpr Coord held_sink{4, 7};
     work_left = takeoff_allowance;
     Route wider_prefix;
-    require(pnr::fastSearchToTakeoffAnchor(*fixed.tile, fixed.output_locals, mesh.tile(sink), landing_node,
+    require(pnr::fastSearchToTakeoffAnchor(*fixed.tile, fixed.output_locals, mesh.tile(sink), anchor_node,
                 wider_prefix, work_left, nullptr, {}, {}, &index,
                 {.tiles = pnr::held_route_overshoot_tiles, .held_sink = held_sink}, 5),
             "the wider Takeoff exhausted its allowance when the held sink was beyond the exact DST");
     require(work_left > 0 && work_left < takeoff_allowance,
             "the wider Takeoff exceeded its shared work allowance");
     require(!wider_prefix.empty() && wider_prefix.back().to == sink &&
-                routeLandingDst(wider_prefix.back()) == landing_node,
+                routeAnchorDst(wider_prefix.back()) == anchor_node,
             "the wider Takeoff reached a different arrival");
     wider_prefix.insert(wider_prefix.end(), expected.end() - 2, expected.end());
     expectPath(wider_prefix, expected);

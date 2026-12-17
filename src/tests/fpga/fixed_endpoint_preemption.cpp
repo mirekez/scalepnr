@@ -149,13 +149,13 @@ struct Fixture {
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
     jump.target_cb_type_id=to.cb_type->type_id; jump.node = dst;
-    auto &landings=cb.dst_by_src[src];
-    if(landings.empty()) landings.push_back(jump);
-    else require(landings.size()==1 && landings.front().delta.x==jump.delta.x &&
-                 landings.front().delta.y==jump.delta.y &&
-                 landings.front().target_cb_type_id==jump.target_cb_type_id &&
-                 landings.front().node==jump.node,
-                 "one physical SRC was assigned two different landings");
+    auto &anchors=cb.dst_by_src[src];
+    if(anchors.empty()) anchors.push_back(jump);
+    else require(anchors.size()==1 && anchors.front().delta.x==jump.delta.x &&
+                 anchors.front().delta.y==jump.delta.y &&
+                 anchors.front().target_cb_type_id==jump.target_cb_type_id &&
+                 anchors.front().node==jump.node,
+                 "one physical SRC was assigned two different anchors");
   }
   void terminal(fpga::Coord c,int dst) {
     device.getTile(c.x,c.y)->cb_type->dst_local[dst].nodes.setBit(94);
@@ -272,7 +272,7 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
               "wire-first fixture has an unintended free LUT position");
     }
     f.owner->outline.fixed=false;
-    // The extra control checks that local grounding finishes before any
+    // The extra control checks that local landing finishes before any
     // placement diagnostics or broad Moving wire search are needed.
   }
   std::ostringstream protected_before;
@@ -286,7 +286,7 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
     catch(const std::runtime_error& error) { failure=error.what(); }
   }
   require(!f.complete(*f.request,*f.request_sink),
-          "requester used the occupied Grounding without a proven replacement");
+          "requester used the occupied Landing without a proven replacement");
   require(f.complete(*f.foreign,*f.foreign_sink),"protected foreign route lost its completion");
   const auto *owner=f.route(*f.signal,*f.owner);
   const auto *sibling=f.route(*f.signal,*f.stable);
@@ -307,7 +307,7 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
           f.device.getTile(2,1)->cb.src_busy.nodes.testBit(140) &&
           f.device.getTile(4,3)->cb.dst_busy.nodes.testBit(220) &&
           f.device.getTile(4,3)->isPinNodeLeased(94) && f.tech.route.route_stats.preempt_success == 0,
-          "the rejected request damaged the original Takeoff, transit or Grounding");
+          "the rejected request damaged the original Takeoff, transit or Landing");
   require(sibling && fpga::isRouteComplete(*sibling) &&
           f.device.getTile(5,4)->isPinNodeLeased(94),
           "the rejected request changed the completed sibling");

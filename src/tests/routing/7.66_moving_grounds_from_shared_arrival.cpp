@@ -27,7 +27,7 @@ void checkSharedArrival(bool protected_owner, bool local_replacement)
     branch.fanout = true;
     const auto trunk = mesh.line({source, sink, sibling_at});
     Route expected{trunk[0], trunk[1], mesh.pin(sink, input_local, false)};
-    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, first_joint);
+    mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_JOINT, first_joint);
     mesh.arc(sink, CB_NODE_JOINT, first_joint, CB_NODE_JOINT, second_joint);
     mesh.arc(sink, CB_NODE_JOINT, second_joint, CB_NODE_LOCAL, input_local);
 
@@ -64,15 +64,15 @@ void checkSharedArrival(bool protected_owner, bool local_replacement)
     const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     require(completed == !protected_owner,
-            "occupied Grounding misclassified the held arrival or the JOINT owner");
+            "occupied Landing misclassified the held arrival or the JOINT owner");
     require(request.finish(completed) == completed, "the JOINT owner needs a complete replacement");
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(incumbent), protected_owner ? original : replacement);
     if (completed)
         expectPath(mesh.route(branch), expected);
-    require(allNetOwnersMatch(mesh.tile(sink), CB_NODE_DST, landing_node,
+    require(allNetOwnersMatch(mesh.tile(sink), CB_NODE_DST, anchor_node,
                 [&](const NetRouteRef &owner) { return owner.net == &net; }),
-            "Grounding disturbed the source-connected DST");
+            "Landing disturbed the source-connected DST");
     const int incumbent_arrival = completed && !local_replacement ? bypass_dst : owner_dst;
     require(allNetOwnersMatch(mesh.tile(sink), CB_NODE_DST, incumbent_arrival,
                 [&](const NetRouteRef &owner) { return owner.net == &other; }),
@@ -80,9 +80,9 @@ void checkSharedArrival(bool protected_owner, bool local_replacement)
     for (int joint : {first_joint, second_joint})
         require(allNetOwnersMatch(mesh.tile(sink), CB_NODE_JOINT, joint,
                 [&](const NetRouteRef &owner) { return owner.net == (completed ? &net : &other); }),
-                "Grounding registered a wrong JOINT owner");
+                "Landing registered a wrong JOINT owner");
     require(router.route_stats.preempt_success == (protected_owner ? 0 : 1),
-            "Grounding must replace only the eligible incumbent");
+            "Landing must replace only the eligible incumbent");
     mesh.audit();
 }
 // Branch from a retained arrival through two contested terminal JOINTs.
@@ -96,7 +96,7 @@ void case766()
     checkSharedArrival(false, false);
     checkSharedArrival(true, true);
 }
-// Check that the retained DST leases survive Grounding preemption.
+// Check that the retained DST leases survive Landing preemption.
 // Called by runRoutingEngineRegression() for 7.66_moving_grounds_from_shared_arrival.
 
 } // namespace routing_engines

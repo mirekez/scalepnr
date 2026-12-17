@@ -11,13 +11,13 @@ void case12BridgeDepth()
     constexpr int layers = 6, lanes = 6, first_joint = 40;
     auto task = connection(mesh, source, sink);
     const Wire source_pin = mesh.pin(source, output_local, true);
-    const Wire takeoff = mesh.jump(source, relay, output_local, landing_node, 0, true);
-    const Wire onward = mesh.jump(relay, sink, landing_node, landing_node, 0, false, first_joint);
+    const Wire takeoff = mesh.jump(source, relay, output_local, anchor_node, 0, true);
+    const Wire onward = mesh.jump(relay, sink, anchor_node, anchor_node, 0, false, first_joint);
     auto &tile = mesh.tile(relay);
     tile.cb_type->joint_src[first_joint].nodes.clearBit(onward.jump);
     for (int lane = 0; lane < lanes; ++lane)
     {
-        mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_JOINT, first_joint + lane);
+        mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_JOINT, first_joint + lane);
         for (int layer = 1; layer < layers; ++layer)
             for (int previous = 0; previous < lanes; ++previous)
                 mesh.arc(relay, CB_NODE_JOINT, first_joint + (layer - 1) * lanes + previous,
@@ -25,8 +25,8 @@ void case12BridgeDepth()
         mesh.arc(relay, CB_NODE_JOINT, first_joint + (layers - 1) * lanes + lane,
                  CB_NODE_SRC, onward.jump);
     }
-    Route grounding;
-    mesh.ground(grounding, sink, landing_node);
+    Route landing;
+    mesh.ground(landing, sink, anchor_node);
     mesh.finalize();
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,

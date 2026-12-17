@@ -8,7 +8,7 @@ The test invokes production Destination Moving on abstract numeric CB nodes.
 Fixture topology
 
 The retained source trunk supplies an owned branch DST.
-A foreign route occupies a candidate SRC, JOINT, or landing DST.
+A foreign route occupies a candidate SRC, JOINT, or anchor DST.
 In the cut cases, only the victim's incoming DST reaches its bypass.
 The bypass joins the nearest surviving DST in a route with both pin markers.
 A parallel free JOINT can reach the same SRC in one mode.

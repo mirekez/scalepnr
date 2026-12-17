@@ -6,7 +6,7 @@ Use the captured requester path and the ordinary in-place routing entry.
 ## Fixture
 
 Install an existing cut route with a source prefix and disconnected tail.
-Register a partial foreign transit on the requested Grounding approach.
+Register a partial foreign transit on the requested Landing approach.
 Install two complete siblings of that transit owner.
 Register a distinct owner on the old GAP’s bypass before the requester cuts the contested DST.
 Keep resource and CB coordinates distinct where mapped that way.

@@ -327,7 +327,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   require(work==0,"Moving performed a removed input-reachability proof");
 }
 // Check incident connections after a move and report a disconnected input to its caller.
-// Called by the source and destination triangle family regressions in grounding_preemption.
+// Called by the source and destination triangle family regressions in landing_preemption.
 
 void destination_triangle_family_regression(int family,bool open) {run_moving_triangle(family,open,false);}
 void destination_triangle_regression(bool open) {destination_triangle_family_regression(0,open);}

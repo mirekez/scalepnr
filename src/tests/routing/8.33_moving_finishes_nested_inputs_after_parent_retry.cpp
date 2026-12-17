@@ -9,7 +9,7 @@ void case833()
     Mesh mesh;
     constexpr Coord source{0, 4}, relay{4, 3}, old_sink{7, 4};
     constexpr Coord first_sink{8, 4}, final_sink{8, 5};
-    constexpr Coord old_driver{1, 6}, new_driver{5, 4}, shared_landing{6, 4};
+    constexpr Coord old_driver{1, 6}, new_driver{5, 4}, shared_anchor{6, 4};
     constexpr Coord upstream{2, 7}, data_source{3, 8};
     constexpr int shared_dst = 47, first_input_dst = 45, final_input_dst = 46;
     auto &fixed = mesh.cell(source, "fixed_source", {{"O", true}});
@@ -37,8 +37,8 @@ void case833()
     mesh.jump(old_driver, {2, 6}, output_local, 40, 1, true);
 
     Route first_input{mesh.pin(new_driver, output_local, true),
-                      mesh.jump(new_driver, shared_landing, output_local, shared_dst, 1, true),
-                      mesh.jump(shared_landing, first_sink, shared_dst, first_input_dst, 1)};
+                      mesh.jump(new_driver, shared_anchor, output_local, shared_dst, 1, true),
+                      mesh.jump(shared_anchor, first_sink, shared_dst, first_input_dst, 1)};
     mesh.ground(first_input, first_sink, first_input_dst, secondary_local);
     Route resolved_input{mesh.pin(new_driver, output_local, true),
                          mesh.jump(new_driver, final_sink, output_local, final_input_dst, 1, true)};
@@ -46,9 +46,9 @@ void case833()
 
     const auto control_original = mesh.line({upstream, old_driver});
     Route control_retarget{mesh.pin(upstream, output_local, true),
-                           mesh.jump(upstream, shared_landing, output_local, shared_dst, 5, true),
-                           mesh.jump(shared_landing, new_driver, shared_dst, landing_node, 5)};
-    mesh.ground(control_retarget, new_driver, landing_node);
+                           mesh.jump(upstream, shared_anchor, output_local, shared_dst, 5, true),
+                           mesh.jump(shared_anchor, new_driver, shared_dst, anchor_node, 5)};
+    mesh.ground(control_retarget, new_driver, anchor_node);
     constexpr int data_dst = 48;
     Route data_original{mesh.pin(data_source, output_local, true),
                         mesh.jump(data_source, old_driver, output_local, data_dst, 6, true)};

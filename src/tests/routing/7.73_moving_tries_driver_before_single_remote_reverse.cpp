@@ -6,7 +6,7 @@
 namespace routing_engines
 {
 
-static void checkPlacedDriverToOccupiedGrounding()
+static void checkPlacedDriverToOccupiedLanding()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -21,13 +21,13 @@ static void checkPlacedDriverToOccupiedGrounding()
     const auto sibling_task = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, sibling});
     Route expected{mesh.pin(driver, output_local, true),
-                   mesh.jump(driver, approach, output_local, landing_node, 0, true),
-                   mesh.jump(approach, sink, landing_node, arrival)};
+                   mesh.jump(driver, approach, output_local, anchor_node, 0, true),
+                   mesh.jump(approach, sink, anchor_node, arrival)};
     mesh.ground(expected, sink, arrival, input_local, shared_joint);
 
-    auto &owner_from = mesh.cell(owner_driver, "grounding_owner", {{"O", true}});
-    auto &owner_to = mesh.cell(sink, "grounding_sink", {{"I1", false}});
-    auto &owner_net = mesh.net(owner_from, "O", owner_to, "I1", "occupied_grounding");
+    auto &owner_from = mesh.cell(owner_driver, "landing_owner", {{"O", true}});
+    auto &owner_to = mesh.cell(sink, "landing_sink", {{"I1", false}});
+    auto &owner_net = mesh.net(owner_from, "O", owner_to, "I1", "occupied_landing");
     const auto owner = mesh.task(owner_net, owner_from, owner_to, "I1");
     Route original{mesh.pin(owner_driver, output_local, true),
                    mesh.jump(owner_driver, sink, output_local, 71, 0, true)};
@@ -43,7 +43,7 @@ static void checkPlacedDriverToOccupiedGrounding()
     router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const bool routed = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
-    require(active.finish(routed), "the held Fanout missed the occupied Grounding from its placed driver");
+    require(active.finish(routed), "the held Fanout missed the occupied Landing from its placed driver");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(sibling_task), trunk);
     expectPath(mesh.route(owner), bypass);
@@ -51,7 +51,7 @@ static void checkPlacedDriverToOccupiedGrounding()
             "the placed proof did not finish its single replacement in the active call");
     mesh.audit();
 }
-// Verify that the placed driver can reach occupied Grounding while preserving its separate sibling route.
+// Verify that the placed driver can reach occupied Landing while preserving its separate sibling route.
 // Called by case773().
 
 static void checkRemoteBranches(bool two_branches)
@@ -94,7 +94,7 @@ static void checkRemoteBranches(bool two_branches)
             "the independent free Takeoff did not complete the placed connection");
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
-        return event.contains("phase=remote_retained_grounding");
+        return event.contains("phase=remote_retained_landing");
     }), "Moving spent the reverse search allowance on remote branches before trying the driver's route");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(stable), trunk);
@@ -107,9 +107,9 @@ void case773()
 {
     checkRemoteBranches(false);
     checkRemoteBranches(true);
-    checkPlacedDriverToOccupiedGrounding();
+    checkPlacedDriverToOccupiedLanding();
 }
-// Check the placed driver's priority across remote free and occupied Grounding choices.
+// Check the placed driver's priority across remote free and occupied Landing choices.
 // Called by runRoutingEngineRegression() for 7.73_moving_tries_driver_before_single_remote_reverse.
 
 } // namespace routing_engines

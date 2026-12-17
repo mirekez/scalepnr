@@ -108,9 +108,9 @@ inline Wire wire(const Json::Value &row, Coord offset = {0, 0})
     result.to_node = number(row, 15);
     result.shared = number(row, 16);
     result.owns_dst = number(row, 17);
-    result.owns_landing = number(row, 18);
+    result.owns_anchor = number(row, 18);
     result.owns_from = number(row, 19);
-    result.landing_unrouted = number(row, 20);
+    result.anchor_unrouted = number(row, 20);
     if (result.type == Wire::WIRE_TILE_PIN)
         result.setEndpoint({.resource = coord(row, 21) + offset, .resource_node = number(row, 23),
                             .pin_dir = number(row, 24)});

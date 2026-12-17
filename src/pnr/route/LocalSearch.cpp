@@ -11,7 +11,7 @@ namespace pnr
 {
 
 // Search one Crossbar from a retained terminal or a set of mapped LOCAL roots.
-// Called by appendLocalGrounding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
+// Called by appendLocalLanding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
 std::vector<LocalEndpointNode> localSearch(
     const fpga::Tile &tile, fpga::CBNodeNameType root_type, const NodeMask &roots,
     const NodeMask &pins, absl::FunctionRef<bool(const LocalEndpointNode &)> available,
@@ -189,7 +189,7 @@ std::optional<LocalPath> localSearch(fpga::CBType &type,
 // Test for any free, resolved Takeoff from the output LOCAL.
 // Called by CBState::hasFreeOut() and anyFreeRoutableOutputCandidate().
 //
-// Each surviving SRC needs its own resolved physical-landing check.
+// Each surviving SRC needs its own resolved physical-anchor check.
 bool localSearch(const fpga::CBState &state, int local)
 {
     if (!state.type || local < 0 || local >= CB_MAX_NODES)
@@ -246,10 +246,10 @@ const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
 // Called by RouteEndpoints::TerminalSearch::tried_compact_path(), RouteEndpoints::visitBackwardTerminals(),
 // RouteDesign::failRouting(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // reverseFastSearchToAnchor(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
-// groundFromSiblingLanding(), groundingPreemptionPath(), printMovingTerminalAlternatives(),
-// routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkGrounding(), with calls in
+// groundFromSiblingAnchor(), landingPreemptionPath(), printMovingTerminalAlternatives(),
+// routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkLanding(), with calls in
 // backwards_resolve.cpp, cb_sharing_test.cpp, docking_test.cpp, incremental_constant_packing.cpp,
-// incremental_grounding_packing.cpp and source_input_frontier.cpp.
+// incremental_landing_packing.cpp and source_input_frontier.cpp.
 //
 // Each DST can contribute several ordered paths with different JOINTs.
 const std::vector<fpga::CBType::TerminalEntry> &
@@ -307,7 +307,7 @@ bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
 // Called by RouteEndpoints::visitBackwardTerminals(), RouteDesign::sinkMoving(),
 // dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
 // logBackwardJoinState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.
+// traceMovingConnection() and visitTrunkLanding(), with calls in 7.1_moving_destination_find_place.cpp.
 
 // Apply an available DST-to-LOCAL lease in place.
 // Called by CBState::leaseIn() and commitPreparedRoute().
@@ -364,7 +364,7 @@ bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
             });
 }
 
-// Admit pins with a possible compact or typed Grounding path.
+// Admit pins with a possible compact or typed Landing path.
 // Called by traceFixedConnection().
 // Each input and each predecessor has a different connectivity mask.
 bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
@@ -386,10 +386,10 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                     return true;
             }
 
-            if (hasLocalGroundingPredecessor(*tile.cb_type, pin))
+            if (hasLocalLandingPredecessor(*tile.cb_type, pin))
                 return true;
 
-            // Full Grounding checks the entire chain when the forward trace is in range.
+            // Full Landing checks the entire chain when the forward trace is in range.
             const auto last = tile.cb_type->local_reachable_joints.get(pin).nodes & ~unavailable;
             if (last != NodeMask{})
             {
@@ -408,7 +408,7 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
 // Test whether an intermediate LOCAL has a directed arc to the input.
 // Called by targetPinsMayHaveUnreservedEntry() and reverseFastSearchToAnchor().
 // The outgoing table stores a separate destination mask for each LOCAL.
-bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin)
+bool hasLocalLandingPredecessor(const fpga::CBType &type, int pin)
 {
     for (const auto &[local, row] : type.local_local.values)
         if (local != pin && row.nodes.testBit(pin))
@@ -419,7 +419,7 @@ bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin)
 } // namespace pnr
 
 // Keep the Crossbar's exact output-query interface on the shared local search.
-// Used in cb_sharing_test.cpp, incremental_constant_packing.cpp, incremental_grounding_packing.cpp and routing_test.cpp.
+// Used in cb_sharing_test.cpp, incremental_constant_packing.cpp, incremental_landing_packing.cpp and routing_test.cpp.
 bool fpga::CBType::canOut(int local, int src, int, int &joint, int *first_joint)
 {
     const auto path = pnr::localSearch(*this, pnr::LocalSearchDirection::output,
@@ -431,7 +431,7 @@ bool fpga::CBType::canOut(int local, int src, int, int &joint, int *first_joint)
 }
 
 // Keep the Crossbar's exact input-query interface on the shared local search.
-// Used in cb_sharing_test.cpp, incremental_constant_packing.cpp, incremental_grounding_packing.cpp and routing_test.cpp.
+// Used in cb_sharing_test.cpp, incremental_constant_packing.cpp, incremental_landing_packing.cpp and routing_test.cpp.
 bool fpga::CBType::canIn(int dst, int local, int &joint, int *first_joint)
 {
     const auto path = pnr::localSearch(*this, pnr::LocalSearchDirection::input,
@@ -450,7 +450,7 @@ bool fpga::CBState::hasFreeOut(int local)
 }
 
 // Keep the Crossbar's direct and single-JOINT input leasing interface.
-// Used in incremental_constant_packing.cpp and incremental_grounding_packing.cpp.
+// Used in incremental_constant_packing.cpp and incremental_landing_packing.cpp.
 bool fpga::CBState::leaseIn(int dst, int local, int joint)
 {
     if (dst < 0 || dst >= CB_MAX_NODES || local < 0 || local >= CB_MAX_NODES ||

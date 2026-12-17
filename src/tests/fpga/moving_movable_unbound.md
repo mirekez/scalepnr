@@ -17,7 +17,7 @@ The foreign Takeoff remains leased.
 Both routes are complete when the call returns.
 Check that there is no pending or restart work and that both routes own their resources.
 
-A free-Grounding control must route without preempting the foreign binding.
+A free-Landing control must route without preempting the foreign binding.
 Disabling preemption must prevent the cut.
 Protecting the foreign binding must also prevent the cut.
 The protected and disabled controls keep the original fragments.

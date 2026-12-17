@@ -6,7 +6,7 @@ namespace routing_engines
 void case810()
 {
     Mesh mesh;
-    const Coord source{1, 4}, landing{3, 4}, relay{6, 4}, sink{8, 4}, upstream{1, 7};
+    const Coord source{1, 4}, anchor{3, 4}, relay{6, 4}, sink{8, 4}, upstream{1, 7};
     auto &driver = mesh.cell(source, "active_driver", {{"I0", false}, {"O", true}});
     auto &input_load = mesh.cell(sink, "moved_register", {{"I0", false}});
     auto &net = mesh.net(driver, "O", input_load, "I0", "recursive_input");
@@ -15,7 +15,7 @@ void case810()
     auto &parent_net = mesh.net(parent_driver, "O", driver, "I0", "parent_input");
     const auto parent = mesh.task(parent_net, parent_driver, driver);
 
-    const auto expected = mesh.line({source, landing, relay, sink});
+    const auto expected = mesh.line({source, anchor, relay, sink});
     const auto parent_route = mesh.line({upstream, source}, output_local, input_local, 1);
     const auto victim = occupyJump(mesh, expected[1]);
     mesh.finalize();

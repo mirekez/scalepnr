@@ -7,7 +7,7 @@ namespace
 {
 
 // Repair a placed input from a nearby branch or from its older branch by a detour.
-// Called by case711() for both Moving stages and both Grounding options.
+// Called by case711() for both Moving stages and both Landing options.
 void checkNearbyBranch(bool near_branch_can_ground, bool trunk_stage)
 {
     using namespace fpga;
@@ -25,12 +25,12 @@ void checkNearbyBranch(bool near_branch_can_ground, bool trunk_stage)
     pending.fanout = true;
 
     const auto trunk = mesh.line({source, far_branch, near_branch, stable_sink});
-    Route detour{trunk[0], trunk[1], mesh.jump(far_branch, first_relay, landing_node),
-                 mesh.jump(first_relay, second_relay, landing_node),
-                 mesh.jump(second_relay, near_branch, landing_node, 35)};
+    Route detour{trunk[0], trunk[1], mesh.jump(far_branch, first_relay, anchor_node),
+                 mesh.jump(first_relay, second_relay, anchor_node),
+                 mesh.jump(second_relay, near_branch, anchor_node, 35)};
     mesh.ground(detour, near_branch, 35);
     if (near_branch_can_ground)
-        mesh.arc(near_branch, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+        mesh.arc(near_branch, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
     mesh.finalize();
     mesh.store(original, trunk);
 
@@ -86,7 +86,7 @@ void checkDriverTakeoffAfterRetainedBranches()
     mesh.audit();
 }
 // Finish a nested Fanout through a second Takeoff from its retained driver's LOCAL.
-// Called by case711() after the retained landing preference checks.
+// Called by case711() after the retained anchor preference checks.
 
 } // namespace
 
@@ -98,7 +98,7 @@ void case711()
     checkNearbyBranch(true, true);
     checkDriverTakeoffAfterRetainedBranches();
 }
-// Prefer retained Grounding and retain a second Takeoff for a nested input.
+// Prefer retained Landing and retain a second Takeoff for a nested input.
 // Called by runRoutingEngineRegression() for 7.11_moving_prefers_nearby_branch.
 
 } // namespace routing_engines

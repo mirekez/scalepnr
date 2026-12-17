@@ -18,8 +18,8 @@ void addReplacementDeadEnds(Mesh &mesh, fpga::Coord retained_origin,
                 mesh.jump({x, 5}, {x - 1, 5}, lane_dst + previous, lane_dst + lane, lane);
         mesh.jump({6, 5}, outside, lane_dst + lane);
     }
-    mesh.jump(outside, return_tile, landing_node);
-    mesh.jump(return_tile, incumbent_sink, landing_node, bypass_dst);
+    mesh.jump(outside, return_tile, anchor_node);
+    mesh.jump(return_tile, incumbent_sink, anchor_node, bypass_dst);
     mesh.arc(incumbent_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
 
     const auto isolated_jump = mesh.jump(isolated_approach, incumbent_sink, output_local,
@@ -49,17 +49,17 @@ void checkRetainedFanoutReplacementLimit()
     Route tree{mesh.pin(driver, output_local, true),
                mesh.jump(driver, sink, output_local, requester_arrival, 1, true),
                mesh.jump(sink, sibling_sink, requester_arrival)};
-    mesh.ground(tree, sibling_sink, landing_node);
+    mesh.ground(tree, sibling_sink, anchor_node);
     Route terminal;
     mesh.ground(terminal, sink, requester_arrival, input_local, joint);
 
     auto incumbent = connection(mesh, incumbent_driver, incumbent_sink);
     Route original{mesh.pin(incumbent_driver, output_local, true),
-                   mesh.jump(incumbent_driver, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, sink, landing_node, retained_dst),
-                   mesh.jump(sink, contested_arrival, retained_dst, landing_node, 0, false, joint),
-                   mesh.jump(contested_arrival, incumbent_sink, landing_node)};
-    mesh.ground(original, incumbent_sink, landing_node);
+                   mesh.jump(incumbent_driver, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, sink, anchor_node, retained_dst),
+                   mesh.jump(sink, contested_arrival, retained_dst, anchor_node, 0, false, joint),
+                   mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
+    mesh.ground(original, incumbent_sink, anchor_node);
 
     addReplacementDeadEnds(mesh, sink, retained_dst, incumbent_sink);
     mesh.finalize();
@@ -75,11 +75,11 @@ void checkRetainedFanoutReplacementLimit()
     const bool connected = traceMovingConnection(router, request, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     const auto expanded = work(Engine::preemption_replacement) - before;
-    require(!connected, "the occupied Grounding was accepted");
+    require(!connected, "the occupied Landing was accepted");
     require(expanded == 2 * full_search_states_per_hop,
             "held Fanout replacement expanded " + std::to_string(expanded) + " states");
     require(!active.finish(false), "the refused candidate finished the request");
-    require(router.pending_route_todo.empty(), "the router deferred an occupied Grounding");
+    require(router.pending_route_todo.empty(), "the router deferred an occupied Landing");
     expectPath(mesh.route(sibling), tree);
     expectPath(mesh.route(incumbent), original);
     mesh.audit();
@@ -101,11 +101,11 @@ void checkSourceOnlyFanoutReplacementLimit()
     auto incumbent = connection(mesh, incumbent_driver, incumbent_sink);
     mesh.line({original_driver, contested_arrival, sink});
     Route original{mesh.pin(incumbent_driver, output_local, true),
-                   mesh.jump(incumbent_driver, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, original_driver, landing_node, retained_dst),
+                   mesh.jump(incumbent_driver, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, original_driver, anchor_node, retained_dst),
                    mesh.jump(original_driver, contested_arrival, retained_dst),
-                   mesh.jump(contested_arrival, incumbent_sink, landing_node)};
-    mesh.ground(original, incumbent_sink, landing_node);
+                   mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
+    mesh.ground(original, incumbent_sink, anchor_node);
 
     addReplacementDeadEnds(mesh, original_driver, retained_dst, incumbent_sink);
     mesh.finalize();

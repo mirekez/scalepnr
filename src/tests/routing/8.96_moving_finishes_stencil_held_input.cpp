@@ -18,7 +18,7 @@ namespace routing_engines
 namespace
 {
 
-// Measure published driver relocations and run the outer deadline on a repeated Grounding failure.
+// Measure published driver relocations and run the outer deadline on a repeated Landing failure.
 // Used by case896() while it calls the production Moving entry point.
 class ObserveStencilMoving final : public std::streambuf
 {
@@ -83,7 +83,7 @@ private:
                     return decision.contains(held_rejection);
                 }) == 3)
             {
-                std::clog << "STENCIL_MOVING three driver sites hit the same held Grounding; "
+                std::clog << "STENCIL_MOVING three driver sites hit the same held Landing; "
                              "waiting for the outer connection deadline\n";
                 std::this_thread::sleep_for(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeout_seconds));
             }
@@ -174,13 +174,13 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
         mesh.ground(route, to, dst, local);
         return route;
     };
-    // Wire a direct connection into a chosen Grounding terminal.
+    // Wire a direct connection into a chosen Landing terminal.
     // Called by case896() to build the original and replacement paths.
 
     const auto trigger_route = mesh.line({source_site, {2, 3}, new_held_site});
     Route old_first{mesh.pin(old_first_site, output_local, true),
-                    mesh.jump(old_first_site, old_input_relay, output_local, landing_node, 1, true),
-                    mesh.jump(old_input_relay, old_held_site, landing_node, first_input_dst, 1)};
+                    mesh.jump(old_first_site, old_input_relay, output_local, anchor_node, 1, true),
+                    mesh.jump(old_input_relay, old_held_site, anchor_node, first_input_dst, 1)};
     mesh.ground(old_first, old_held_site, first_input_dst, secondary_local);
     const auto new_first = direct(new_first_site, new_held_site, first_input_dst, secondary_local, 1);
     const auto old_fanout = mesh.line({old_first_site, {4, 7}, old_fanout_site});
@@ -210,10 +210,10 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
         guard.outline.fixed = true;
         mesh.net(nested, "O", guard, "I0", "nested_output");
         guard_input = mesh.task(nested_net, nested, guard);
-        old_guard = direct(old_nested_site, guard_site, landing_node, input_local, 5);
+        old_guard = direct(old_nested_site, guard_site, anchor_node, input_local, 5);
         for (size_t i = 0; i < nested_sites.size(); ++i)
             if (nested_sites[i] != Coord{8, 5})
-                guard_paths[i] = direct(nested_sites[i], guard_site, landing_node, input_local, 5);
+                guard_paths[i] = direct(nested_sites[i], guard_site, anchor_node, input_local, 5);
     }
     mesh.finalize();
     mesh.store(first_input, old_first);
@@ -285,7 +285,7 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
 }
 // Reconnect a held input and optionally reject the first reached site's additional fixed Fanout.
 // Called by case896().
-// Each candidate has its own pair of physical paths, even though both Grounding terminals are shared.
+// Each candidate has its own pair of physical paths, even though both Landing terminals are shared.
 
 } // namespace
 
@@ -295,7 +295,7 @@ void case896()
     routeStencilHeldInput(true, 5);
     routeStencilHeldInput(true, 1);
 }
-// Verify the Stencil Mesh Grounding handoff and backtracking within a live backward trace.
+// Verify the Stencil Mesh Landing handoff and backtracking within a live backward trace.
 // Called by runRoutingEngineRegression() for 8.96_moving_finishes_stencil_held_input.
 
 } // namespace routing_engines

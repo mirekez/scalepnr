@@ -6,7 +6,7 @@ Verify that exact GAP Repair requires a usable terminal entry before tracing.
 
 - Keep a driver Takeoff, a retained starting DST and a sink input LOCAL.
 - Add a two-jump approach to the sink and 256 unrelated exits at the GAP start.
-- Give the sink a direct Grounding entry, one JOINT or two JOINTs.
+- Give the sink a direct Landing entry, one JOINT or two JOINTs.
 - Vary the entry owner between foreign transit and a sibling of the same signal.
 - Add a second free entry in a separate control.
 - Supply a preemption hook willing to approve one of the blocked cases.

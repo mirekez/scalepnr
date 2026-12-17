@@ -18,16 +18,16 @@ void require(bool ok, const std::string &message) {
 
 // Reduced reproduction of the Example 1 run-4 failure:
 //   1. Basic completes source -> first_sink; second_sink waits in Fanouts.
-//   2. A later Basic Grounding preempts the trunk's transit, preserving a gap.
+//   2. A later Basic Landing preempts the trunk's transit, preserving a gap.
 //   3. Its repair is classified as Fanout work, so Basic becomes empty.
 //   4. The handoff rejects second_sink before attempting the queued repair.
 //
 // All names/topology are synthetic. The real contested transit was a SRC;
-// here a JOINT shared with Grounding causes the same retained-gap callback and
+// here a JOINT shared with Landing causes the same retained-gap callback and
 // queue transition. This is a scheduler reproduction, not a chip-model import.
 // Every busy resource has a real registered route owner. A two-hop bypass
 // proves that the broken trunk can be repaired without moving endpoints or
-// stealing the requester's Grounding. No scheduler logic is copied into tests.
+// stealing the requester's Landing. No scheduler logic is copied into tests.
 struct Fixture {
   technology::Tech tech;
   fpga::Device &device = fpga::Device::current();
@@ -40,7 +40,7 @@ struct Fixture {
   bool takeoff;
 
   // Install the fixed trunks, the competing endpoint and the victim's repair bypass.
-  // Used by run_handoff_regression() for both Grounding and Takeoff handoff.
+  // Used by run_handoff_regression() for both Landing and Takeoff handoff.
   explicit Fixture(bool takeoff_case = false) : takeoff(takeoff_case) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
@@ -106,7 +106,7 @@ struct Fixture {
     // repair can avoid the contested JOINT after the requester owns it.
     edge({1,1},{1,2},200,180,260);
     if(takeoff) {
-      // The request owns the old landing DST20 as well as SRC246. Rejoin
+      // The request owns the old anchor DST20 as well as SRC246. Rejoin
       // beyond it; a bypass into that same foreign input is not a solution.
       edge({1,2},{3,1},260,181,220);
       edge({3,1},{4,1},220,141,221);
@@ -257,8 +257,8 @@ void fanout_trunk_handoff_regression() {
   check_missing_trunk_recovery();
   run_handoff_regression(false);
 }
-// Exercise active missing-trunk recovery and Grounding preemption after replacement is proved.
-// Called by the trunk handoff and control cases in grounding_preemption.cpp.
+// Exercise active missing-trunk recovery and Landing preemption after replacement is proved.
+// Called by the trunk handoff and control cases in landing_preemption.cpp.
 
 void fanout_takeoff_handoff_regression() {
   run_handoff_regression(true);

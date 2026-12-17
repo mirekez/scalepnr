@@ -16,11 +16,11 @@ void checkPlacedReplacementBudget(bool moving_trunk)
     auto owner = connection(mesh, driver, owner_sink);
     const auto requested = mesh.line({cut, requester_arrival, requester_sink});
     Route original{mesh.pin(driver, output_local, true),
-                   mesh.jump(driver, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, cut, landing_node, entry),
+                   mesh.jump(driver, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, cut, anchor_node, entry),
                    mesh.jump(cut, requester_arrival, entry),
-                   mesh.jump(requester_arrival, owner_sink, landing_node)};
-    mesh.ground(original, owner_sink, landing_node);
+                   mesh.jump(requester_arrival, owner_sink, anchor_node)};
+    mesh.ground(original, owner_sink, anchor_node);
     for (int to = 0; to < lanes; ++to)
     {
         mesh.jump(cut, {11, 5}, entry, lane_dst + to, to);
@@ -29,8 +29,8 @@ void checkPlacedReplacementBudget(bool moving_trunk)
                 mesh.jump({x, 5}, {x - 1, 5}, lane_dst + from, lane_dst + to, to);
         mesh.jump({6, 5}, outside, lane_dst + to);
     }
-    mesh.jump(outside, return_tile, landing_node);
-    mesh.jump(return_tile, owner_sink, landing_node, bypass_dst);
+    mesh.jump(outside, return_tile, anchor_node);
+    mesh.jump(return_tile, owner_sink, anchor_node, bypass_dst);
     mesh.arc(owner_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
     constexpr Coord dead_approach{9, 7};
     constexpr int dead_arrival = 65;

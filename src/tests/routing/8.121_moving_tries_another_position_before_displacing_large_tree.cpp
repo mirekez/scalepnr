@@ -39,8 +39,8 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
     Route second_input{mesh.jump(driver_site, second, output_local, 92, 1, true)};
     mesh.ground(second_input, second, 92, secondary_local);
     Route root{mesh.pin(driver_site, output_local, true),
-               mesh.jump(driver_site, branch, output_local, landing_node, 0, true)};
-    mesh.jump(spare, branch, output_local, landing_node, 1, true);
+               mesh.jump(driver_site, branch, output_local, anchor_node, 0, true)};
+    mesh.jump(spare, branch, output_local, anchor_node, 1, true);
 
     std::vector<Task> siblings;
     std::vector<Route> branches;
@@ -61,8 +61,8 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
             }
         mesh.net(driver, "O", load, "I0", "tree");
         siblings.push_back(mesh.task(tree_net, driver, load));
-        Route tail{mesh.jump(branch, at, landing_node)};
-        mesh.ground(tail, at, landing_node);
+        Route tail{mesh.jump(branch, at, anchor_node)};
+        mesh.ground(tail, at, anchor_node);
         branches.push_back(std::move(tail));
     }
     std::vector<std::pair<Task, Route>> incoming;
@@ -111,7 +111,7 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
         for (auto &wire : path)
         {
             wire.shared = true;
-            wire.owns_landing = false;
+            wire.owns_anchor = false;
         }
         auto &load = *siblings[i].to;
         tail.front().pos = ROUTE_POS_FORK;

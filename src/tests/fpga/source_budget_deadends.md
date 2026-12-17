@@ -1,7 +1,7 @@
 # source_budget_deadends
 Purpose: check repair budgets and read-only use of persistent deadends.
 Use an abstract tree with sixteen branches and 32,134 leaves.
-Each source exit has a resolved numeric landing.
+Each source exit has a resolved numeric anchor.
 The disconnected graph exposes 64,304 searchable typed nodes.
 Unrelated terminal LOCALs do not continue toward the sink.
 Keep all names independent of any physical vendor database.

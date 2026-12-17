@@ -16,11 +16,11 @@ void case510()
     auto incumbent = connection(mesh, incumbent_driver, incumbent_sink);
     mesh.line({original_driver, contested_arrival, sink});
     Route original{mesh.pin(incumbent_driver, output_local, true),
-                   mesh.jump(incumbent_driver, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, original_driver, landing_node, retained_dst),
+                   mesh.jump(incumbent_driver, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, original_driver, anchor_node, retained_dst),
                    mesh.jump(original_driver, contested_arrival, retained_dst),
-                   mesh.jump(contested_arrival, incumbent_sink, landing_node)};
-    mesh.ground(original, incumbent_sink, landing_node);
+                   mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
+    mesh.ground(original, incumbent_sink, anchor_node);
 
     for (int lane = 0; lane < lanes; ++lane)
     {
@@ -30,8 +30,8 @@ void case510()
                 mesh.jump({x, 5}, {x - 1, 5}, first_lane_dst + previous, first_lane_dst + lane, lane);
         mesh.jump({6, 5}, outside, first_lane_dst + lane);
     }
-    mesh.jump(outside, return_tile, landing_node);
-    mesh.jump(return_tile, incumbent_sink, landing_node, bypass_dst);
+    mesh.jump(outside, return_tile, anchor_node);
+    mesh.jump(return_tile, incumbent_sink, anchor_node, bypass_dst);
     mesh.arc(incumbent_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
 
     constexpr Coord dead_approach{9, 7};

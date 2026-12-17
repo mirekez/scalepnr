@@ -37,7 +37,7 @@ struct RestartFixture {
         std::vector<Coord> banks;
         for (int y = 0; y < 3; ++y) for (int x = 0; x < 8; ++x) {
             if (y == 0 && (x == 0 || x == 1 || x == 2 || x == 6 || x == 7)) continue;
-            // A cut in an owner's Takeoff/Grounding CB is protected. Keep
+            // A cut in an owner's Takeoff/Landing CB is protected. Keep
             // both endpoints away from the two transit CBs in this replay.
             if (y == 2 && (x == 3 || x == 4)) continue;
             banks.push_back({x,y});
@@ -73,7 +73,7 @@ struct RestartFixture {
             auto* net = f.connect(*from,"Q",*to,"I0");
             victims.push_back(net);
             drivers.push_back(from); sinks.push_back(to);
-            // The obstruction is a transit arrival, not a Takeoff/Grounding
+            // The obstruction is a transit arrival, not a Takeoff/Landing
             // resource. Its retained Takeoff and a real bypass remain usable.
             routes.push_back({SourceInputFixture::pin(driver,500+n,true),
                 f.edge(driver,{3,2},500+n,100+n,1000+n,true),
@@ -179,7 +179,7 @@ struct ReuseCounter : std::streambuf {
 
 
 // Verify that an unreachable retained boundary dispatches a fresh Takeoff in Moving Trunks.
-// Called by the source_boundary_restarts Grounding regression mode.
+// Called by the source_boundary_restarts Landing regression mode.
 
 
 

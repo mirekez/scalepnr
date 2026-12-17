@@ -74,7 +74,7 @@ void source_input_branch_preemption_regression(int mode) {
       cb.dst_joint[500+n].nodes.setBit(65);
     }
     cb.joint_local[65].nodes.setBit(87);
-    // Preserve a distinct potential grounding, so this JOINT is not a
+    // Preserve a distinct potential landing, so this JOINT is not a
     // mandatory packing reservation for the already placed data sink.
     f.terminal({0,0},1999,87);
     f.edge({5,1},{0,0},711,1980,1981);
@@ -86,7 +86,7 @@ void source_input_branch_preemption_regression(int mode) {
     // The native repeater has a NEGATIVE exact free-input preflight, unlike
     // mode 5's positive preflight followed by a private output conflict.
     // This free corridor reaches a retained-tree TILE but not its actual
-    // landing node 711. The coarse region must remain uncertain, while the
+    // anchor node 711. The coarse region must remain uncertain, while the
     // exact input proof must fail. Releasing the legal transit cut elsewhere
     // cannot connect this corridor to that retained tree.
     f.edge({5,1},{4,0},1990,1991,1992);
@@ -141,7 +141,7 @@ void source_input_branch_preemption_regression(int mode) {
         SourceInputFixture::pin({6,2},87,false)};
     f.tile({30,1}).cb_type->dst_src[1880].nodes.setBit(1801);
     f.edge({30,1},{6,2},1800,1803,1802);
-    // This occupied landing is on the bad input's exact boundary. Its owner
+    // This occupied anchor is on the bad input's exact boundary. Its owner
     // is real transit, but releasing it does not bring the remote anchor
     // inside the configured radius. Every Q exit otherwise repeats the walk.
     f.tile({4,0}).cb_type->dst_src[1801].nodes.setBit(1000);
@@ -238,7 +238,7 @@ void source_input_branch_preemption_regression(int mode) {
       const auto signature=[](const fpga::Wire& w) {
         return std::tuple{w.type,w.from.x,w.from.y,w.to.x,w.to.y,w.local,w.pos,
           w.jump,w.dst,w.joint,w.joint2,w.from_node_type,w.from_node,
-          w.to_node_type,w.to_node,w.endpoint().pin_dir,w.shared,w.owns_dst,w.owns_landing};
+          w.to_node_type,w.to_node,w.endpoint().pin_dir,w.shared,w.owns_dst,w.owns_anchor};
       };
       require(sibling->tile.peer==&f.tile({3,2}) &&
           sibling->wires[0].size()==retained_before.size() &&
@@ -268,7 +268,7 @@ void source_input_branch_preemption_regression(int mode) {
                 wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
                     wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
             return wire.from == fpga::Coord{5,1} && wire.to == fpga::Coord{5,2} &&
-                   src == 1504 && fpga::routeLandingDst(wire) == 1505;
+                   src == 1504 && fpga::routeAnchorDst(wire) == 1505;
           }) && std::ranges::none_of(router.pending_route_todo, [&](const auto &task)
           {
             return task.net == victim;
@@ -278,4 +278,4 @@ void source_input_branch_preemption_regression(int mode) {
   f.auditAll();
 }
 // Verify placement, CE branching, and the exact complete replacement for a transit cut.
-// Used by the source_input_branch_preemption cases in grounding_preemption.
+// Used by the source_input_branch_preemption cases in landing_preemption.

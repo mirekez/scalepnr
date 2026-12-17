@@ -19,11 +19,11 @@ Check that the successful new branch borrows the same source hop.
 Keep the driver LOCAL and the physical output pin unleased.
 Preserve the sibling when building the replacement.
 Keep the necessary SRC lease after removing either branch.
-Check whether the surviving route uses the landing before testing its DST.
+Check whether the surviving route uses the anchor before testing its DST.
 Reject the malformed prefix and leave existing leases unchanged.
 Remove both bindings and ensure every route lease is released.
 Audit the live route owners after each successful mutation.
 
 ## History
 
-Make missing-source and missing-landing controls independent of free Takeoff.
+Make missing-source and missing-anchor controls independent of free Takeoff.

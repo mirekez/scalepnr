@@ -67,8 +67,8 @@ enclosing stage deadline and any input Repair work limit still apply. If an
 incident route exhausts its choices, the requesting mover can continue its
 placement search while the enclosing limits allow it.
 Skip physical bindings already complete when their queued tasks are encountered.
-See [Moving Trunks](routing.md#4-moving-trunks) and
-[Moving Destinations](routing.md#6-moving-destinations) for the algorithm and
+See [Moving Trunks](routing.md#24-moving-trunks) and
+[Moving Destinations](routing.md#37-moving-destinations-test-family-7) for the algorithm and
 ownership rules.
 Retain their routes by default, but allow eligible
 transit preemption when needed, even on `pnr_preserved` nets. Minimize
@@ -107,7 +107,7 @@ measured before claiming a reduction in preemptions or successful completion.
   timing refinement, Sorting and Swapping preserve their placements. Moving
   can reopen a completed logic placement under the routing rules above.
 - `pnr_preserved` is not preemption protection: validated
-  Takeoff/Grounding may cut eligible transit from earlier runs and repair it
+  Takeoff/Landing may cut eligible transit from earlier runs and repair it
   within the current run. Infrastructure protection and endpoint protections
   still apply. All affected connections must be complete before the run succeeds.
   New fanouts may extend an existing source tree without rebuilding it.
@@ -119,7 +119,7 @@ measured before claiming a reduction in preemptions or successful completion.
   constant root, not merely a free input pin. Check live LOCAL/JOINT owners
   during previews and exact packing; allow sharing with routed constants of
   the same polarity, but not foreign routes. This is local reachability, not
-  ordinary incoming-DST demand or permission to preempt Grounding.
+  ordinary incoming-DST demand or permission to preempt Landing.
 
 ## Development plan and verification
 

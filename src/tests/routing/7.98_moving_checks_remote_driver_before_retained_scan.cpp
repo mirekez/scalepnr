@@ -37,7 +37,7 @@ void case798()
         {
             const Coord from = side_branch[step - 1];
             const auto edge = mesh.jump(from, side_branch[step],
-                                        step == 1 ? landing_node : branch_dst,
+                                        step == 1 ? anchor_node : branch_dst,
                                         branch_dst + lane, lane);
             if (step > 1)
                 for (int arrival = 1; arrival < lanes; ++arrival)
@@ -55,7 +55,7 @@ void case798()
                                                  MovingForwardProbe::before_endpoint_relocation);
     require(connected && active.finish(connected), "the placed Fanout missed the remote driver's free wider Takeoff");
     require(work(Engine::moving_destination) - before <= 25,
-            "the placed attempt spent Forward work on a side branch without a Grounding");
+            "the placed attempt spent Forward work on a side branch without a Landing");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_backward") &&

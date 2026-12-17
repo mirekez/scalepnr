@@ -29,6 +29,6 @@ the allowance before Docking considers the entry that connects to the branch.
 ## History
 
 2026-11-28: report Fanout failure before entering another fixture stage.
-On 2026-11-28 Grounding began checking two-relay joins across free sink entries.
+On 2026-11-28 Landing began checking two-relay joins across free sink entries.
 On 2026-12-07 the shared harness stopped feeding Moving handoffs back into Basic.
 On 2026-12-08 the fixture adopted synchronous Basic and Fanout dispatch.

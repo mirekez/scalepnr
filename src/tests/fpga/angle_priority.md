@@ -9,7 +9,7 @@ A typed entry can select only SRCs reachable from that entry.
 Each call consumes one SRC from a typed connectivity and availability mask.
 Opposite-direction choices remain available after preferred choices.
 The SRC's encoded offset supplies its angle rank.
-A remapped physical landing leaves this rank intact.
+A remapped physical anchor leaves this rank intact.
 The trace still rejects resolved JUMPs crossing the target by more than five Tiles.
 The Example 1 GAP checks the 24-tile eastward departure and the shorter alternative.
 Bucket coordinates cover the symmetric range from -7 through +7.

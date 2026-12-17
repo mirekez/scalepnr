@@ -11,7 +11,7 @@ A free LOCAL can connect to a SRC through one typed arc.
 Occupied and reserved LOCALs cannot be used for transit.
 A throwing sink probe unwinds all leases.
 A short expansion budget stops at a physical hop.
-Prepared commit rejects stale connectivity and busy landings.
+Prepared commit rejects stale connectivity and busy anchors.
 
 Failure interpretation:
 A missing route means a legal numeric connection was skipped.

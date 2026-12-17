@@ -15,9 +15,9 @@ void case8109()
     auto first_input = mesh.task(signal, ordinary, moved);
     auto held_input = mesh.task(feedback, active, moved, "I1");
 
-    // Both pins have independent Groundings, but only I0 has a path from its driver.
+    // Both pins have independent Landings, but only I0 has a path from its driver.
     mesh.line({first, {4, 3}, sink});
-    constexpr int isolated_dst = landing_node + 1;
+    constexpr int isolated_dst = anchor_node + 1;
     mesh.jump(isolated, sink, output_local, isolated_dst, 1, true);
     mesh.arc(sink, fpga::CB_NODE_DST, isolated_dst, fpga::CB_NODE_LOCAL, secondary_local);
     mesh.finalize();

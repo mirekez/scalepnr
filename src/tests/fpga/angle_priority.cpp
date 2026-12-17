@@ -279,7 +279,7 @@ void testBusyAndDeadendAreSkipped()
 
 #endif
 
-// Check angle order against reachable SRCs and deliberately remapped landings.
+// Check angle order against reachable SRCs and deliberately remapped anchors.
 // Used by the angle_priority executable.
 void testNodeSpecificPriorityExcludesUnreachableSources()
 {
@@ -317,14 +317,14 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
             "next-hop selector repeated a source after exhaustion");
 
     // A remapped physical jump leaves the encoded SRC order intact. The
-    // selected numeric ID still indexes its original loaded landing entry.
+    // selected numeric ID still indexes its original loaded anchor entry.
     const int encoded_west = encodeJump(-1, 0, 3);
     const int encoded_north = encodeJump(0, -1, 2);
     const int unranked = encodeJump(-8, 0, 1);
     fpga::CBType remapped = makeCrossbar(
         {unranked, encoded_west, encoded_north}, selected_local);
-    const fpga::Coord north_landing{5, -4};
-    remapped.dst_by_src[encoded_north].front().delta = north_landing;
+    const fpga::Coord north_anchor{5, -4};
+    remapped.dst_by_src[encoded_north].front().delta = north_anchor;
     remapped.dst_by_src[encoded_west].front().delta = {0, -8};
     remapped.rebuildOutgoingSrcs();
 
@@ -333,8 +333,8 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
         remapped, {0, -8}, remapped_cursor, fpga::CB_NODE_LOCAL, selected_local);
     require(first == encoded_north,
             "resolved displacement overrode the SRC's encoded offset");
-    require(remapped.dst_by_src.get(first).front().delta == north_landing,
-            "angle selection changed the SRC used to resolve its landing");
+    require(remapped.dst_by_src.get(first).front().delta == north_anchor,
+            "angle selection changed the SRC used to resolve its anchor");
     require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
                            fpga::CB_NODE_LOCAL, selected_local) == encoded_west,
             "encoded fallback lost a reachable remapped SRC");

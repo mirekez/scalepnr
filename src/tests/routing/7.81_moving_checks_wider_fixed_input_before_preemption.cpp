@@ -60,8 +60,8 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
     constexpr Coord driver_tile{2, 9}, held_sink{2, 0}, prefix_tip{2, 2};
     auto task = connection(mesh, driver_tile, held_sink);
     const Route prefix{mesh.pin(driver_tile, output_local, true),
-                       mesh.jump(driver_tile, {2, 3}, output_local, landing_node, 0, true),
-                       mesh.jump({2, 3}, prefix_tip, landing_node)};
+                       mesh.jump(driver_tile, {2, 3}, output_local, anchor_node, 0, true),
+                       mesh.jump({2, 3}, prefix_tip, anchor_node)};
     const auto expected = mesh.line({driver_tile, {3, 8}, {9, 8}, {9, 2}, {3, 1}, held_sink});
     if (exhaust_narrow)
     {
@@ -78,7 +78,7 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
 
     mesh.finalize();
     mesh.store(task, prefix);
-    mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(anchor_node);
     mesh.audit();
 
     auto &router = mesh.router;
@@ -124,7 +124,7 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
 // Reconnect an unfinished held input beyond the ordinary overshoot allowance.
 // Called by case781() with enough narrow work to widen and with an exhausted narrow pass.
 
-void checkWiderTakeoffBeforeDeepRetainedGrounding()
+void checkWiderTakeoffBeforeDeepRetainedLanding()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -132,9 +132,9 @@ void checkWiderTakeoffBeforeDeepRetainedGrounding()
     constexpr Coord driver{2, 9}, sink{2, 0}, prefix_tip{2, 1};
     auto task = connection(mesh, driver, sink);
     Route prefix{mesh.pin(driver, output_local, true),
-                 mesh.jump(driver, {2, 5}, output_local, landing_node, 4, true)};
+                 mesh.jump(driver, {2, 5}, output_local, anchor_node, 4, true)};
     for (int y = 5; y > 1; --y)
-        prefix.push_back(mesh.jump({2, y}, {2, y - 1}, landing_node, landing_node, 4));
+        prefix.push_back(mesh.jump({2, y}, {2, y - 1}, anchor_node, anchor_node, 4));
     const auto expected = mesh.line({driver, {3, 8}, {9, 8}, {9, 5}, {3, 5}, sink});
 
     constexpr int first_decoy = 80, first_lane = 100, lanes = 12;
@@ -159,7 +159,7 @@ void checkWiderTakeoffBeforeDeepRetainedGrounding()
 
     mesh.finalize();
     mesh.store(task, prefix);
-    mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(anchor_node);
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
@@ -207,9 +207,9 @@ void case781()
     checkWiderFixedInput(false);
     checkWiderFixedTrunkWithRetainedPrefix(false);
     checkWiderFixedTrunkWithRetainedPrefix(true);
-    checkWiderTakeoffBeforeDeepRetainedGrounding();
+    checkWiderTakeoffBeforeDeepRetainedLanding();
 }
-// Exercise nearby Takeoff and retained or narrow Grounding exhaustion for a held trunk.
+// Exercise nearby Takeoff and retained or narrow Landing exhaustion for a held trunk.
 // Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
 
 } // namespace routing_engines

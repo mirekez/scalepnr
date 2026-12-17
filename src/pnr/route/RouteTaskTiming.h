@@ -393,8 +393,8 @@ struct RouteStageReport
     size_t preempt_removed_fragments = 0;
     size_t preempt_takeoff_complete_victims = 0;
     size_t preempt_takeoff_partial_victims = 0;
-    size_t preempt_grounding_complete_victims = 0;
-    size_t preempt_grounding_partial_victims = 0;
+    size_t preempt_landing_complete_victims = 0;
+    size_t preempt_landing_partial_victims = 0;
     size_t deadend_marks = 0;
     double seconds = 0.0;
 };

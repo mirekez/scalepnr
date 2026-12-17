@@ -15,10 +15,10 @@ static void checkPrefixArrival(bool typed)
     auto owner = connection(mesh, other_driver, other_sink);
     const auto expected = mesh.line({driver, alternate, sink});
     const auto occupied = mesh.line({other_driver, contested, other_sink});
-    Route through_foreign{mesh.jump(contested, sink, landing_node, 83)};
+    Route through_foreign{mesh.jump(contested, sink, anchor_node, 83)};
     mesh.ground(through_foreign, sink, 83);
     Route prefix{mesh.pin(driver, output_local, true)};
-    auto departure = mesh.jump(driver, contested, output_local, landing_node, 0, true);
+    auto departure = mesh.jump(driver, contested, output_local, anchor_node, 0, true);
     if (typed)
     {
         Wire edge;
@@ -34,10 +34,10 @@ static void checkPrefixArrival(bool typed)
         departure.from_node_type = CB_NODE_SRC;
         departure.from_node = edge.to_node;
         departure.to_node_type = CB_NODE_DST;
-        departure.to_node = landing_node;
+        departure.to_node = anchor_node;
         departure.owns_dst = false;
     }
-    departure.owns_landing = false;
+    departure.owns_anchor = false;
     prefix.push_back(departure);
     mesh.finalize();
     const auto binding = mesh.store(requester, prefix);

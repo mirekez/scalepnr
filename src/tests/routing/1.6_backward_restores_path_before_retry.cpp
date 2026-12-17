@@ -20,17 +20,17 @@ void case16()
         const Coord from{x, sink.y}, to{x - 1, sink.y};
         for (int lane = 0; lane < lanes; ++lane)
         {
-            const int dst = to == sink || lane == 0 ? landing_node : lane_dst + lane;
-            const auto edge = mesh.jump(from, to, landing_node, dst, lane);
+            const int dst = to == sink || lane == 0 ? anchor_node : lane_dst + lane;
+            const auto edge = mesh.jump(from, to, anchor_node, dst, lane);
             for (int alternate = 1; alternate < lanes; ++alternate)
                 mesh.arc(from, CB_NODE_DST, lane_dst + alternate, CB_NODE_SRC, edge.jump);
         }
     }
-    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
     mesh.finalize();
 
     auto index = buildBackwardResolveIndex(mesh.device, sink, 14);
-    const RouteLandingOffsets anchors{{{&mesh.tile(arrival), landing_node}, 0}};
+    const RouteAnchorOffsets anchors{{{&mesh.tile(arrival), anchor_node}, 0}};
     const RouteEndpoints endpoints;
     TraceRouteBackward trace;
     trace.docking = &endpoints;

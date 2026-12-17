@@ -19,9 +19,9 @@ void case8124()
     mesh.packable(alternate);
     mesh.packable(new_sink);
     const auto existing = mesh.line({origin, sibling});
-    mesh.jump(sibling, new_sink, landing_node);
+    mesh.jump(sibling, new_sink, anchor_node);
     Route tail;
-    mesh.ground(tail, new_sink, landing_node);
+    mesh.ground(tail, new_sink, anchor_node);
     mesh.line({new_sink, origin});
     mesh.line({alternate, old_sink});
     mesh.line({old_sink, alternate});

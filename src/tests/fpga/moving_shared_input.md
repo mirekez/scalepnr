@@ -7,7 +7,7 @@ Shared control pins inspect the existing route's source and continuity.
 
 Build a source-connected data trunk and a reachable packed receiver.
 Install a separate receiver's complete control route at the new position.
-Use either a direct Grounding arc or a JOINT into the shared LOCAL.
+Use either a direct Landing arc or a JOINT into the shared LOCAL.
 Exercise typed LOCAL transit before the moved receiver is reached.
 Vary whether the only apparent control route is detached or foreign.
 Run the usual Destination Moving entry point.

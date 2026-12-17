@@ -16,7 +16,7 @@ void case851()
     const auto direct = mesh.line({driver, sink}, output_local, input_local, 1);
     mesh.finalize();
     mesh.store(task, prefix);
-    mesh.tile(retained).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.tile(retained).cb.dst_busy.nodes.setBit(anchor_node);
 
     auto &router = mesh.router;
     router.moving_stage = true;

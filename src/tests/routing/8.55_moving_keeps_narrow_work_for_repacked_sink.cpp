@@ -24,23 +24,23 @@ void case855()
     auto incumbent = connection(mesh, {1, 1}, {12, 1});
     Route occupied{mesh.pin(incumbent.from->coord, output_local, true),
                    mesh.jump(incumbent.from->coord, first_relay, output_local, 71, 7, true),
-                   mesh.jump(first_relay, sink_site, 71, landing_node, 9),
-                   mesh.jump(sink_site, incumbent.to->coord, landing_node, 72, 7)};
+                   mesh.jump(first_relay, sink_site, 71, anchor_node, 9),
+                   mesh.jump(sink_site, incumbent.to->coord, anchor_node, 72, 7)};
     mesh.ground(occupied, incumbent.to->coord, 72);
 
-    constexpr int decoy_arrival = 80, decoy_lanes = 6, decoy_grounding = 51, free_grounding = 72;
+    constexpr int decoy_arrival = 80, decoy_lanes = 6, decoy_landing = 51, free_landing = 72;
     for (int x = 3; x < 11; ++x)
         for (int input = 0; input < decoy_lanes; ++input)
             for (int output = 0; output < decoy_lanes; ++output)
                 mesh.jump({x, 4}, {x + 1, 4}, decoy_arrival + input, decoy_arrival + output, output + 1);
     for (int lane = 0; lane < decoy_lanes; ++lane)
-        mesh.jump({11, 4}, sink_site, decoy_arrival + lane, decoy_grounding, 8);
-    mesh.arc(sink_site, CB_NODE_DST, decoy_grounding, CB_NODE_LOCAL, secondary_local);
+        mesh.jump({11, 4}, sink_site, decoy_arrival + lane, decoy_landing, 8);
+    mesh.arc(sink_site, CB_NODE_DST, decoy_landing, CB_NODE_LOCAL, secondary_local);
     Route expected{mesh.pin(source, output_local, true),
-                   mesh.jump(source, {6, 5}, output_local, free_grounding, 8, true),
-                   mesh.jump({6, 5}, {10, 5}, free_grounding, free_grounding, 8),
-                   mesh.jump({10, 5}, sink_site, free_grounding, free_grounding, 8)};
-    mesh.ground(expected, sink_site, free_grounding, secondary_local);
+                   mesh.jump(source, {6, 5}, output_local, free_landing, 8, true),
+                   mesh.jump({6, 5}, {10, 5}, free_landing, free_landing, 8),
+                   mesh.jump({10, 5}, sink_site, free_landing, free_landing, 8)};
+    mesh.ground(expected, sink_site, free_landing, secondary_local);
     mesh.finalize();
     mesh.store(incumbent, occupied);
 
@@ -61,7 +61,7 @@ void case855()
     require(router.pending_route_todo.empty(), "the rejected route queued its incumbent");
     mesh.audit();
 }
-// Keep enough work in the five-Tile probe to reach a later Grounding after repacking a sink.
+// Keep enough work in the five-Tile probe to reach a later Landing after repacking a sink.
 // Called by runRoutingEngineRegression() for 8.55_moving_keeps_narrow_work_for_repacked_sink.
 
 } // namespace routing_engines

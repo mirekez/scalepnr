@@ -5,14 +5,14 @@ The fixture uses numeric Crossbar corridors 72 and 96 Tiles long.
 Each route has a leased Takeoff and a source-connected starting DST.
 The missing continuation ends at the mapped sink LOCAL.
 
-The open cases leave the source-reachable Grounding entry free.
+The open cases leave the source-reachable Landing entry free.
 The closed cases put a separate completed route on that entry.
 A free terminal entry on an isolated Tile cannot reach the prefix.
 
 An immediately cancelled call must preserve all routes and leases.
 Its stateful cancellation callback must be polled exactly once.
 The open cases must connect the complete physical corridor.
-The first hop and selected Grounding must form one continuous route.
+The first hop and selected Landing must form one continuous route.
 The closed cases must preserve the conflicting transit owner's route.
 Even a preview of a foreign cut would violate the GAP policy.
 

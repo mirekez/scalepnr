@@ -9,7 +9,7 @@ The existing trunk supplies the branch DST at Tile `(7,0)`.
 The numeric-first SRC belongs to a separate complete transit route.
 That exit goes east or takes a longer westward jump, depending on the mode.
 The short westward SRC lands at `(5,0)/DST59`.
-That landing can reach the moved input LOCAL.
+That anchor can reach the moved input LOCAL.
 `owner_908` occupies the short hop before Moving.
 Its arrival `DST71` has a bypass to the retained sink at `(1,0)/DST89`.
 The requesting branch cannot enter the bypass through its own branch DST.

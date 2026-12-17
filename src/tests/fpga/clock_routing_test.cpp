@@ -57,16 +57,16 @@ void runExactLocalIdentityRegression()
     // Reproduce the old parser alias: two exact wires shared one numeric stem.
     fork.rememberNodeName(fpga::CB_NODE_LOCAL, 7, "RST_LINE4_LOW");
     fork.rememberNodeName(fpga::CB_NODE_LOCAL, 7, "RST_LINE4_HIGH");
-    upper.rememberNodeName(fpga::CB_NODE_LOCAL, 9, "UVW_LANDING");
-    lower.rememberNodeName(fpga::CB_NODE_LOCAL, 11, "XYZ_LANDING");
+    upper.rememberNodeName(fpga::CB_NODE_LOCAL, 9, "UVW_ANCHOR");
+    lower.rememberNodeName(fpga::CB_NODE_LOCAL, 11, "XYZ_ANCHOR");
 
     device.deferred_cb_types.insert(fork.name);
     device.deferred_cb_types.insert(upper.name);
     device.deferred_cb_types.insert(lower.name);
     device.tileconn_rules.push_back(rule(
-        fork.name, "RST_LINE4_LOW", lower.name, "XYZ_LANDING", {0, 1}));
+        fork.name, "RST_LINE4_LOW", lower.name, "XYZ_ANCHOR", {0, 1}));
     device.tileconn_rules.push_back(rule(
-        fork.name, "RST_LINE4_HIGH", upper.name, "UVW_LANDING", {0, -2}));
+        fork.name, "RST_LINE4_HIGH", upper.name, "UVW_ANCHOR", {0, -2}));
     device.route_wire_graph[fork.name + "\nRST_LINE4_LOW"].push_back(
         fpga::RouteWireGraphEdge{fork.name, "RST_LINE4_HIGH", {0, 0}, false, true});
     device.route_wire_graph[fork.name + "\nRST_LINE4_HIGH"].push_back(
@@ -103,7 +103,7 @@ void runExactLocalIdentityRegression()
     }), "undeclared reverse intra-tile transition was invented");
 }
 
-void runExactLandingTileRegression()
+void runExactAnchorTileRegression()
 {
     fpga::Device device;
     fpga::CBType& source = addType(device, "AAA_ORIGIN_BOX");
@@ -124,11 +124,11 @@ void runExactLandingTileRegression()
         tile.cb_type = &device.cb_types[static_cast<size_t>(x)];
         tile.cb.type = tile.cb_type;
     }
-    // Reproduce the old bug: the physical landing redirects to a later matching route tile.
+    // Reproduce the old bug: the physical anchor redirects to a later matching route tile.
     device.tile_grid[1].cb_coord = device.tile_grid[2].coord;
 
     require(device.resolveLocalTargets(device.tile_grid[0], 3).empty(),
-        "local transition skipped its exact physical landing through route-tile redirection");
+        "local transition skipped its exact physical anchor through route-tile redirection");
 }
 
 void runDedicatedLocalTransitionRegression()
@@ -137,20 +137,20 @@ void runDedicatedLocalTransitionRegression()
     fpga::CBType& source = addType(device, "ABC_SOURCE_BOX");
     fpga::CBType& pass = addType(device, "DEF_PASS_BOX");
     fpga::CBType& clock = addType(device, "GHI_SPECIAL_BOX");
-    fpga::CBType& landing = addType(device, "JKL_LANDING_BOX");
+    fpga::CBType& anchor = addType(device, "JKL_ANCHOR_BOX");
     fpga::CBType& unrelated = addType(device, "MNO_UNRELATED_BOX");
     fpga::CBType& unrelated_pass = addType(device, "PQR_UNRELATED_PASS");
 
     source.rememberNodeName(fpga::CB_NODE_LOCAL, 11, "ABC_OUTPUT");
     clock.rememberNodeName(fpga::CB_NODE_LOCAL, 23, "GHI_INPUT");
     clock.rememberNodeName(fpga::CB_NODE_LOCAL, 29, "GHI_OUTPUT");
-    landing.rememberNodeName(fpga::CB_NODE_DST, 37, "JKL_DESTINATION");
+    anchor.rememberNodeName(fpga::CB_NODE_DST, 37, "JKL_DESTINATION");
     unrelated.rememberNodeName(fpga::CB_NODE_LOCAL, 41, "MNO_OUTPUT");
 
     device.deferred_cb_types.insert(clock.name);
     device.tileconn_rules.push_back(rule(source.name, "ABC_OUTPUT", pass.name, "DEF_LINK"));
     device.tileconn_rules.push_back(rule(pass.name, "DEF_LINK", clock.name, "GHI_INPUT"));
-    device.tileconn_rules.push_back(rule(clock.name, "GHI_OUTPUT", landing.name, "JKL_DESTINATION"));
+    device.tileconn_rules.push_back(rule(clock.name, "GHI_OUTPUT", anchor.name, "JKL_DESTINATION"));
     device.tileconn_rules.push_back(rule(
         unrelated.name, "MNO_OUTPUT", unrelated_pass.name, "PQR_LINK"));
 
@@ -168,13 +168,13 @@ void runDedicatedLocalTransitionRegression()
             && hasBit(source_targets.front().target_nodes, pass_local),
         "source local did not resolve numerically to the pass-through local");
 
-    const auto& landing_targets = clock.local_by_local[29];
-    require(landing_targets.size() == 1
-            && landing_targets.front().target_node_type == fpga::CB_NODE_DST
-            && hasBit(landing_targets.front().target_nodes, 37),
-        "dedicated local did not retain the landing node's destination role");
-    require(landing.nodeNum(fpga::CB_NODE_LOCAL, "JKL_DESTINATION") < 0,
-        "destination-role landing was duplicated as a local node");
+    const auto& anchor_targets = clock.local_by_local[29];
+    require(anchor_targets.size() == 1
+            && anchor_targets.front().target_node_type == fpga::CB_NODE_DST
+            && hasBit(anchor_targets.front().target_nodes, 37),
+        "dedicated local did not retain the anchor node's destination role");
+    require(anchor.nodeNum(fpga::CB_NODE_LOCAL, "JKL_DESTINATION") < 0,
+        "destination-role anchor was duplicated as a local node");
 
     device.grid_spec.size = {4, 1};
     device.size_width = 4;
@@ -211,6 +211,6 @@ int main()
 {
     runDedicatedLocalTransitionRegression();
     runExactLocalIdentityRegression();
-    runExactLandingTileRegression();
+    runExactAnchorTileRegression();
     return 0;
 }

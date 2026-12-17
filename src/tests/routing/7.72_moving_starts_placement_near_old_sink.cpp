@@ -18,11 +18,11 @@ void case772()
     const auto stable = mesh.task(*pending.net, *pending.from, other);
     const auto trunk = mesh.line({driver, far_branch, near_branch, sibling});
     Route far_route{trunk[0], trunk[1]};
-    far_route.push_back(mesh.jump(far_branch, far_placement, landing_node));
-    mesh.ground(far_route, far_placement, landing_node);
+    far_route.push_back(mesh.jump(far_branch, far_placement, anchor_node));
+    mesh.ground(far_route, far_placement, anchor_node);
     Route expected{trunk[0], trunk[1], trunk[2]};
-    expected.push_back(mesh.jump(near_branch, near_placement, landing_node));
-    mesh.ground(expected, near_placement, landing_node);
+    expected.push_back(mesh.jump(near_branch, near_placement, anchor_node));
+    mesh.ground(expected, near_placement, anchor_node);
     mesh.packable(far_placement);
     mesh.packable(near_placement);
     mesh.finalize();

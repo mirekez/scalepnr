@@ -39,7 +39,7 @@ void case738()
     auto task = connection(mesh, source, sink);
     task.from->outline.fixed = task.to->outline.fixed = true;
     const auto expected = mesh.line({source, right, {7, 3}, sink});
-    const auto first = mesh.jump(source, wrong, output_local, landing_node, 0, true);
+    const auto first = mesh.jump(source, wrong, output_local, anchor_node, 0, true);
     const auto wrong_owner = holdTakeoff(mesh, first, 0);
     const auto right_owner = holdTakeoff(mesh, expected[1], 9);
 
@@ -49,14 +49,14 @@ void case738()
         Coord{2, 6}, Coord{1, 6}, Coord{1, 7}, Coord{2, 7}, Coord{3, 7},
         Coord{4, 7}, Coord{5, 7}, Coord{6, 7},
     };
-    constexpr int alternate_landing = 33;
-    mesh.jump(wrong, corridor.front(), landing_node);
-    mesh.jump(wrong, corridor.front(), landing_node, alternate_landing, 1);
+    constexpr int alternate_anchor = 33;
+    mesh.jump(wrong, corridor.front(), anchor_node);
+    mesh.jump(wrong, corridor.front(), anchor_node, alternate_anchor, 1);
     for (size_t index = 1; index < corridor.size(); ++index)
-        for (int dst : {landing_node, alternate_landing})
+        for (int dst : {anchor_node, alternate_anchor})
         {
             mesh.jump(corridor[index - 1], corridor[index], dst);
-            mesh.jump(corridor[index - 1], corridor[index], dst, alternate_landing, 1);
+            mesh.jump(corridor[index - 1], corridor[index], dst, alternate_anchor, 1);
         }
     mesh.finalize();
 

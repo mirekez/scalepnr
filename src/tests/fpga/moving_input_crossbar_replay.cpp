@@ -101,7 +101,7 @@ void installMasks(Tile &tile, const LeaseMasks &bits)
 }
 
 // Read one counter from the production connection summary.
-// Used by ReplayMesh::replayPlacement for its search and Grounding counters.
+// Used by ReplayMesh::replayPlacement for its search and Landing counters.
 uint64_t traceCounter(std::string_view event, std::string_view label)
 {
     const auto position = event.find(label);
@@ -242,12 +242,12 @@ struct ReplayMesh
     {
         restoreBeforeProbe(sample["state"]);
         auto &takeoff = tileAt(coord(sample["takeoff"]));
-        auto &grounding = tileAt(coord(sample["grounding"]));
-        require(pnr::routeSquareDistance(takeoff.coord, grounding.coord) >
+        auto &landing = tileAt(coord(sample["landing"]));
+        require(pnr::routeSquareDistance(takeoff.coord, landing.coord) >
                     fpga::ROUTE_DIRECTION_SWITCH_DISTANCE,
                 "captured Takeoff must start outside the five-Tile handoff");
         const auto source_locals = mask(sample["takeoff"][2]);
-        const auto sink_locals = mask(sample["grounding"][2]);
+        const auto sink_locals = mask(sample["landing"][2]);
         const int sink_local = sink_locals.firstSetBit();
 
         Referable<rtl::Module> primitive;
@@ -279,8 +279,8 @@ struct ReplayMesh
         input.inst_ref.set(&sink);
         input.set(&output);
         // The snapshot includes the feedback driver's own packed input reservation.
-        auto reserved = grounding.input_local_reservations.find(sink_local);
-        require(reserved != grounding.input_local_reservations.end(),
+        auto reserved = landing.input_local_reservations.find(sink_local);
+        require(reserved != landing.input_local_reservations.end(),
                 "captured sink is missing its packed input reservation");
         reserved->second = &output;
 
@@ -294,14 +294,14 @@ struct ReplayMesh
             .from = &driver, .to = &sink, .net = &net,
             .from_port = "O", .to_port = "D", .net_name = net.name};
         require(device.routeTile(*driver.tile) == &takeoff &&
-                    device.routeTile(*sink.tile) == &grounding,
+                    device.routeTile(*sink.tile) == &landing,
                 "placed endpoint lost its captured routing Tile");
 
         const auto before = pnr::routeSearchCounts();
         const bool routed = pnr::route_detail::traceMovingConnection(router, task);
         const auto after = pnr::routeSearchCounts();
-        if (const auto reservation = grounding.input_local_reservations.find(sink_local);
-            reservation != grounding.input_local_reservations.end())
+        if (const auto reservation = landing.input_local_reservations.find(sink_local);
+            reservation != landing.input_local_reservations.end())
             reservation->second = nullptr;
         if (routed)
         {
@@ -309,7 +309,7 @@ struct ReplayMesh
             fpga::unrouteNet(net);
         }
 
-        // Read the existing engine summary to separate bounded Grounding from
+        // Read the existing engine summary to separate bounded Landing from
         // any independent full search counted by the forward trace.
         std::ostringstream decisions;
         router.dumpFailureDecisions(decisions);
@@ -321,7 +321,7 @@ struct ReplayMesh
         const auto event = tail.substr(0, tail.find('\n'));
         const auto forward = traceCounter(event, " forward_join=");
         const auto backward = traceCounter(event, " backward_join=");
-        const auto typed = traceCounter(event, " typed_grounding=");
+        const auto typed = traceCounter(event, " typed_landing=");
         const auto spent = [&](RouteSearchEngine engine)
         {
             const auto index = static_cast<size_t>(engine);
@@ -331,18 +331,18 @@ struct ReplayMesh
         require(traceCounter(event, " anchors=") == 2 &&
                     spent(RouteSearchEngine::moving_destination) > 2 &&
                     forward + backward > 0,
-                "Moving must map both Takeoffs and reach bounded Grounding");
+                "Moving must map both Takeoffs and reach bounded Landing");
         require(spent(RouteSearchEngine::forward_join) == forward &&
                     spent(RouteSearchEngine::backward_join) == backward + typed,
-                "forward transit performed full search outside production Grounding");
+                "forward transit performed full search outside production Landing");
     }
-    // Replay one placed connection and verify that all full-search work belongs to Grounding.
+    // Replay one placed connection and verify that all full-search work belongs to Landing.
     // Called by movingInputCrossbarReplay() for each captured placement.
 
 };
 }
 
-// Verify that the captured Moving placements use only bounded Grounding.
+// Verify that the captured Moving placements use only bounded Landing.
 // Used by the moving_test command dispatcher.
 // Each probe runs the router from its own captured state, so the checks run in sequence.
 void movingInputCrossbarReplay()

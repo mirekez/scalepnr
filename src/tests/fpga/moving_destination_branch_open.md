@@ -1,13 +1,13 @@
 # moving_destination_branch_open
 
 Verify Moving can branch before the end of a private unfinished prefix.
-An earlier landing reaches a new position while the old tail is unusable.
+An earlier anchor reaches a new position while the old tail is unusable.
 
 ## Fixture
 
 Install the numeric Takeoff and an owned private continuation.
 Leave the old terminal disconnected from the retained output.
-Give an earlier landing a separate departure toward a legal site.
+Give an earlier anchor a separate departure toward a legal site.
 Ground from the new arrival using two reachable JOINTs.
 Retain a mapped input LOCAL at the replacement position.
 Index the original route under its physical driver.

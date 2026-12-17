@@ -2,7 +2,7 @@
 
 Check that GAP Repair follows the shorter of two exits with the same angle.
 The gap starts at DST12 in Tile (10,2).
-The driver arrives through a retained prefix and the far DST20 keeps its Grounding.
+The driver arrives through a retained prefix and the far DST20 keeps its Landing.
 
 ## Fixture
 
@@ -18,7 +18,7 @@ The driver arrives through a retained prefix and the far DST20 keeps its Groundi
 - GAP decisions show traversal of SRC30 before the longer exit.
 - The completed binding contains the retained prefix and the two-jump bridge.
 - Repair reports exactly one GAP success and no source search.
-- The original Takeoff, suffix and Grounding leases stay registered.
+- The original Takeoff, suffix and Landing leases stay registered.
 - Teardown releases the binding and passes the ownership audit.
 
 Run with `ctest -R '^fpga.angle_source_length_priority$'`.

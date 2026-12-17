@@ -56,7 +56,7 @@ static void checkRemoteFanoutTakeoff(bool held_trunk_input)
         return event.contains("CONNECTION_BEGIN phase=retained_tree");
     }), "the placed Fanout traced the retained tree deeply before checking the wider Takeoff");
     require(work(Engine::moving_trunk) - wider_before <= 2 * full_search_states_per_hop,
-            "the remote Takeoff exceeded the placed driver's Grounding allowance");
+            "the remote Takeoff exceeded the placed driver's Landing allowance");
     require(request.from->coord == driver && request.to->coord == sink && router.route_stats.preempt_success == 0,
             "the free remote Takeoff moved an endpoint or displaced an owner");
     expectPath(mesh.route(request), expected);

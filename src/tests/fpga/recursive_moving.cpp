@@ -71,7 +71,7 @@ struct RecursiveMovingFixture {
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "departure_" + std::to_string(src));
     tile(y).cb_type->rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
     fpga::Wire wire; wire.from={x,0}; wire.to={y,0}; wire.local=local;
-    wire.jump=src; wire.dst=dst; wire.pos=takeoff?0:1; wire.owns_landing=true;
+    wire.jump=src; wire.dst=dst; wire.pos=takeoff?0:1; wire.owns_anchor=true;
     return wire;
   }
   fpga::Wire terminal(int x, int dst, int local) {

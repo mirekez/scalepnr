@@ -6,7 +6,7 @@
 namespace routing_engines
 {
 
-static std::uint64_t routeDirectMovedInput(bool typed_grounding)
+static std::uint64_t routeDirectMovedInput(bool typed_landing)
 {
     using namespace fpga;
     Mesh mesh;
@@ -16,15 +16,15 @@ static std::uint64_t routeDirectMovedInput(bool typed_grounding)
     task.to->outline.fixed = true;
     mesh.packable(selected);
     Route expected{mesh.pin(selected, output_local, true),
-                   mesh.jump(selected, sink, output_local, landing_node, 0, true)};
-    if (typed_grounding)
+                   mesh.jump(selected, sink, output_local, anchor_node, 0, true)};
+    if (typed_landing)
     {
-        mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+        mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, relay);
         mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_LOCAL, input_local);
         expected.push_back(mesh.pin(sink, input_local, false));
     }
     else
-        mesh.ground(expected, sink, landing_node);
+        mesh.ground(expected, sink, anchor_node);
 
     mesh.finalize();
     const auto before = work(Engine::moving_trunk);
@@ -34,20 +34,20 @@ static std::uint64_t routeDirectMovedInput(bool typed_grounding)
     const auto states = work(Engine::moving_trunk) - before;
     require(task.from->coord == selected && task.to->coord == sink, "driver Moving chose a different placement");
     expectPath(mesh.route(task), expected);
-    if (typed_grounding)
-        require(mesh.tile(sink).cb.local_busy.nodes.testBit(relay), "the typed Grounding lost its LOCAL relay");
+    if (typed_landing)
+        require(mesh.tile(sink).cb.local_busy.nodes.testBit(relay), "the typed Landing lost its LOCAL relay");
     mesh.audit();
     return states;
 }
 // Move a driver to the only usable Takeoff and count the route-search work at that placement.
-// Called by case868() to compare compact Grounding with a typed LOCAL relay.
+// Called by case868() to compare compact Landing with a typed LOCAL relay.
 
 void case868()
 {
     using namespace fpga;
     const auto compact_states = routeDirectMovedInput(false);
     require(routeDirectMovedInput(true) == compact_states,
-            "Moving retraced a proved direct route after typed Grounding");
+            "Moving retraced a proved direct route after typed Landing");
 
     Mesh mesh(28, 16);
     constexpr Coord original{6, 5}, selected{24, 1}, sink{8, 10}, relay{19, 9};

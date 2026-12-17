@@ -9,12 +9,12 @@ void case59()
     Mesh mesh;
     constexpr Coord origin{4, 4};
     constexpr int blocked_joint = 70, free_joint = 71;
-    const auto direct = mesh.jump(origin, {5, 4}, landing_node);
+    const auto direct = mesh.jump(origin, {5, 4}, anchor_node);
     const auto blocked = mesh.jump(origin, {5, 4}, output_local, 81, 1, true);
     const auto free = mesh.jump(origin, {6, 4}, output_local, 82, 2, true);
-    mesh.arc(origin, CB_NODE_DST, landing_node, CB_NODE_JOINT, blocked_joint);
+    mesh.arc(origin, CB_NODE_DST, anchor_node, CB_NODE_JOINT, blocked_joint);
     mesh.arc(origin, CB_NODE_JOINT, blocked_joint, CB_NODE_SRC, blocked.jump);
-    mesh.arc(origin, CB_NODE_DST, landing_node, CB_NODE_JOINT, free_joint);
+    mesh.arc(origin, CB_NODE_DST, anchor_node, CB_NODE_JOINT, free_joint);
     mesh.arc(origin, CB_NODE_JOINT, free_joint, CB_NODE_SRC, free.jump);
     mesh.arc(blocked.to, CB_NODE_DST, blocked.dst, CB_NODE_LOCAL, input_local);
     mesh.arc(free.to, CB_NODE_DST, free.dst, CB_NODE_LOCAL, input_local);
@@ -47,7 +47,7 @@ void case59()
     };
     // Refuse the direct continuation and accept only the free bridged exit.
     // Called by fastSearch() after it selects an eligible departure.
-    const bool routed = pnr::fastSearch(*tile.cb_type, {1, 0}, CB_NODE_DST, landing_node, {}, {}, tile.cb.src_busy.nodes,
+    const bool routed = pnr::fastSearch(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
                 trace, [] { return false; }, pnr::CrossbarTransit::all, [] { return false; },
                 physical_exit_available);
     require(routed, "the later eligible exit was not searched (inspected=" +

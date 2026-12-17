@@ -24,5 +24,5 @@ Verify Moving Trunks can complete a moved register's CE through a long resolved 
 
 ## History
 
-- Captured a long resolved LOCAL Grounding after a register move.
+- Captured a long resolved LOCAL Landing after a register move.
 - Moved the unrelated D relay from x16 to x20 to respect the fixed endpoint bound.

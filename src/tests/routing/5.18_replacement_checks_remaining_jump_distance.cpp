@@ -9,19 +9,19 @@ void case518()
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(10, 10);
-    constexpr Coord driver{7, 8}, branch{8, 8}, first_landing{8, 6}, sink{8, 0};
+    constexpr Coord driver{7, 8}, branch{8, 8}, first_anchor{8, 6}, sink{8, 0};
     constexpr Coord requester{7, 6};
     auto victim = connection(mesh, driver, sink);
-    auto request = connection(mesh, requester, first_landing);
-    const auto original = mesh.line({driver, branch, first_landing, {8, 4}, {8, 2}, sink});
+    auto request = connection(mesh, requester, first_anchor);
+    const auto original = mesh.line({driver, branch, first_anchor, {8, 4}, {8, 2}, sink});
     auto replacement = mesh.line({driver, branch, {9, 6}, {9, 4}, {9, 2}, sink}, output_local, input_local, 1);
     replacement[1] = original[1];
-    const auto requested = mesh.line({requester, first_landing});
+    const auto requested = mesh.line({requester, first_anchor});
 
     constexpr int first_lane = 100, lanes = 12;
     for (int lane = 0; lane < lanes; ++lane)
     {
-        mesh.jump(branch, {8, 7}, landing_node, first_lane + lane, lane);
+        mesh.jump(branch, {8, 7}, anchor_node, first_lane + lane, lane);
         for (int y = 7; y > 1; --y)
         {
             const auto edge = mesh.jump({8, y}, {8, y - 1}, first_lane, first_lane + lane, lane);
@@ -40,7 +40,7 @@ void case518()
     require(mesh.device.maximum_jump_span.y == 2,
             "the fixture must have two Tiles as the maximum vertical JUMP");
     const RouteReplacementBudget budget(256);
-    const std::vector<RouteCutNode> cuts{{first_landing, CB_NODE_DST, landing_node}};
+    const std::vector<RouteCutNode> cuts{{first_anchor, CB_NODE_DST, anchor_node}};
     require(router.replacePreemptedRoutes(request, cuts, requested),
             "short departures spent the replacement work on impossible remaining distance");
     mesh.store(request, requested);

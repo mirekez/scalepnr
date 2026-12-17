@@ -23,18 +23,18 @@ void checkPlacedFanoutSource(bool source_reachable, int takeoff_local = output_l
     driver_tile.tile_type->pin_map.output_nodes[
         driver_tile.getNodeNum("LUT6", "O", request.from->pos)].setBit(takeoff_local);
     Route alternate{mesh.pin(driver, takeoff_local, true),
-                    mesh.jump(driver, takeoff, takeoff_local, landing_node, 2, true),
-                    mesh.jump(takeoff, relay, landing_node)};
+                    mesh.jump(driver, takeoff, takeoff_local, anchor_node, 2, true),
+                    mesh.jump(takeoff, relay, anchor_node)};
     if (source_reachable)
     {
-        alternate.push_back(mesh.jump(relay, sink, landing_node));
-        mesh.ground(alternate, sink, landing_node);
+        alternate.push_back(mesh.jump(relay, sink, anchor_node));
+        mesh.ground(alternate, sink, anchor_node);
     }
     else
     {
-        mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 100);
-        mesh.jump(isolated, sink, output_local, landing_node, 4, true);
-        mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+        mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, 100);
+        mesh.jump(isolated, sink, output_local, anchor_node, 4, true);
+        mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
     }
     mesh.finalize();
     mesh.store(trunk_task, trunk);
@@ -47,7 +47,7 @@ void checkPlacedFanoutSource(bool source_reachable, int takeoff_local = output_l
     {
         return event.contains("CONNECTION_BEGIN phase=source_exit");
     });
-    // Record whether Moving searched from the fixed driver after testing Grounding.
+    // Record whether Moving searched from the fixed driver after testing Landing.
     // Called by any_of() for the request's recorded connection events.
     const bool source_traced_backward = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {

@@ -166,7 +166,7 @@ void RouteDiagnostic::state(size_t cursor, long long parent,
     *decisions << '\n';
 }
 
-// Record the search state at which Grounding succeeded.
+// Record the search state at which Landing succeeded.
 // Called by TraceRouteForward::finishApproach(), TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 void RouteDiagnostic::grounded(size_t cursor, bool local)
 {
@@ -546,7 +546,7 @@ void RouteDiagnostic::source_outcomes(Step &step, fpga::Tile &tile,
                                   : !choice.free        ? "blocked_before_jump"
                                   : choice.targets == 0 ? "no_targets"
                                   : choice.descents == 0
-                                      ? "no_free_landing"
+                                      ? "no_free_anchor"
                                       : "descended_then_failed";
             line << choice.src << ':' << outcome
                  << "/topology_missing=" << choice.missing_topology

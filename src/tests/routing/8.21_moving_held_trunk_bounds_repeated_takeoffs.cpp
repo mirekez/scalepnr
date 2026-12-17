@@ -24,7 +24,7 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
         for (int from = 0; from < 4; ++from)
             for (int to = 0; to < 4; ++to)
                 mesh.jump(lane_path[hop - 1], lane_path[hop], 70 + from, 70 + to, to);
-    // Every lane reaches the same Crossbar four times before it can enter a Grounding route.
+    // Every lane reaches the same Crossbar four times before it can enter a Landing route.
     constexpr Coord repeated{10, 7};
     constexpr std::array turns{Coord{10, 8}, Coord{11, 7}, Coord{10, 6}};
     constexpr int first_visit = 90;
@@ -88,7 +88,7 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
             "the failed held proof changed endpoint placements or queued work");
     mesh.audit();
 }
-// Check the work limit with Grounding that exceeds the Tile visit limit and with a later free Takeoff.
+// Check the work limit with Landing that exceeds the Tile visit limit and with a later free Takeoff.
 // Called by case821() for the two endpoint fixtures.
 // The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
 
@@ -147,7 +147,7 @@ static void checkHeldTakeoffAfterReplacementRejection()
 // Try the next complete held route after the first Takeoff's owner cannot be rerouted.
 // Called by case821() for two occupied Takeoffs with different replacement results.
 
-static void checkHeldGroundingTriesDifferentCuts(bool occupied_takeoff)
+static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
 {
     using namespace fpga;
     Mesh mesh;
@@ -164,16 +164,16 @@ static void checkHeldGroundingTriesDifferentCuts(bool occupied_takeoff)
         wanted.push_back(mesh.jump(driver, common_arrival, output_local, common_dst, 0, true));
     for (const Coord relay : {Coord{4, 4}, Coord{4, 5}})
     {
-        mesh.jump(departure, relay, departure_node, landing_node, 0, !occupied_takeoff);
-        Route alternative{mesh.jump(relay, sink, landing_node, blocked_dst)};
+        mesh.jump(departure, relay, departure_node, anchor_node, 0, !occupied_takeoff);
+        Route alternative{mesh.jump(relay, sink, anchor_node, blocked_dst)};
         mesh.ground(alternative, sink, blocked_dst, input_local, blocked_joint);
     }
     wanted.push_back(mesh.jump(departure, sink, departure_node, reachable_dst, 0, !occupied_takeoff));
     mesh.ground(wanted, sink, reachable_dst, input_local, replaceable_joint);
 
-    auto &blocked_driver = mesh.cell(blocked_owner, "blocked_grounding_driver", {{"O", true}});
-    auto &first_load = mesh.cell(sink, "blocked_grounding_input", {{"I1", false}});
-    auto &first_net = mesh.net(blocked_driver, "O", first_load, "I1", "blocked_grounding_owner");
+    auto &blocked_driver = mesh.cell(blocked_owner, "blocked_landing_driver", {{"O", true}});
+    auto &first_load = mesh.cell(sink, "blocked_landing_input", {{"I1", false}});
+    auto &first_net = mesh.net(blocked_driver, "O", first_load, "I1", "blocked_landing_owner");
     const auto first = mesh.task(first_net, blocked_driver, first_load, "I1");
     Route first_route{mesh.pin(blocked_owner, output_local, true),
                       mesh.jump(blocked_owner, sink, output_local, blocked_owner_dst, 0, true)};
@@ -183,10 +183,10 @@ static void checkHeldGroundingTriesDifferentCuts(bool occupied_takeoff)
     mesh.jump(disconnected, sink, disconnected_local, disconnected_dst, 0, true);
     mesh.arc(sink, CB_NODE_DST, disconnected_dst, CB_NODE_LOCAL, secondary_local);
 
-    auto &replaceable_driver = mesh.cell(replaceable_owner, "replaceable_grounding_driver", {{"O", true}});
-    auto &second_load = mesh.cell(sink, "replaceable_grounding_input", {{"I2", false}});
+    auto &replaceable_driver = mesh.cell(replaceable_owner, "replaceable_landing_driver", {{"O", true}});
+    auto &second_load = mesh.cell(sink, "replaceable_landing_input", {{"I2", false}});
     mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I2", 3}].setBit(third_input);
-    auto &second_net = mesh.net(replaceable_driver, "O", second_load, "I2", "replaceable_grounding_owner");
+    auto &second_net = mesh.net(replaceable_driver, "O", second_load, "I2", "replaceable_landing_owner");
     const auto second = mesh.task(second_net, replaceable_driver, second_load, "I2");
     Route second_route{mesh.pin(replaceable_owner, output_local, true),
                        mesh.jump(replaceable_owner, sink, output_local, replaceable_owner_dst, 0, true)};
@@ -207,15 +207,15 @@ static void checkHeldGroundingTriesDifferentCuts(bool occupied_takeoff)
     std::string reason;
     const bool complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr,
         nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
-    require(complete, "held endpoints could not try the other occupied Grounding: " + reason);
+    require(complete, "held endpoints could not try the other occupied Landing: " + reason);
     const auto failed_proofs = std::ranges::count_if(router.failure_decisions, [&](const auto &entry)
     {
         return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
-               entry.contains("occupied_grounding=true") &&
+               entry.contains("occupied_landing=true") &&
                entry.contains(occupied_takeoff ? "occupied_takeoff=true" : "occupied_takeoff=false");
     });
     require(failed_proofs == 1, "tried " + std::to_string(failed_proofs) +
-            " rejected approaches before checking the other occupied Grounding");
+            " rejected approaches before checking the other occupied Landing");
     expectPath(mesh.route(task), wanted);
     expectPath(mesh.route(first), first_route);
     expectPath(mesh.route(second), alternate);
@@ -223,7 +223,7 @@ static void checkHeldGroundingTriesDifferentCuts(bool occupied_takeoff)
         expectPath(mesh.route(takeoff_owner->task), takeoff_owner->bypass);
     mesh.audit();
 }
-// Check another occupied Grounding before retrying an approach to the rejected cut.
+// Check another occupied Landing before retrying an approach to the rejected cut.
 // Called by case821() with held endpoints and with free or occupied Takeoff.
 
 void case821()
@@ -231,8 +231,8 @@ void case821()
     checkHeldTakeoffAllowance(false);
     checkHeldTakeoffAllowance(true);
     checkHeldTakeoffAfterReplacementRejection();
-    checkHeldGroundingTriesDifferentCuts(false);
-    checkHeldGroundingTriesDifferentCuts(true);
+    checkHeldLandingTriesDifferentCuts(false);
+    checkHeldLandingTriesDifferentCuts(true);
 }
 // Run the bounded and reachable held-driver controls.
 // Called by runRoutingEngineRegression() for 8.21_moving_held_trunk_bounds_repeated_takeoffs.

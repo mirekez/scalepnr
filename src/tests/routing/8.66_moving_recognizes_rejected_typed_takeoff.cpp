@@ -15,9 +15,9 @@ void case866()
     constexpr int takeoff_joint = 61, takeoff_relay = 62;
     mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, takeoff_joint);
     mesh.arc(driver, CB_NODE_JOINT, takeoff_joint, CB_NODE_LOCAL, takeoff_relay);
-    Route expected{mesh.jump(driver, relay, takeoff_relay, landing_node, 0, true),
-                   mesh.jump(relay, sink, landing_node)};
-    mesh.ground(expected, sink, landing_node);
+    Route expected{mesh.jump(driver, relay, takeoff_relay, anchor_node, 0, true),
+                   mesh.jump(relay, sink, anchor_node)};
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);

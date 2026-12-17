@@ -1475,7 +1475,7 @@
     [2,5,10,5,10,-1,-1,-1,-1,-1,-1,-1,0,78,0,117],
     [1,5,10,5,10,117,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
   ],
-  "search": {"target":[5,10],"hint":[6,8],"index":[6,10,25],"work":520017,"expand":32768,"held":0,"wider":0,"occupied":0,"blocked":1,"grounding":0,"bound":0,"hops":18446744073709551615,"shallow":0,"depth":0,"takeofflimit":2000,"overshoot":5,"held_work":65536,"retracing_free":0,"takeoffs":[[5,8,[155,163]]],"sink":[117],"reserved":[]},
+  "search": {"target":[5,10],"hint":[6,8],"index":[6,10,25],"work":520017,"expand":32768,"held":0,"wider":0,"occupied":0,"blocked":1,"landing":0,"bound":0,"hops":18446744073709551615,"shallow":0,"depth":0,"takeofflimit":2000,"overshoot":5,"held_work":65536,"retracing_free":0,"takeoffs":[[5,8,[155,163]]],"sink":[117],"reserved":[]},
   "jump_layout": [1,24,7],
   "incoming_locals": [
     [0,6,0,24,[[0,6,6],[0,6,5],[0,6,7],[0,6,0],[0,6,1],[0,6,2],[0,6,3],[0,6,4],[0,6,16],[0,6,17],[0,6,18],[0,6,19],[0,6,20],[0,6,21],[0,6,22],[0,6,23],[0,7,71]]],

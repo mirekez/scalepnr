@@ -25,4 +25,4 @@ Checks
 
 History
 
-- Matched the landing checks to the actual surviving binding.
+- Matched the anchor checks to the actual surviving binding.

@@ -325,8 +325,8 @@ void free_output_checks_mask_direct_and_joint_exits()
 
 void fanout_branch_selection_skips_saturated_points()
 {
-    // Reproduce a routed trunk whose final landing is saturated while earlier
-    // trunk and sibling landings still have usable exits.
+    // Reproduce a routed trunk whose final anchor is saturated while earlier
+    // trunk and sibling anchors still have usable exits.
     const std::vector<int> free_exits = {4, 1, 0, 2, 0};
     std::vector<size_t> preferred;
     std::vector<size_t> fallbacks;
@@ -345,9 +345,9 @@ void fanout_branch_selection_skips_saturated_points()
     // Check: all usable trunk/sibling points remain available as fallbacks.
     require(fallbacks == (std::vector<size_t>{0, 1, 3}),
         "Fanout discarded a usable trunk or sibling fallback");
-    // Check: the saturated final trunk landing is never selected as fallback.
+    // Check: the saturated final trunk anchor is never selected as fallback.
     require(std::find(fallbacks.begin(), fallbacks.end(), 4) == fallbacks.end(),
-        "Fanout selected the saturated final trunk landing");
+        "Fanout selected the saturated final trunk anchor");
 }
 
 void fanout_branch_selection_scans_trunk_before_siblings()
@@ -1171,7 +1171,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(!pnr::endpointRouteTileMatches(Coord{10, 11}, Coord{9, 11}, Coord{8, 11}),
         "unrelated transit tile was classified as an endpoint crossbar");
 
-    // Check: the selected Moving focus may use takeoff or grounding preemption,
+    // Check: the selected Moving focus may use takeoff or landing preemption,
     // while background Moving repair cannot disturb unrelated route trees.
     require(pnr::canPreemptDuringFocusedMove(true, true),
         "Moving blocked transit preemption for its active focus");
@@ -1582,7 +1582,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(!pnr::transitPreemptionEnabled(true, true, false),
         "Fanout free-path phase still enabled transit preemption");
     require(pnr::transitPreemptionEnabled(true, true, true),
-        "Fanout grounding did not enable requested transit preemption");
+        "Fanout landing did not enable requested transit preemption");
     require(pnr::transitPreemptionEnabled(true, false, false),
         "Generic routing inherited the Fanout preemption restriction");
     require(!pnr::transitPreemptionEnabled(false, false, true),
@@ -2766,7 +2766,7 @@ void unroute_net_clears_multifragment_route_state()
         "sink routedNets kept unrouted net");
 }
 
-void grounding_preemption_route_tree_unroute_frees_terminal_masks()
+void landing_preemption_route_tree_unroute_frees_terminal_masks()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(3, 2);
     fpga::Tile& source = *tiles[0];
@@ -2776,7 +2776,7 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
     fpga::Tile& target1 = *tiles[5];
 
     Referable<rtl::Net> net;
-    net.name = "grounding_preemption_tree";
+    net.name = "landing_preemption_tree";
     rtl::Inst driver;
     rtl::Inst sink0;
     rtl::Inst sink1;
@@ -2849,52 +2849,52 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
     source.cb.src_deadend.nodes |= bit(12);
     source.cb.src_deadend.nodes |= bit(14);
 
-    fpga::attachNetRoute(net, driver, 0, &driver, &sink0, "O", "I", "grounding_preemption_tree_0");
-    fpga::attachNetRoute(net, driver, 1, &driver, &sink1, "O", "I", "grounding_preemption_tree_1");
+    fpga::attachNetRoute(net, driver, 0, &driver, &sink0, "O", "I", "landing_preemption_tree_0");
+    fpga::attachNetRoute(net, driver, 1, &driver, &sink1, "O", "I", "landing_preemption_tree_1");
     fpga::registerNetRouteTiles(net, route0);
     fpga::registerNetRouteTiles(net, route1);
-    require(net.routes.size() == 2, "grounding preemption tree setup did not register two bindings");
+    require(net.routes.size() == 2, "landing preemption tree setup did not register two bindings");
     require(!source.routedNets.empty() && !target0.routedNets.empty() && !target1.routedNets.empty(),
-        "grounding preemption tree setup did not register route tiles");
+        "landing preemption tree setup did not register route tiles");
 
-    require(fpga::unrouteNetRouteTree(net, {0, 1}), "grounding preemption route-tree unroute returned false");
+    require(fpga::unrouteNetRouteTree(net, {0, 1}), "landing preemption route-tree unroute returned false");
 
     // Check: source-tree unroute frees both source locals and both outgoing takeoff nodes.
-    require(!isSet(source.cb.local_busy.nodes, 80), "grounding preemption left first source local leased");
-    require(!isSet(source.cb.local_busy.nodes, 81), "grounding preemption left second source local leased");
-    require(!isSet(source.cb.src_busy.nodes, 12), "grounding preemption left first source exit leased");
-    require(!isSet(source.cb.src_busy.nodes, 14), "grounding preemption left second source exit leased");
+    require(!isSet(source.cb.local_busy.nodes, 80), "landing preemption left first source local leased");
+    require(!isSet(source.cb.local_busy.nodes, 81), "landing preemption left second source local leased");
+    require(!isSet(source.cb.src_busy.nodes, 12), "landing preemption left first source exit leased");
+    require(!isSet(source.cb.src_busy.nodes, 14), "landing preemption left second source exit leased");
     // Check: sticky deadend learning remains after preemption cleanup.
-    require(isSet(source.cb.src_deadend.nodes, 12), "grounding preemption cleared first sticky deadend");
-    require(isSet(source.cb.src_deadend.nodes, 14), "grounding preemption cleared second sticky deadend");
+    require(isSet(source.cb.src_deadend.nodes, 12), "landing preemption cleared first sticky deadend");
+    require(isSet(source.cb.src_deadend.nodes, 14), "landing preemption cleared second sticky deadend");
     // Check: transit nodes from every preempted branch are fully freed.
-    require(!isSet(transit0.cb.dst_busy.nodes, 30), "grounding preemption left first transit dst leased");
-    require(!isSet(transit0.cb.src_busy.nodes, 13), "grounding preemption left first transit src leased");
-    require(!isSet(transit0.cb.joint_busy.nodes, 5), "grounding preemption left first transit joint leased");
-    require(!isSet(transit1.cb.dst_busy.nodes, 32), "grounding preemption left second transit dst leased");
-    require(!isSet(transit1.cb.src_busy.nodes, 15), "grounding preemption left second transit src leased");
-    require(!isSet(transit1.cb.joint_busy.nodes, 7), "grounding preemption left second transit joint leased");
-    // Check: final destination entries and resource pin leases are released for grounding preemption victims.
-    require(!isSet(target0.cb.dst_busy.nodes, 31), "grounding preemption left first target dst leased");
-    require(!isSet(target0.cb.joint_busy.nodes, 6), "grounding preemption left first target joint leased");
-    require(!isSet(target0.cb.local_busy.nodes, 90), "grounding preemption left first target pin local leased");
-    require(!isSet(target0.pin_state.leased_nodes, 90), "grounding preemption left first target pin_state leased");
-    require(!isSet(target1.cb.dst_busy.nodes, 33), "grounding preemption left second target dst leased");
-    require(!isSet(target1.cb.joint_busy.nodes, 8), "grounding preemption left second target joint leased");
-    require(!isSet(target1.cb.local_busy.nodes, 91), "grounding preemption left second target pin local leased");
-    require(!isSet(target1.pin_state.leased_nodes, 91), "grounding preemption left second target pin_state leased");
+    require(!isSet(transit0.cb.dst_busy.nodes, 30), "landing preemption left first transit dst leased");
+    require(!isSet(transit0.cb.src_busy.nodes, 13), "landing preemption left first transit src leased");
+    require(!isSet(transit0.cb.joint_busy.nodes, 5), "landing preemption left first transit joint leased");
+    require(!isSet(transit1.cb.dst_busy.nodes, 32), "landing preemption left second transit dst leased");
+    require(!isSet(transit1.cb.src_busy.nodes, 15), "landing preemption left second transit src leased");
+    require(!isSet(transit1.cb.joint_busy.nodes, 7), "landing preemption left second transit joint leased");
+    // Check: final destination entries and resource pin leases are released for landing preemption victims.
+    require(!isSet(target0.cb.dst_busy.nodes, 31), "landing preemption left first target dst leased");
+    require(!isSet(target0.cb.joint_busy.nodes, 6), "landing preemption left first target joint leased");
+    require(!isSet(target0.cb.local_busy.nodes, 90), "landing preemption left first target pin local leased");
+    require(!isSet(target0.pin_state.leased_nodes, 90), "landing preemption left first target pin_state leased");
+    require(!isSet(target1.cb.dst_busy.nodes, 33), "landing preemption left second target dst leased");
+    require(!isSet(target1.cb.joint_busy.nodes, 8), "landing preemption left second target joint leased");
+    require(!isSet(target1.cb.local_busy.nodes, 91), "landing preemption left second target pin local leased");
+    require(!isSet(target1.pin_state.leased_nodes, 91), "landing preemption left second target pin_state leased");
     // Check: selected source-tree route vectors and tile route references are removed atomically.
-    require(route0.empty() && route1.empty(), "grounding preemption route tree did not clear route vectors");
+    require(route0.empty() && route1.empty(), "landing preemption route tree did not clear route vectors");
     require(std::all_of(source.routedNets.begin(), source.routedNets.end(), [](const Ref<rtl::Net>& ref) { return !ref.peer; }),
-        "grounding preemption left source routedNets reference");
+        "landing preemption left source routedNets reference");
     require(std::all_of(transit0.routedNets.begin(), transit0.routedNets.end(), [](const Ref<rtl::Net>& ref) { return !ref.peer; }),
-        "grounding preemption left first transit routedNets reference");
+        "landing preemption left first transit routedNets reference");
     require(std::all_of(transit1.routedNets.begin(), transit1.routedNets.end(), [](const Ref<rtl::Net>& ref) { return !ref.peer; }),
-        "grounding preemption left second transit routedNets reference");
+        "landing preemption left second transit routedNets reference");
     require(std::all_of(target0.routedNets.begin(), target0.routedNets.end(), [](const Ref<rtl::Net>& ref) { return !ref.peer; }),
-        "grounding preemption left first target routedNets reference");
+        "landing preemption left first target routedNets reference");
     require(std::all_of(target1.routedNets.begin(), target1.routedNets.end(), [](const Ref<rtl::Net>& ref) { return !ref.peer; }),
-        "grounding preemption left second target routedNets reference");
+        "landing preemption left second target routedNets reference");
 }
 
 void remote_endpoints_require_crossbar_fabric()
@@ -3012,7 +3012,7 @@ void blocked_fanout_backstep_releases_only_last_private_hop()
     shared.jump = 11;
     shared.dst = 20;
     shared.shared = true;
-    shared.owns_landing = false;
+    shared.owns_anchor = false;
 
     fpga::Wire parent = shared;
     parent.from = tiles[1]->coord;
@@ -3022,7 +3022,7 @@ void blocked_fanout_backstep_releases_only_last_private_hop()
     parent.dst = 30;
     parent.shared = false;
     // The outgoing fragment from Tile 2 owns that Tile's incoming DST.
-    parent.owns_landing = false;
+    parent.owns_anchor = false;
 
     fpga::Wire blocked = parent;
     blocked.from = tiles[2]->coord;
@@ -3030,7 +3030,7 @@ void blocked_fanout_backstep_releases_only_last_private_hop()
     blocked.local = 30;
     blocked.jump = 31;
     blocked.dst = 40;
-    blocked.owns_landing = true;
+    blocked.owns_anchor = true;
     sink.wires.push_back({shared, parent, blocked});
     fpga::attachNetRoute(net, sink, 0, &driver, &sink, "OUT", "IN",
                          "blocked_fanout");
@@ -3043,31 +3043,31 @@ void blocked_fanout_backstep_releases_only_last_private_hop()
 
     require(fpga::unrouteLastRouteStep(net, 0),
         "blocked Fanout backstep did not release its last private hop");
-    // The preceding Tile keeps its private exit and describes the unleased landing.
+    // The preceding Tile keeps its private exit and describes the unleased anchor.
     require(sink.wires[0].size() == 2 && sink.wires[0][0].shared
-            && !sink.wires[0][1].shared && !sink.wires[0][1].owns_landing
-            && sink.wires[0][1].landing_unrouted && sink.wires[0][1].dst == 30
+            && !sink.wires[0][1].shared && !sink.wires[0][1].owns_anchor
+            && sink.wires[0][1].anchor_unrouted && sink.wires[0][1].dst == 30
             && isSet(tiles[1]->cb.src_busy.nodes, 21),
         "blocked Fanout backstep damaged its shared trunk or private parent");
-    // Both the removed Tile and the final landing are free for another route.
+    // Both the removed Tile and the final anchor are free for another route.
     require(!isSet(tiles[2]->cb.dst_busy.nodes, 30)
             && !isSet(tiles[2]->cb.src_busy.nodes, 31)
             && !isSet(tiles[3]->cb.dst_busy.nodes, 40),
         "blocked Fanout backstep retained its failed final-hop leases");
     auto owners = fpga::findNetOwnersByNode(*tiles[2], fpga::CB_NODE_DST, 30);
-    require(owners.empty(), "backstepped prefix still owns the unrouted landing");
+    require(owners.empty(), "backstepped prefix still owns the unrouted anchor");
     std::ostringstream audit_log;
     auto audit = fpga::auditTileCongestion(*tiles[2], audit_log, {&net});
     require(audit.missing_leases == 0 && audit.orphan_leases == 0,
         "backstepped prefix failed congestion audit");
-    // Mislabel the landing as routed to verify the audit detects a missing lease.
-    sink.wires[0].back().landing_unrouted = false;
+    // Mislabel the anchor as routed to verify the audit detects a missing lease.
+    sink.wires[0].back().anchor_unrouted = false;
     audit = fpga::auditTileCongestion(*tiles[2], audit_log, {&net});
     require(audit.missing_leases == 1,
-        "congestion audit missed a dangling unfinished-route landing");
-    sink.wires[0].back().landing_unrouted = true;
+        "congestion audit missed a dangling unfinished-route anchor");
+    sink.wires[0].back().anchor_unrouted = true;
     require(fpga::unrouteNetRoute(net, 0) && !isSet(tiles[2]->cb.dst_busy.nodes, 30),
-        "removing the backstepped prefix leaked its retained landing");
+        "removing the backstepped prefix leaked its retained anchor");
 }
 
 void fanout_numeric_probe_matches_mask_lease()
@@ -3149,13 +3149,13 @@ void fanout_fork_requires_existing_trunk_destination()
     require(!pnr::leaseExistingDestinationFork(tile.cb, trunk_dst, branch_src),
         "fanout fork succeeded without an existing trunk destination");
     require(!pnr::routeStartReusesDestination(tile.cb, true, true, trunk_dst),
-        "unleased partial-route landing was classified as a shared trunk destination");
+        "unleased partial-route anchor was classified as a shared trunk destination");
     require(tile.cb.dst_busy.nodes == NodeMask{} && tile.cb.src_busy.nodes == NodeMask{},
         "rejected fanout fork left an ownerless crossbar lease");
 
     tile.cb.dst_busy.nodes |= bit(trunk_dst);
     require(pnr::routeStartReusesDestination(tile.cb, true, true, trunk_dst),
-        "leased fanout trunk destination was classified as a new route landing");
+        "leased fanout trunk destination was classified as a new route anchor");
     require(pnr::leaseExistingDestinationFork(tile.cb, trunk_dst, branch_src),
         "fanout fork rejected an existing trunk destination");
     require(isSet(tile.cb.dst_busy.nodes, trunk_dst) && isSet(tile.cb.src_busy.nodes, branch_src),
@@ -3310,7 +3310,7 @@ void transit_preemption_preserves_source_takeoff()
     takeoff.jump = 20;
     takeoff.dst = 30;
     takeoff.pos = 0;
-    takeoff.owns_landing = true;
+    takeoff.owns_anchor = true;
     fpga::Wire blocked = takeoff;
     blocked.from = transit_tile.coord;
     blocked.to = target_tile.coord;
@@ -3338,11 +3338,11 @@ void transit_preemption_preserves_source_takeoff()
     require(fpga::unrouteNetRouteFromNode(
                 net, 0, transit_tile.coord, fpga::CB_NODE_SRC, 21),
             "transit preemption did not remove the conflicting suffix");
-    // Takeoff stays in the source Tile and describes a free landing.
+    // Takeoff stays in the source Tile and describes a free anchor.
     require(owner.wires[0].size() == 2 &&
                 isSet(source.cb.local_busy.nodes, 10) &&
                 isSet(source.cb.src_busy.nodes, 20) &&
-                owner.wires[0].back().landing_unrouted &&
+                owner.wires[0].back().anchor_unrouted &&
                 !isSet(transit_tile.cb.dst_busy.nodes, 30),
             "transit preemption discarded the source takeoff or prefix");
     // Check: only resources at and after the conflicting transit source are
@@ -3380,7 +3380,7 @@ void transit_preemption_preserves_long_committed_prefix()
     takeoff.jump = 20;
     takeoff.dst = 30;
     takeoff.pos = 0;
-    takeoff.owns_landing = true;
+    takeoff.owns_anchor = true;
     fpga::Wire prefix = takeoff;
     prefix.from = transit0.coord;
     prefix.to = transit1.coord;
@@ -3388,14 +3388,14 @@ void transit_preemption_preserves_long_committed_prefix()
     prefix.jump = 21;
     prefix.dst = 31;
     prefix.pos = 1;
-    prefix.owns_landing = true;
+    prefix.owns_anchor = true;
     fpga::Wire blocked = prefix;
     blocked.from = transit1.coord;
     blocked.to = target.coord;
     blocked.local = 31;
     blocked.jump = 22;
     blocked.dst = 32;
-    blocked.owns_landing = true;
+    blocked.owns_anchor = true;
     fpga::Wire target_pin;
     target_pin.type = fpga::Wire::WIRE_TILE_PIN;
     target_pin.from = target.coord;
@@ -3423,7 +3423,7 @@ void transit_preemption_preserves_long_committed_prefix()
                 isSet(source.cb.src_busy.nodes, 20) &&
                 isSet(transit0.cb.dst_busy.nodes, 30) &&
                 isSet(transit0.cb.src_busy.nodes, 21) &&
-                owner.wires[0].back().landing_unrouted &&
+                owner.wires[0].back().anchor_unrouted &&
                 !isSet(transit1.cb.dst_busy.nodes, 31),
             "transit preemption discarded a valid multi-hop prefix");
     // Check: the conflicting source and complete old endpoint are released.
@@ -3460,7 +3460,7 @@ void bridge_preemption_removes_only_the_exact_suffix()
     takeoff.jump = 20;
     takeoff.dst = 30;
     takeoff.pos = 0;
-    takeoff.owns_landing = true;
+    takeoff.owns_anchor = true;
     fpga::Wire blocked = takeoff;
     blocked.from = bridge.coord;
     blocked.to = transit.coord;
@@ -3486,7 +3486,7 @@ void bridge_preemption_removes_only_the_exact_suffix()
     shared_pin.shared = true;
     fpga::Wire shared_takeoff = takeoff;
     shared_takeoff.shared = true;
-    shared_takeoff.owns_landing = false;
+    shared_takeoff.owns_anchor = false;
     fpga::Wire sibling_edge = blocked;
     sibling_edge.jump = 23;
     sibling_edge.dst = 33;
@@ -3519,7 +3519,7 @@ void bridge_preemption_removes_only_the_exact_suffix()
         "Fanout rejected a completed private transit before the exact cut");
     require(fpga::unrouteNetRouteFromNodes(victim_net, 0, bridge_nodes),
         "exact bridge preemption did not detach the victim suffix");
-    // Check: the source pin, takeoff, and bridge landing remain committed so
+    // Check: the source pin, takeoff, and bridge anchor remain committed so
     // the displaced route can resume at the separated forward frontier.
     require(victim_owner.wires[0].size() == 2 &&
                 isSet(source.cb.local_busy.nodes, 10) &&
@@ -3565,7 +3565,7 @@ void bounded_generic_retry_preserves_source_takeoff()
     takeoff.jump = 20;
     takeoff.dst = 30;
     takeoff.pos = 0;
-    takeoff.owns_landing = true;
+    takeoff.owns_anchor = true;
     fpga::Wire suffix = takeoff;
     suffix.from = transit_tile.coord;
     suffix.to = target_tile.coord;
@@ -3592,11 +3592,11 @@ void bounded_generic_retry_preserves_source_takeoff()
 
     require(fpga::unrouteNetRouteToTakeoff(net, 0),
             "bounded Generic retry did not trim its unsuccessful suffix");
-    // The retry keeps its source reservation and starts at the free landing.
+    // The retry keeps its source reservation and starts at the free anchor.
     require(owner.wires[0].size() == 2 &&
                 isSet(source.cb.local_busy.nodes, 10) &&
                 isSet(source.cb.src_busy.nodes, 20) &&
-                owner.wires[0].back().landing_unrouted &&
+                owner.wires[0].back().anchor_unrouted &&
                 !isSet(transit_tile.cb.dst_busy.nodes, 30),
             "bounded Generic retry discarded its source reservation");
     // Check: only the unsuccessful suffix and destination endpoint are free.
@@ -3633,7 +3633,7 @@ void bounded_generic_retry_keeps_all_committed_hops()
     takeoff.jump = 20;
     takeoff.dst = 30;
     takeoff.pos = 0;
-    takeoff.owns_landing = true;
+    takeoff.owns_anchor = true;
     fpga::Wire retained = takeoff;
     retained.from = transit0.coord;
     retained.to = transit1.coord;
@@ -3642,7 +3642,7 @@ void bounded_generic_retry_keeps_all_committed_hops()
     retained.dst = 31;
     retained.pos = 1;
     retained.owns_dst = false;
-    retained.owns_landing = true;
+    retained.owns_anchor = true;
     fpga::Wire failed = retained;
     failed.from = transit1.coord;
     failed.to = target.coord;
@@ -3978,9 +3978,9 @@ void moving_sink_detaches_destination_but_keeps_unique_source_prefix()
     require(fpga::detachNetRouteDestination(net, 0),
         "moving sink destination detach returned false");
 
-    // The private prefix ends at an SRC whose landing is now free.
-    require(route.size() == 3 && route.back().landing_unrouted &&
-                !route.back().owns_landing && route.back().dst == 31,
+    // The private prefix ends at an SRC whose anchor is now free.
+    require(route.size() == 3 && route.back().anchor_unrouted &&
+                !route.back().owns_anchor && route.back().dst == 31,
         "moving sink cleanup lost its reusable private route prefix");
     // Check: source and transit leases remain, while the destination joint,
     // local, and pin are released for a replacement terminal.
@@ -4204,16 +4204,16 @@ void restored_moving_work_does_not_preempt_until_focused()
         "unfocused Moving work was allowed to preempt sibling routes");
 }
 
-void fanout_continuations_keep_grounding_preemption_enabled()
+void fanout_continuations_keep_landing_preemption_enabled()
 {
     // Check: both the initial Fanout branch and every committed continuation
     // may ground by preempting transit while ordinary unfocused Moving may not.
     require(pnr::movingRouteMayPreempt(false, false),
-        "Fanout continuation lost grounding preemption after committing a partial suffix");
+        "Fanout continuation lost landing preemption after committing a partial suffix");
     require(!pnr::movingRouteMayPreempt(true, false),
-        "unfocused Moving continuation unexpectedly enabled grounding preemption");
+        "unfocused Moving continuation unexpectedly enabled landing preemption");
     require(pnr::movingRouteMayPreempt(true, true),
-        "focused Moving continuation did not restore grounding preemption");
+        "focused Moving continuation did not restore landing preemption");
 }
 
 void moving_rehomes_complete_generated_endpoint_chain()
@@ -4668,7 +4668,7 @@ void failure_selection_uses_only_live_unfinished_tasks()
 }
 
 
-void shared_landing_owner_lookup_checks_exact_coordinate()
+void shared_anchor_owner_lookup_checks_exact_coordinate()
 {
     for (bool indexed : {false, true}) {
         for (bool same_node_number : {false, true}) {
@@ -4685,7 +4685,7 @@ void shared_landing_owner_lookup_checks_exact_coordinate()
             hop.joint = 19;
             hop.dst = same_node_number ? 7 : 23;
             hop.owns_dst = true;
-            hop.owns_landing = true;
+            hop.owns_anchor = true;
             owner.wires.push_back({hop});
             hop.shared = true;
             follower.wires.push_back({hop});
@@ -4697,19 +4697,19 @@ void shared_landing_owner_lookup_checks_exact_coordinate()
 
             auto incoming = fpga::findNetOwnersByNode(*tiles[0], fpga::CB_NODE_DST, 7);
             require(incoming.size() == 1 && incoming[0].binding_index == 0,
-                "shared landing was falsely counted as source-tile DST ownership");
+                "shared anchor was falsely counted as source-tile DST ownership");
             require(fpga::findNetRoutesByNode(*tiles[0], fpga::CB_NODE_DST, 7).size() == 2,
                 "non-owning shared incoming-node reference disappeared");
             require(fpga::findNetOwnersByNode(*tiles[1], fpga::CB_NODE_DST, hop.dst).size() == 2,
-                "shared fragment lost its explicitly owned exact landing");
+                "shared fragment lost its explicitly owned exact anchor");
             require(fpga::findNetOwnersByNode(*tiles[0], fpga::CB_NODE_SRC, 13).size() == 1 &&
                     fpga::findNetOwnersByNode(*tiles[0], fpga::CB_NODE_JOINT, 19).size() == 1,
-                "shared landing ownership leaked into another node class");
-            follower.wires[0][0].owns_landing = false;
+                "shared anchor ownership leaked into another node class");
+            follower.wires[0][0].owns_anchor = false;
             require(fpga::findNetOwnersByNode(*tiles[0], fpga::CB_NODE_DST, 7).size() == 1 &&
                     fpga::findNetOwnersByNode(*tiles[1], fpga::CB_NODE_DST, hop.dst).size() == 1,
-                "clearing a landing flag changed ownership of the other Tile's DST");
-            follower.wires[0][0].owns_landing = true;
+                "clearing a anchor flag changed ownership of the other Tile's DST");
+            follower.wires[0][0].owns_anchor = true;
             owner.wires[0][0].owns_dst = false;
             require(fpga::findNetOwnersByNode(*tiles[0], fpga::CB_NODE_DST, 7).empty(),
                 "lookup invented an incoming owner when only a shared reference remained");
@@ -4720,39 +4720,39 @@ void shared_landing_owner_lookup_checks_exact_coordinate()
 void discarded_branch_transfers_dependent_prefix_ownership()
 {
     for (bool separate_net : {false, true}) {
-        for (bool copied_landing : {false, true}) {
+        for (bool copied_anchor : {false, true}) {
             auto tiles = resetDeviceGrid(7, 1);
             rtl::Inst driver, trunk, donor, first, second;
             Referable<rtl::Net> net, alias;
             net.name = "prefix_tree";
             alias.name = "prefix_alias";
             rtl::Net& children = separate_net ? static_cast<rtl::Net&>(alias) : net;
-            auto hop = [&](int from, int to, int incoming, int outgoing, int landing) {
+            auto hop = [&](int from, int to, int incoming, int outgoing, int anchor) {
                 fpga::Wire w;
                 w.from = tiles[from]->coord;
                 w.to = tiles[to]->coord;
                 w.local = incoming;
                 w.jump = outgoing;
-                w.dst = landing;
+                w.dst = anchor;
                 w.pos = from == 0 ? 0 : 1;
                 return w;
             };
             auto root = hop(0, 1, 11, 13, 17);
-            root.owns_landing = true;
+            root.owns_anchor = true;
             trunk.wires.push_back({root});
             auto shared_root = root;
             shared_root.shared = true;
-            shared_root.owns_landing = false;
+            shared_root.owns_anchor = false;
             auto extension = hop(1, 2, 17, 19, 23);
             extension.owns_dst = false; // Root owns this fork's incoming DST.
             extension.joint = 29;
             auto fork = hop(2, 3, 23, 31, 37);
-            fork.owns_landing = true;
+            fork.owns_anchor = true;
             fork.joint2 = 41;
-            auto leaf = [&](int to, int outgoing, int landing) {
-                auto w = hop(3, to, 37, outgoing, landing);
+            auto leaf = [&](int to, int outgoing, int anchor) {
+                auto w = hop(3, to, 37, outgoing, anchor);
                 w.owns_dst = false;
-                w.owns_landing = true;
+                w.owns_anchor = true;
                 return w;
             };
             donor.wires.push_back({shared_root, extension, fork, leaf(4, 43, 47)});
@@ -4760,7 +4760,7 @@ void discarded_branch_transfers_dependent_prefix_ownership()
             shared_extension.shared = true;
             auto shared_fork = fork;
             shared_fork.shared = true;
-            shared_fork.owns_landing = copied_landing;
+            shared_fork.owns_anchor = copied_anchor;
             first.wires.push_back({shared_root, shared_extension, shared_fork, leaf(5, 53, 59)});
             second.wires.push_back({shared_root, shared_extension, shared_fork, leaf(6, 61, 67)});
             auto attach = [&](rtl::Net& n, rtl::Inst& sink, const char* name) {
@@ -4774,7 +4774,7 @@ void discarded_branch_transfers_dependent_prefix_ownership()
                         if (w.joint >= 0) cb.joint_busy.nodes |= bit(w.joint);
                         if (w.joint2 >= 0) cb.joint_busy.nodes |= bit(w.joint2);
                     }
-                    if (w.owns_landing) tiles[w.to.x]->cb.dst_busy.nodes |= bit(w.dst);
+                    if (w.owns_anchor) tiles[w.to.x]->cb.dst_busy.nodes |= bit(w.dst);
                 }
                 return b;
             };
@@ -4797,7 +4797,7 @@ void discarded_branch_transfers_dependent_prefix_ownership()
             require(fpga::discardNetBranch(net, donor_binding) && donor.wires[0].empty(),
                 "discard did not clear the selected branch");
             require(!first.wires[0][1].shared && !first.wires[0][2].shared &&
-                    first.wires[0][2].owns_landing,
+                    first.wires[0][2].owns_anchor,
                 "discard removed an owner without promoting its dependent branch");
             require(first.wires[0][0].shared && second.wires[0][1].shared &&
                     second.wires[0][2].shared,
@@ -4851,7 +4851,7 @@ void node_watch_discovers_owner_and_records_lost_claim()
     fpga::Wire wire;
     wire.from = {0, 0}; wire.to = {1, 0};
     wire.local = 3; wire.jump = 5; wire.dst = 7;
-    wire.owns_landing = true;
+    wire.owns_anchor = true;
     {
         fpga::RouteHistoryScope scope(&net, "test_lease", "test_route_73");
         tiles[1]->cb.dst_busy.nodes.setBit(7);
@@ -4900,7 +4900,7 @@ void congestion_audit_rechecks_fragments_and_indexes()
     wire.jump = 5;
     wire.dst = 6;
     wire.joint = 8;
-    wire.owns_landing = true;
+    wire.owns_anchor = true;
     sink.wires.push_back({wire});
     fpga::attachNetRoute(net, sink, 0, &driver, &sink, "O", "I", "audit_route");
     fpga::registerNetRouteTiles(net, sink.wires[0]);
@@ -4914,21 +4914,21 @@ void congestion_audit_rechecks_fragments_and_indexes()
                 audit.missing_leases == 0 && audit.missing_registrations == 0 &&
                 audit.stale_registrations == 0 && output.str().find("fragment=0") != std::string::npos,
         "congestion audit did not prove actual SRC/DST/JOINT fragment ownership");
-    auto landing = fpga::auditTileCongestion(*tiles[2], output, {&net});
-    require(landing.leased_nodes == 1 && landing.orphan_leases == 0,
-        "congestion audit lost a partial route's owned landing");
+    auto anchor = fpga::auditTileCongestion(*tiles[2], output, {&net});
+    require(anchor.leased_nodes == 1 && anchor.orphan_leases == 0,
+        "congestion audit lost a partial route's owned anchor");
     std::ostringstream history;
     fpga::dumpNetRouteHistory(net, history);
     require(history.str().find("route=\"audit_route\"") != std::string::npos &&
                 history.str().find("from=(1,0) to=(2,0)") != std::string::npos &&
-                history.str().find("shared=0 owns_dst=1 owns_landing=1 live_local=1 live_src=1 live_landing=1") != std::string::npos,
+                history.str().find("shared=0 owns_dst=1 owns_anchor=1 live_local=1 live_src=1 live_anchor=1") != std::string::npos,
         "route history omitted fragment identity, ownership, or live lease state");
     require(sink.wires[0].size() == 1 && !sink.wires[0][0].shared &&
                 tile.cb.dst_busy.nodes.testBit(7) && tiles[2]->cb.dst_busy.nodes.testBit(6),
         "read-only route history changed routing state");
 
     wire.shared = true;
-    wire.owns_landing = false;
+    wire.owns_anchor = false;
     sibling.wires.push_back({wire});
     fpga::attachNetRoute(shared, sibling, 0, &driver, &sibling, "O", "I", "shared_route");
     fpga::registerNetRouteTiles(shared, sibling.wires[0]);
@@ -4958,18 +4958,18 @@ void congestion_audit_rechecks_fragments_and_indexes()
     audit = fpga::auditTileCongestion(tile, output, {&net, &shared});
     require(audit.orphan_leases == 4 && audit.stale_registrations >= 1,
         "deleted owner route was still accepted through its index or shared replica");
-    sibling.wires[0][0].owns_landing = true;
+    sibling.wires[0][0].owns_anchor = true;
     audit = fpga::auditTileCongestion(tile, output, {&net, &shared});
-    landing = fpga::auditTileCongestion(*tiles[2], output, {&net, &shared});
-    require(audit.orphan_leases == 4 && landing.orphan_leases == 0,
-        "shared landing ownership incorrectly proved ownership of its source DST");
+    anchor = fpga::auditTileCongestion(*tiles[2], output, {&net, &shared});
+    require(audit.orphan_leases == 4 && anchor.orphan_leases == 0,
+        "shared anchor ownership incorrectly proved ownership of its source DST");
     audit = fpga::auditTileCongestion(tile, output, {});
     require(audit.orphan_leases == 4 && audit.stale_registrations >= 2 &&
                 output.str().find("net_exists=0 valid=0") != std::string::npos,
         "congestion audit trusted indexed nets absent from the live design scope");
 
     wire.shared = false;
-    wire.owns_landing = false;
+    wire.owns_anchor = false;
     wire.pos = 0;
     wire.local = 123;
     fpga::Wire source_pin;
@@ -5010,7 +5010,7 @@ int main(int argc, char** argv)
     try {
         if (argc == 2) {
             const std::string test = argv[1];
-            if (test == "landing_owner") shared_landing_owner_lookup_checks_exact_coordinate();
+            if (test == "anchor_owner") shared_anchor_owner_lookup_checks_exact_coordinate();
             else if (test == "discard_owner") discarded_branch_transfers_dependent_prefix_ownership();
             else if (test == "history_watch") node_watch_discovers_owner_and_records_lost_claim();
             else throw TestFailure{"unknown routing regression: " + test};
@@ -5043,7 +5043,7 @@ int main(int argc, char** argv)
         limited_continuation_is_strictly_incremental_without_rollbacks();
         unroute_net_clears_multifragment_route_state();
         intra_cb_continuity_keeps_both_role_owners();
-        grounding_preemption_route_tree_unroute_frees_terminal_masks();
+        landing_preemption_route_tree_unroute_frees_terminal_masks();
         remote_endpoints_require_crossbar_fabric();
         attached_resource_tiles_share_the_route_tile_state();
         releasing_fanout_suffix_keeps_parent_destination_lease();
@@ -5067,7 +5067,7 @@ int main(int argc, char** argv)
         moved_sink_binding_is_always_invalidated();
         shared_terminal_fanout_releases_only_its_local();
         restored_moving_work_does_not_preempt_until_focused();
-        fanout_continuations_keep_grounding_preemption_enabled();
+        fanout_continuations_keep_landing_preemption_enabled();
         moving_rehomes_complete_generated_endpoint_chain();
         releasing_route_fragment_keeps_deadend_for_same_src();
         releasing_route_fragment_clears_source_and_transit_node_classes();
@@ -5088,7 +5088,7 @@ int main(int argc, char** argv)
         basic_preemption_churn_hands_off_to_source_moving();
         failure_selection_uses_only_live_unfinished_tasks();
         congestion_audit_rechecks_fragments_and_indexes();
-        shared_landing_owner_lookup_checks_exact_coordinate();
+        shared_anchor_owner_lookup_checks_exact_coordinate();
         discarded_branch_transfers_dependent_prefix_ownership();
         for (unsigned seed = 1; seed <= 64; ++seed) {
             local_and_transit_preemption(seed);

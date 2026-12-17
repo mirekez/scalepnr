@@ -29,25 +29,25 @@ Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
     auto &load = mesh.cell(sink, std::string(name) + "_sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", load, "I0", name);
     const auto task = mesh.task(net, driver, load);
-    constexpr int prefix_landing = 70, bypass_landing = 71, terminal_landing = 72;
+    constexpr int prefix_anchor = 70, bypass_anchor = 71, terminal_anchor = 72;
     Route original{mesh.pin(source, output_local, true),
-                   mesh.jump(source, contested.from, output_local, prefix_landing, 7, true),
-                   mesh.jump(contested.from, contested.to, prefix_landing, contested.dst,
+                   mesh.jump(source, contested.from, output_local, prefix_anchor, 7, true),
+                   mesh.jump(contested.from, contested.to, prefix_anchor, contested.dst,
                              contested.jump & 15),
-                   mesh.jump(contested.to, bypass, contested.dst, bypass_landing, 7),
-                   mesh.jump(bypass, sink, bypass_landing, terminal_landing, 7)};
-    mesh.ground(original, sink, terminal_landing);
+                   mesh.jump(contested.to, bypass, contested.dst, bypass_anchor, 7),
+                   mesh.jump(bypass, sink, bypass_anchor, terminal_anchor, 7)};
+    mesh.ground(original, sink, terminal_anchor);
     Route replacement{original[0], original[1],
-                      mesh.jump(contested.from, bypass, prefix_landing, bypass_landing, 8),
+                      mesh.jump(contested.from, bypass, prefix_anchor, bypass_anchor, 8),
                       original[4], original[5], original[6]};
     mesh.finalize();
     const size_t binding = mesh.store(task, original);
     return {task, std::move(original), std::move(replacement), binding};
 }
 // Lease a contested physical jump as transit and leave its owner an exact Repair bypass.
-// Called for the Fanout's Takeoff and Grounding victims by checkPlacedEndpoints().
+// Called for the Fanout's Takeoff and Landing victims by checkPlacedEndpoints().
 
-void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
+void checkPlacedEndpoints(bool protected_landing, RecoveryEntry entry)
 {
     Mesh mesh;
     const Coord source{1, 4}, first{3, 4}, last{6, 4}, sink{8, 4}, peer{1, 6};
@@ -78,8 +78,8 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
         task = connection(mesh, source, sink);
     const auto expected = mesh.line({source, first, last, sink});
     const auto takeoff = installVictim(mesh, "takeoff", expected[1], {0, 2}, {5, 2}, {8, 2});
-    const auto grounding = installVictim(mesh, "grounding", expected[3], {3, 7}, {7, 7}, {8, 8});
-    grounding.task.net->route_protected = protected_grounding;
+    const auto landing = installVictim(mesh, "landing", expected[3], {3, 7}, {7, 7}, {8, 8});
+    landing.task.net->route_protected = protected_landing;
 
     auto &sibling = mesh.cell(peer, "sibling", {{"I0", false}});
     mesh.net(*task.from, "O", sibling, "I0", "request");
@@ -141,8 +141,8 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
         pnr::RouteDesign::MovingConnectionFailure failure;
         std::string reason;
         const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
-        require(complete == !protected_grounding,
-                reason.empty() ? "held output crossed protected Grounding" : reason);
+        require(complete == !protected_landing,
+                reason.empty() ? "held output crossed protected Landing" : reason);
         require(!router.route_stage_failed && enclosing_move.finish(complete) == complete,
                 "the held output changed the enclosing Repair result");
         if (active_sink)
@@ -155,7 +155,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     {
         require(!router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr,
                                               nullptr, nullptr, /*fixed_endpoints=*/true),
-                "the backward proof accepted a protected Grounding");
+                "the backward proof accepted a protected Landing");
     }
     else if (entry == RecoveryEntry::active_task)
     {
@@ -176,12 +176,12 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
             "placed recovery changed an endpoint or opened a placement focus");
     if (!displaced_trunk)
         expectPath(mesh.route(trunk), trunk_path);
-    if (protected_grounding)
+    if (protected_landing)
     {
         require(!router.routeTaskIsComplete(task) && router.route_stats.preempt_success == 0,
-                "placed recovery cut transit before proving the protected Grounding");
+                "placed recovery cut transit before proving the protected Landing");
         expectPath(mesh.route(takeoff.task), takeoff.original);
-        expectPath(mesh.route(grounding.task), grounding.original);
+        expectPath(mesh.route(landing.task), landing.original);
     }
     else
     {
@@ -191,7 +191,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
                 "placed recovery did not finish both transit victims");
         expectPath(mesh.route(task), expected);
         expectPath(mesh.route(takeoff.task), takeoff.bypass);
-        expectPath(mesh.route(grounding.task), grounding.bypass);
+        expectPath(mesh.route(landing.task), landing.bypass);
     }
     mesh.audit();
 }

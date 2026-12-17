@@ -648,7 +648,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
         size_t before_size = existing_route->size();
         route_iteration_budget = iteration_limit;
-        // Fanout continuations retain the same grounding-preemption policy as
+        // Fanout continuations retain the same landing-preemption policy as
         // their initial branch attempt; only unfocused Moving reroutes defer
         // it.
         bool allow_preempt =
@@ -1153,7 +1153,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             pnr::RouteEndpoints::srcNodes(*target_tile->cb_type, fpga::CB_NODE_DST,
                                   target_dst);
         // A saturated live branch may have a proven first jump into free
-        // Grounding. Keep it behind branch points with an available exit.
+        // Landing. Keep it behind branch points with an available exit.
         if (!at_destination && !check_takeoff &&
             !pnr::fanoutBranchIsUsableFallback(free_exits))
         {
@@ -1425,7 +1425,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     }
 
     // Ground from a live arrival on the target Tile before tracing remote branches.
-    bool same_tile_grounding = false;
+    bool same_tile_landing = false;
     for (auto target = to_route_tiles.begin(); target != to_route_tiles.end(); ++target)
     {
         Tile *tile = *target;
@@ -1462,14 +1462,14 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         else
             std::rotate(branches.begin(), branch, std::next(branch));
         std::rotate(to_route_tiles.begin(), target, std::next(target));
-        same_tile_grounding = true;
+        same_tile_landing = true;
         break;
     }
 
-    // When the only sink Crossbar has no free compact Grounding entry, check
+    // When the only sink Crossbar has no free compact Landing entry, check
     // a saturated retained branch for an exact cuttable jump into that Crossbar.
     Tile *sink_crossbar = to_route_tiles.size() == 1 ? to_route_tiles.front() : nullptr;
-    if (!same_tile_grounding && fanout_stage && complete_routes_only &&
+    if (!same_tile_landing && fanout_stage && complete_routes_only &&
         sink_crossbar && sink_crossbar->cb_type &&
         route_preemption_enabled && fanout_preemption_enabled && !isIOBEndpoint(*task.to))
     {
@@ -1500,9 +1500,9 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                     !withinSearchWindow(branch.tile->coord, tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                     return false;
                 return visitTakeoffJumps(*this, *branch.tile, branch.local, fpga::CB_NODE_DST,
-                    tile.coord, [&](const Wire &takeoff, Tile &landing)
+                    tile.coord, [&](const Wire &takeoff, Tile &anchor)
                     {
-                        if (&landing != &tile || !occupied_entries.testBit(takeoff.dst))
+                        if (&anchor != &tile || !occupied_entries.testBit(takeoff.dst))
                             return false;
                         std::vector<fpga::RouteCutNode> released;
                         return preemptTakeoff(this, takeoff, task, true, &released);
@@ -1514,13 +1514,13 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 // compact entries can. Keep the normal order in that case.
                 auto index = backwardResolveIndex(tile.coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
                 RouteEndpoints::prepareBackwardTrace(index);
-                RouteEndpoints grounding;
+                RouteEndpoints landing;
                 const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
-                grounding.search_cancel = &cancelled;
+                landing.search_cancel = &cancelled;
                 BackwardTakeoffRoute proof;
                 bool stopped = false;
                 size_t remaining = full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
-                grounding.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
+                landing.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
                     nullptr, proof, stopped, remaining, unavailable,
                     [&](const BackwardTerminalIngress &)
                     {
@@ -1681,15 +1681,15 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         return true;
     };
 
-    // Share the first Grounding pass and keep work for branches that reach their limit.
+    // Share the first Landing pass and keep work for branches that reach their limit.
     int fanout_attempt_budget = fanout_attempt_limit;
-    size_t fanout_grounding_budget = route_detail::full_search_states_per_hop *
+    size_t fanout_landing_budget = route_detail::full_search_states_per_hop *
         searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
-    const bool share_grounding_work = inFanoutRoutingStage() && complete_routes_only &&
+    const bool share_landing_work = inFanoutRoutingStage() && complete_routes_only &&
                                      fanout_attempt_limit > 1;
-    constexpr size_t disconnected_grounding_budget = 2 * initial_moving_placement_states;
-    if (share_grounding_work &&
-        static_cast<size_t>(fanout_attempt_limit) > disconnected_grounding_budget / full_search_states_per_hop &&
+    constexpr size_t disconnected_landing_budget = 2 * initial_moving_placement_states;
+    if (share_landing_work &&
+        static_cast<size_t>(fanout_attempt_limit) > disconnected_landing_budget / full_search_states_per_hop &&
         !task.to->outline.fixed && !isIOBEndpoint(*task.to) && sink_crossbar && sink_crossbar->cb_type)
     {
         RouteStartNodes starts;
@@ -1697,23 +1697,23 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         for (const auto &branch : branches)
             starts.emplace_back(branch.tile, branch.local, branch.start_from_dst ? CB_NODE_DST : CB_NODE_LOCAL);
         const auto pins = routeTileInputNodes(*sink_crossbar, *task.to, task.to_port);
-        const size_t before = fanout_grounding_budget;
+        const size_t before = fanout_landing_budget;
         const auto &fabric = Device::current();
         auto index = backwardResolveIndex(sink_crossbar->coord, std::max(fabric.size_width, fabric.size_height));
-        const bool disconnected = !fastSearch(index, *sink_crossbar, pins, starts, fanout_grounding_budget,
+        const bool disconnected = !fastSearch(index, *sink_crossbar, pins, starts, fanout_landing_budget,
                                                [&] { return routeStageSearchCancelled(); });
-        const size_t component_work = before - fanout_grounding_budget;
+        const size_t component_work = before - fanout_landing_budget;
         if (disconnected)
         {
             // Leave a bounded pass for occupied endpoints before the caller can move the sink.
-            fanout_grounding_budget = std::min(fanout_grounding_budget,
-                disconnected_grounding_budget - component_work);
+            fanout_landing_budget = std::min(fanout_landing_budget,
+                disconnected_landing_budget - component_work);
         }
         if (profile_fanout)
-            PNR_LOG1("ROUT", "FANOUT_FREE_COMPONENT net='{}' states={} disconnected={} grounding_left={}",
-                     task.net_name, component_work, disconnected, fanout_grounding_budget);
+            PNR_LOG1("ROUT", "FANOUT_FREE_COMPONENT net='{}' states={} disconnected={} landing_left={}",
+                     task.net_name, component_work, disconnected, fanout_landing_budget);
     }
-    size_t first_pass_work = share_grounding_work ? fanout_grounding_budget / 2 : 0;
+    size_t first_pass_work = share_landing_work ? fanout_landing_budget / 2 : 0;
     std::vector<std::pair<size_t, size_t>> deeper_branches;
     const auto try_branch = [&](size_t branch_index, size_t target_index, bool deeper)
         -> std::optional<bool>
@@ -1725,12 +1725,12 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             return std::nullopt;
         if (!deeper)
             ++fanout_attempts_used;
-        const bool short_pass = !deeper && share_grounding_work;
+        const bool short_pass = !deeper && share_landing_work;
         const size_t pairs_left = static_cast<size_t>(fanout_attempt_budget) + 1;
         const size_t first_pass_share = std::max(size_t{1}, first_pass_work / pairs_left);
         const size_t branch_limit = short_pass
             ? std::min({first_pass_work, route_detail::full_search_states_per_hop, first_pass_share})
-            : fanout_grounding_budget;
+            : fanout_landing_budget;
         std::vector<Wire> wire;
         bool attempt_complete = false;
         const auto pin_nodes = routeTileInputNodes(*to_route_tile, *task.to, task.to_port);
@@ -1781,18 +1781,18 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 std::span<const Wire>(*retained).first(
                     branch.prefix_size), &branch_work);
         const size_t spent = branch_limit - branch_work;
-        fanout_grounding_budget -= spent;
+        fanout_landing_budget -= spent;
         if (short_pass)
             first_pass_work -= spent;
         if (profile_fanout)
             PNR_LOG1("ROUT", "FANOUT_BRANCH_TRACE net='{}' branch=({},{})/{}:{} sink=({},{}) "
-                     "elapsed_us={} grounding_states={} grounding_left={} traced={} complete={}",
+                     "elapsed_us={} landing_states={} landing_left={} traced={} complete={}",
                      task.net_name, branch.tile->coord.x, branch.tile->coord.y,
                      branch.start_from_dst ? "DST" : "LOCAL", branch.local,
                      to_route_tile->coord.x, to_route_tile->coord.y,
                      std::chrono::duration_cast<std::chrono::microseconds>(
                          scalepnr::ElapsedClock::now() - trace_started).count(),
-                     spent, fanout_grounding_budget,
+                     spent, fanout_landing_budget,
                      traced, attempt_complete);
         if (!traced)
         {
@@ -1834,7 +1834,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         --route_recursion_budget;
         return attempt_complete;
     };
-    // Try one branch within its Grounding allowance and publish a completed or permitted partial route.
+    // Try one branch within its Landing allowance and publish a completed or permitted partial route.
     // Called for each candidate pair and the deeper searches in routeFanoutConnection().
 
     for (size_t branch_index = 0; branch_index < branches.size() && fanout_attempt_budget > 0;
@@ -1851,7 +1851,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
     for (const auto &[branch_index, target_index] : deeper_branches)
     {
-        if (!fanout_grounding_budget || routeStageSearchCancelled())
+        if (!fanout_landing_budget || routeStageSearchCancelled())
             break;
         if (const auto result = try_branch(branch_index, target_index, true))
             return *result;
@@ -2107,7 +2107,7 @@ bool attachSharedDestinationLocalFanout(
                 if (selected_pin < 0 && terminal_on_target)
                 {
                     const int first_joint = terminal.joint2 >= 0 ? terminal.joint2 : terminal.joint;
-                    // Keep partial Grounding reuse on the requesting driver's live tree.
+                    // Keep partial Landing reuse on the requesting driver's live tree.
                     // Called for the shared DST and its first JOINT.
                     if (first_joint >= 0 &&
                         to_route_tile->cb.dst_busy.nodes.testBit(terminal.local) &&
@@ -2143,7 +2143,7 @@ bool attachSharedDestinationLocalFanout(
                                 });
                         });
                         // Select an input that shares the first JOINT and has its own continuation.
-                        // Called for each free mapped pin during compact Grounding reuse.
+                        // Called for each free mapped pin during compact Landing reuse.
                     }
                 }
 
@@ -2167,7 +2167,7 @@ bool attachSharedDestinationLocalFanout(
                             !fpga::congestionNodeMask(to_route_tile->cb, kind).testBit(node) ||
                             !fpga::allNetOwnersMatch(*to_route_tile, kind, node, same_source))
                             continue;
-                        if (!appendLocalGrounding(*to_route_tile, kind, node, pin_nodes,
+                        if (!appendLocalLanding(*to_route_tile, kind, node, pin_nodes,
                                                   reserved, typed_extension) ||
                             typed_extension.empty())
                             continue;
@@ -2252,10 +2252,10 @@ bool attachSharedDestinationLocalFanout(
     return false;
 }
 
-// Complete a matching Fanout through its placed driver's existing Grounding.
+// Complete a matching Fanout through its placed driver's existing Landing.
 // Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
 
-// Borrow an exact Grounding path already owned by the same physical source.
+// Borrow an exact Landing path already owned by the same physical source.
 // Called by RouteDesign::sinkMoving() for a reached candidate at a leased input.
 std::vector<Wire> route_detail::borrowCompleteTerminal(
     const RouteDesign::RouteTask &task, Tile &tile, int dst, int pin,
@@ -2402,7 +2402,7 @@ std::vector<Wire> route_detail::borrowCompleteTerminal(
             {
                 wire.shared = true;
                 wire.owns_dst = false;
-                wire.owns_landing = false;
+                wire.owns_anchor = false;
             }
 
         }

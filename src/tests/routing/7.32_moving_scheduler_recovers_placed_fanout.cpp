@@ -7,9 +7,9 @@ namespace routing_engines
 static void recoversPlacedFanout()
 {
     Mesh mesh;
-    const Coord source{1, 4}, landing{3, 4}, relay{6, 4}, sink{8, 4}, peer{2, 7};
+    const Coord source{1, 4}, anchor{3, 4}, relay{6, 4}, sink{8, 4}, peer{2, 7};
     auto task = connection(mesh, source, sink);
-    const auto expected = mesh.line({source, landing, relay, sink});
+    const auto expected = mesh.line({source, anchor, relay, sink});
     const auto victim = occupyJump(mesh, expected[1]);
     auto &sibling = mesh.cell(peer, "sibling", {{"I0", false}});
     mesh.net(*task.from, "O", sibling, "I0", "request");

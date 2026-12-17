@@ -25,10 +25,10 @@ void case720()
     auto branch = mesh.task(net, driver, waiting);
     branch.fanout = true;
     const auto trunk = mesh.line({source, fork, stable_at});
-    Route expected{trunk[0], trunk[1], mesh.jump(fork, waiting_at, landing_node)};
-    mesh.ground(expected, waiting_at, landing_node);
-    Route shared{trunk[0], trunk[1], mesh.jump(fork, sibling_at, landing_node)};
-    mesh.ground(shared, sibling_at, landing_node);
+    Route expected{trunk[0], trunk[1], mesh.jump(fork, waiting_at, anchor_node)};
+    mesh.ground(expected, waiting_at, anchor_node);
+    Route shared{trunk[0], trunk[1], mesh.jump(fork, sibling_at, anchor_node)};
+    mesh.ground(shared, sibling_at, anchor_node);
     mesh.finalize();
     mesh.store(seed, trunk);
 

@@ -30,7 +30,7 @@ Use the configured routing Tile grid and fixed wire connections.
 ## Scope
 
 The numeric ID stores the nominal offset used by angle-guided ordering.
-The resolved landing records the actual displacement through the grid.
+The resolved anchor records the actual displacement through the grid.
 
 ## History
 

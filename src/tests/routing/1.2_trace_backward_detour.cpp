@@ -199,16 +199,16 @@ size_t normalizeSameTileJumps(std::vector<Node> &path, const DetourCapture &capt
 void connect(Device &device, const Node &from, const Node &to)
 {
     auto &departure = *device.getTile(from.tile.x, from.tile.y)->cb_type;
-    auto &landing = *device.getTile(to.tile.x, to.tile.y)->cb_type;
+    auto &anchor = *device.getTile(to.tile.x, to.tile.y)->cb_type;
     departure.rememberNodeName(from.kind, from.id, std::format("node_{}_{}", int(from.kind), from.id));
-    landing.rememberNodeName(to.kind, to.id, std::format("node_{}_{}", int(to.kind), to.id));
+    anchor.rememberNodeName(to.kind, to.id, std::format("node_{}_{}", int(to.kind), to.id));
     if (from.kind == CB_NODE_SRC && to.kind == CB_NODE_DST)
     {
         require(from.tile != to.tile, "captured physical jump must cross Tiles");
         CBType::ResolvedJump jump{};
         jump.delta = to.tile - from.tile;
         jump.target_tile_coord = true;
-        jump.target_cb_type_id = landing.type_id;
+        jump.target_cb_type_id = anchor.type_id;
         jump.node = to.id;
         auto &mappings = departure.dst_by_src[from.id];
         if (std::ranges::find(mappings, jump) == mappings.end())
@@ -315,7 +315,7 @@ void loadCrossbars(Device &device, const DetourCapture &capture)
 
 // Verify the independent short witness against loaded topology and captured leases.
 // Called by case12Detour() before the trace can learn any deadends.
-// Each consecutive pair needs its own directed arc or physical landing check.
+// Each consecutive pair needs its own directed arc or physical anchor check.
 void checkFreePath(Device &device, const DetourCapture &capture)
 {
     const auto &path = capture.short_path;
@@ -357,8 +357,8 @@ void checkFreePath(Device &device, const DetourCapture &capture)
         }
         else
         {
-            const auto landings = device.resolveJumpTargets(tile, node.id);
-            require(std::ranges::any_of(landings, [&](const auto &target)
+            const auto anchors = device.resolveJumpTargets(tile, node.id);
+            require(std::ranges::any_of(anchors, [&](const auto &target)
             {
                 return target.tile->coord == next.tile && target.dst_node == next.id;
             }), "nine-jump witness has a disconnected physical jump");

@@ -18,11 +18,11 @@ void case517()
     const auto victim = mesh.task(victim_net, victim_driver, victim_sink, "I1");
 
     Route original{mesh.pin(driver, output_local, true),
-        mesh.jump(driver, branch, output_local, landing_node, 0, true),
-        mesh.jump(branch, sink, landing_node)};
-    mesh.ground(original, sink, landing_node, secondary_local, occupied_joint);
-    Route replacement{original[0], original[1], mesh.jump(branch, detour, landing_node),
-        mesh.jump(detour, branch, landing_node, return_dst),
+        mesh.jump(driver, branch, output_local, anchor_node, 0, true),
+        mesh.jump(branch, sink, anchor_node)};
+    mesh.ground(original, sink, anchor_node, secondary_local, occupied_joint);
+    Route replacement{original[0], original[1], mesh.jump(branch, detour, anchor_node),
+        mesh.jump(detour, branch, anchor_node, return_dst),
         mesh.jump(branch, sink, return_dst, alternate_dst, 1)};
     mesh.ground(replacement, sink, alternate_dst, secondary_local);
     Route requested{mesh.pin(requester, output_local, true),

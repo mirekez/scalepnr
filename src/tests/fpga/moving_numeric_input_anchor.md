@@ -2,8 +2,8 @@
 
 Moving Trunks must finish a register's enable input after changing its placement.
 The enable driver already has a routed branch to a sibling register.
-A retained landing on that branch can reach the moved register in the open case.
-The same landing has no connection to the register in the closed case.
+A retained anchor on that branch can reach the moved register in the open case.
+The same anchor has no connection to the register in the closed case.
 
 ## Fixture
 

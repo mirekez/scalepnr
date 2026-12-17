@@ -28,7 +28,7 @@ void case873()
     require(work(Engine::moving_destination) == forward_before,
             "the placed trunk traced forward before checking its wider Takeoff");
     require(work(Engine::backward_join) - backward_before <= 3 * full_search_states_per_hop / 2,
-            "the wider Takeoff exceeded the shared placed Grounding allowance");
+            "the wider Takeoff exceeded the shared placed Landing allowance");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_wider_arrivals") && event.contains("success=true");

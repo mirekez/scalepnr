@@ -4,7 +4,7 @@
 using namespace routing_tests;
 
 // Prove and repair a cut at the CE input of a fixed or newly placed sink.
-// Used by the Moving Trunks preemption, reference Grounding, and closed controls.
+// Used by the Moving Trunks preemption, reference Landing, and closed controls.
 void source_input_preemption_regression(int mode) {
   const bool control_only=mode==1;
   SourceInputFixture f(false,0,8);
@@ -23,7 +23,7 @@ void source_input_preemption_regression(int mode) {
       f.edge({6,0},{1,0},1503,900,700),
       f.edge({1,0},{5,2},700,1501,1502),
       f.terminal({5,2},1502,87),SourceInputFixture::pin({5,2},87,false)};
-  // Rejoin the retained Grounding at the exact DST held by the victim.
+  // Rejoin the retained Landing at the exact DST held by the victim.
   f.edge({6,0},{5,2},1503,1504,1502);
   if(control_only)f.edge({6,0},{1,0},169,901,700,true);
   if(mode==2)f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
@@ -42,8 +42,8 @@ void source_input_preemption_regression(int mode) {
     auto& input=SourceInputFixture::port(*probe,"CE");
     input.port_ref->designator=SourceInputFixture::port(*f.control,"O").port_ref->designator;
     input.set(&rtl::Conn::fromBase(SourceInputFixture::port(*f.control,"O")));
-    pnr::RouteDesign::RouteTask task{f.control,probe,f.enable,"O","CE","control_grounding_reference"};
-    require(router.routeTaskOrFail(task,"control grounding reference",200),
+    pnr::RouteDesign::RouteTask task{f.control,probe,f.enable,"O","CE","control_landing_reference"};
+    require(router.routeTaskOrFail(task,"control landing reference",200),
         "ordinary routing cannot preempt the CE transit in the reference");
   } else {
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","register_output_61"};

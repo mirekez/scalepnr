@@ -37,8 +37,8 @@ void checkBranchSelection(BranchSelection selection)
     const auto trunk_path = m.line({source, indexed, trunk_sink});
     m.store(trunk, trunk_path);
     Route old_branch{trunk_path[0], trunk_path[1],
-                     m.jump(indexed, sibling_sink, landing_node)};
-    m.ground(old_branch, sibling_sink, landing_node);
+                     m.jump(indexed, sibling_sink, anchor_node)};
+    m.ground(old_branch, sibling_sink, anchor_node);
 
     Coord branch = indexed;
     Route proposed{trunk_path[0], trunk_path[1]};
@@ -62,8 +62,8 @@ void checkBranchSelection(BranchSelection selection)
         branch = additional;
     }
 
-    proposed.push_back(m.jump(branch, selected, landing_node));
-    m.ground(proposed, selected, landing_node);
+    proposed.push_back(m.jump(branch, selected, anchor_node));
+    m.ground(proposed, selected, anchor_node);
     const bool blocked = selection == BranchSelection::occupied_takeoff;
     std::optional<Transit> owner;
     if (blocked)
@@ -112,26 +112,26 @@ void checkBranchRootBudgets()
     const Coord source{0, 4}, first{1, 4}, second{4, 4}, old{8, 4}, target{5, 5};
     auto trunk = connection(mesh, source, old);
     mesh.store(trunk, mesh.line({source, first, second, old}));
-    mesh.jump(first, {1, 5}, landing_node, 42);
+    mesh.jump(first, {1, 5}, anchor_node, 42);
     mesh.jump({1, 5}, {1, 6}, 42, 43);
     mesh.jump({1, 6}, {1, 7}, 43, 44);
     mesh.jump({1, 7}, {1, 8}, 44, 45);
     mesh.jump({1, 8}, {1, 9}, 45, 46);
     mesh.jump({1, 9}, {2, 9}, 46, 47);
-    mesh.jump(second, target, landing_node, 48);
-    Route grounding;
-    mesh.ground(grounding, target, 48);
+    mesh.jump(second, target, anchor_node, 48);
+    Route landing;
+    mesh.ground(landing, target, 48);
     mesh.finalize();
 
     pnr::RouteEndpoints docking{[&](fpga::Tile &at, int dst, bool, Route &terminal)
     {
         if (at.coord != target || dst != 48)
             return false;
-        terminal = grounding;
+        terminal = landing;
         return true;
     }};
-    const pnr::RouteStartNodes starts{{&mesh.tile(first), landing_node, fpga::CB_NODE_DST},
-                                     {&mesh.tile(second), landing_node, fpga::CB_NODE_DST}};
+    const pnr::RouteStartNodes starts{{&mesh.tile(first), anchor_node, fpga::CB_NODE_DST},
+                                     {&mesh.tile(second), anchor_node, fpga::CB_NODE_DST}};
     const auto prefix = [](size_t index) { return index + 2; };
     const auto trace = [&](bool share)
     {

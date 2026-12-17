@@ -24,6 +24,6 @@ reject the second input.
 
 The variant covers a mismatch found while investigating a 50K Moving Trunks
 failure. Packing considered paths with at most two JOINTs and no intervening
-LOCALs. Grounding can also follow longer directed Crossbar paths.
+LOCALs. Landing can also follow longer directed Crossbar paths.
 
 Run with `ctest -R '^fpga\.packing$' --output-on-failure`.

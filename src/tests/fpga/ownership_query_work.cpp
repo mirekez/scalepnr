@@ -52,10 +52,10 @@ struct Fixture {
         w.pos = x != 0;
         w.local = w.jump = w.dst = id;
         w.joint = id; w.joint2 = id + branches;
-        // Include shared replicas, explicit landing owners, and non-owning
+        // Include shared replicas, explicit anchor owners, and non-owning
         // fork arrivals. The index must match the actual lease semantics.
         w.shared = i % 7 == 0;
-        w.owns_landing = i % 5 == 0;
+        w.owns_anchor = i % 5 == 0;
         w.owns_dst = i % 3 != 0;
         route.push_back(w);
       }
@@ -73,7 +73,7 @@ struct Fixture {
       fpga::registerNetRouteTiles(net, route, binding);
       for (const auto &w : route) {
         auto &at = device.tile_grid[w.from.x];
-        if (w.type == fpga::Wire::WIRE_CROSSBAR && w.owns_landing)
+        if (w.type == fpga::Wire::WIRE_CROSSBAR && w.owns_anchor)
           device.tile_grid[w.to.x].cb.dst_busy.nodes.setBit(w.dst);
         if (w.shared) continue;
         if (w.type == fpga::Wire::WIRE_ROUTE_EDGE) {
@@ -107,7 +107,7 @@ static void checkSingleCutVictimWork(Fixture &fixture)
             const auto victims = fpga::findNetRouteCutVictims({cut}, &work);
             require(victims.size() == 1 && victims.front().net == &fixture.net &&
                         victims.front().binding_index == binding,
-                    "single-node cut missed the registered departure or incoming landing");
+                    "single-node cut missed the registered departure or incoming anchor");
             require(!authoritative || work.fragment_visits <= 2 * Fixture::branches,
                     "single-node cut scanned fragments outside the registered Tile range");
         }
@@ -234,7 +234,7 @@ void ownership_query_work_regression() {
   fpga::Wire takeoff;
   takeoff.from = takeoff.to = tile.coord;
   takeoff.pos = 0; takeoff.local = 113; takeoff.joint = 114;
-  takeoff.jump = 115; takeoff.dst = 116; takeoff.owns_landing = true;
+  takeoff.jump = 115; takeoff.dst = 116; takeoff.owns_anchor = true;
   route.push_back(takeoff);
   fpga::Wire transit = terminal;
   transit.to = f.device.tile_grid[65].coord;
@@ -246,7 +246,7 @@ void ownership_query_work_regression() {
   released_arrival.from_node_type = released_arrival.to_node_type = fpga::CB_NODE_LOCAL;
   released_arrival.from_node = 121; released_arrival.to_node = 122;
   released_arrival.owns_from = released_arrival.owns_dst = true;
-  released_arrival.landing_unrouted = true;
+  released_arrival.anchor_unrouted = true;
   route.push_back(released_arrival);
   tile.cb.dst_busy.nodes.setBit(110); tile.cb.dst_busy.nodes.setBit(116);
   tile.cb.joint_busy.nodes.setBit(111); tile.cb.joint_busy.nodes.setBit(114);

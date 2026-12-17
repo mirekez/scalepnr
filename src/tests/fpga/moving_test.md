@@ -2,13 +2,13 @@
 
 Exercise placement and routing decisions in Moving, including diagnostic replay.
 
-Forward Grounding controls
+Forward Landing controls
 
 - Start at a retained branch or a mapped output and find the moved input.
 - Use separate cases for packable, blocked and nonpacking arrivals.
 - Keep the source and generated endpoint at their original positions.
 - Keep a protected alternative Reset arrival occupied by its own route.
-- Give the Reset and triggering input overlapping Grounding resources.
+- Give the Reset and triggering input overlapping Landing resources.
 - Return the failed Reset connection to the enclosing destination move.
 
 Replay checks

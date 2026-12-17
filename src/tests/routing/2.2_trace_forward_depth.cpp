@@ -13,23 +13,23 @@ void case22Depth()
     const auto task = connection(mesh, source, sink);
     Route expected = mesh.line({source, sink});
     constexpr int first_joint = 50, relay_local = 51, second_joint = 52;
-    const auto departure = mesh.jump(source, {0, 1}, output_local, landing_node, 1, true);
+    const auto departure = mesh.jump(source, {0, 1}, output_local, anchor_node, 1, true);
     mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(departure.jump);
     mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, first_joint);
     mesh.arc(source, CB_NODE_JOINT, first_joint, CB_NODE_LOCAL, relay_local);
     mesh.arc(source, CB_NODE_LOCAL, relay_local, CB_NODE_JOINT, second_joint);
     mesh.arc(source, CB_NODE_JOINT, second_joint, CB_NODE_SRC, departure.jump);
     for (int y = 1; y < height - 1; ++y)
-        mesh.jump({0, y}, {0, y + 1}, landing_node, landing_node, 1);
-    mesh.jump(turn, {1, turn.y}, landing_node, landing_node, 1);
+        mesh.jump({0, y}, {0, y + 1}, anchor_node, anchor_node, 1);
+    mesh.jump(turn, {1, turn.y}, anchor_node, anchor_node, 1);
     for (int y = height - 1; y > 0; --y)
-        mesh.jump({1, y}, {1, y - 1}, landing_node, landing_node, 1);
+        mesh.jump({1, y}, {1, y - 1}, anchor_node, anchor_node, 1);
     mesh.finalize();
 
     pnr::RouteEndpoints docking;
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
-        if (tile.coord != sink || dst != landing_node)
+        if (tile.coord != sink || dst != anchor_node)
             return false;
         input.assign(expected.end() - 2, expected.end());
         return true;

@@ -17,7 +17,7 @@ static void checkWiderFirstArrival(std::initializer_list<Coord> path, Coord deco
 
     const Coord ordinary_arrival{driver.x, driver.y + (sink.y > driver.y ? 1 : -1)};
     mesh.jump(driver, ordinary_arrival, output_local, 74, 2, true);
-    const auto decoy = mesh.jump(decoy_origin, sink, landing_node, 73, 1);
+    const auto decoy = mesh.jump(decoy_origin, sink, anchor_node, 73, 1);
     mesh.arc(sink, CB_NODE_DST, decoy.dst, CB_NODE_LOCAL, input_local);
     mesh.finalize();
 
@@ -58,13 +58,13 @@ static void checkShortReturnFromOrdinaryArrival()
 
     auto request = connection(mesh, driver, sink);
     Route expected{mesh.pin(driver, output_local, true),
-        mesh.jump(driver, first, output_local, landing_node, 0, true),
-        mesh.jump(first, sink, landing_node, first_visit),
-        mesh.jump(sink, turn, first_visit, landing_node),
-        mesh.jump(turn, sink, landing_node, last_visit)};
+        mesh.jump(driver, first, output_local, anchor_node, 0, true),
+        mesh.jump(first, sink, anchor_node, first_visit),
+        mesh.jump(sink, turn, first_visit, anchor_node),
+        mesh.jump(turn, sink, anchor_node, last_visit)};
     mesh.ground(expected, sink, last_visit, input_local, terminal_joint);
-    mesh.jump(driver, wider_arrival, output_local, landing_node, 1, true);
-    mesh.arc(wider_arrival, CB_NODE_DST, landing_node, CB_NODE_JOINT, terminal_joint);
+    mesh.jump(driver, wider_arrival, output_local, anchor_node, 1, true);
+    mesh.arc(wider_arrival, CB_NODE_DST, anchor_node, CB_NODE_JOINT, terminal_joint);
 
     Coord downstream = turn;
     for (int x = 12; x < 23; ++x)
@@ -73,7 +73,7 @@ static void checkShortReturnFromOrdinaryArrival()
         for (int lane = 0; lane < decoy_lanes; ++lane)
         {
             const auto jump = mesh.jump(upstream, downstream, decoy_dst,
-                downstream == turn ? landing_node : decoy_dst + lane, lane);
+                downstream == turn ? anchor_node : decoy_dst + lane, lane);
             for (int entry = 1; entry < decoy_lanes; ++entry)
                 mesh.arc(upstream, CB_NODE_DST, decoy_dst + entry, CB_NODE_SRC, jump.jump);
         }

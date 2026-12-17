@@ -14,7 +14,7 @@ void checkSingleAnchorExit(bool retained_branch)
     constexpr std::array<Coord, 16> corridor{{
         {5, 4}, {6, 4}, {7, 4}, {7, 5}, {6, 5}, {5, 5}, {5, 6}, {4, 6},
         {3, 6}, {2, 6}, {1, 6}, {0, 6}, {0, 7}, {1, 7}, {2, 7}, {3, 7}}};
-    constexpr int alternate_landing = 33;
+    constexpr int alternate_anchor = 33;
     auto &driver = mesh.cell(retained_branch ? driver_tile : anchor,
                              "driver", {{"O", true}});
     auto &sink = mesh.cell(old, "movable_sink", {{"I0", false}}, true);
@@ -41,17 +41,17 @@ void checkSingleAnchorExit(bool retained_branch)
         expected.push_back(mesh.pin(anchor, output_local, true));
     }
 
-    const int entry = retained_branch ? landing_node : output_local;
+    const int entry = retained_branch ? anchor_node : output_local;
     const bool takeoff = !retained_branch;
-    expected.push_back(mesh.jump(anchor, selected, entry, landing_node, 0, takeoff));
-    mesh.ground(expected, selected, landing_node);
-    mesh.jump(anchor, corridor.front(), entry, landing_node, 0, takeoff);
-    mesh.jump(anchor, corridor.front(), entry, alternate_landing, 1, takeoff);
+    expected.push_back(mesh.jump(anchor, selected, entry, anchor_node, 0, takeoff));
+    mesh.ground(expected, selected, anchor_node);
+    mesh.jump(anchor, corridor.front(), entry, anchor_node, 0, takeoff);
+    mesh.jump(anchor, corridor.front(), entry, alternate_anchor, 1, takeoff);
     for (size_t i = 0; i + 1 < corridor.size(); ++i)
-        for (int arrival : {landing_node, alternate_landing})
+        for (int arrival : {anchor_node, alternate_anchor})
         {
-            mesh.jump(corridor[i], corridor[i + 1], arrival, landing_node, 0);
-            mesh.jump(corridor[i], corridor[i + 1], arrival, alternate_landing, 1);
+            mesh.jump(corridor[i], corridor[i + 1], arrival, anchor_node, 0);
+            mesh.jump(corridor[i], corridor[i + 1], arrival, alternate_anchor, 1);
         }
     mesh.finalize();
     if (retained_branch)
@@ -65,14 +65,14 @@ void checkSingleAnchorExit(bool retained_branch)
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= 8, std::string(retained_branch ? "retained DST" : "driver LOCAL") +
                           " explored " + std::to_string(expanded) +
-                          " states before its one-hop Grounding");
+                          " states before its one-hop Landing");
     require(sink.coord == selected, "Moving did not use the one-hop placement");
     expectPath(mesh.route(request), expected);
     if (retained_branch)
         expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Offer a one-hop Grounding after an angle-preferred disconnected corridor.
+// Offer a one-hop Landing after an angle-preferred disconnected corridor.
 // Called by case717() for a driver LOCAL and for a retained Fanout DST.
 
 void checkDriverDocking()
@@ -97,14 +97,14 @@ void checkDriverDocking()
     require(pnr::route_detail::traceMovingConnection(mesh.router, request),
             "a placed Moving driver could not Ground through its two-JOINT Takeoff");
     require(work(Engine::backward_join) > before,
-            "the placed driver completed without bounded Grounding");
+            "the placed driver completed without bounded Landing");
     expectPath(mesh.route(request), expected);
     require(mesh.tile(source).cb.joint_busy.nodes.testBit(first_joint) &&
                 mesh.tile(source).cb.joint_busy.nodes.testBit(last_joint),
             "the driver Takeoff omitted one of its JOINT leases");
     mesh.audit();
 }
-// Complete a placed connection whose driver LOCAL needs bounded full Grounding.
+// Complete a placed connection whose driver LOCAL needs bounded full Landing.
 // Called by case717().
 
 } // namespace
@@ -115,7 +115,7 @@ void case717()
     checkSingleAnchorExit(true);
     checkDriverDocking();
 }
-// Check bounded Grounding before forward detours from a single anchor.
+// Check bounded Landing before forward detours from a single anchor.
 // Called by runRoutingEngineRegression() for 7.17_moving_checks_single_anchor_exits.
 
 } // namespace routing_engines

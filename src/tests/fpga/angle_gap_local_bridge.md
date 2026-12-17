@@ -10,7 +10,7 @@ The far GAP search has a fixed 16-state allowance.
 - Direct SRC2 reaches one dead end and is tried first.
 - LOCAL32 reaches SRC1, which jumps to 18 dead ends in the wrong direction.
 - LOCAL32 also reaches the eastward SRC30 and the sink's DST20.
-- The fixture preserves the original Takeoff and Grounding leases.
+- The fixture preserves the original Takeoff and Landing leases.
 - The numeric node names denote abstract fixture Crossbar resources.
 
 ## Checks

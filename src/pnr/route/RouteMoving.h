@@ -36,7 +36,7 @@ rtl::Inst *movingPlacementTarget(rtl::Inst *inst);
 
 // Store every completed cluster member directly so later endpoint checks are cheap; route-tree invalidation explicitly clears these marks when needed.
 // Called by RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
-// RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff() and
+// RouteDesign::preemptLandingTerminal(), RouteDesign::preemptTakeoff() and
 // RouteDesign::sourceTreeTouchesFinishedInst().
 bool movingInstIsFinished(const std::unordered_set<uintptr_t> &finished,
                           const rtl::Inst *inst);
@@ -824,7 +824,7 @@ inline bool movingSourceBoundaryMayExchangeComplete(bool moving_trunks_stage)
 }
 
 // Moving may rip unfinished trees, but a completed moved endpoint is immutable.
-// Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff(), with calls in routing_test.cpp.
+// Called by RouteDesign::preemptLandingTerminal() and RouteDesign::preemptTakeoff(), with calls in routing_test.cpp.
 inline bool canPreemptMovingRoute(bool moving_stage, bool endpoint_finished)
 {
     return !moving_stage || !endpoint_finished;
@@ -1090,7 +1090,7 @@ inline bool acceptMovingPlacedCandidate(bool candidate_remains_placed,
 }
 
 // Generic trunk routing and an active destination focus may preempt transit routes.
-// Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff(), with calls in routing_test.cpp.
+// Called by RouteDesign::preemptLandingTerminal() and RouteDesign::preemptTakeoff(), with calls in routing_test.cpp.
 //
 // Only unfocused destination repair must preserve unrelated trees.
 inline bool canPreemptDuringFocusedMove(bool moving_stage,
@@ -1609,7 +1609,7 @@ clusterPlacementOrders(const std::vector<rtl::Inst *> &cluster);
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), markMovingClusterFinished(),
 // moveTrunkSink(), movingClusterKey(), movingFocusEndpointClosure() and unmarkMovingClusterFinished(), with
-// calls in 8.3_moving_trunks_move_grounding_preemption.cpp.
+// calls in 8.3_moving_trunks_move_landing_preemption.cpp.
 std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed);
 // Resolve the current canonical owner because passthrough insertion can change strict packing-cluster membership while Moving routing is active.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),

@@ -17,7 +17,7 @@ void case876()
     mesh.packable(selected_driver);
 
     const auto free_route = mesh.line({selected_driver, {5, 10}, {5, 12}, {12, 16}, sink});
-    const auto selected_exit = mesh.jump(selected_driver, occupied_approach, output_local, landing_node, 1, true);
+    const auto selected_exit = mesh.jump(selected_driver, occupied_approach, output_local, anchor_node, 1, true);
     mesh.jump(occupied_approach, sink, selected_exit.dst, occupied_dst);
     mesh.arc(sink, CB_NODE_DST, occupied_dst, CB_NODE_JOINT, shared_joint);
     mesh.arc(sink, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, input_local);
@@ -54,7 +54,7 @@ void case876()
     expectPath(mesh.route(incumbent), occupied_route);
     mesh.audit();
 }
-// Check that a free fixed retrace can use two more JUMPs and preserve an incumbent Grounding route.
+// Check that a free fixed retrace can use two more JUMPs and preserve an incumbent Landing route.
 // Called by runRoutingEngineRegression() for 8.76_moving_retraces_relocated_driver_before_preemption.
 
 } // namespace routing_engines

@@ -17,13 +17,13 @@ void case755()
 
     constexpr int unused_local = 180;
     constexpr int first_joint = 41, second_joint = 42, third_joint = 43;
-    auto jump = mesh.jump(source, new_sink, unused_local, landing_node, 0, true);
+    auto jump = mesh.jump(source, new_sink, unused_local, anchor_node, 0, true);
     mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, first_joint);
     mesh.arc(source, CB_NODE_JOINT, first_joint, CB_NODE_JOINT, second_joint);
     mesh.arc(source, CB_NODE_JOINT, second_joint, CB_NODE_JOINT, third_joint);
     mesh.arc(source, CB_NODE_JOINT, third_joint, CB_NODE_SRC, jump.jump);
     Route expected{mesh.pin(source, output_local, true), jump};
-    mesh.ground(expected, new_sink, landing_node);
+    mesh.ground(expected, new_sink, anchor_node);
     mesh.finalize();
 
     auto &router = mesh.router;

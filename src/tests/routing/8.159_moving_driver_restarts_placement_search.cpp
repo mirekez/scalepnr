@@ -26,10 +26,10 @@ static void checkDriverPlacementPasses(bool placed_input)
     auto &input_net = mesh.net(child, "O", driver, "I0", "input");
     auto trunk = mesh.task(trunk_net, driver, sink);
     auto input = mesh.task(input_net, child, driver);
-    const auto exit = mesh.jump(first, sink_tile, output_local, landing_node, 0, true);
-    mesh.arc(sink_tile, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
-    mesh.jump(second, first, output_local, landing_node + 1, 0, true);
-    mesh.arc(first, CB_NODE_DST, landing_node + 1, CB_NODE_SRC, exit.jump);
+    const auto exit = mesh.jump(first, sink_tile, output_local, anchor_node, 0, true);
+    mesh.arc(sink_tile, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
+    mesh.jump(second, first, output_local, anchor_node + 1, 0, true);
+    mesh.arc(first, CB_NODE_DST, anchor_node + 1, CB_NODE_SRC, exit.jump);
     mesh.line({new_child, first}, output_local, input_local, 1);
     if (placed_input)
         mesh.line({old_child, second}, output_local, input_local, 1);
@@ -75,7 +75,7 @@ static void checkDriverPlacementPasses(bool placed_input)
 }
 // Check both outcomes of the driver placement trace with an incident input.
 // Called by case8159() with and without a fixed route to the later site.
-// Each position exposes its own Grounding and is observed before any upstream placement changes.
+// Each position exposes its own Landing and is observed before any upstream placement changes.
 
 void case8159()
 {

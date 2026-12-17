@@ -58,7 +58,7 @@ void case737()
     checkLaterSink(false);
     checkLaterSink(true);
 }
-// Move a destination after a verified Takeoff with an intermediate landing.
+// Move a destination after a verified Takeoff with an intermediate anchor.
 // Called by runRoutingEngineRegression() for 7.37_moving_follows_occupied_takeoff_to_later_sink.
 
 } // namespace routing_engines

@@ -8,7 +8,7 @@ The entries have disjoint sets of legal SRCs.
 ## Direction control
 
 - Give the DST one eastward and one westward exit.
-- Use the actual displacement in each exit's numeric ID and resolved landing.
+- Use the actual displacement in each exit's numeric ID and resolved anchor.
 - Require opposite aims to give the DST exits different priorities.
 - Give the LOCAL a larger recorded set of numeric source alternatives.
 

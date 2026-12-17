@@ -185,7 +185,7 @@ and bounded routing.
 ### 2.7 Docking and preemption
 
 When ordinary forward routing approaches the sink but cannot reach its exact
-local input, grounding docking performs a bounded bidirectional connection.
+local input, landing docking performs a bounded bidirectional connection.
 It expands backward from legal destination entries and forward from the
 committed route, using a reverse index built from numeric `dst_by_src` mappings.
 Generic CLB docking uses radius 5; edge I/O endpoints use radius 12 with
@@ -194,7 +194,7 @@ docking recursion from repeating already disproved branches.
 
 Takeoff preemption is restricted to depth zero when every exit from a source
 local is blocked. It may remove a transit route, but not another local endpoint
-route. Grounding preemption is even narrower: all physically incoming
+route. Landing preemption is even narrower: all physically incoming
 destination nodes that can reach the required local must be occupied, the
 selected victim must own one of those nodes as transit, and the victim must not
 terminate in that tile. Protected infrastructure routes cannot be preempted.
@@ -247,11 +247,11 @@ the crossbar clean.
 | CTest name | Source | Main behavior covered |
 |---|---|---|
 | `fpga.routing` | `src/tests/fpga/routing_test.cpp` | Basic/Moving Trunks/Fanout/Moving-destinations task rules and barriers, shared-prefix ownership, branch removal, void-net designators, deadend scope, alternate-exit retry, route completion, and transit-victim selection. |
-| `fpga.grounding_preemption` | `grounding_preemption.cpp` | No preemption while a valid destination is free; no endpoint or protected victim; physically reachable entries only; exact transit victim release and requeue. |
+| `fpga.landing_preemption` | `landing_preemption.cpp` | No preemption while a valid destination is free; no endpoint or protected victim; physically reachable entries only; exact transit victim release and requeue. |
 | `fpga.moving` | `moving_test.cpp` | Private-suffix invalidation, preservation of large sibling trees, fixed-sink relocation through the movable source, focus ordering, rerouting all incident inputs, and lease cleanup. |
 | `fpga.packing` | `packing_test.cpp` | Element position masks, LUT/MUX/FD chains, all lane positions, recursive distant conflicts, connected versus independent packing, and 16-position resource capacity. |
 | `fpga.passthrough` | `passthrough_test.cpp` | Generated passthrough creation for source and sink element columns, void internal nets, endpoint mapping, and correct placement beside the owning chain. |
-| `fpga.clock_routing` | `clock_routing_test.cpp` | Numeric dedicated-local transitions, exact node identity, compatible buffer placement, source/landing node roles, and exclusion of unrelated dedicated components. |
+| `fpga.clock_routing` | `clock_routing_test.cpp` | Numeric dedicated-local transitions, exact node identity, compatible buffer placement, source/anchor node roles, and exclusion of unrelated dedicated components. |
 | `fpga.angle_priority` | `angle_priority.cpp` | Destination-angle priority, shortest line first at equal angle, busy/deadend exclusion, loaded delta precedence, opposite-direction fallback, and randomized masks. |
 | `fpga.cb_names` | `cb_names_test.cpp` | Independent local/joint/source/destination name spaces and correspondence between every set connectivity bit and its connection annotation. |
 | `fpga.dst_by_src` | `dst_by_src_test.cpp` | Exact selected-source to target-destination mapping, per-step pass-through chains, subtype-specific deltas, and no synthesized destination encoding. |

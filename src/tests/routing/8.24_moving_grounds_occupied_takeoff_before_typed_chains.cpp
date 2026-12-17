@@ -5,14 +5,14 @@
 namespace routing_engines
 {
 
-static void checkPlacedTakeoffGrounding(bool overshooting_shortcut, bool free_takeoff)
+static void checkPlacedTakeoffLanding(bool overshooting_shortcut, bool free_takeoff)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;
-    constexpr Coord driver{3, 8}, landing{4, 9}, relay{8, 9}, approach{8, 4}, sink{3, 1};
+    constexpr Coord driver{3, 8}, anchor{4, 9}, relay{8, 9}, approach{8, 4}, sink{3, 1};
     auto task = connection(mesh, driver, sink);
-    auto expected = mesh.line({driver, landing, relay, approach, {7, 4},
+    auto expected = mesh.line({driver, anchor, relay, approach, {7, 4},
                                {6, 3}, {5, 2}, {4, 1}, sink});
 
     constexpr Coord owner_source{1, 8}, owner_sink{7, 7};
@@ -23,8 +23,8 @@ static void checkPlacedTakeoffGrounding(bool overshooting_shortcut, bool free_ta
     constexpr int owner_dst = 70, load_dst = 71;
     Route original{mesh.pin(owner_source, output_local, true),
                    mesh.jump(owner_source, driver, output_local, owner_dst, 7, true),
-                   mesh.jump(driver, landing, owner_dst, landing_node),
-                   mesh.jump(landing, owner_sink, landing_node, load_dst, 7)};
+                   mesh.jump(driver, anchor, owner_dst, anchor_node),
+                   mesh.jump(anchor, owner_sink, anchor_node, load_dst, 7)};
     mesh.ground(original, owner_sink, load_dst);
     Route replacement{original[0], original[1],
                       mesh.jump(driver, owner_sink, owner_dst, load_dst, 8)};
@@ -34,7 +34,7 @@ static void checkPlacedTakeoffGrounding(bool overshooting_shortcut, bool free_ta
     {
         constexpr Coord outside{9, 4};
         constexpr int shortcut_dst = 81;
-        mesh.jump(approach, outside, landing_node, shortcut_dst, 1);
+        mesh.jump(approach, outside, anchor_node, shortcut_dst, 1);
         mesh.jump(outside, sink, shortcut_dst, shortcut_dst, 1);
         mesh.arc(sink, CB_NODE_DST, shortcut_dst, CB_NODE_LOCAL, input_local);
     }
@@ -91,10 +91,10 @@ static void checkPlacedTakeoffGrounding(bool overshooting_shortcut, bool free_ta
     const auto before = work(Engine::backward_join);
     const bool complete = traceMovingConnection(router, task, true);
     const auto expansions = work(Engine::backward_join) - before;
-    require(request.finish(complete), "the expected Grounding path was missed after " +
+    require(request.finish(complete), "the expected Landing path was missed after " +
                                      std::to_string(expansions) + " reverse states");
     require(free_takeoff || expansions < full_search_states_per_hop,
-            "the compact path spent the complete Grounding allowance for one approach");
+            "the compact path spent the complete Landing allowance for one approach");
     require(!enclosing_move || enclosing_move->finish(true),
             "the nested connection did not finish in its caller");
     expectPath(mesh.route(task), expected);
@@ -105,21 +105,21 @@ static void checkPlacedTakeoffGrounding(bool overshooting_shortcut, bool free_ta
     mesh.audit();
 }
 // Check that free or occupied Takeoff selects the expected suffix and leaves the owner routed.
-// Called by case824() and checkOccupiedTakeoffGrounding().
+// Called by case824() and checkOccupiedTakeoffLanding().
 
-void checkOccupiedTakeoffGrounding(bool overshooting_shortcut)
+void checkOccupiedTakeoffLanding(bool overshooting_shortcut)
 {
-    checkPlacedTakeoffGrounding(overshooting_shortcut, false);
+    checkPlacedTakeoffLanding(overshooting_shortcut, false);
 }
 // Test the occupied Takeoff and its synchronous owner replacement.
-// Called by case824() and case825() with distinct competing Grounding paths.
+// Called by case824() and case825() with distinct competing Landing paths.
 
 void case824()
 {
-    checkOccupiedTakeoffGrounding(false);
-    checkPlacedTakeoffGrounding(false, true);
+    checkOccupiedTakeoffLanding(false);
+    checkPlacedTakeoffLanding(false, true);
 }
-// Check compact occupied Grounding and prefer a free Backward proof to an occupied Takeoff.
+// Check compact occupied Landing and prefer a free Backward proof to an occupied Takeoff.
 // Called by runRoutingEngineRegression() for 8.24_moving_grounds_occupied_takeoff_before_typed_chains.
 
 } // namespace routing_engines

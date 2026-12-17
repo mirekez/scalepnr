@@ -16,7 +16,7 @@ namespace route_detail
 {
 // Expansion allowance for an angle-guided fixed-position trace.
 inline constexpr std::size_t fixed_trace_budget = 200;
-// States per hop in a bounded full Grounding or Takeoff search.
+// States per hop in a bounded full Landing or Takeoff search.
 inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budget;
 // Search states available before the full Moving placement pass.
 inline constexpr std::size_t initial_moving_placement_states = 2 * full_search_states_per_hop;
@@ -34,13 +34,13 @@ struct RoutePlacementBounds
     bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to,
                 int overshoot = route_overshoot_tiles)
     {
-        const auto narrow_axis = [overshoot](int root, int departure, int landing,
+        const auto narrow_axis = [overshoot](int root, int departure, int anchor,
                                                  int &lower, int &upper)
         {
-            if (landing > std::min(root, departure) + overshoot)
-                lower = std::max(lower, landing - overshoot);
-            if (landing < std::max(root, departure) - overshoot)
-                upper = std::min(upper, landing + overshoot);
+            if (anchor > std::min(root, departure) + overshoot)
+                lower = std::max(lower, anchor - overshoot);
+            if (anchor < std::max(root, departure) - overshoot)
+                upper = std::min(upper, anchor + overshoot);
             return lower <= upper;
         };
         return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
@@ -55,7 +55,7 @@ struct RoutePlacementBounds
                minimum.y <= tile.y && tile.y <= maximum.y;
     }
     // Check whether this endpoint Tile is compatible with the traced path.
-    // Called by forward Grounding and backward Takeoff probes.
+    // Called by forward Landing and backward Takeoff probes.
 };
 // Carry the possible endpoint coordinates down a recursive placement search.
 // Used by TraceRouteForward and TraceRouteBackward during Moving.
@@ -209,7 +209,7 @@ inline int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameTyp
     return joint;
 }
 // Prefer a free path to the selected SRC and retain the original JOINTs for an optional replacement proof.
-// Called by reverseFastSearchToAnchor(), freeAnchorLandings() and RouteDesign::visitTakeoffJumps().
+// Called by reverseFastSearchToAnchor(), freeAnchorAnchors() and RouteDesign::visitTakeoffJumps().
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
 // Called by ReverseTraceHop::appendSuffix(), ForwardJoinSearch::visitBlockedJumps(),
@@ -322,7 +322,7 @@ inline void markGraphArrivals(std::vector<fpga::Wire> &route)
             next.from_node_type == fpga::CB_NODE_DST &&
             next.from_node == hop.dst && next.from == hop.to)
         {
-            hop.owns_landing = true;
+            hop.owns_anchor = true;
         }
 
     }

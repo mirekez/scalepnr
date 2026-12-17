@@ -26,5 +26,5 @@ Join an exact retained DST and preserve the existing path beyond it.
 
 ## History
 
-Updated the captured suffix check to use a retained anchor and exact landing.
+Updated the captured suffix check to use a retained anchor and exact anchor.
 Connectivity and names are vendor-agnostic.

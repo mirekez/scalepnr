@@ -8,7 +8,7 @@ Keep a complete sibling branch on the generated source.
 Add an empty input binding from the original source.
 Give the canonical binding the same net, route name, and endpoint ports.
 Map the original source to the generated endpoint.
-Expose a legal packed site with its exact Grounding chain.
+Expose a legal packed site with its exact Landing chain.
 Provide real leases for the original sibling route.
 
 ## Checks

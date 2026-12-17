@@ -20,7 +20,7 @@ void case748()
     constexpr int alternate = 40;
     constexpr Coord impossible[]{{5, 4}, {5, 3}, {6, 3}, {7, 3}, {8, 3}, {9, 3},
                                  {10, 3}, {11, 3}, {12, 3}, {13, 3}, {14, 3}};
-    mesh.jump({16, 4}, impossible[0], landing_node, alternate);
+    mesh.jump({16, 4}, impossible[0], anchor_node, alternate);
     for (size_t i = 1; i < std::size(impossible); ++i)
         for (int arrival : {alternate, alternate + 1})
         {

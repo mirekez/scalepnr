@@ -173,7 +173,7 @@ struct CBType
         InternedString wire;
         bool target_tile_coord = false;
         bool sameMapping(const ResolvedJump& other) const;
-        // Compare resolved landings while Device shares equal type tables.
+        // Compare resolved anchors while Device shares equal type tables.
         bool operator==(const ResolvedJump& other) const;
     };
 
@@ -218,7 +218,7 @@ struct CBType
         uint16_t target_cb_type_id = CB_INVALID_TYPE_ID;
         CBNodeNameType target_node_type = CB_NODE_LOCAL;
         NodeMask target_nodes;
-        // Compare dedicated landings while sharing equal type tables.
+        // Compare dedicated anchors while sharing equal type tables.
         bool operator==(const ResolvedLocal& other) const;
     };
 
@@ -462,7 +462,7 @@ struct CBType
     // Translate a bit from the specified node bank back to its external numeric ID.
     // Called by the fast, local and full searches.
     int externalNodeNumber(CBNodeNameType type, int bit) const;
-    // Combine resolved landing bits for one SRC during jump inspection.
+    // Combine resolved anchor bits for one SRC during jump inspection.
     NodeMask dstMaskForSrc(int src) const;
     // Compare resolved jumps while Device groups routing subtypes.
     bool sameDstBySrc(const CBType& other) const;
@@ -473,7 +473,7 @@ struct CBType
     bool canOut(int local, int src, int orig_curr, int& joint, int* first_joint = nullptr);
     // Find a direct or short joint path from DST to SRC for transit.
     bool canJump(int dst, int src, int orig_curr, int& joint, int* first_joint = nullptr);
-    // Find a direct or short joint path from DST to LOCAL for grounding.
+    // Find a direct or short joint path from DST to LOCAL for landing.
     bool canIn(int dst, int local, int& joint, int* first_joint = nullptr);
     // No production caller for canInAvoidingJoint.
     // bool canInAvoidingJoint(int local, int blocked_joint);

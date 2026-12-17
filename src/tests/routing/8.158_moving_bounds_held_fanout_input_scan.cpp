@@ -20,12 +20,12 @@ static void checkDisconnectedHeldInput()
     for (int x = 2; x < sink_site.x; ++x)
         for (int lane = 0; lane < 4; ++lane)
         {
-            const auto jump = mesh.jump({x, 5}, {x + 1, 5}, landing_node, landing_node + lane, lane);
+            const auto jump = mesh.jump({x, 5}, {x + 1, 5}, anchor_node, anchor_node + lane, lane);
             for (int arrival = 1; arrival < 4; ++arrival)
-                mesh.arc({x, 5}, CB_NODE_DST, landing_node + arrival, CB_NODE_SRC, jump.jump);
+                mesh.arc({x, 5}, CB_NODE_DST, anchor_node + arrival, CB_NODE_SRC, jump.jump);
         }
     for (int lane = 0; lane < 4; ++lane)
-        mesh.arc(sink_site, CB_NODE_DST, landing_node + lane, CB_NODE_LOCAL, input_local);
+        mesh.arc(sink_site, CB_NODE_DST, anchor_node + lane, CB_NODE_LOCAL, input_local);
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -54,7 +54,7 @@ static void checkRemotePlacedProofLeavesWorkForDriverMove()
     using namespace pnr::route_detail;
     Mesh mesh(26, 13);
     constexpr Coord original{0, 5}, new_driver{17, 5}, sink_site{18, 5};
-    constexpr Coord wide_landing{6, 11};
+    constexpr Coord wide_anchor{6, 11};
     auto &source = mesh.cell(original, "movable_driver", {{"O", true}}, true);
     auto &sink = mesh.cell(sink_site, "held_input", {{"I0", false}});
     sink.outline.fixed = true;
@@ -62,28 +62,28 @@ static void checkRemotePlacedProofLeavesWorkForDriverMove()
     auto &net = mesh.net(source, "O", sink, "I0", "held_remote_input");
     auto input = mesh.task(net, source, sink);
 
-    mesh.jump(original, wide_landing, output_local, landing_node, 0, true);
-    for (const auto &lane : {std::array{wide_landing.x, 24, wide_landing.y},
+    mesh.jump(original, wide_anchor, output_local, anchor_node, 0, true);
+    for (const auto &lane : {std::array{wide_anchor.x, 24, wide_anchor.y},
                              std::array{2, sink_site.x, sink_site.y}})
         for (int x = lane[0]; x < lane[1]; ++x)
         {
             const Coord from{x, lane[2]};
             for (int output = 0; output < 4; ++output)
             {
-                const auto jump = mesh.jump(from, {x + 1, lane[2]}, landing_node, landing_node + output, output);
-                for (int landing = 1; landing < 4; ++landing)
-                    mesh.arc(from, CB_NODE_DST, landing_node + landing, CB_NODE_SRC, jump.jump);
+                const auto jump = mesh.jump(from, {x + 1, lane[2]}, anchor_node, anchor_node + output, output);
+                for (int anchor = 1; anchor < 4; ++anchor)
+                    mesh.arc(from, CB_NODE_DST, anchor_node + anchor, CB_NODE_SRC, jump.jump);
             }
             const int exit = jumpIndexForDelta(1, 0, 0);
             for (int local = 300; local < 500; ++local)
             {
-                mesh.arc(from, CB_NODE_DST, landing_node, CB_NODE_LOCAL, local);
+                mesh.arc(from, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, local);
                 mesh.arc(from, CB_NODE_LOCAL, local, CB_NODE_SRC, exit);
             }
         }
     const auto expected = mesh.line({new_driver, sink_site});
-    for (int landing = 1; landing < 4; ++landing)
-        mesh.arc(sink_site, CB_NODE_DST, landing_node + landing, CB_NODE_LOCAL, input_local);
+    for (int anchor = 1; anchor < 4; ++anchor)
+        mesh.arc(sink_site, CB_NODE_DST, anchor_node + anchor, CB_NODE_LOCAL, input_local);
     mesh.finalize();
 
     auto &router = mesh.router;

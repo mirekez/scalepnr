@@ -1,6 +1,6 @@
 # Angle-priority route repair
 
-`grounding_preemption angle_gap_priority` uses one small physical fixture with
+`landing_preemption angle_gap_priority` uses one small physical fixture with
 live route bindings and retained source and terminal leases. Its node names are
 synthetic; each tested jump resolves to a concrete tile and DST node. Each
 mode checks cancellation leaves the route and leases unchanged, verifies the
@@ -32,14 +32,14 @@ completed physical path, audits ownership, and unroutes the result.
 Direct selectors:
 
 ```text
-build-release/grounding_preemption angle_gap_priority 0
-build-release/grounding_preemption angle_gap_priority 1
-build-release/grounding_preemption angle_gap_priority 2
-build-release/grounding_preemption angle_gap_priority 3
-build-release/grounding_preemption angle_gap_priority 4
-build-release/grounding_preemption angle_gap_priority 5
-build-release/grounding_preemption angle_gap_priority 6
-build-release/grounding_preemption angle_gap_priority 7
+build-release/landing_preemption angle_gap_priority 0
+build-release/landing_preemption angle_gap_priority 1
+build-release/landing_preemption angle_gap_priority 2
+build-release/landing_preemption angle_gap_priority 3
+build-release/landing_preemption angle_gap_priority 4
+build-release/landing_preemption angle_gap_priority 5
+build-release/landing_preemption angle_gap_priority 6
+build-release/landing_preemption angle_gap_priority 7
 ```
 
 CTest names are `fpga.angle_gap_joint_priority`,

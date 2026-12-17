@@ -22,10 +22,10 @@ void case521()
     const auto paired = mesh.jump(departure, contested, departure_dst, contested_dst);
     const auto old_return = mesh.jump(contested, rejoin, contested_dst, rejoin_dst);
     Route tail{mesh.jump(rejoin, {7, 6}, rejoin_dst),
-        mesh.jump({7, 6}, {7, 7}, landing_node),
-        mesh.jump({7, 7}, {7, 8}, landing_node),
-        mesh.jump({7, 8}, sink, landing_node)};
-    mesh.ground(tail, sink, landing_node);
+        mesh.jump({7, 6}, {7, 7}, anchor_node),
+        mesh.jump({7, 7}, {7, 8}, anchor_node),
+        mesh.jump({7, 8}, sink, anchor_node)};
+    mesh.ground(tail, sink, anchor_node);
     auto original = prefix;
     original.insert(original.end(), {paired, old_return});
     original.insert(original.end(), tail.begin(), tail.end());
@@ -35,8 +35,8 @@ void case521()
     auto expected = prefix;
     expected.push_back(mesh.jump(departure, detour.front(), departure_dst));
     for (size_t i = 1; i < detour.size(); ++i)
-        expected.push_back(mesh.jump(detour[i - 1], detour[i], landing_node));
-    expected.push_back(mesh.jump(detour.back(), contested, landing_node, bypass_dst));
+        expected.push_back(mesh.jump(detour[i - 1], detour[i], anchor_node));
+    expected.push_back(mesh.jump(detour.back(), contested, anchor_node, bypass_dst));
     mesh.arc(contested, CB_NODE_DST, bypass_dst, CB_NODE_SRC, old_return.jump);
     auto final_jump = old_return;
     final_jump.local = bypass_dst;
@@ -74,9 +74,9 @@ void case521()
                                           request.from_port, request.to_port, request.net_name);
     registerNetRouteTiles(*request.net, request.to->wires.front(), binding);
     mesh.audit();
-    require(active.finish(replaced), "the paired Grounding left unfinished routing work");
+    require(active.finish(replaced), "the paired Landing left unfinished routing work");
 }
-// Cut one paired Grounding JUMP and rejoin an incumbent's intact tail after an eleven-JUMP detour.
+// Cut one paired Landing JUMP and rejoin an incumbent's intact tail after an eleven-JUMP detour.
 // Called by runRoutingEngineRegression() for 5.21_preemption_keeps_tail_through_longer_return.
 
 } // namespace routing_engines

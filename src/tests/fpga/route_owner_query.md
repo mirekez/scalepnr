@@ -17,7 +17,7 @@ Checks include:
 - A rejection stops after the first disqualifying owner; acceptance visits all
   owners. A later foreign source cannot be hidden by an acceptable first owner.
 - Shared replicas do not own transit resources, while an explicitly retained
-  shared landing still owns its DST.
+  shared anchor still owns its DST.
 - Explicit numeric edges own their output, not their input reference.
 - A matching numeric ID on another Tile does not satisfy the query.
 - Null/stale registrations are ignored, and Takeoff is not treated as transit.
@@ -35,8 +35,8 @@ a machine-dependent speed threshold. An initial Debug measurement was 142.6 ms
 for exhaustive enumeration and 5.8 ms for the short-circuit query. This is a
 controlled first-owner-rejection case, not a claim about full-router speed.
 
-On 2026-10-09 all 15 rebuilt focused tests passed: general routing, landing and
-discard ownership, ownership history, Grounding/preemption, partial-route
+On 2026-10-09 all 15 rebuilt focused tests passed: general routing, anchor and
+discard ownership, ownership history, Landing/preemption, partial-route
 repair and its gap/suffix cases, the new query, and Docking.
 
 ## Example 1 measurement

@@ -64,7 +64,7 @@ static void checkRetainedAndSharedReplacement(bool independent_short_route)
     Route requester{mesh.pin(late, output_local, true),
                     mesh.jump(late, cut_arrival, output_local, cut_dst, 0, true),
                     mesh.jump(cut_arrival, request_sink, cut_dst)};
-    mesh.ground(requester, request_sink, landing_node);
+    mesh.ground(requester, request_sink, anchor_node);
     mesh.finalize();
 
     mesh.store(first, first_original);
@@ -73,7 +73,7 @@ static void checkRetainedAndSharedReplacement(bool independent_short_route)
     for (auto &wire : second_original)
     {
         wire.shared = true;
-        wire.owns_landing = false;
+        wire.owns_anchor = false;
     }
     second_original.insert(second_original.end(), second_suffix.begin(), second_suffix.end());
 

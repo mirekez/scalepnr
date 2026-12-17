@@ -101,7 +101,7 @@ void checkMovedFanoutTree(bool allow_child_moves)
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
     checkpoint.load(std::filesystem::path(__FILE__).parent_path() /
-                    "8.91_moving_retraces_short_occupied_grounding.jsonl.gz");
+                    "8.91_moving_retraces_short_occupied_landing.jsonl.gz");
     const auto &device = checkpoint.device;
     require(device.size_width == 148 && device.size_height == 209 &&
                 std::ranges::all_of(device.tile_grid, [](const auto &tile) { return !tile.full_name.empty(); }),

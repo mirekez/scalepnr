@@ -3,7 +3,7 @@
 Check that GAP Repair honors a persistent SRC deadend on its preferred exit.
 The gap starts at DST12 in Tile (10,2).
 The retained prefix arrives from the driver through the preceding Tile.
-The retained suffix starts at DST20 and reaches its original Grounding.
+The retained suffix starts at DST20 and reaches its original Landing.
 
 ## Fixture
 

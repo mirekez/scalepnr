@@ -10,7 +10,7 @@ Cut the two CBs needed by the competing route.
 Keep the earlier physical departure and the disconnected tail.
 Register the competitor's Takeoff, DST and terminal LOCAL.
 Provide a separate reachable departure in the positive control.
-Give the detached tail an apparent Grounding at a packable position.
+Give the detached tail an apparent Landing at a packable position.
 
 ## Checks
 

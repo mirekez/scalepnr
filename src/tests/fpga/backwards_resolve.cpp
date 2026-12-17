@@ -370,7 +370,7 @@ static void shortHopPriority()
     std::cout << "backward short-hop priority: " << cases << " cases passed\n";
 }
 
-// Verify arrival-time Grounding and parent-cursor backtracking on a dead child.
+// Verify arrival-time Landing and parent-cursor backtracking on a dead child.
 // Used by the forward_child_retry regression.
 static void destinationForwardChildRetry()
 {
@@ -426,7 +426,7 @@ static void destinationForwardChildRetry()
         {{root, root_dst, fpga::CB_NODE_DST}}, docking,
         {}, &decisions, {}, target->coord);
     require(approaches == std::vector<fpga::Coord>{root->coord, dead->coord, good->coord},
-            "Grounding was skipped on arrival or called again after exit exhaustion");
+            "Landing was skipped on arrival or called again after exit exhaustion");
     const auto first = decisions.str().find("FORWARD_TARGET state=0 src=11");
     const auto second = decisions.str().find("FORWARD_TARGET state=0 src=12");
     require(first != std::string::npos && second != std::string::npos &&
@@ -907,12 +907,12 @@ static void typedSourceIngress()
             [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {
                 require(&tile == &source && src == 71,
-                        "typed local Grounding probed an unrelated source");
+                        "typed local Landing probed an unrelated source");
                 choice.local = 5;
                 return true;
             }, [&] { return control == 4 && ++polls >= 5; }, nullptr, &decisions);
         require(result.success == (control == 0 || control == 2 || control == 3),
-                "typed Grounding missed its path or bypassed a live blocker");
+                "typed Landing missed its path or bypassed a live blocker");
         if (result.success)
         {
             const auto &path = result.fragments;
@@ -935,20 +935,20 @@ static void typedSourceIngress()
             const std::string trace = decisions.str();
             require(trace.find('\0') == std::string::npos &&
                         trace.find("BACKWARD_INGRESS tile=(2,0) type=0") != std::string::npos,
-                    "typed Grounding decisions did not log numeric node kinds");
+                    "typed Landing decisions did not log numeric node kinds");
         }
 
         else
             require(!result.free_terminal_ingress,
-                    "blocked local Grounding claimed a free physical arrival");
+                    "blocked local Landing claimed a free physical arrival");
 
         if (control == 4)
             require(polls >= 5, "cancellation did not reach the LOCAL chain");
-        require(liveStates() == before, "typed Grounding changed live leases");
+        require(liveStates() == before, "typed Landing changed live leases");
     }
 
 }
-// Check backward Grounding through typed terminal arcs and resolved LOCAL links.
+// Check backward Landing through typed terminal arcs and resolved LOCAL links.
 // Called by main() for backward_typed_ingress and moving_source_trace.
 
 // Compare bridged transit with fixed-driver RouteEndpoints through a two-LOCAL Crossbar.

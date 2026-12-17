@@ -6,7 +6,7 @@ Fixture: abstract numeric CB nodes and resource pins.
 The test invokes the production routing entry used by Moving.
 
 Focused checks:
-A busy direct landing is rejected in the root frame.
+A busy direct anchor is rejected in the root frame.
 The same frame then selects a free LOCAL relay.
 The relay reaches a different Tile without restarting the anchor.
 The sink probe sees only the selected relay lease.

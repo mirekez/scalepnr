@@ -2,7 +2,7 @@
 
 This regression isolates the candidate-enumeration failure from example 1,
 run 4 Basic routing. It uses only abstract names: `drive_161`, `arrival_161`,
-`exit_*` and `landing_*`.
+`exit_*` and `anchor_*`.
 
 The fixture preserves the source `(54,68)`, destination `(54,59)`, LOCAL ID
 161, all 24 numeric source alternatives, all 16 occupied SRC bits, and the

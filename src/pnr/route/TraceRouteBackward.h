@@ -36,7 +36,7 @@ struct TraceRouteBackward
     std::optional<fpga::Coord> fixed_driver_position;
     bool fixed_driver_retrace = false;
     RouteOvershoot overshoot;
-    const RouteLandingOffsets *retained_anchors = nullptr;
+    const RouteAnchorOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
     const RetainedCandidate *accept_retained_candidate = nullptr;
     const ReachedDriver *try_reached_driver = nullptr;
@@ -284,7 +284,7 @@ struct TraceRouteBackward
                              fpga::Coord source_hint,
                              BackwardResolveIndex &index,
                              std::ostream *decisions,
-                             const BackwardTerminalIngress *grounding,
+                             const BackwardTerminalIngress *landing,
                              const NodeMask &reserved_terminal_joints,
                              size_t *takeoff_work_left,
                              size_t hop_limit = std::numeric_limits<size_t>::max(),
@@ -309,7 +309,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     BackwardBlockedTakeoffProbe blocked_driver_probe = {},
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
-    const BackwardTerminalIngress *grounding = nullptr,
+    const BackwardTerminalIngress *landing = nullptr,
     const NodeMask &reserved_terminal_joints = {},
     size_t *takeoff_work_left = nullptr,
     const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr,

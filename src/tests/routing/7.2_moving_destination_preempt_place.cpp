@@ -5,20 +5,20 @@ namespace routing_engines
 namespace
 {
 
-enum class Grounding
+enum class Landing
 {
     free,
     released_joint,
     alternate_joint,
 };
 
-void checkTakeoffGrounding(Grounding grounding)
+void checkTakeoffLanding(Landing landing)
 {
     using namespace fpga;
     Mesh m;
-    const bool same_crossbar = grounding == Grounding::alternate_joint;
+    const bool same_crossbar = landing == Landing::alternate_joint;
     const Coord source{3, 3}, selected = same_crossbar ? source : Coord{4, 3}, old{9, 3};
-    const Coord takeoff_landing{4, 3};
+    const Coord takeoff_anchor{4, 3};
     const int driver_pos = same_crossbar ? 11 : 3;
     auto &driver = m.cell(source, "driver", {{"O", true}}, false, "LUT6", driver_pos);
     auto &source_tile = m.tile(source);
@@ -30,21 +30,21 @@ void checkTakeoffGrounding(Grounding grounding)
     m.packable(selected);
     constexpr int shared_joint = 50, alternate_joint = 51;
     Route proposed{m.pin(source, output_local, true),
-                   m.jump(source, takeoff_landing, output_local, landing_node, 0, true,
+                   m.jump(source, takeoff_anchor, output_local, anchor_node, 0, true,
                           same_crossbar ? shared_joint : -1)};
     Transit owner = occupyJump(m, proposed[1]);
     if (same_crossbar)
-        proposed.push_back(m.jump(takeoff_landing, selected, landing_node,
-                                  landing_node, 2));
-    if (grounding != Grounding::free)
+        proposed.push_back(m.jump(takeoff_anchor, selected, anchor_node,
+                                  anchor_node, 2));
+    if (landing != Landing::free)
     {
         Route alternate;
-        m.ground(proposed, selected, landing_node, input_local,
+        m.ground(proposed, selected, anchor_node, input_local,
                  same_crossbar ? alternate_joint : shared_joint);
         if (same_crossbar)
         {
-            // The preferred Grounding JOINT is already needed by this Takeoff.
-            m.ground(alternate, selected, landing_node, input_local, shared_joint);
+            // The preferred Landing JOINT is already needed by this Takeoff.
+            m.ground(alternate, selected, anchor_node, input_local, shared_joint);
         }
         else
         {
@@ -60,12 +60,12 @@ void checkTakeoffGrounding(Grounding grounding)
         contested.joint = shared_joint;
     }
     else
-        m.ground(proposed, selected, landing_node);
+        m.ground(proposed, selected, anchor_node);
     m.finalize();
-    if (grounding != Grounding::free)
+    if (landing != Landing::free)
     {
         require(fpga::discardNetBranch(*owner.task.net, owner.binding),
-                "could not install the victim's JOINT at the Takeoff landing");
+                "could not install the victim's JOINT at the Takeoff anchor");
         m.store(owner.task, owner.original);
     }
     m.router.moving_stage = true;
@@ -77,23 +77,23 @@ void checkTakeoffGrounding(Grounding grounding)
             "occupied Takeoff did not lead to the proposed placement");
     expectPath(m.route(task), proposed);
     require(m.route(task).at(proposed.size() - 2).joint == proposed[proposed.size() - 2].joint,
-            "the moved sink did not lease the expected Grounding JOINT");
+            "the moved sink did not lease the expected Landing JOINT");
     expectPath(m.route(owner.task), owner.bypass);
     require(m.router.pending_route_todo.empty(), "Destination Moving deferred a Takeoff victim");
     m.audit();
 }
-// Prove Grounding from the occupied Takeoff and check the displaced route.
-// Called by case72() for each available landing topology.
+// Prove Landing from the occupied Takeoff and check the displaced route.
+// Called by case72() for each available anchor topology.
 
 } // namespace
 
 void case72()
 {
-    checkTakeoffGrounding(Grounding::free);
-    checkTakeoffGrounding(Grounding::released_joint);
-    checkTakeoffGrounding(Grounding::alternate_joint);
+    checkTakeoffLanding(Landing::free);
+    checkTakeoffLanding(Landing::released_joint);
+    checkTakeoffLanding(Landing::alternate_joint);
 }
-// Prove Grounding at a first physical landing before cutting its transit owner.
+// Prove Landing at a first physical anchor before cutting its transit owner.
 // Called by runRoutingEngineRegression() for 7.2_moving_destination_preempt_place.
 
 } // namespace routing_engines

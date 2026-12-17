@@ -3,7 +3,7 @@
 ## Purpose
 
 Check a free Fanout path whose length exceeds one Docking direction's hop allowance.
-The complete path lies inside the sink's Grounding window.
+The complete path lies inside the sink's Landing window.
 
 ## Fixture
 

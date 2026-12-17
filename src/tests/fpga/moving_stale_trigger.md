@@ -15,7 +15,7 @@ Keep the active and stale binding identities otherwise equal.
 
 Use ordinary Destination Moving to resolve the saved trigger.
 Keep both source placements unchanged.
-Require the destination to reach its new Grounding LOCAL.
+Require the destination to reach its new Landing LOCAL.
 Leave the original sink port attached to the correct route.
 Retire the empty former driver binding.
 Keep the complete sibling route.

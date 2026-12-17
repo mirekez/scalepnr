@@ -1,13 +1,13 @@
 # fanout_docking_forward_blocked
 
 Verify Docking preserves a foreign route on an intermediate transit hop.
-The Fanout's first jump and its final Grounding path are available.
+The Fanout's first jump and its final Landing path are available.
 
 ## Fixture
 
 - Give the requester a complete trunk with a live branch.
 - Use the thirteen-jump approach from the free forwarding control.
-- Leave the branch's first SRC and landing DST available.
+- Leave the branch's first SRC and anchor DST available.
 - Occupy its fifth hop with an independent transit owner.
 - Provide a valid repair bypass for the occupied owner.
 - Keep all endpoint coordinates and physical connections valid.

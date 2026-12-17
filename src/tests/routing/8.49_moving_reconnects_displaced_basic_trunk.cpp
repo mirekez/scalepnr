@@ -19,7 +19,7 @@ void case849()
     const auto requester_path = mesh.line({requester_driver, requester_sink});
     const auto displaced_path = mesh.line({new_driver, sink});
     Route retained{mesh.pin(old_driver, output_local, true),
-                   mesh.jump(old_driver, dead_end, output_local, landing_node, 0, true)};
+                   mesh.jump(old_driver, dead_end, output_local, anchor_node, 0, true)};
     mesh.finalize();
     mesh.store(requester, requester_path);
     const size_t binding = mesh.store(displaced, retained);

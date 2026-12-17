@@ -39,7 +39,7 @@ void checkIngress(bool incoming, bool busy)
     const bool usable_ingress = incoming && !busy;
     require(trace.success == usable_ingress, "the terminal walk used the wrong physical ingress");
     require(trace.expansions_used < 20, "unusable ingress spent " +
-                                        std::to_string(trace.expansions_used) + " Grounding states");
+                                        std::to_string(trace.expansions_used) + " Landing states");
     if (usable_ingress)
     {
         Route routed{mesh.pin(source, output_local, true)};
@@ -48,7 +48,7 @@ void checkIngress(bool incoming, bool busy)
         mesh.audit();
     }
 }
-// Check one typed Grounding with an absent, occupied or usable physical ingress.
+// Check one typed Landing with an absent, occupied or usable physical ingress.
 // Called by case12UnusableIngress() for the three ingress states.
 // Each JOINT adds a distinct typed path that the disconnected cases must skip.
 
@@ -119,11 +119,11 @@ void checkDedicatedLocalIngress(bool incoming)
         std::string reason;
         const auto before = work(Engine::backward_join);
         require(!mesh.router.routeWithDriverMoving(task, nullptr, &reason),
-                "Moving found a trunk without a physical Grounding ingress");
+                "Moving found a trunk without a physical Landing ingress");
         const auto moving_work = work(Engine::backward_join) - before;
-        require(moving_work > 0, "the blocked driver fixture never checked Grounding (" + reason + ")");
+        require(moving_work > 0, "the blocked driver fixture never checked Landing (" + reason + ")");
         require(moving_work <= trace.expansions_used,
-                "Moving repeated the disconnected Grounding check, using " +
+                "Moving repeated the disconnected Landing check, using " +
                     std::to_string(moving_work) + " states for a " +
                     std::to_string(trace.expansions_used) + "-state component");
         mesh.audit();
@@ -206,7 +206,7 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
             choice.local = output_local;
             return takeoff && tile.coord == source && src == takeoff->jump;
         }, {}, nullptr, nullptr, 256);
-    require(trace.success == dedicated_arrival, "the trace used the wrong mixed Grounding ingress");
+    require(trace.success == dedicated_arrival, "the trace used the wrong mixed Landing ingress");
     require(!trace.free_terminal_ingress_disconnected,
             "the sink's same-Tile physical arrival was lost");
     require(trace.expansions_used < 100,
@@ -240,7 +240,7 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
         mesh.audit();
     }
 }
-// Check mixed Grounding and bound the fixed-driver STEP passes when a physical arrival exists.
+// Check mixed Landing and bound the fixed-driver STEP passes when a physical arrival exists.
 // Called by case12UnusableIngress() with and without a physical arrival behind the LOCAL link.
 
 } // namespace

@@ -2393,7 +2393,7 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
 {
     // Later runs pack over live routing. An older input may use a JOINT
     // optionally, so mandatory-versus-mandatory reservations cannot detect
-    // that it already blocks the new input. A shared Grounding can keep its
+    // that it already blocks the new input. A shared Landing can keep its
     // JOINT after an existing input owner moves and transfers its lease.
     if (locals == NodeMask{} || route_tile.cb.joint_busy.nodes == NodeMask{}) return true;
     return locals.for_each_set_bit([&](int local) {
@@ -2415,7 +2415,7 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
                     };
                     // Match routing's endpoint protection: only another
                     // signal's transit may be displaced, never its Takeoff
-                    // or Grounding. Preserved transit is still eligible.
+                    // or Landing. Preserved transit is still eligible.
                     return !ends_here(binding.from) && !ends_here(binding.to);
                 });
             if (!usable && packDebugEnabled())

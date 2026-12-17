@@ -342,4 +342,4 @@ void moving_source_local_input_regression() {
   disconnected.auditAll();
 }
 // Verify the relocated register keeps its committed Q, CE and D routes or reports its disconnected CE.
-// Used by the source_local_input case in grounding_preemption.
+// Used by the source_local_input case in landing_preemption.

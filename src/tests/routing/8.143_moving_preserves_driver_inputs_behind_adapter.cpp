@@ -64,7 +64,7 @@ void case8143()
         mesh.ground(path, target, arrival, pin);
         return path;
     };
-    // Install one input JUMP and its exact Grounding.
+    // Install one input JUMP and its exact Landing.
     // Called for each routed input and for the same input at the spare driver placement.
     const auto first_path = input_path(upstream_a, driver_site, first_arrival, input_local, 1);
     const auto second_path = input_path(upstream_b, driver_site, second_arrival, secondary_local, 2);

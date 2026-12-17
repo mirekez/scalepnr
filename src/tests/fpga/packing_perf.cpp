@@ -164,7 +164,7 @@ struct AuditFixture {
                 w.pos = 1;
                 w.jump = 100 + f;
                 w.dst = f + 1;
-                w.owns_landing = f == 15;
+                w.owns_anchor = f == 15;
                 storage.wires[n].push_back(w);
             }
             rtl::NetRouteBinding binding;
@@ -231,7 +231,7 @@ struct AuditFixture {
                 wire.joint = random() % 32;
                 wire.shared = random() % 2;
                 wire.owns_dst = random() % 2;
-                wire.owns_landing = random() % 2;
+                wire.owns_anchor = random() % 2;
                 wire.from_node_type = fpga::CB_NODE_SRC;
                 wire.from_node = random() % 32;
                 wire.to_node_type = fpga::CB_NODE_DST;

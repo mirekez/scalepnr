@@ -23,9 +23,9 @@ struct Device;
 // Select the occupancy mask for the requested Crossbar node namespace.
 // Called by RouteCongestionTrace::blocked(), RouteCongestionTrace::sameSnapshot(),
 // RouteCongestionTrace::~RouteCongestionTrace(), RouteDesign::failRouting(),
-// RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), attachSharedDestinationLocalFanout(), auditTileCongestionImpl(),
-// dumpBackwardTerminalReport(), dumpNetRouteHistory(), groundingTerminalCuts(), printMovingCandidateState(),
+// dumpBackwardTerminalReport(), dumpNetRouteHistory(), landingTerminalCuts(), printMovingCandidateState(),
 // printMovingTerminalAlternatives(), traceHistoryOwnerLookup() and watchedLease(), with calls in
 // moving_test.cpp, partial_preemption.cpp and route_region_replay.cpp.
 NodeMask congestionNodeMask(const fpga::CBState &state, fpga::CBNodeNameType type);
@@ -42,18 +42,18 @@ namespace pnr
 
 // Materialize a free extension of a live typed terminal without leasing its shared root again.
 // Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
-bool appendLocalGrounding(fpga::Tile &tile, fpga::CBNodeNameType kind, int start,
+bool appendLocalLanding(fpga::Tile &tile, fpga::CBNodeNameType kind, int start,
                           const NodeMask &pins, const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
 
 // Append the available LOCAL/JOINT arcs between two LOCALs of one Crossbar.
 // Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
-bool appendLocalGrounding(fpga::Tile &tile, int start, int pin,
+bool appendLocalLanding(fpga::Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
 
 // Visit route or binding indices in order with logarithmic stack depth.
 // Called by RouteOwnerQueries::allMatch(), afterTileVisit(), endWithoutTilePins(), findNetRouteCutVictims(),
 // firstRouteMatch(), firstTakeoffEnd(), firstTileFragment(), liveSharedPrefixLength(),
-// preserveSurvivingSourcePrefix(), routeNodeCut(), routeUsesNode(), transitCutEnd(), tryGroundingReplacement(),
+// preserveSurvivingSourcePrefix(), routeNodeCut(), routeUsesNode(), transitCutEnd(), tryLandingReplacement(),
 // unrouteNetBranch() and visitTileBindings().
 // The predicate must be evaluated in index order until its first match.
 template <class Match>
@@ -251,7 +251,7 @@ bool supportsOutputLocalNodes(const fpga::Tile &tile, NodeMask nodes);
 // Resolve the physical routing Tile and return its incoming DST mask.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
 // routeTileHasIncomingForLocalNodes(), traceFixedConnection(), traceMovingConnection() and
-// visitTrunkGrounding().
+// visitTrunkLanding().
 NodeMask incomingDstMaskForRouteTile(fpga::Tile &tile);
 // Test whether an incoming DST can reach any of the specified LOCALs.
 // Called by routeTileCandidates().
@@ -262,12 +262,12 @@ bool bindingFromTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile
 // Check whether this Tile serves the binding's placed sink.
 // Called by RouteDesign::preemptTakeoff() and bindingGroundsInTile().
 bool bindingToTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile);
-// Check whether the binding's final Grounding protects an endpoint on this Tile.
-// Called by RouteDesign::preemptGroundingTerminal().
+// Check whether the binding's final Landing protects an endpoint on this Tile.
+// Called by RouteDesign::preemptLandingTerminal().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // A resource Tile and its mapped routing CB identify the same destination.
 // Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::next().
-bool isDestinationRouteTile(const fpga::Tile &landing, fpga::Coord destination);
+bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination);
 // Map a signed coordinate delta to a routing direction index.
 // Called by offsetMatchesDirection() and routeTileCandidates().
 int directionIndexForDelta(int dx, int dy);
@@ -285,7 +285,7 @@ bool numericRouteEdgeExists(const fpga::Wire &wire);
 // Route fragments and retained boundaries.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::logRouteTaskDecision(),
 // RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
-// RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff(),
+// RouteDesign::preemptLandingTerminal(), RouteDesign::preemptTakeoff(),
 // RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeDistributedLocalTask(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
 // RouteDesign::routeTaskIsComplete(), RouteDesign::routeTaskOrFail(),
@@ -314,7 +314,7 @@ bool samePhysicalFragment(const fpga::Wire &left, const fpga::Wire &right);
 // Compare rejected paths independently of how each JUMP and its local arcs were stored.
 // Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
 bool samePhysicalPath(std::span<const fpga::Wire> left, std::span<const fpga::Wire> right);
-// Query surviving geometry once per Tile, preserving shared and landing leases.
+// Query surviving geometry once per Tile, preserving shared and anchor leases.
 // Called by afterTileVisit() and firstTileFragment().
 bool beginsTileVisit(const fpga::Wire &previous, const fpga::Wire &current);
 // Find the first fragment of the Tile visit containing the specified index.
@@ -365,7 +365,7 @@ bool routeDebugMatches(const char *env_name, const std::string &text);
 std::string nodeDebugName(const fpga::Tile &tile, fpga::CBNodeNameType type,
                           int node);
 // Look up the physical wire name of an ingress DST.
-// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
+// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedLandingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst);
 // Decode the signed horizontal offset in a packed jump.
 // No in-tree callers.

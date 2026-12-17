@@ -19,7 +19,7 @@ void case858()
                    mesh.jump(retained, turn, retained_dst, turn_dst),
                    mesh.jump(turn, approach, turn_dst, approach_dst),
                    mesh.jump(approach, sink, approach_dst)};
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
     mesh.store(request, prefix);
     // This prefix keeps the last arrival leased while the enclosing move holds the sink.
@@ -34,18 +34,18 @@ void case858()
             "the held trunk could not close from its retained prefix");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
-        return event.contains("phase=nearby_retained_grounding") &&
+        return event.contains("phase=nearby_retained_landing") &&
                event.contains("wider_retry=true success=true");
-    }), "the nearby Grounding probe missed the held trunk's three-JUMP return");
+    }), "the nearby Landing probe missed the held trunk's three-JUMP return");
     require(work(Engine::backward_join) - before <= full_search_states_per_hop,
-            "the two widths exceeded the shared Grounding allowance");
+            "the two widths exceeded the shared Landing allowance");
     expectPath(mesh.route(request), expected);
     require(request.from->coord == driver && request.to->coord == sink,
             "a held endpoint moved during the placed route check");
     require(router.pending_route_todo.empty(), "Moving deferred the held trunk");
     mesh.audit();
 }
-// Rejoin a held input trunk through a three-JUMP return after a wider landing is seen.
+// Rejoin a held input trunk through a three-JUMP return after a wider anchor is seen.
 // Called by runRoutingEngineRegression() for 8.58_moving_checks_three_jump_return_for_held_trunk.
 
 } // namespace routing_engines

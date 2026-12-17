@@ -27,5 +27,5 @@ Audit the occupied resources against their registered route owners.
 ## History
 
 Captured a repeated exchange of occupied resources among three routes.
-The production scenario uses a bounded Grounding approach.
+The production scenario uses a bounded Landing approach.
 The original resolved-LOCAL path remains a diagnostic witness.

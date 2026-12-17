@@ -18,7 +18,7 @@ static void checkPlacedDriverBeforeDeepTrace(bool free_takeoff)
                                        : std::optional{occupyJump(mesh, direct[1])};
     mesh.finalize();
     mesh.store(task, prefix);
-    mesh.tile(branch).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.tile(branch).cb.dst_busy.nodes.setBit(anchor_node);
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;

@@ -7,16 +7,16 @@ void case52()
 {
     using namespace fpga;
     Mesh mesh(344, 2);
-    constexpr Coord driver{2, 1}, branch{4, 1}, cut_landing{5, 1};
+    constexpr Coord driver{2, 1}, branch{4, 1}, cut_anchor{5, 1};
     constexpr Coord corridor{6, 1}, alternate{6, 0}, receiver{337, 1};
     constexpr int corridor_dst = 94, disconnected_dst = 177;
     constexpr int first_joint = 181, last_joint = 190;
     auto requester = connection(mesh, branch, {10, 1});
     auto victim = connection(mesh, driver, receiver);
-    const auto original = mesh.line({driver, branch, cut_landing, receiver});
-    const auto proposed = mesh.line({branch, cut_landing, requester.to->coord});
+    const auto original = mesh.line({driver, branch, cut_anchor, receiver});
+    const auto proposed = mesh.line({branch, cut_anchor, requester.to->coord});
     const auto expected = mesh.line({driver, branch, alternate, receiver});
-    mesh.jump(branch, corridor, landing_node, corridor_dst);
+    mesh.jump(branch, corridor, anchor_node, corridor_dst);
     for (int x = corridor.x; x < receiver.x; ++x)
     {
         const Coord at{x, corridor.y};

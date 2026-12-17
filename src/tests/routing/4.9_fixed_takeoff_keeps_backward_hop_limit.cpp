@@ -8,8 +8,8 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord driver{1, 4}, detour{7, 4}, landing{4, 4}, sink{8, 4};
-    const auto expected = mesh.line({driver, detour, landing, sink});
+    constexpr Coord driver{1, 4}, detour{7, 4}, anchor{4, 4}, sink{8, 4};
+    const auto expected = mesh.line({driver, detour, anchor, sink});
     std::optional<Transit> incumbent;
     if (occupied_takeoff)
         incumbent = occupyJump(mesh, expected[1]);
@@ -45,7 +45,7 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
         expectPath(mesh.route(incumbent->task), incumbent->original);
     mesh.audit();
 }
-// Check the same reverse landing under two total hop allowances and two lease states.
+// Check the same reverse anchor under two total hop allowances and two lease states.
 // Called by case49().
 
 void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
@@ -73,7 +73,7 @@ void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
     mesh.audit();
 }
 // Check that the first backward STEP prefers the short branch and a later STEP can use the long detour.
-// Called by case49() with each landing strategy and with a detour as the only route.
+// Called by case49() with each anchor strategy and with a detour as the only route.
 }
 
 void case49()

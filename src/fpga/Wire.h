@@ -69,21 +69,21 @@ struct Wire
     int to_node_type = -1;
     int to_node = -1;
     // Exact source-side node name for this fragment; transit fragments need this
-    // separately from dst_wire_name, which names the landing node on the next tile.
+    // separately from dst_wire_name, which names the anchor node on the next tile.
     InternedString from_wire_name;
     InternedString src_wire_name;
     InternedString dst_wire_name;
     // Shared fragments document a reused route-tree trunk for export/readback.
     bool shared = false;
     // Compact jumps use this for the departure Tile's DST. Typed edges use
-    // it for their destination node. A jump may describe an unleased landing.
+    // it for their destination node. A jump may describe an unleased anchor.
     bool owns_dst = true;
     // A typed edge beginning a retained island can own its incoming node.
     bool owns_from = false;
     // A compact jump can carry the lease of its destination.
-    bool owns_landing = false;
+    bool owns_anchor = false;
     // The jump identifies the next CB, whose visit has been removed.
-    bool landing_unrouted = false;
+    bool anchor_unrouted = false;
 
     // Copies of a route step can share the immutable pin description.
     const WireEndpoint &endpoint() const
@@ -107,8 +107,8 @@ bool isRouteComplete(const std::vector<Wire>& route);
 enum class RouteState { Unrouted, PartiallyRouted, Routed };
 RouteState routeState(const std::vector<Wire>& route);
 
-// A physical landing can describe a next visit even when its DST is free.
-int routeLandingDst(const Wire &wire);
+// A physical anchor can describe a next visit even when its DST is free.
+int routeAnchorDst(const Wire &wire);
 
 // Resolve the binding's route vector without inspecting ownership or leases.
 std::vector<Wire> *routeBindingStorage(rtl::NetRouteBinding &binding);

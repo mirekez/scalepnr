@@ -90,15 +90,15 @@ struct Fixture {
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
     j.target_cb_type_id=to.cb_type->type_id; j.node = dst; cb.dst_by_src[src].push_back(j);
   }
-  void bridge(Coord a,Coord b,int dst,int local,int src,int landing,int mode) {
-    if(mode==1) {edge(a,b,dst,src,landing);return;}
+  void bridge(Coord a,Coord b,int dst,int local,int src,int anchor,int mode) {
+    if(mode==1) {edge(a,b,dst,src,anchor);return;}
     auto &t=tile(a); name(t,fpga::CB_NODE_LOCAL,local);
     if(mode!=2) {
       t.cb_type->dst_local[dst].nodes.setBit(local);
       t.cb_type->rememberConnName(fpga::CB_NODE_DST,dst,fpga::CB_NODE_LOCAL,local,
           *t.cb_type->nodeName(fpga::CB_NODE_DST,dst),*t.cb_type->nodeName(fpga::CB_NODE_LOCAL,local));
     }
-    edge(a,b,local,src,landing,true);
+    edge(a,b,local,src,anchor,true);
   }
   rtl::Inst *cell(const std::string &name,Coord c,bool output) {
     auto &type=cells.emplace_back(); type.name=name; type.type=output?"FDRE":"LUT6";

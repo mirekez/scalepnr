@@ -5,10 +5,10 @@ The fixture distinguishes a genuine connected alternative from an island.
 
 ## Fixture
 
-Build an owned driver hop to the first landing.
+Build an owned driver hop to the first anchor.
 Keep a private route island reached only after an explicit GAP.
 Let an island DST reach a legal sink LOCAL at a packable site.
-Give only the positive control a branch from the live first landing.
+Give only the positive control a branch from the live first anchor.
 Keep the driver fixed at its source coordinate.
 Register the partial route and its actual crossbar ownership.
 

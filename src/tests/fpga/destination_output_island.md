@@ -17,8 +17,8 @@ Keep its resource Tile and Crossbar mapping explicit.
 - The trigger reaches its input after the cluster and its output are connected.
 - The generated output endpoint stays with its driver at the new placement.
 - The output load stays at its old placement after all sink candidates fail.
-- The closed output releases its saved route and Grounding lease.
-- Exhausted parent positions release the private trigger Grounding and keep the trunk.
+- The closed output releases its saved route and Landing lease.
+- Exhausted parent positions release the private trigger Landing and keep the trunk.
 - The hard failure identifies the unresolved output and its sink search.
 - Add a reachable site and require sink Moving to complete the output there.
 - In both variants the output stays out of the queue.

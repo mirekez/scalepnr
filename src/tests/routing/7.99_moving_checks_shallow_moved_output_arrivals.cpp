@@ -56,7 +56,7 @@ void case799()
         return event.contains("CONNECTION_BEGIN phase=retained_tree");
     }), "the moved output traced the retained tree deeply before finding its free path");
     require(work(Engine::moving_trunk) - wider_before <= 3 * full_search_states_per_hop / 2,
-            "the shallow wider Takeoff exceeded its Grounding allowance");
+            "the shallow wider Takeoff exceeded its Landing allowance");
     require(request.from->coord == driver && request.to->coord == sink && router.route_stats.preempt_success == 0,
             "the wider Takeoff moved an endpoint or displaced an owner");
     expectPath(mesh.route(request), expected);

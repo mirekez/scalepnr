@@ -5,10 +5,10 @@ Finish an interrupted binding while a peer keeps its complete route.
 ## Fixture
 
 Install the interrupted route and its peer with real registered leases.
-The old way through the GAP requires the peer's SRC and landing DST.
+The old way through the GAP requires the peer's SRC and anchor DST.
 A read-only audit reproduces the captured 140-node resolved-LOCAL bypass.
 A second exit from the retained prefix offers a physical SRC-to-DST corridor.
-The corridor reaches bounded Grounding at the same fixed sink.
+The corridor reaches bounded Landing at the same fixed sink.
 
 ## Execution
 

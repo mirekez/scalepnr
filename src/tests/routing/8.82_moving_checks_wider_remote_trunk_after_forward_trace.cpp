@@ -25,10 +25,10 @@ static void checkWiderRemoteTrunk(bool displaced_output)
     const auto parent = mesh.task(trigger, parent_driver, source);
     const auto parent_route = mesh.line({parent_tile, driver});
     Route expected{mesh.pin(driver, output_local, true),
-        mesh.jump(driver, detour.front(), output_local, landing_node, 0, true)};
+        mesh.jump(driver, detour.front(), output_local, anchor_node, 0, true)};
     for (size_t hop = 1; hop < detour.size(); ++hop)
-        expected.push_back(mesh.jump(detour[hop - 1], detour[hop], landing_node));
-    mesh.ground(expected, sink, landing_node);
+        expected.push_back(mesh.jump(detour[hop - 1], detour[hop], anchor_node));
+    mesh.ground(expected, sink, anchor_node);
 
     constexpr Coord decoy_end{10, 39};
     constexpr int first_lane_dst = 80, lanes = 12;

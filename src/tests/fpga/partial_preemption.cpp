@@ -82,16 +82,16 @@ struct Fixture {
     edge({1,1},{3,0},260,182,220);
     cb->rebuildOutgoingSrcs();
   }
-  fpga::Wire edge(fpga::Coord from, fpga::Coord to, int dst, int src, int landing, int pos=1) {
+  fpga::Wire edge(fpga::Coord from, fpga::Coord to, int dst, int src, int anchor, int pos=1) {
     if (pos == 0) cb->local_src[dst].nodes.setBit(src);
     else cb->dst_src[dst].nodes.setBit(src);
     cb->rememberNodeName(fpga::CB_NODE_SRC,src,"node_s"+std::to_string(src));
-    cb->rememberNodeName(fpga::CB_NODE_DST,landing,"node_d"+std::to_string(landing));
+    cb->rememberNodeName(fpga::CB_NODE_DST,anchor,"node_d"+std::to_string(anchor));
     fpga::CBType::ResolvedJump jump{}; jump.delta = to-from;
-    jump.target_cb_type_id = 0; jump.node = landing;
+    jump.target_cb_type_id = 0; jump.node = anchor;
     cb->dst_by_src[src].push_back(jump);
-    device.getTile(to.x,to.y)->incoming_dst_nodes.setBit(landing);
-    fpga::Wire w; w.from=from; w.to=to; w.local=dst; w.jump=src; w.dst=landing; w.pos=pos;
+    device.getTile(to.x,to.y)->incoming_dst_nodes.setBit(anchor);
+    fpga::Wire w; w.from=from; w.to=to; w.local=dst; w.jump=src; w.dst=anchor; w.pos=pos;
     return w;
   }
   void lease(const std::vector<fpga::Wire> &route) {
@@ -126,7 +126,7 @@ struct Fixture {
 // Called by partial_preemption_regressions().
 
 // Preserve a foreign transit JOINT during distributed LOCAL routing.
-// Used by the aggregate Grounding regression.
+// Used by the aggregate Landing regression.
 void distributed_local_preserves_transit_fanouts() {
   Fixture f;
   f.cb->constant_one_nodes.setBit(4);
@@ -201,7 +201,7 @@ void route_owner_query_regressions() {
       }
     }
     // Shared transit copies do not own the source node. An explicit shared
-    // landing does own its DST, and must not be lost by the fast query.
+    // anchor does own its DST, and must not be lost by the fast query.
     check(fpga::findNetOwnersByNode(tile,fpga::CB_NODE_SRC,120).size() == 1,
           "shared transit replica counted as an owner");
     check(!fpga::allNetOwnersMatch(*f.device.getTile(3,0),fpga::CB_NODE_SRC,120,
@@ -224,14 +224,14 @@ void route_owner_query_regressions() {
           [](const auto &) { return true; }), "shared explicit edge became a lease owner");
     edge = saved_edge;
     auto &replica = f.sinks[1].wires[0][2];
-    replica.owns_landing = true;
-    auto &landing = *f.device.getTile(2,0);
-    bool landing_found = false;
-    check(fpga::allNetOwnersMatch(landing,fpga::CB_NODE_DST,20,[&](const auto &ref) {
-      landing_found |= ref.binding_index == 1;
+    replica.owns_anchor = true;
+    auto &anchor = *f.device.getTile(2,0);
+    bool anchor_found = false;
+    check(fpga::allNetOwnersMatch(anchor,fpga::CB_NODE_DST,20,[&](const auto &ref) {
+      anchor_found |= ref.binding_index == 1;
       return true;
-    }) && landing_found, "explicit shared landing was not an owner");
-    replica.owns_landing = false;
+    }) && anchor_found, "explicit shared anchor was not an owner");
+    replica.owns_anchor = false;
 
     // An acceptable first owner cannot hide a later foreign source. Add three
     // physical claims, then prove rejection stops at the second, not the third.

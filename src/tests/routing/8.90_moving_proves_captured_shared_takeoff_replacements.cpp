@@ -35,17 +35,17 @@ Route capturedRequester(Task &task)
     transit.jump = 225;
     transit.dst = 225;
 
-    Wire grounding;
-    grounding.from = grounding.to = target;
-    grounding.pos = pnr::route_detail::ROUTE_POS_TRANSIT;
-    grounding.local = 225;
+    Wire landing;
+    landing.from = landing.to = target;
+    landing.pos = pnr::route_detail::ROUTE_POS_TRANSIT;
+    landing.local = 225;
 
     Wire pin;
     pin.type = Wire::WIRE_TILE_PIN;
     pin.from = pin.to = target;
     pin.local = 91;
     fillTilePinEndpoint(pin, *task.to, task.to_port, TILE_PIN_INPUT);
-    return {takeoff, transit, grounding, pin};
+    return {takeoff, transit, landing, pin};
 }
 
 } // namespace

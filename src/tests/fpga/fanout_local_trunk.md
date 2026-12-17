@@ -1,7 +1,7 @@
 # Fanout from a local-only trunk
 
 `fpga.fanout_local_trunk` reproduces the Example 1 run-4 failure after the
-long Grounding repair fix. The task had one complete seed but zero branching
+long Landing repair fix. The task had one complete seed but zero branching
 candidates. The seed consisted of exactly three fragments:
 
 ```

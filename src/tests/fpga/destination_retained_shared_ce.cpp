@@ -76,7 +76,7 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
         arc(f,node(w.from,4,w.local),node(w.from,0,route[i+1].local));
       }
       if(w.pos!=0 && w.owns_dst)lease(w.from,4,w.local);
-      if(w.owns_landing)lease(w.to,4,w.dst);
+      if(w.owns_anchor)lease(w.to,4,w.dst);
       lease(w.from,1,w.joint);lease(w.from,1,w.joint2);
     } else if(w.type==W::WIRE_ROUTE_EDGE) {
       arc(f,node(w.from,w.from_node_type,w.from_node),node(w.to,w.to_node_type,w.to_node));

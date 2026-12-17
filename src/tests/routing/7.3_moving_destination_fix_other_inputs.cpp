@@ -26,8 +26,8 @@ void case73()
     const auto proposed = m.line({{0, 3}, {2, 3}, selected});
     constexpr int other_input_dst = 33;
     Route other{m.pin({0, 6}, output_local, true),
-                m.jump({0, 6}, {2, 6}, output_local, landing_node, 3, true),
-                m.jump({2, 6}, selected, landing_node, other_input_dst, 3)};
+                m.jump({0, 6}, {2, 6}, output_local, anchor_node, 3, true),
+                m.jump({2, 6}, selected, anchor_node, other_input_dst, 3)};
     m.ground(other, selected, other_input_dst, secondary_local);
     const auto downstream = m.line({selected, {6, 5}, output_new});
     m.finalize();

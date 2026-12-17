@@ -18,7 +18,7 @@ static void checkOccupiedReverseArrival()
                       mesh.jump(occupied_source, relay, output_local, occupied_dst, 0, true)};
     mesh.ground(owner_route, relay, occupied_dst);
 
-    const auto onward = mesh.jump(relay, sink, occupied_dst, landing_node, 0, false, first_joint);
+    const auto onward = mesh.jump(relay, sink, occupied_dst, anchor_node, 0, false, first_joint);
     for (int joint = first_joint + 1; joint <= last_joint; ++joint)
     {
         mesh.arc(relay, CB_NODE_DST, joint == last_joint ? free_dst : occupied_dst, CB_NODE_JOINT, joint);
@@ -28,7 +28,7 @@ static void checkOccupiedReverseArrival()
                    mesh.jump(source, relay, output_local, free_dst, 0, true), onward};
     expected.back().local = free_dst;
     expected.back().joint = last_joint;
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
     mesh.store(owner, owner_route);
 
@@ -66,7 +66,7 @@ static void checkEarlierIngressLimit()
     constexpr int long_arrival = 70, short_arrival = 71;
     const auto long_path = mesh.line({source, {1, 4}, {2, 4}, {3, 4}, {4, 4},
                                       {5, 4}, {6, 4}, {7, 4}, {8, 4}});
-    mesh.jump({8, 4}, sink, landing_node, long_arrival);
+    mesh.jump({8, 4}, sink, anchor_node, long_arrival);
     mesh.jump(isolated, sink, output_local, short_arrival, 0, true);
     mesh.arc(sink, CB_NODE_DST, long_arrival, CB_NODE_LOCAL, input_local);
     mesh.arc(sink, CB_NODE_DST, short_arrival, CB_NODE_LOCAL, input_local);
@@ -99,12 +99,12 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     Mesh mesh;
     constexpr Coord driver{2, 4}, sink{3, 4};
     const auto owner = connection(mesh, driver, sink);
-    const auto takeoff = mesh.jump(driver, sink, output_local, landing_node, 0, true);
-    Route grounding;
-    mesh.ground(grounding, sink, landing_node);
+    const auto takeoff = mesh.jump(driver, sink, output_local, anchor_node, 0, true);
+    Route landing;
+    mesh.ground(landing, sink, anchor_node);
     mesh.finalize();
     Route owner_route{mesh.pin(driver, output_local, true), takeoff};
-    owner_route.insert(owner_route.end(), grounding.begin(), grounding.end());
+    owner_route.insert(owner_route.end(), landing.begin(), landing.end());
     mesh.store(owner, owner_route);
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
@@ -112,7 +112,7 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     endpoints.blocked_driver_probe = [&](Tile &site, int src, Tile &arrival, int dst,
                                          pnr::BackwardTakeoffChoice &choice)
     {
-        if (site.coord != driver || src != takeoff.jump || arrival.coord != sink || dst != landing_node)
+        if (site.coord != driver || src != takeoff.jump || arrival.coord != sink || dst != anchor_node)
             return false;
         choice.local = output_local;
         return true;
@@ -137,13 +137,13 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     const pnr::TraceRouteBackward::ReachedDriver finish_driver{finish};
     trace.accept_route = &reject;
     trace.try_reached_driver = &finish_driver;
-    const pnr::BackwardTerminalIngress ingress{&mesh.tile(sink), landing_node, input_local, {}, grounding};
-    const auto incoming = pnr::resolveBackwardSources(index, {sink.x, sink.y, landing_node}, true);
+    const pnr::BackwardTerminalIngress ingress{&mesh.tile(sink), anchor_node, input_local, {}, landing};
+    const auto incoming = pnr::resolveBackwardSources(index, {sink.x, sink.y, anchor_node}, true);
     require(incoming && !incoming->empty() && incoming.front().tile == &mesh.tile(driver) &&
                 incoming.front().src == takeoff.jump,
             "the test must resolve the modeled first JUMP");
     pnr::BackwardTakeoffRoute result;
-    require(!trace.tryBlockedTakeoff(mesh.tile(sink), landing_node, driver, index, result,
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
                                     ingress, nullptr, nullptr, &incoming.front(), nullptr) &&
                 checked_paths == 1,
             "the blocked Takeoff must reach the path filter and be rejected");
@@ -163,7 +163,7 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     trace.accept_route = nullptr;
     trace.try_reached_driver = &refuse_driver;
     trace.fixed_driver_retrace = true;
-    require(!trace.tryBlockedTakeoff(mesh.tile(sink), landing_node, driver, index, result,
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
                                     ingress, nullptr, nullptr, &incoming.front(), &leases) &&
                 refused_replacements == 1,
             "the fixed Takeoff must reach its replacement proof and be rejected");
@@ -180,7 +180,7 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     const pnr::TraceRouteBackward::ReachedDriver open_driver{try_next_slot};
     trace.fixed_driver_retrace = false;
     trace.try_reached_driver = &open_driver;
-    require(trace.tryBlockedTakeoff(mesh.tile(sink), landing_node, driver, index, result,
+    require(trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
                                     ingress, nullptr, nullptr, &incoming.front(), &leases) &&
                 placement_attempts == 2,
             "a rejected slot suppressed the second placement in the open driver search");
@@ -198,15 +198,15 @@ void case12()
     Mesh m;
     const Coord source{0, 3}, sink{9, 3};
     Route proposed{m.pin(source, output_local, true),
-                   m.jump(source, {2, 3}, output_local, landing_node, 0, true),
-                   m.jump({2, 3}, {4, 3}, landing_node, landing_node, 0, false, 305),
-                   m.jump({4, 3}, {6, 3}, landing_node),
-                   m.jump({6, 3}, sink, landing_node)};
+                   m.jump(source, {2, 3}, output_local, anchor_node, 0, true),
+                   m.jump({2, 3}, {4, 3}, anchor_node, anchor_node, 0, false, 305),
+                   m.jump({4, 3}, {6, 3}, anchor_node),
+                   m.jump({6, 3}, sink, anchor_node)};
     auto &relay = m.tile({4, 3});
-    relay.cb_type->dst_src[landing_node].nodes.clearBit(proposed[3].jump);
-    m.arc({4, 3}, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
+    relay.cb_type->dst_src[anchor_node].nodes.clearBit(proposed[3].jump);
+    m.arc({4, 3}, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, 306);
     m.arc({4, 3}, CB_NODE_LOCAL, 306, CB_NODE_SRC, proposed[3].jump);
-    m.ground(proposed, sink, landing_node);
+    m.ground(proposed, sink, anchor_node);
     constexpr int off_angle_dst = 1;
     m.jump({9, 4}, sink, output_local, off_angle_dst, 0, true);
     m.arc(sink, CB_NODE_DST, off_angle_dst, CB_NODE_LOCAL, input_local);

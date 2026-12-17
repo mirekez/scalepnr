@@ -19,8 +19,8 @@ void case796()
     mesh.net(*request.from, "O", sibling_sink, "I0", "request");
     const auto stable = mesh.task(*request.net, *request.from, sibling_sink);
     const Route partial{mesh.pin(driver, output_local, true),
-        mesh.jump(driver, {4, 2}, output_local, landing_node, 0, true),
-        mesh.jump({4, 2}, old_tip, landing_node)};
+        mesh.jump(driver, {4, 2}, output_local, anchor_node, 0, true),
+        mesh.jump({4, 2}, old_tip, anchor_node)};
     const auto sibling_path = mesh.line({driver, {4, 1}, sibling}, sibling_output);
     auto &source_tile = mesh.tile(driver);
     auto &outputs = source_tile.tile_type->pin_map.output_nodes[
@@ -31,17 +31,17 @@ void case796()
     source_tile.cb_type->local_output_nodes.setBit(alternate_output);
 
     Route expected{mesh.pin(driver, alternate_output, true),
-        mesh.jump(driver, {4, 3}, alternate_output, landing_node, 1, true),
-        mesh.jump({4, 3}, {7, 4}, landing_node), mesh.jump({7, 4}, {10, 4}, landing_node),
-        mesh.jump({10, 4}, relay, landing_node),
-        mesh.jump(relay, {16, 5}, relay_local, landing_node, 2, true),
-        mesh.jump({16, 5}, {19, 6}, landing_node), mesh.jump({19, 6}, {22, 6}, landing_node),
-        mesh.jump({22, 6}, {26, 6}, landing_node), mesh.jump({26, 6}, target, landing_node)};
-    mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay_local);
-    mesh.ground(expected, target, landing_node);
+        mesh.jump(driver, {4, 3}, alternate_output, anchor_node, 1, true),
+        mesh.jump({4, 3}, {7, 4}, anchor_node), mesh.jump({7, 4}, {10, 4}, anchor_node),
+        mesh.jump({10, 4}, relay, anchor_node),
+        mesh.jump(relay, {16, 5}, relay_local, anchor_node, 2, true),
+        mesh.jump({16, 5}, {19, 6}, anchor_node), mesh.jump({19, 6}, {22, 6}, anchor_node),
+        mesh.jump({22, 6}, {26, 6}, anchor_node), mesh.jump({26, 6}, target, anchor_node)};
+    mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, relay_local);
+    mesh.ground(expected, target, anchor_node);
     mesh.finalize();
     const auto binding = mesh.store(request, partial);
-    mesh.tile(old_tip).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.tile(old_tip).cb.dst_busy.nodes.setBit(anchor_node);
     mesh.store(stable, sibling_path);
     mesh.audit();
 

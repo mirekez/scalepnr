@@ -5,7 +5,7 @@ namespace routing_engines
 namespace
 {
 
-void checkGroundingPreservesUnboundConst()
+void checkLandingPreservesUnboundConst()
 {
     using namespace fpga;
     Mesh mesh;
@@ -34,8 +34,8 @@ void checkGroundingPreservesUnboundConst()
     mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, required);
     mesh.arc(sink, CB_NODE_JOINT, required, CB_NODE_LOCAL, secondary_local);
     Route path{mesh.pin(source, output_local, true),
-               mesh.jump(source, sink, output_local, landing_node, 0, true)};
-    mesh.ground(path, sink, landing_node, input_local, required);
+               mesh.jump(source, sink, output_local, anchor_node, 0, true)};
+    mesh.ground(path, sink, anchor_node, input_local, required);
     mesh.finalize();
     tile.invalidatePlacementCaches();
     mesh.router.moving_trunks_stage = true;
@@ -44,7 +44,7 @@ void checkGroundingPreservesUnboundConst()
                 packedInputJointReservations(tile, &receiver, "I0").testBit(required),
             "the packed Const input must reserve its only JOINT before routing");
     require(!pnr::route_detail::traceMovingConnection(mesh.router, data, true),
-            "ordinary Grounding took the only JOINT for the packed Const input");
+            "ordinary Landing took the only JOINT for the packed Const input");
 
     mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
     mesh.arc(sink, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
@@ -53,7 +53,7 @@ void checkGroundingPreservesUnboundConst()
     require(!packedInputJointReservations(tile, &receiver, "I0").testBit(required) &&
                 pnr::route_detail::traceMovingConnection(mesh.router, data, true) &&
                 mesh.router.routeDistributedLocalTask(load),
-            "an alternate local Const path must leave the ordinary Grounding usable");
+            "an alternate local Const path must leave the ordinary Landing usable");
     expectPath(mesh.route(data), path);
     require(mesh.route(load).front().to_node == bypass, "Const did not use the alternate JOINT");
     mesh.audit();
@@ -61,7 +61,7 @@ void checkGroundingPreservesUnboundConst()
 // Reserve the only Const JOINT before its lease is installed and allow an independent alternate.
 // Called by case91() for the Map Reduce D and CE conflict.
 
-void checkConstGrounding(bool alternate, bool shared_joint = false)
+void checkConstLanding(bool alternate, bool shared_joint = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -74,10 +74,10 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
     auto &signal = mesh.net(driver, "O", receiver, "I0", "signal");
     auto task = mesh.task(signal, driver, receiver);
     Route path{mesh.pin(source, output_local, true),
-               mesh.jump(source, first_relay, output_local, landing_node, 0, true),
-               mesh.jump(first_relay, second_relay, landing_node),
-               mesh.jump(second_relay, sink, landing_node)};
-    mesh.ground(path, sink, landing_node, input_local, contested);
+               mesh.jump(source, first_relay, output_local, anchor_node, 0, true),
+               mesh.jump(first_relay, second_relay, anchor_node),
+               mesh.jump(second_relay, sink, anchor_node)};
+    mesh.ground(path, sink, anchor_node, input_local, contested);
     mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, contested);
     mesh.arc(sink, CB_NODE_JOINT, contested, CB_NODE_JOINT, bypass);
     mesh.arc(sink, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
@@ -113,7 +113,7 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
             "could not seed the two protected Const loads");
     const auto &original = mesh.route(victim);
     require(original.size() == 4 && original.front().to_node == contested,
-            "the original Const route must own the signal Grounding JOINT");
+            "the original Const route must own the signal Landing JOINT");
     const auto victim_id = net.routeId(net.findRouteBinding(
         victim.from, victim.to, victim.from_port, victim.to_port, victim.net_name).index);
     const auto peer_id = net.routeId(net.findRouteBinding(
@@ -172,10 +172,10 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
 
 void case91()
 {
-    checkGroundingPreservesUnboundConst();
-    checkConstGrounding(true);
-    checkConstGrounding(false);
-    checkConstGrounding(true, true);
+    checkLandingPreservesUnboundConst();
+    checkConstLanding(true);
+    checkConstLanding(false);
+    checkConstLanding(true, true);
 }
 // Exercise mandatory Const reservations, synchronous repairs and restarts in one Crossbar.
 // Called by runRoutingEngineRegression() for 9.1_const_repair_during_preemption.

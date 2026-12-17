@@ -27,9 +27,9 @@ void case723()
     trigger.fanout = true;
 
     const auto trunk_route = mesh.line({source, fork, trunk_sink});
-    const auto branch = mesh.jump(fork, new_sink, landing_node, landing_node, 1);
+    const auto branch = mesh.jump(fork, new_sink, anchor_node, anchor_node, 1);
     Route expected{trunk_route[0], trunk_route[1], branch};
-    mesh.ground(expected, new_sink, landing_node);
+    mesh.ground(expected, new_sink, anchor_node);
     mesh.finalize();
     mesh.store(trunk, trunk_route);
 

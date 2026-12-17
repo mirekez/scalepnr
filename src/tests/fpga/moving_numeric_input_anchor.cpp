@@ -16,8 +16,8 @@ void moving_numeric_input_anchor_regression() {
         // edges, as the complete-route repair engine legitimately does.
         std::vector<Wire> converted;
         for (const Wire &wire : sibling->wires[0]) {
-          // Keep the ordinary takeoff; later numeric landings contain the only
-          // usable branch to the candidate, beyond its leased first landing.
+          // Keep the ordinary takeoff; later numeric anchors contain the only
+          // usable branch to the candidate, beyond its leased first anchor.
           if (wire.type != Wire::WIRE_CROSSBAR || wire.jump < 0 ||
               wire.pos == 0) {
             converted.push_back(wire);
@@ -76,7 +76,7 @@ void moving_numeric_input_anchor_regression() {
       const bool complete=router.moveInputSources(inputs,&reason);
       std::cout << "connected=" << connected << " numeric=" << numeric
                 << " input_complete=" << complete << " reason=" << reason << '\n';
-      // The same retained landing must remain a usable branch in both
+      // The same retained anchor must remain a usable branch in both
       // encodings.
       require(
           complete == connected,
@@ -107,11 +107,11 @@ void moving_numeric_input_anchor_regression() {
             a.joint==b.joint && a.joint2==b.joint2 &&
             a.from_node_type==b.from_node_type && a.from_node==b.from_node &&
             a.to_node_type==b.to_node_type && a.to_node==b.to_node &&
-            a.shared==b.shared && a.owns_dst==b.owns_dst && a.owns_landing==b.owns_landing,
+            a.shared==b.shared && a.owns_dst==b.owns_dst && a.owns_anchor==b.owns_anchor,
             "recursive input routing changed a sibling node or lease");
       }
       f.auditAll();
     }
 }
-// Verify that recursive CE routing reaches the same retained landing in both wire encodings.
-// Used by grounding_preemption's moving_numeric_input_anchor case.
+// Verify that recursive CE routing reaches the same retained anchor in both wire encodings.
+// Used by landing_preemption's moving_numeric_input_anchor case.

@@ -1,14 +1,14 @@
 # fanout_window_entry
 
 Check that a Fanout repair treats a busy DST as transit even when that
-DST lies inside the sink's bounded Grounding window.
+DST lies inside the sink's bounded Landing window.
 
 ## Fixture
 
 - Rebuild the recorded requester route with two retained gaps.
 - Verify each arc of the recorded path through the window.
 - The hop from (25,10)/SRC3539 to (21,6)/DST3539 is physically free at departure.
-- Another route occupies the landing at (21,6)/DST3539.
+- Another route occupies the anchor at (21,6)/DST3539.
 - The requester needs a further jump to enter its sink CB at (16,6).
 - Include variants with the first-jump blocker removed or the owner protected.
 
@@ -26,5 +26,5 @@ for the owner. No mode needs to move either cell.
 
 ## History
 
-The earlier expectation treated any blocked window entry as Grounding.
+The earlier expectation treated any blocked window entry as Landing.
 This replay now checks that only the sink CB's final entry qualifies.

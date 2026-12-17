@@ -54,16 +54,16 @@ void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
     const auto trunk = mesh.line({driver, {2, 1}, sibling});
     const auto expected = mesh.line({driver, first_arrival, wider_arrival, final_approach, sink});
 
-    constexpr int decoy_landing_base = 70, lane_base = 100, lanes = 15;
+    constexpr int decoy_anchor_base = 70, lane_base = 100, lanes = 15;
     mesh.arc(sink, CB_NODE_JOINT, 61, CB_NODE_JOINT, 62);
     mesh.arc(sink, CB_NODE_JOINT, 62, CB_NODE_JOINT, 63);
     mesh.arc(sink, CB_NODE_JOINT, 63, CB_NODE_LOCAL, input_local);
     for (int row = 1; row <= 5; ++row)
     {
         const Coord approach{7, row};
-        const int landing = decoy_landing_base + row;
-        const auto exit = mesh.jump(approach, sink, lane_base, landing, 1);
-        mesh.arc(sink, CB_NODE_DST, landing, CB_NODE_JOINT, 61);
+        const int anchor = decoy_anchor_base + row;
+        const auto exit = mesh.jump(approach, sink, lane_base, anchor, 1);
+        mesh.arc(sink, CB_NODE_DST, anchor, CB_NODE_JOINT, 61);
         for (int lane = 0; lane < lanes; ++lane)
         {
             mesh.arc(approach, CB_NODE_DST, lane_base + lane, CB_NODE_SRC, exit.jump);

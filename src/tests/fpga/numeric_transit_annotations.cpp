@@ -1,7 +1,7 @@
 #include "SourceInputFixture.h"
 
 // Names are optional export/debug annotations, not a second connectivity graph.
-// Keep the first transit outside grounding range so docking cannot hide a veto.
+// Keep the first transit outside landing range so docking cannot hide a veto.
 void numeric_transit_annotations_regression() {
   using namespace routing_tests;
   for (bool connected : {true, false}) {
@@ -36,4 +36,4 @@ void numeric_transit_annotations_regression() {
   }
 }
 // Check that numeric transit follows the Crossbar masks without text connections.
-// Called by grounding_preemption in numeric_transit_annotations mode.
+// Called by landing_preemption in numeric_transit_annotations mode.

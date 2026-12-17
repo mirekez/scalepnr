@@ -16,7 +16,7 @@ Checks
 - Run Destination Moving through its production entry point.
 - Find the new Takeoff and ground the sink at its alternate Tile.
 - Keep the interrupted sibling's Takeoff SRC leased.
-- Keep all of the sibling route fragments and landing flags consistent.
+- Keep all of the sibling route fragments and anchor flags consistent.
 - Remove the new binding if the movement succeeds.
 - Verify removal does not lease the sibling's unrouted DST.
 - Audit physical owners and authoritative route registrations.

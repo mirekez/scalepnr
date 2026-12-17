@@ -240,8 +240,8 @@ struct ConstantFixture {
             auto found = std::find(arrivals.begin(), arrivals.end(), e.dst);
             require(found != arrivals.end(), "unexpected CE arrival");
             auto i = found - arrivals.begin();
-            auto landing = device.resolveJump(source(), 1000 + i);
-            require(landing.tile == &matrix() && landing.dst_node == e.dst, "invalid incoming mapping");
+            auto anchor = device.resolveJump(source(), 1000 + i);
+            require(anchor.tile == &matrix() && anchor.dst_node == e.dst, "invalid incoming mapping");
             free_dsts += !matrix().cb.dst_busy.nodes.testBit(e.dst);
             auto trial = matrix().cb;
             free_paths += trial.leaseIn(e.dst, enable, e.joint);
@@ -251,18 +251,18 @@ struct ConstantFixture {
         for (auto& net : top.nets) for (const auto& b : net.routes) {
             const auto& wires = b.owner->wires[b.route_index];
             const auto& hop = wires[1];
-            auto landing = device.resolveJump(source(), hop.jump);
-            require(landing.tile == &matrix() && landing.dst_node == hop.dst, "invalid old jump");
+            auto anchor = device.resolveJump(source(), hop.jump);
+            require(anchor.tile == &matrix() && anchor.dst_node == hop.dst, "invalid old jump");
             int joint = -1, first = -1;
             require(cb->canOut(hop.local, hop.jump, hop.jump, joint, &first), "invalid old Takeoff");
-            require(cb->canIn(wires[2].local, wires[3].local, joint, &first), "invalid old Grounding");
+            require(cb->canIn(wires[2].local, wires[3].local, joint, &first), "invalid old Landing");
             require(joint == wires[2].joint && first == wires[2].joint2, "wrong old JOINT sequence");
         }
         if (blocked) {
             require(fpga::findNetByNode(matrix(), fpga::CB_NODE_JOINT, gate, false) == old_net,
                     "missing live JOINT owner");
             require(!fpga::findNetByNode(matrix(), fpga::CB_NODE_JOINT, gate, true),
-                    "old Grounding was classified as transit");
+                    "old Landing was classified as transit");
         }
         audit();
         std::printf("INCREMENTAL_CONSTANT blocked=%d entries=%d free_dsts=%d free_paths=%d "
@@ -295,11 +295,11 @@ void incremental_constant_packing_regression(bool snapshot_only)
         require(f.old_lut->pos == 3 && f.old_lut->outline.fixed && f.old_lut->pnr_completed
                 && fpga::isRouteComplete(f.old_lut->wires[0])
                 && f.matrix().cb.joint_busy.nodes.testBit(ConstantFixture::gate),
-                "packing damaged the earlier fixed Grounding");
+                "packing damaged the earlier fixed Landing");
         f.audit();
     }
     require(failures == 0,
-            "incremental packing accepted constant-fed CE behind a foreign Grounding JOINT");
+            "incremental packing accepted constant-fed CE behind a foreign Landing JOINT");
 
     // A live distributed route has a generated physical source, whereas the
     // unpacked CE still follows a logical global constant. Identity differs;

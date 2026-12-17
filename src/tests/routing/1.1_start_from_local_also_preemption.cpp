@@ -12,10 +12,10 @@ static void checkSourceJointIngress(bool occupied)
     const Coord driver{1, 2}, sink{4, 2};
     auto task = connection(mesh, driver, sink);
     Route expected{mesh.pin(driver, output_local, true),
-                   mesh.jump(driver, sink, output_local, landing_node, 0, true)};
+                   mesh.jump(driver, sink, output_local, anchor_node, 0, true)};
     expected.push_back(mesh.pin(sink, input_local, false));
     const int relay = occupied ? mesh.tile(sink).cb.src_busy.nodes.firstSetBit() : 304;
-    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_SRC, relay);
+    mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_SRC, relay);
     mesh.arc(sink, CB_NODE_SRC, relay, CB_NODE_JOINT, 300);
     mesh.arc(sink, CB_NODE_JOINT, 300, CB_NODE_LOCAL, input_local);
     mesh.finalize();
@@ -28,8 +28,8 @@ static void checkSourceJointIngress(bool occupied)
             choice.local = output_local;
             return tile.coord == driver && src == expected[1].jump;
         });
-    require(found.success == !occupied, occupied ? "Grounding reused an occupied SRC"
-                                                 : "reverse Grounding missed the directed SRC-to-JOINT arc");
+    require(found.success == !occupied, occupied ? "Landing reused an occupied SRC"
+                                                 : "reverse Landing missed the directed SRC-to-JOINT arc");
     if (found.success)
     {
         expectPath(found.fragments, expected);
@@ -58,9 +58,9 @@ void case11()
     const Coord driver{1, 2}, sink{8, 2};
     auto task = connection(m, driver, sink);
     Route proposed{m.pin(driver, output_local, true),
-                   m.jump(driver, {4, 2}, output_local, landing_node, 0, true),
-                   m.jump({4, 2}, sink, landing_node)};
-    m.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, 300);
+                   m.jump(driver, {4, 2}, output_local, anchor_node, 0, true),
+                   m.jump({4, 2}, sink, anchor_node)};
+    m.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_JOINT, 300);
     m.arc(sink, CB_NODE_JOINT, 300, CB_NODE_JOINT, 301);
     m.arc(sink, CB_NODE_JOINT, 301, CB_NODE_JOINT, 302);
     m.arc(sink, CB_NODE_JOINT, 302, CB_NODE_LOCAL, input_local);

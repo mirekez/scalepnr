@@ -431,14 +431,14 @@ void fpga::dumpNetRouteHistory(rtl::Net &net, std::ostream &out)
                 << " dst=" << w.dst << " joint=" << w.joint
                 << " joint2=" << w.joint2 << " pos=" << w.pos
                 << " shared=" << w.shared << " owns_dst=" << w.owns_dst
-                << " owns_landing=" << w.owns_landing << " live_local="
+                << " owns_anchor=" << w.owns_anchor << " live_local="
                 << leased(w.from,
                           w.pos == 0 || w.type == Wire::WIRE_TILE_PIN
                               ? CB_NODE_LOCAL
                               : CB_NODE_DST,
                           w.local)
                 << " live_src=" << leased(w.from, CB_NODE_SRC, w.jump)
-                << " live_landing=" << leased(w.to, CB_NODE_DST, w.dst)
+                << " live_anchor=" << leased(w.to, CB_NODE_DST, w.dst)
                 << " live_joint=" << leased(w.from, CB_NODE_JOINT, w.joint)
                 << " live_joint2=" << leased(w.from, CB_NODE_JOINT, w.joint2)
                 << " from_node=" << w.from_node_type << ':' << w.from_node
@@ -1948,7 +1948,7 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
         << " packed_rejections=" << packed << '\n';
     // A bounded router's frontier is not the whole free component. Preserve
     // witnesses from this independent audit before its temporary state goes
-    // away, so a failed sink does not hide reachable Grounding approaches.
+    // away, so a failed sink does not hide reachable Landing approaches.
     int closest = 0, closest_distance = std::numeric_limits<int>::max();
     std::map<std::pair<int, int>, std::pair<size_t, int>> region;
     for (size_t i = 0; i < steps.size(); ++i)
@@ -1977,7 +1977,7 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
 
     out << "SOURCE_CLOSEST distance=" << closest_distance << ' ';
     print_node(steps[closest].node);
-    out << " grounding_tiles=" << region.size() << '\n';
+    out << " landing_tiles=" << region.size() << '\n';
     auto witness = [&](int end, const char *tag)
     {
         std::vector<int> path;
@@ -2048,7 +2048,7 @@ bool fpga::auditNetRouteReachability(rtl::Net &net, size_t binding_index,
 
 // Same read-only search for a task which has no stored route yet.
 // Called by RouteDesign::failRouting() and auditMovingInputFailure(), with calls in basic_detour.cpp,
-// basic_free_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp, basic_search_budget.cpp,
+// basic_free_detour.cpp, basic_landing_detour.cpp, basic_local_templates.cpp, basic_search_budget.cpp,
 // basic_transit_local.cpp, fanout_gap_replay.cpp, fanout_search_budget.cpp, fanout_transit_local.cpp,
 // moving_test.cpp, moving_tile_reentry.cpp and source_candidate_inputs.cpp.
 bool fpga::auditUnroutedReachability(rtl::Net &net,
@@ -2113,7 +2113,7 @@ static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
         return;
     }
 
-    // Compact Grounding stores the incoming DST name in dst_wire_name.
+    // Compact Landing stores the incoming DST name in dst_wire_name.
     const auto &arrival_name = fragment.jump < 0 && fragment.from_wire_name.empty()
                                    ? fragment.dst_wire_name
                                    : fragment.from_wire_name;

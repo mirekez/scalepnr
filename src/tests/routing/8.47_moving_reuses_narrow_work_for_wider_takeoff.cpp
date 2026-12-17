@@ -23,11 +23,11 @@ void case847()
     for (int y = 12; y >= detour_end.y; --y)
     {
         const Coord predecessor{4, y};
-        mesh.jump(predecessor, arrival, landing_node, landing_node, 1);
+        mesh.jump(predecessor, arrival, anchor_node, anchor_node, 1);
         arrival = predecessor;
     }
-    mesh.jump(first_decoy, detour_end, decoy_dst, landing_node, 2);
-    mesh.jump(second_decoy, detour_end, decoy_dst, landing_node, 3);
+    mesh.jump(first_decoy, detour_end, decoy_dst, anchor_node, 2);
+    mesh.jump(second_decoy, detour_end, decoy_dst, anchor_node, 3);
     constexpr std::array corridor{Coord{10, 4}, Coord{10, 5}, Coord{9, 5}, Coord{8, 5},
                                   Coord{8, 4}, Coord{9, 4}};
     for (int lane = 0; lane < lanes; ++lane)
@@ -52,7 +52,7 @@ void case847()
     const auto &route = mesh.route(task);
     require(std::ranges::any_of(route, [&](const auto &wire)
     { return wire.from == fork && wire.to == sink && wire.jump >= 0; }),
-            "the held solution did not use the wider Grounding arrival");
+            "the held solution did not use the wider Landing arrival");
     mesh.audit();
 }
 // Keep an existing driver when a wider reverse proof can finish with unused narrow work.

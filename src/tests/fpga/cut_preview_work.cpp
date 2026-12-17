@@ -24,9 +24,9 @@ Node key(const fpga::RouteCutNode &n) {
 }
 
 // Example 066 timed out in Destination Moving, repeatedly scanning registered
-// routes while previewing Grounding cuts. Its last witness crosses SRC1030 at
+// routes while previewing Landing cuts. Its last witness crosses SRC1030 at
 // (49,10) and DST1027 at (53,10), owned by binding 16 of this captured tree.
-// Preserve all 17 sibling vectors, including shared prefixes and landing flags.
+// Preserve all 17 sibling vectors, including shared prefixes and anchor flags.
 // This tests the actual read-only cut preview, not routing on a toy shortcut.
 // Other chip nets are omitted; even this one tree exposes per-resource rescans.
 void cut_preview_work_regression() {
@@ -53,7 +53,7 @@ void cut_preview_work_regression() {
        >> endpoint.resource.x >> endpoint.resource.y >> type >> w.local >> w.pos >> w.jump
        >> w.route_jump >> w.dst >> w.joint >> w.joint2 >> w.from_node_type
        >> w.from_node >> w.to_node_type >> w.to_node >> endpoint.resource_node
-       >> endpoint.pin_dir >> w.shared >> w.owns_dst >> w.owns_landing;
+       >> endpoint.pin_dir >> w.shared >> w.owns_dst >> w.owns_anchor;
     w.setEndpoint(endpoint);
     check(bool(in) && tag == 'W' && index >= 0 && index < 17, "invalid captured fragment");
     w.type = fpga::Wire::Type(type); captured[index].push_back(w);
@@ -72,7 +72,7 @@ void cut_preview_work_regression() {
         "OUT", "IN", "pattern_branch_" + std::to_string(i));
     fpga::registerNetRouteTiles(net, sinks[i].wires[0], b);
   }
-  // Install only leases with real owners, including explicitly owned landings.
+  // Install only leases with real owners, including explicitly owned anchors.
   auto lease = [&](fpga::Coord at, fpga::CBNodeNameType kind, int node) {
     if (node < 0) return;
     auto *t = device.getTile(at.x, at.y); check(t, "captured node outside grid");
@@ -84,7 +84,7 @@ void cut_preview_work_regression() {
   std::set<std::pair<int,int>> used_tiles;
   for (const auto &route : captured) for (const auto &w : route) {
     used_tiles.emplace(w.from.x, w.from.y); used_tiles.emplace(w.to.x, w.to.y);
-    if (w.type == fpga::Wire::WIRE_CROSSBAR && w.owns_landing)
+    if (w.type == fpga::Wire::WIRE_CROSSBAR && w.owns_anchor)
       lease(w.to, fpga::CB_NODE_DST, w.dst);
     if (w.shared) continue;
     if (w.type == fpga::Wire::WIRE_TILE_PIN) {
@@ -155,7 +155,7 @@ void cut_preview_work_regression() {
             a.from_node_type == b.from_node_type && a.from_node == b.from_node &&
             a.to_node_type == b.to_node_type && a.to_node == b.to_node &&
             a.endpoint().resource_node == b.endpoint().resource_node && a.endpoint().pin_dir == b.endpoint().pin_dir &&
-            a.shared == b.shared && a.owns_dst == b.owns_dst && a.owns_landing == b.owns_landing,
+            a.shared == b.shared && a.owns_dst == b.owns_dst && a.owns_anchor == b.owns_anchor,
             "read-only preview rewrote a captured fragment");
     }
   }
@@ -164,7 +164,7 @@ void cut_preview_work_regression() {
   // alias between previews to ensure no answer outlives this invocation.
   rtl::Inst alias;
   alias.wires.push_back(captured[16]);
-  for (auto &w : alias.wires[0]) { w.shared = true; w.owns_landing = false; }
+  for (auto &w : alias.wires[0]) { w.shared = true; w.owns_anchor = false; }
   auto alias_index = fpga::attachNetRoute(net, alias, 0, &driver, &alias,
       "OUT", "IN", "pattern_alias_619");
   fpga::registerNetRouteTiles(net, alias.wires[0], alias_index);

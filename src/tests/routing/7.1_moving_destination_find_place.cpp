@@ -6,9 +6,9 @@
 namespace routing_engines
 {
 
-// Route a moved sink whose only Grounding goes through multiple typed relays.
+// Route a moved sink whose only Landing goes through multiple typed relays.
 // Used by case71() to exercise the production Moving destination probe.
-static void checkFullSinkGrounding()
+static void checkFullSinkLanding()
 {
     using namespace fpga;
     Mesh mesh;
@@ -20,9 +20,9 @@ static void checkFullSinkGrounding()
     mesh.packable(selected);
     auto proposed = mesh.line({source, selected});
     auto &tile = mesh.tile(selected);
-    tile.cb_type->dst_local[landing_node].nodes.clearBit(input_local);
+    tile.cb_type->dst_local[anchor_node].nodes.clearBit(input_local);
     constexpr int first = 72, relay = 73, last = 74;
-    mesh.arc(selected, CB_NODE_DST, landing_node, CB_NODE_JOINT, first);
+    mesh.arc(selected, CB_NODE_DST, anchor_node, CB_NODE_JOINT, first);
     mesh.arc(selected, CB_NODE_JOINT, first, CB_NODE_LOCAL, relay);
     mesh.arc(selected, CB_NODE_LOCAL, relay, CB_NODE_JOINT, last);
     mesh.arc(selected, CB_NODE_JOINT, last, CB_NODE_LOCAL, input_local);
@@ -41,7 +41,7 @@ static void checkFullSinkGrounding()
     mesh.audit();
 }
 
-static void checkGroundingThroughReconvergingCrossbar()
+static void checkLandingThroughReconvergingCrossbar()
 {
     using namespace fpga;
     Mesh mesh;
@@ -54,7 +54,7 @@ static void checkGroundingThroughReconvergingCrossbar()
     mesh.packable(selected);
     const auto expected = mesh.line({source, rejected, selected});
     constexpr int other_arrival = 45;
-    Route unrelated{mesh.jump({4, 4}, rejected, landing_node, other_arrival)};
+    Route unrelated{mesh.jump({4, 4}, rejected, anchor_node, other_arrival)};
     mesh.ground(unrelated, rejected, other_arrival);
 
     constexpr int first_joint = 72, layers = 13;
@@ -74,13 +74,13 @@ static void checkGroundingThroughReconvergingCrossbar()
     require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     const auto expanded = work(Engine::backward_join) - before;
     require(expanded > 2 * layers && expanded <= 96,
-            "Grounding visited " + std::to_string(expanded) + " nodes on the reconverging input");
-    require(sink.coord == selected, "Moving lost the second landing after the Grounding rejection");
+            "Landing visited " + std::to_string(expanded) + " nodes on the reconverging input");
+    require(sink.coord == selected, "Moving lost the second anchor after the Landing rejection");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check that an unreachable arrival through reconverging JOINTs leaves time for a legal landing.
-// Called by case71() to exercise exact Grounding for the reached DST.
+// Check that an unreachable arrival through reconverging JOINTs leaves time for a legal anchor.
+// Called by case71() to exercise exact Landing for the reached DST.
 // Each JOINT layer needs separate directed arcs to both JOINTs of the next layer.
 
 // Keep the chosen sink placement and rebuild the trigger from the fixed target direction.
@@ -261,8 +261,8 @@ static void checkFixedSinkBoundsRetrace()
 
 void case71()
 {
-    checkFullSinkGrounding();
-    checkGroundingThroughReconvergingCrossbar();
+    checkFullSinkLanding();
+    checkLandingThroughReconvergingCrossbar();
     checkPlacedSinkReroutesTrigger();
     checkPlacedSinkTriesOtherExitsBeforeDeepening();
     checkPlacementTriesOtherExitsBeforeDeepening();
@@ -278,9 +278,9 @@ void case71()
     m.net(*trunk.from, "O", sink, "I0", "request");
     m.packable(rejected);
     m.packable(selected);
-    Route proposed{m.jump(branch, rejected, landing_node),
-                   m.jump(rejected, selected, landing_node)};
-    m.ground(proposed, selected, landing_node);
+    Route proposed{m.jump(branch, rejected, anchor_node),
+                   m.jump(rejected, selected, anchor_node)};
+    m.ground(proposed, selected, anchor_node);
     m.finalize();
     require(m.tile(old).unassign(&sink), "could not release the old placement");
 
@@ -302,34 +302,34 @@ void case71()
             return false;
         }
 
-        Wire grounding;
-        grounding.from = grounding.to = tile.coord;
-        grounding.local = dst;
-        grounding.joint = path->joint;
-        grounding.joint2 = path->joint2;
-        grounding.pos = 1;
+        Wire landing;
+        landing.from = landing.to = tile.coord;
+        landing.local = dst;
+        landing.joint = path->joint;
+        landing.joint2 = path->joint2;
+        landing.pos = 1;
         Wire endpoint;
         endpoint.type = Wire::WIRE_TILE_PIN;
         endpoint.from = endpoint.to = tile.coord;
         endpoint.local = pin;
         endpoint.setPinDirection(fpga::TILE_PIN_INPUT);
-        terminal = {grounding, endpoint};
+        terminal = {landing, endpoint};
         return true;
     }};
     const auto before = work(Engine::moving_destination);
     const auto trace = pnr::routeForwardToPlacement(
-        {{&m.tile(branch), landing_node, fpga::CB_NODE_DST}}, placement,
+        {{&m.tile(branch), anchor_node, fpga::CB_NODE_DST}}, placement,
         0, nullptr, {}, old, nullptr, nullptr, {}, Engine::moving_destination);
     require(trace.success && trace.anchor == 0 && work(Engine::moving_destination) > before,
             "the selected Fanout branch did not reach a new placement");
     require(packed == std::vector<Coord>{rejected, selected} &&
                 sink.tile.peer == &m.tile(selected),
-            "the trace did not continue from the packable arrival without Grounding");
+            "the trace did not continue from the packable arrival without Landing");
     expectPath(trace.fragments, proposed);
     expectPath(m.route(trunk), trunk_path);
     m.audit();
 }
-// Exercise local Grounding and continue the forward trace beyond an ungroundable placement.
+// Exercise local Landing and continue the forward trace beyond an ungroundable placement.
 // Called by runRoutingEngineRegression() for 7.1_moving_destination_find_place.
 
 } // namespace routing_engines

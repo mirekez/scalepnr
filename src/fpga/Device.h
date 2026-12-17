@@ -180,7 +180,7 @@ struct Device
     // Return the unique grid tile that owns this tile's crossbar state.
     Tile* routeTile(const Tile& tile);
     TileJumpTarget resolveJump(const Tile& from, int src_node) const;
-    // Enumerate loaded physical landings without allocating a target vector.
+    // Enumerate loaded physical anchors without allocating a target vector.
     struct JumpTargetCursor
     {
         size_t entry = 0;

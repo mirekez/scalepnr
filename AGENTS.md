@@ -4,5 +4,5 @@
 * We prefer recursion for all route searchers, just to let all state-variables to be explicitly shown as local variables and saved on stack during deeper state iteration
 * Dont accumulate variables and states of path/frame/anchor in global structs - move them into right place in recursive function where they only used
 * For each function and method you edit, make the comment behind it: 1st line - what purpose of that function, 2nd line - all places who uses this function, 3rd line - only if it's less than 50 lines length and cycles exist there: why this function cant work without cycles, why impossible to calculate same set as result of bitwise operations
-* Follow this terms: 'landing' - point where fastSearch switched to fullSearch, 'parking' - temporary work reschedule - requeue to some structures (not local)
+* Follow this terms: 'anchor' - point where fastSearch switched to fullSearch, 'parking' - temporary work reschedule - requeue to some structures (not local)
 * Remove all parkings! Each stayed work must stay in recursion. Forbid rescheduling and requeue.

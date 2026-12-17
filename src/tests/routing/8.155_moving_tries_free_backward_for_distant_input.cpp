@@ -34,8 +34,8 @@ void case8155()
     mesh.line({busy_site, sink_site}, output_local, input_local, 1);
     Route transit_path{mesh.pin(transit_driver_site, output_local, true),
                        mesh.jump(transit_driver_site, busy_site, output_local, transit_input, 5, true),
-                       mesh.jump(busy_site, transit_load_site, transit_input, landing_node, 5)};
-    mesh.ground(transit_path, transit_load_site, landing_node);
+                       mesh.jump(busy_site, transit_load_site, transit_input, anchor_node, 5)};
+    mesh.ground(transit_path, transit_load_site, anchor_node);
     mesh.arc(busy_site, CB_NODE_DST, transit_input, CB_NODE_LOCAL, input_local);
     mesh.finalize();
     mesh.store(transit, transit_path);
@@ -52,7 +52,7 @@ void case8155()
     const bool complete = router.routeWithDriverMoving(trunk, nullptr, &reason, nullptr, nullptr, nullptr, &failure);
     require(complete && !router.routeStageSearchCancelled(), "Moving left a distant input open. " + reason);
     require(driver.coord == clear_site && upstream.coord == upstream_site && sink.coord == sink_site,
-            "Moving failed to keep the first site with free input Grounding");
+            "Moving failed to keep the first site with free input Landing");
     require(router.routeTaskIsComplete(input) && router.routeTaskIsComplete(trunk),
             "Moving returned before finishing the input and the trunk");
     expectPath(mesh.route(input), input_path);

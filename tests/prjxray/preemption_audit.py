@@ -105,7 +105,7 @@ def read_events(lines):
             pending.clear()
         elif 'routeDesign pass state:' in line:
             match = re.search(r'stage=(.*?),.*by_kind\(takeoff=(\d+)/(\d+),'
-                              r'bridge=(\d+)/(\d+),grounding=(\d+)/(\d+)\)', line)
+                              r'bridge=(\d+)/(\d+),landing=(\d+)/(\d+)\)', line)
             if match:
                 stage = ('Moving' if match[1].startswith('Moving ')
                          else match[1].removesuffix(' routing'))

@@ -21,7 +21,7 @@ void case7105()
         {12, 49}, {12, 45}, {12, 41}, {5, 40}, {5, 36}, {5, 32}, {5, 28}, {5, 24},
         {5, 20}, {11, 16}, {12, 12}, {12, 8}, sink});
 
-    // This disconnected ingress looks shorter from Grounding. Each JUMP has many
+    // This disconnected ingress looks shorter from Landing. Each JUMP has many
     // possible local predecessors, none of which reaches the placed driver.
     constexpr int dense_arrival = 23, parent_arrival = 38;
     Coord downstream = sink;
@@ -58,7 +58,7 @@ void case7105()
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Reconnect a sparse held route while its Grounding has a large disconnected predecessor component.
+// Reconnect a sparse held route while its Landing has a large disconnected predecessor component.
 // Called by runRoutingEngineRegression() for 7.105_moving_traces_wider_held_route_from_driver.
 
 } // namespace routing_engines

@@ -20,7 +20,7 @@ inline void require(bool value, const std::string &message) {
   if (!value) throw std::runtime_error(message);
 }
 
-// Exercise Moving's placed-endpoint trace with the fixture's Takeoff and Grounding policy.
+// Exercise Moving's placed-endpoint trace with the fixture's Takeoff and Landing policy.
 // Used by the Moving input, gap, and preemption-cycle fixtures.
 inline bool tracePlacedMovingConnection(
     pnr::RouteDesign &router, pnr::RouteDesign::RouteTask &task,
@@ -93,9 +93,9 @@ struct SourceInputFixture {
     if(targets.empty()) targets.push_back(jump);
     else require(targets.size()==1 && targets.front().delta.x==jump.delta.x &&
         targets.front().delta.y==jump.delta.y && targets.front().node==jump.node,
-        "one source node has incompatible physical landings");
+        "one source node has incompatible physical anchors");
     fpga::Wire w; w.from=a; w.to=b; w.local=input; w.jump=src; w.dst=dst;
-    w.pos=takeoff?0:1; w.owns_landing=true; return w;
+    w.pos=takeoff?0:1; w.owns_anchor=true; return w;
   }
   fpga::Wire terminal(fpga::Coord c,int dst,int local) {
     auto &t=tile(c); name(t,fpga::CB_NODE_DST,dst); name(t,fpga::CB_NODE_LOCAL,local);

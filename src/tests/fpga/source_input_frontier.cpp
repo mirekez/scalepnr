@@ -123,7 +123,7 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
 // Used by source_fan_input_frontier in its disconnected and connected modes.
 void moving_source_fan_input_frontier_regression() {
   // The last real failure had a fixed generated CE source, five retained
-  // sibling landings, and sixteen CE fan-in alternatives: fourteen blocked,
+  // sibling anchors, and sixteen CE fan-in alternatives: fourteen blocked,
   // two locally free. Local compatibility did not prove a connection to the
   // driver. Every occupied DST below has its own complete transit between
   // real placed cells; the common terminal joint and local remain free.
@@ -189,4 +189,4 @@ void moving_source_fan_input_frontier_regression() {
   }
 }
 // Check recursive CE routing from a retained sibling branch to a proposed source placement.
-// Used by the source_fan_input_frontier case in grounding_preemption.
+// Used by the source_fan_input_frontier case in landing_preemption.

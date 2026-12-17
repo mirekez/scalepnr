@@ -554,7 +554,7 @@ void checkOneNumberBoundarySource(fpga::Device& device,
     require(target_dst >= 0,
         "EL1END3 was not classified as a destination node");
     require(fpga::jumpDeltaFromIndex(target_dst) == target->coord - source->coord,
-        "boundary landing lost its implicit row offset when parsed");
+        "boundary anchor lost its implicit row offset when parsed");
 
     source_base.ensureDerivedMasks();
     require(source_base.dsts_reaching_src[source_src].nodes != NodeMask{},
@@ -566,9 +566,9 @@ void checkOneNumberBoundarySource(fpga::Device& device,
         "raw tileconn graph omits EL1BEG_N3 -> EL1BEG3 -> EL1END3");
 
     bool resolved = false;
-    for (const fpga::TileJumpTarget& landing :
+    for (const fpga::TileJumpTarget& anchor :
          device.resolveJumpTargets(*source, source_src)) {
-        resolved |= landing.tile == target && landing.dst_node == target_dst;
+        resolved |= anchor.tile == target && anchor.dst_node == target_dst;
     }
     require(resolved,
         "source subtype omits EL1BEG_N3 -> EL1BEG3 -> EL1END3");
@@ -620,9 +620,9 @@ void checkTopTerminationBackwardIndex(fpga::Device& device,
         "raw tileconn graph omits NN2BEG3 -> top-termination SS2END0");
 
     bool resolved = false;
-    for (const fpga::TileJumpTarget& landing :
+    for (const fpga::TileJumpTarget& anchor :
          device.resolveJumpTargets(*source, source_src)) {
-        resolved |= landing.tile == target && landing.dst_node == target_dst;
+        resolved |= anchor.tile == target && anchor.dst_node == target_dst;
     }
     require(resolved,
         "source subtype omits NN2BEG3 -> top-termination SS2END0");
@@ -816,7 +816,7 @@ void checkInternalWireRoles()
     device.applyTileConnSubtypes();
 
     const Tile& internal = *device.getTile(0, 0);
-    const Tile& landing = *device.getTile(2, 0);
+    const Tile& anchor = *device.getTile(2, 0);
     const auto& converted = *internal.cb_type;
     const int joint = converted.nodeNum(CB_NODE_JOINT, "wire_0");
     require(joint > 0 && converted.local_joint.get(1).nodes.testBit(joint) &&
@@ -830,15 +830,15 @@ void checkInternalWireRoles()
                 converted.conn_names.contains({CB_NODE_JOINT, uint16_t(joint), CB_NODE_JOINT, 0}) &&
                 !converted.conn_names.contains({CB_NODE_LOCAL, 1, CB_NODE_SRC, internal_src}),
             "the converted PIPs did not retain their annotations under the JOINT role");
-    require(landing.cb_type != internal.cb_type && internal.cb_type == device.getTile(3, 0)->cb_type &&
-                landing.incoming_dst_nodes.testBit(internal_dst) &&
-                landing.cb_type->nodeNum(CB_NODE_JOINT, "wire_0") < 0 &&
-                landing.cb_type->nodeNum(CB_NODE_DST, "wire_0") == internal_dst &&
-                landing.cb_type->dst_by_src[internal_src].empty(),
+    require(anchor.cb_type != internal.cb_type && internal.cb_type == device.getTile(3, 0)->cb_type &&
+                anchor.incoming_dst_nodes.testBit(internal_dst) &&
+                anchor.cb_type->nodeNum(CB_NODE_JOINT, "wire_0") < 0 &&
+                anchor.cb_type->nodeNum(CB_NODE_DST, "wire_0") == internal_dst &&
+                anchor.cb_type->dst_by_src[internal_src].empty(),
             "a physical arrival lost its DST role or acquired a local jump");
     require(converted.src_by_dst.get(internal_dst).empty(),
             "an internal continuation appeared in the reverse JUMP table");
-    const auto& incoming = landing.cb_type->src_by_dst.get(internal_dst);
+    const auto& incoming = anchor.cb_type->src_by_dst.get(internal_dst);
     require(incoming.size() == 3 && incoming[0].delta == Coord{-1, 0} &&
                 incoming[0].target_cb_type_id == 1 && incoming[0].node == 5 &&
                 incoming[1].delta == Coord{-1, 0} && incoming[1].target_cb_type_id == 1 &&
@@ -850,12 +850,12 @@ void checkInternalWireRoles()
     require(departure.nodeNum(CB_NODE_SRC, "wire_0") == internal_src &&
                 departure.dst_by_src[internal_src].size() == 1 &&
                 departure.dst_by_src[internal_src][0].delta == Coord{-2, 0},
-            "a physical departure lost its jump or retained a local landing");
+            "a physical departure lost its jump or retained a local anchor");
 }
 // Verify that an incoming physical jump can keep a wire's roles on one Tile without affecting its sibling subtype.
 // Called by main for the fpga.subtypes regression.
 
-void checkFixedWireHasOnlyInterTileLandings()
+void checkFixedWireHasOnlyInterTileAnchors()
 {
     using namespace fpga;
     Device device;
@@ -875,9 +875,9 @@ void checkFixedWireHasOnlyInterTileLandings()
         tile.coord = tile.cb_coord = {x, 0};
         tile.tile_type = &tile_type;
         tile.cb_type = tile.cb.type = &type;
-        const int landing = x == 1 ? 0 : 1;
-        type.rememberNodeName(CB_NODE_DST, landing, "wire_1");
-        type.dst_local[landing].nodes.setBit(2);
+        const int anchor = x == 1 ? 0 : 1;
+        type.rememberNodeName(CB_NODE_DST, anchor, "wire_1");
+        type.dst_local[anchor].nodes.setBit(2);
     }
     auto& unconnected = *device.getTile(3, 0);
     unconnected.coord = unconnected.cb_coord = {3, 0};
@@ -902,21 +902,21 @@ void checkFixedWireHasOnlyInterTileLandings()
     }
     device.applyTileConnSubtypes();
     const Tile& source = *device.getTile(0, 0);
-    const Tile& first_landing = *device.getTile(1, 0);
+    const Tile& first_anchor = *device.getTile(1, 0);
     const auto targets = device.resolveJumpTargets(source, 0);
-    const auto has_landing = [&](const Tile& tile, int dst) {
+    const auto has_anchor = [&](const Tile& tile, int dst) {
         return std::ranges::any_of(targets, [&](const TileJumpTarget& target) {
             return target.tile == &tile && target.dst_node == dst;
         });
     };
-    require(targets.size() == 1 && has_landing(first_landing, 0),
-            "the fixed wire lost its inter-Tile landing or exposed an intra-Tile jump");
+    require(targets.size() == 1 && has_anchor(first_anchor, 0),
+            "the fixed wire lost its inter-Tile anchor or exposed an intra-Tile jump");
     require(!source.incoming_dst_nodes.testBit(0) && !source.incoming_dst_nodes.testBit(1)
-                && first_landing.incoming_dst_nodes.testBit(0),
+                && first_anchor.incoming_dst_nodes.testBit(0),
             "incoming DST masks disagree with the filtered fixed wire");
-    require(first_landing.cb_type != unconnected.cb_type &&
-                first_landing.cb_type->sameDstBySrc(*unconnected.cb_type) &&
-                !first_landing.cb_type->src_by_dst.get(0).empty() &&
+    require(first_anchor.cb_type != unconnected.cb_type &&
+                first_anchor.cb_type->sameDstBySrc(*unconnected.cb_type) &&
+                !first_anchor.cb_type->src_by_dst.get(0).empty() &&
                 unconnected.cb_type->src_by_dst.get(0).empty(),
             "a reverse JUMP leaked to another Tile with the same outgoing links");
     auto backward = pnr::buildBackwardResolveIndex(device, source.coord, 2);
@@ -928,15 +928,15 @@ void checkFixedWireHasOnlyInterTileLandings()
         });
     };
     require(!has_predecessor(source, 0) && !has_predecessor(source, 1)
-                && has_predecessor(first_landing, 0),
+                && has_predecessor(first_anchor, 0),
             "reverse search lost the inter-Tile jump or exposed an intra-Tile predecessor");
 }
-// Verify that fixed-wire imports expose only inter-Tile landings in either search direction.
+// Verify that fixed-wire imports expose only inter-Tile anchors in either search direction.
 // Called by main for the fpga.subtypes regression.
 
 // Compare the loaded reverse tables with physical JUMPs and typed LOCAL links.
 // Called by runA7SubtypeReverseTest() for the populated Artix-7 grid.
-// Resolve each forward edge separately because CB subtype and coordinates both affect its landing.
+// Resolve each forward edge separately because CB subtype and coordinates both affect its anchor.
 void checkReverseJumpTables(fpga::Device& device)
 {
     size_t outgoing_count = 0, incoming_count = 0;
@@ -1144,7 +1144,7 @@ int main()
 {
     try {
         checkInternalWireRoles();
-        checkFixedWireHasOnlyInterTileLandings();
+        checkFixedWireHasOnlyInterTileAnchors();
         runA7SubtypeReverseTest();
     }
     catch (const std::exception& error) {

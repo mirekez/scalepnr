@@ -1,6 +1,6 @@
 # fixed_endpoint_takeoff_protected
 
-Exercise a Grounding request when its incumbent transit cannot be replaced.
+Exercise a Landing request when its incumbent transit cannot be replaced.
 The competing driver owns a real protected Takeoff on a separate net.
 
 ## Fixture
@@ -14,8 +14,8 @@ The competing driver owns a real protected Takeoff on a separate net.
 
 ## Checks
 
-- Reject the requester when it cannot take the contested Grounding.
-- Keep the original trunk complete with its Takeoff, transit and Grounding.
+- Reject the requester when it cannot take the contested Landing.
+- Keep the original trunk complete with its Takeoff, transit and Landing.
 - Verify the original sibling stays complete.
 - Check the recorded hard Moving Trunks failure after dispatch restores stage flags.
 - Keep the originally placed endpoints at their coordinates.

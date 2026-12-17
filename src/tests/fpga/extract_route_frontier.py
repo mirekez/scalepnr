@@ -26,7 +26,7 @@ def extract(log: Path, output: Path, searches: int, cuts_output: Path | None = N
         r"SOURCE_DIAGNOSTIC_NODE tile=(-?\d+),(-?\d+) kind=(\d+) node=(\d+)"
     )
     cut_pattern = re.compile(
-        r"SOURCE_(?:GROUNDING|TAKEOFF)_CUT tile=(-?\d+),(-?\d+) kind=(\d+) node=(\d+)"
+        r"SOURCE_(?:LANDING|TAKEOFF)_CUT tile=(-?\d+),(-?\d+) kind=(\d+) node=(\d+)"
     )
     arcs: dict[Node, set[Node]] = defaultdict(set)
     nodes: dict[int, Node] = {}

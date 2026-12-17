@@ -10,10 +10,10 @@ void case319()
     using namespace fpga;
     Mesh mesh;
     constexpr Coord owner_source{1, 9}, earlier{2, 9}, cut{3, 8};
-    constexpr Coord landing{4, 7}, request_sink{4, 8}, owner_sink{4, 0};
+    constexpr Coord anchor{4, 7}, request_sink{4, 8}, owner_sink{4, 0};
     constexpr int earlier_dst = 72, cut_dst = 73, finish = 74;
     auto requester = connection(mesh, cut, request_sink);
-    const auto request = mesh.line({cut, landing, request_sink});
+    const auto request = mesh.line({cut, anchor, request_sink});
     auto &driver = mesh.cell(owner_source, "retained_driver", {{"O", true}});
     auto &load = mesh.cell(owner_sink, "retained_sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", load, "I0", "retained_transit");
@@ -21,10 +21,10 @@ void case319()
     Route original{mesh.pin(owner_source, output_local, true),
                    mesh.jump(owner_source, earlier, output_local, earlier_dst, 0, true),
                    mesh.jump(earlier, cut, earlier_dst, cut_dst),
-                   mesh.jump(cut, landing, cut_dst)};
+                   mesh.jump(cut, anchor, cut_dst)};
     for (int y = 7; y > 0; --y)
-        original.push_back(mesh.jump({4, y}, {4, y - 1}, landing_node,
-            y == 1 ? finish : landing_node));
+        original.push_back(mesh.jump({4, y}, {4, y - 1}, anchor_node,
+            y == 1 ? finish : anchor_node));
     mesh.ground(original, owner_sink, finish);
 
     Route bypass(original.begin(), original.begin() + 3);
@@ -32,8 +32,8 @@ void case319()
         Coord{2, 5}, Coord{2, 4}, Coord{2, 3}, Coord{2, 2}, Coord{2, 1}, owner_sink};
     for (size_t i = 1; i < bypass_tiles.size(); ++i)
         bypass.push_back(mesh.jump(bypass_tiles[i - 1], bypass_tiles[i],
-            i == 1 ? cut_dst : landing_node,
-            i + 1 == bypass_tiles.size() ? finish : landing_node));
+            i == 1 ? cut_dst : anchor_node,
+            i + 1 == bypass_tiles.size() ? finish : anchor_node));
     mesh.ground(bypass, owner_sink, finish);
 
     constexpr int lanes = 12, lane_dst = 80;

@@ -6,9 +6,9 @@ Close an exact GAP while preserving the work bound of the wide fixture.
 
 - Use the retained route and cut in the narrow GAP budget test.
 - Load 2,000 different resolved exits from the starting DST.
-- Each additional landing has a dead-end LOCAL with no exit.
+- Each additional anchor has a dead-end LOCAL with no exit.
 - A separate SRC from the same DST reaches the retained island.
-- Another signal holds the old cut SRC and the old landing.
+- Another signal holds the old cut SRC and the old anchor.
 
 ## Checks
 

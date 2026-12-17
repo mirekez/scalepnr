@@ -18,8 +18,8 @@ void case77()
     auto displaced = mesh.task(net, driver, load);
     mesh.store(displaced, mesh.line({old, {3, 3}, sibling}));
     const auto trunk_path = mesh.line({selected, fork, sink});
-    Route branch_path{trunk_path[0], trunk_path[1], mesh.jump(fork, sibling, landing_node)};
-    mesh.ground(branch_path, sibling, landing_node);
+    Route branch_path{trunk_path[0], trunk_path[1], mesh.jump(fork, sibling, anchor_node)};
+    mesh.ground(branch_path, sibling, anchor_node);
     mesh.finalize();
 
     mesh.router.moving_stage = true;

@@ -7,21 +7,21 @@ void case314()
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord cut{3, 3}, landing{4, 3}, request_sink{7, 3};
+    constexpr Coord cut{3, 3}, anchor{4, 3}, request_sink{7, 3};
     constexpr Coord owner_at{3, 5}, owner_sink{8, 4}, decoy_at{4, 4}, bypass_at{4, 5};
     constexpr int owner_ingress = 71, owner_terminal = 72;
     constexpr int decoy_ingress = 73, bypass_ingress = 74, bypass_joint = 80;
     constexpr int layers = 6, lane_count = 6, first_joint = 40;
     auto requester = connection(mesh, cut, request_sink);
-    const auto request = mesh.line({cut, landing, request_sink});
+    const auto request = mesh.line({cut, anchor, request_sink});
     auto &driver = mesh.cell(owner_at, "owned_driver", {{"O", true}});
     auto &load = mesh.cell(owner_sink, "owned_sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", load, "I0", "occupied_exit");
     auto victim = mesh.task(net, driver, load);
     Route original{mesh.pin(owner_at, output_local, true),
                    mesh.jump(owner_at, cut, output_local, owner_ingress, 1, true),
-                   mesh.jump(cut, landing, owner_ingress),
-                   mesh.jump(landing, owner_sink, landing_node, owner_terminal)};
+                   mesh.jump(cut, anchor, owner_ingress),
+                   mesh.jump(anchor, owner_sink, anchor_node, owner_terminal)};
     mesh.ground(original, owner_sink, owner_terminal);
 
     const auto decoy = mesh.jump(cut, decoy_at, owner_ingress, decoy_ingress, 1);

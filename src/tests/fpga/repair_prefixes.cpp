@@ -278,7 +278,7 @@ void releasing_one_conflicting_owner_preserves_the_survivor() {
   second_route[0].shared = true;
   second_route[1].shared = true;
   second_route[1].owns_dst = false;
-  second_route[1].owns_landing = false;
+  second_route[1].owns_anchor = false;
   fixture.addRoute(first, first_driver, "first_output", std::move(first_route),
                    "first_route");
   fixture.addRoute(second, second_driver, "first_output",
@@ -614,15 +614,15 @@ void incomplete_owner_keeps_completed_shared_sibling_valid() {
   std::vector<fpga::Wire> owner_route{
       tilePin({1, 1}, 4, "source_local"),
       crossbar({1, 1}, {2, 1}, 4, 17, 23, "source_local", "owned_source",
-               "owned_landing", true),
+               "owned_anchor", true),
   };
   std::vector<fpga::Wire> sibling_route = owner_route;
   for (fpga::Wire &fragment : sibling_route) {
     fragment.shared = true;
     fragment.owns_dst = false;
   }
-  sibling_route.push_back(crossbar({2, 1}, {3, 2}, 23, 18, 24, "owned_landing",
-                                   "branch_source", "branch_landing", false));
+  sibling_route.push_back(crossbar({2, 1}, {3, 2}, 23, 18, 24, "owned_anchor",
+                                   "branch_source", "branch_anchor", false));
   sibling_route.push_back(tilePin({3, 2}, 8, "sink_local"));
 
   fixture.addRoute(owner_net, driver, "output", std::move(owner_route),

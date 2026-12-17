@@ -14,7 +14,7 @@ Check that the original binding either completes in place or has an explicit sta
 
 ## Checks
 
-- Complete the requesting connection through Basic Grounding.
+- Complete the requesting connection through Basic Landing.
 - Keep the stable sibling route complete.
 - Keep the displaced binding registered.
 - Repair the displaced branch via its private bypass.

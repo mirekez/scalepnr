@@ -29,7 +29,7 @@ inline void restoreLocalPredecessorOrder(Device &device, const Json::Value &rows
 }
 // Restore and verify the captured visitation order of the physical LOCAL predecessors.
 // Called by the fixed-driver routing replays after populating reverse topology.
-// Each landing has an ordered list of source Tiles and node IDs that a mask cannot represent.
+// Each anchor has an ordered list of source Tiles and node IDs that a mask cannot represent.
 
 inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord grid_size, Coord offset)
 {
