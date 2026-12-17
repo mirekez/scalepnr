@@ -3,7 +3,7 @@
 
 # Routing Rules
 
-## In brief
+## 1. In brief
 
 Forward and backward searches try direct JUMPs before searching through
 intermediate LOCALs and JOINTs. A fixed-endpoint search reverses direction
@@ -17,94 +17,433 @@ already reached by the first direction.
 > 3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call uses **Moving Trunks** to establish Grounding and trace backward toward a legal Takeoff. It recursively finishes the connections affected by movement.
 > 4. **Fanouts** starts after all trunks complete. It connects additional sinks from source-connected trunks or completed siblings. The active call uses **Moving destinations** when the placed search exhausts. Moving destinations traces forward, finds a legal sink placement, and recursively routes its inputs through Moving Trunks.
 >
-> > #### Fanout seed and branch management
+
+## 2. Routing stages
+
+Clock, Const, Basic and Fanouts execute in that order. Moving Trunks and
+Moving destinations execute inside the connection that requires movement.
+Clock and Const complete their own route classes before ordinary routing
+starts. Basic is called Generic routing in the implementation.
+
+> ### 2.1. Clock Routing
+>
+> Clock routing is a combinatorial tree search and runs first. It routes every
+> declared clock through
+> database-identified dedicated resources and must finish with zero unresolved
+> clock sinks. Completed clock trees are protected leases visible to every later
+> stage. Clock tasks never enter the ordinary trunk, fanout, or movement queues.
+>
+> ### 2.2. Const Routing
+>
+> Const routing is a combinatorial tile-local search and runs second. It routes
+> every load of VCC, GND, and equivalent
+> database-declared constant sources from the independent constant root in the
+> load's route crossbar. Every sink is a separate physical route root even when
+> the logical signal is shared. Packed Const inputs reserve JOINTs common to all
+> paths from their local roots, including before their leases are installed.
+> Const routing must finish with zero unresolved
+> loads. Its protected routes never enter the ordinary trunk, fanout, or movement
+> queues.
+>
+> ### 2.3. Basic Routing
+>
+> Basic routing is direction-driven with immediate combinatorial direction change attempts. It
+> performs an initial, brief allocation of routing resources for
+> every net. For a multi-fanout net, it must select and route only one initial
+> trunk to completion; the not-yet-attempted sink branches are deferred to Fanout
+> routing. An exhausted trunk trace calls Moving Trunks before Basic
+> dispatches another connection.
+>
+> > #### Deadend masks and Moving transit
 > >
-> > `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
+> > Every forward routing search reads `CBState::src_deadend`; every reverse
+> > search reads `CBState::dst_deadend`. Direction changes use the same directional
+> > checks as the traces. Only `TraceRouteForward` and `TraceRouteBackward` write
+> > their respective masks, after the next Tile's entire directional exit mask
+> > is occupied or deadend. A failed individual choice, cancellation, or budget
+> > limit cannot substitute for that condition. A direct destination landing is
+> > exempt because it does not require another jump. Both masks survive unrouting.
 > >
-> > When a retained DST is already on the sink Crossbar, Fanouts can check
-> > for a free return before preemption. It does this when immediate Grounding
-> > needs occupied JOINTs or an available SRC can leave the Crossbar.
-> > It tries five Tiles of overshoot and retries
-> > within seven if the first pass encountered an eligible JUMP there. Both
-> > passes share up to 8,000 states from the existing Grounding allowance.
-> >
-> > #### Fanout predecessor checks
-> >
-> > Before spending the ordinary Fanout allowance, check free predecessors
-> > inside the bounds of the retained starts. For a held Fanout input in Moving
-> > Trunks, the Grounding check limits a chain of JUMPs to seven Tiles of
-> > overshoot from the range of eligible starts and the sink. It applies those
-> > bounds even when each individual JUMP would fit. A dedicated LOCAL that can
-> > shift the reverse start to another Crossbar leaves the proof inconclusive.
-> >
-> > #### Shared replacement budgets
-> >
-> > An ordinary Fanout shares 4,000 replacement states across its cut candidates,
-> > their owners' retained prefixes, and reverse reachability checks.
-> > The placed Forward checks in Basic and Moving Trunks use the same allowance.
-> > Before Moving destinations relocates a Fanout sink, a mapped driver Takeoff
-> > can use the remaining Forward allowance to try a wider JUMP it already saw.
-> > For a held Fanout input, use the mapped driver's reserved Forward work
-> > before the deep retained scan when nearby Grounding needed wider bounds
-> > and the driver is within five Tiles of the sink.
-> >
-> > #### Grounding and retained Forward work
-> >
-> > When the nearby checks spend the initial Grounding work, let the selected
-> > remote Grounding use the remaining work before reserving it for Forward.
-> > Basic leaves its remaining connection time for Moving Trunks when the
-> > replacement proof uses up the placed search's states.
-> > Fanout inputs of a held Moving cell share one placed allowance across the
-> > replacement candidates for that input. The allowance also applies when the
-> > retained tree is empty and the input trace starts at the driver.
-> >
-> > #### Protected inputs and nearby reconnection
-> >
-> > Bound replacement proofs in the placed reconnection of a protected input
-> > or output, or when that reconnection precedes endpoint relocation. Share
-> > the allowance across the occupied candidates of that placed attempt.
-> > When the placed Forward trace of a nearby moved input fails, or a moved
-> > input reaches an occupied path, check for a free backward Takeoff. Try up
-> > to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
-> > the first check excluded an eligible landing. Share the Grounding allowance.
-> > When a nested trunk move reconnects a moved output to a nearby sink, try
-> > free Backward routing at that placement before Moving the sink. Check
-> > five Tiles first, then use the same allowance for an eligible wider JUMP.
-> >
-> > #### Distant trunk departure checks
-> >
-> > After the short backward check, a distant placed trunk can try free first
-> > Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
-> > JUMP may need the wider bounds even when the first arrival fits within five
-> > Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Grounding
-> > allowance before tracing forward or moving the driver.
-> > In Moving Trunks, check free first JUMPs outside five Tiles first when a
-> > mapped Takeoff has such a landing. For a nearby placed driver, check up to
-> > six total JUMPs under one state allowance across Grounding entries. Allow
-> > up to twelve suffix JUMPs for remote drivers. Other arrivals can use the
-> > remaining states.
-> >
-> > #### Remote held inputs and Fanout placement
-> >
-> > For a remote input held by Moving Trunks, check longer first arrivals
-> > after the shallow driver placement scan fails and the earlier narrow
-> > proof saw a free predecessor outside its five-Tile corridor. Use the
-> > same free state allowance for up to twenty suffix JUMPs in the seven-Tile
-> > proof. Check whether the physical JUMP spans can cover that distance
-> > before retrying.
-> >
-> > > ##### Placed Fanout retries
+> > > ##### Allow free transit through unsuitable placement Tiles
 > > >
-> > > In Moving Fanouts, the first driver placement scan can move the driver
-> > > and disconnect its other inputs. When the same narrow check sees a
-> > > wider predecessor for a remote held input with a movable driver, first
-> > > trace a free route between the placed endpoints. Fixed drivers keep
-> > > their direct Takeoff check. Charge up to 8,000 states across Groundings
-> > > to the shared free placement allowance. Give each direction half of the
-> > > placed proof allowance and let Forward use any unspent Backward states. Submit
-> > > a complete route through the same placement checks as any other
-> > > Takeoff. If it fails, continue the placement search in this call.
+> > > Moving may traverse a free hop whose Tile cannot host the cell, without a
+> > > placement probe there. An occupied or marked hop is considered only when its
+> > > next Tile permits the endpoint placement; occupancy still requires valid
+> > > ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
 > > >
+> > #### Short-route Grounding
+> >
+> > Grounding is the final search step for a Basic route. A forward trace can call
+> > direction change when its anchor is within five Tiles of the sink. direction change searches
+> > backward within eight Tiles of the sink toward that exact anchor. It
+> > filters DST deadend marks and can finish at the anchor without another jump.
+> >
+> > If the destination is already within five Tiles of the source (the existing
+> > direction change metric, `max(abs(dx), abs(dy)) <= 5`), try Grounding before ordinary
+> > forward routing. Its backward search starts at the destination input LOCAL
+> > and may finish at the exact source output LOCAL, including its Takeoff and
+> > any intervening JOINTs. LOCAL and DST identifiers are separate namespaces.
+> >
+> > #### Exact attachment and endpoint preemption
+> >
+> > Match direct attachments and attachments through one relay against the exact
+> > anchor before descending into longer paths. This keeps a dense Crossbar from
+> > hiding a short completion behind deeper alternatives. The same reverse search
+> > can follow a resolved incoming wire from outside the square, within its
+> > reverse hop limit.
+> > A successful short-route Grounding skips ordinary forward routing; a failed attempt
+> > leaves leases unchanged and allows the normal forward search to continue.
+> >
+> > > ##### Prove endpoint preemption before publishing
+> > >
+> > > Grounding and Takeoff may preempt foreign transit on the exact endpoint
+> > > paths defined above. Before publishing a change, prove the requester and
+> > > every affected binding's replacement. A rejected candidate preserves all
+> > > original routes and releases no leases.
+> > >
+> > #### Basic profiling and append-aware indexing
+> >
+> > Basic throughput must be measured separately from device loading and later
+> > stages. `SCALEPNR_ROUTE_PROFILE=1` with `SCALEPNR_ROUTE_PASS_DETAIL=1` prints
+> > per-pass timings. `priority_ms` measures numeric priority-list construction and
+> > lookup; `conflict_ms` measures takeoff victim lookup. Both are included in
+> > `bf_loop_ms`, so these counters must not be added as independent costs.
+> > `SCALEPNR_DEBUG_STOP_BASIC_PASS` and `SCALEPNR_DEBUG_BASIC_COMPACT=1` allow a
+> > bounded, reproducible comparison from the same saved placement.
+> >
+> > > ##### Extend the index without rebuilding it
+> > >
+> > > Passthrough net appends extend the numeric designator index instead of rebuilding
+> > > it over the entire module. The index stores offsets and resets at each routing
+> > > transaction. Priority construction skips empty fallback masks and uses single-bit
+> > > access without changing angle/length/lane order. Takeoff preemption first checks
+> > > the exact tile/SRC fragment, then applies source-tree protection to its owner;
+> > > unrelated tile routes need no source-identity lookup. These optimizations do not
+> > > change routing priorities, search limits, or victim selection.
+> > >
+
+
+> ### 2.4. Stage 4. Moving Trunks
+>
+> **Engine: sink placement followed by angle-guided backward tracing and
+> recursive driver and input routing.** It reads and writes the DST deadend mask through `TraceRouteBackward`. The stage works on
+> unfinished trunks and must finish with zero unfinished trunks before Fanouts
+> starts.
+>
+> > #### Select an unfinished trunk
+> >
+> > Select one unfinished physical source-port-to-sink connection. If its live
+> > binding is already complete, skip it without changing placement or leases.
+> > After moving a driver or its cluster, restore its affected routes and
+> > finish other affected trunk outputs, including trunks without a binding.
+> > Untouched Fanout outputs start in Fanouts.
+> >
+> > #### Find a sink and trace back to the driver
+> >
+> > Check Grounding at the old sink position. If there is no legal reverse
+> > ingress there, check sink positions in square spiral order. Start at
+> > the original sink unless a completed enclosing route holds the driver
+> > more than five Tiles away. In that case center the spiral halfway
+> > between the original sink and the driver. Bound the free and occupied
+> > scans at each position so one remote pin cannot spend the entire
+> > connection deadline. The short proof below still starts at the sink.
+> > Move to the first position with a legal packing and Grounding entry.
+> > Resume that sink scan if the placed driver's chosen Grounding needs a
+> > preemption whose replacement proof fails.
+> >
+> > > ##### Prove a nearby sink placement
+> > >
+> > > If the shallow reverse scan reaches its allowance without probing a
+> > > driver candidate, check nearby sink positions within five Tiles. Use
+> > > the placed driver's first Takeoff arrivals to prove the complete trunk
+> > > and check compatible Grounding for the other packed inputs. Share up
+> > > to 10,000 states across the positions. Place a sink only after that
+> > > proof succeeds, then use the proved route. If the search finds no such
+> > > position, continue the driver trace from the original sink.
+> > >
+> > > ##### Follow incoming JUMPs
+> > >
+> > > Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
+> > > the same direction. Use existing numeric mappings, not wire-name lookups.
+> > >
+> > > ##### Prefer free input Grounding
+> > >
+> > > When choosing a new driver position, try sites within four JUMPs
+> > > whose inputs can Ground together without displacing transit routes.
+> > > Keep same-signal sharing available. If the free trunk reaches a site
+> > > whose inputs would need transit replacement, look up to eight JUMPs for
+> > > a site with free input Grounding before allowing those cuts. If that
+> > > search fails, try the original depth with transit replacements allowed.
+> > > All passes use the same state allowance and connection deadline. The
+> > > placed driver still has to lease every input and prove each replacement.
+> > >
+> > > > ###### Recheck Grounding freed by a rejected placement
+> > > >
+> > > > When a rejected driver placement has already replaced the owner of its
+> > > > Grounding, check the released input again with the remaining free scan
+> > > > work. The replacement remains routed and the newly free arrival can
+> > > > reach a different driver position.
+> > > >
+> > > ##### Continue past rejected packing sites
+> > >
+> > > A rejected packing location does not reject the routing node: continue
+> > > tracing from it. Direction-driven tracing does not prohibit revisiting a
+> > > Tile through another routing node. A `direction change` object supplies the driver
+> > > placement probe, stop check, and optional state view to this backward trace.
+> > >
+> > > ##### Preserve typed transit edges
+> > >
+> > > Intra-crossbar transit may use a free `DST -> LOCAL -> SRC` relay or one
+> > > JOINT bridge. Preserve the LOCAL's typed arcs;
+> > > a relay is not a cell input. Pin leases and packing reservations still
+> > > forbid using that LOCAL as transit.
+> > > Start at the mapped input LOCAL, not only its compact DST terminal table.
+> > > Preserve longer JOINT chains and resolved cross-tile LOCAL connections as
+> > > typed numeric edges. An omitted compact terminal entry is not evidence
+> > > that the pin has no free ingress. Suspend temporary tracing leases before
+> > > installing a reached driver position or entering its recursive routing.
+> > >
+> > > ##### Check Takeoff and preemption
+> > >
+> > > Test free Takeoff first at each reached driver candidate. An occupied
+> > > first jump requires an exact route to the selected Grounding.
+> > > A completed output at an unchanged placement keeps its existing Takeoff.
+> > > A new placement must show that each connected output can reach the fabric.
+> > > Preemption validates eligible transit owners and any same-Tile Const
+> > > bypass before releasing nodes. Prove each displaced binding before the
+> > > selected trunk takes ownership.
+> > >
+> > > ##### Resume the active backward frame
+> > >
+> > > A failed child resumes its parent's next incoming source or local transit
+> > > choice. Each frame retains its direction, source and node cursors; returning
+> > > to a parent must not repeat its earlier placement probes. Keep all blocked
+> > > arrivals encountered during free tracing, because a protected first owner
+> > > must not hide another eligible transit edge.
+> > >
+> > #### Choose which endpoint to move
+> >
+> > For a nearby trunk, try moving the sink first if relocating the driver
+> > would disconnect more completed ordinary inputs. If a generated output
+> > adapter drives the trunk, count the inputs of the cell that owns its
+> > placement and feeds it through a dedicated connection.
+> >
+> > > ##### Compare nearby endpoints without completed inputs
+> > >
+> > > When the endpoints are within five Tiles and neither has a completed
+> > > ordinary input, check the other input drivers. If all are within five
+> > > Tiles of the cells they drive, try moving the sink first if it has
+> > > fewer other inputs to reconnect. Exclude the requested connection.
+> > >
+> > > ##### Give an isolated sink a chance to move
+> > >
+> > > Also try the sink first when neither endpoint has completed signal inputs,
+> > > the sink has at least one other input and fewer to reconnect than the driver,
+> > > and the sink is more than five Tiles outside the rectangle containing the
+> > > driver and the sink's other ordinary input sources. If any of those sources
+> > > is unplaced, skip this test. This gives an isolated sink a chance to move
+> > > toward its sources before displacing the larger group of inputs.
+> > > When both endpoints share a Tile and neither has a completed ordinary
+> > > input, prefer moving a sink with only the requested signal input if
+> > > the driver has other signal inputs. Their distance does not matter.
+> > > A moved sink must still reconnect its controls and output branches.
+> > > For endpoints within five Tiles, also compare their longest other
+> > > input distances. Use Manhattan distance between placed cells. Prefer
+> > > moving the sink if it has other ordinary inputs, the driver has at
+> > > least as many and none completed, and the driver has inputs both
+> > > inside and outside the five-Tile range. For this choice the longest
+> > > driver input must exceed the longest sink input by more than the
+> > > distance between the endpoints. Reconnect any displaced sink inputs
+> > > and outputs in the same request.
+> > >
+> > > ##### Check strict packing and local Takeoff
+> > >
+> > > At a reached Crossbar, test legal resource positions for the source's strict
+> > > packing cluster. Packing includes connectivity and shared control-pin
+> > > compatibility. `routeOutTry()` checks local takeoff availability for the
+> > > connected outputs, including the selected trunk's exact SRC. It must not
+> > > launch an input-route proof or a chip-wide output search.
+> > >
+> > #### Validate and install the trunk
+> >
+> > Select the placement attempt before routing its other inputs. Retire routes
+> > whose endpoints change: moving a physical driver invalidates its source
+> > trees; moving an input invalidates its private suffix, preserving shared
+> > trunks and surviving branches. After moving the cluster, revalidate a
+> > free one-JUMP route against the published endpoint mappings and leases,
+> > including typed Grounding within the sink Crossbar.
+> >
+> > > ##### Recheck the placement path
+> > >
+> > > If the fixed searches fail to rediscover a free multi-JUMP placement
+> > > route, recheck that route before undoing the move. The packed driver
+> > > must still expose the same output LOCAL and the sink must still accept
+> > > the input LOCAL. Check reserved JOINTs and intermediate LOCALs against
+> > > the live packing. Commit all leases together or roll them back.
+> > > A route requiring preemption still needs a replacement proof.
+> > > Before leasing a retraced trunk, check that the packed driver's
+> > > inputs can still Ground with the exact trunk's nodes in use. If the
+> > > shorter retrace blocks an input, recheck the original placement path.
+> > >
+> > > ##### Retrace within the shared Grounding allowance
+> > >
+> > > For multi-JUMP routes, start with short fixed searches using the direction switch and the
+> > > placement search's original heading before a deeper scan. Both searches
+> > > use the same Grounding allowance. The early mapped driver searches apply
+> > > the JUMP corridor to resolved LOCAL links. If these searches fail, the
+> > > deeper pass can still consider dedicated LOCAL links outside that corridor.
+> > > A completed scan that excluded no LOCAL predecessors can establish that
+> > > the free Grounding component is disconnected. Give the distinct-node
+> > > check most of the Grounding allowance before enumerating paths, with a
+> > > short allowance left for tracing a usable ingress.
+> > >
+> > > ##### Check arrivals behind external LOCAL links
+> > >
+> > > A physical DST on the sink Crossbar does not establish an arrival behind
+> > > its external LOCAL links. On first reaching such a link, check distinct
+> > > predecessors for an arrival reached through an external link. Skip those
+> > > paths if the check completes without an arrival. Charge the check to the
+> > > same Grounding allowance and keep the paths eligible if it reaches its cap.
+> > >
+> > > ##### Prove occupied Grounding before taking ownership
+> > >
+> > > When testing occupied Grounding after placing the driver, first check a
+> > > resolved one-JUMP predecessor on its mapped Crossbar. This check uses the
+> > > exact Takeoff and the existing owner proof rules. Continue with the other
+> > > traces if the direct path is unavailable.
+> > > Install the proved trunk in source-to-sink order and reconnect former sinks
+> > > from the new trunk in the active request.
+> > > Prove all displaced transit routes before the selected Takeoff or Grounding
+> > > claims their resources.
+> > >
+> > #### Reconnect the driver’s inputs
+> >
+> > Reconstruct every live ordinary input, including inputs without a stored
+> > route binding. `moveInputSources()` first skips completed bindings and can
+> > try normal angle-guided routing at the existing source location. When an
+> > enclosing move holds the input's driver in place, also try the fixed
+> > Moving connection from its mapped output LOCAL before tracing backward.
+> >
+> > > ##### Reconnect inputs with a retained prefix
+> > >
+> > > If moving the sink left an unfinished input route with a retained
+> > > prefix, try the current driver position from Grounding even when the
+> > > driver has no other completed exit. Each replacement proof in this
+> > > preliminary search gets at most 4,000 states, including when several
+> > > routes share the contested JUMP. A smaller enclosing allowance still
+> > > applies.
+> > >
+> > > ##### Use bounded fixed-endpoint proofs before relocating
+> > >
+> > > With preemption enabled, check a newly placed cell's trunk
+> > > input from Grounding before relocating its movable driver if the two
+> > > placements are within twice the direction-switch distance. Use the
+> > > displaced output search with both endpoints fixed only when no route
+> > > prefix remains. Allow 4,000 free and 4,000 occupied states. If there
+> > > is a prefix, leave it intact for the existing driver search above.
+> > > An additional displaced output search can release the prefix on failure.
+> > > Prove every replacement before changing ownership. More distant
+> > > drivers keep the existing remote probes and placement search.
+> > >
+> > > ##### Keep a working trunk at the original driver
+> > >
+> > > If Moving Trunks reaches the driver at its original position,
+> > > keep that trunk while reconnecting its inputs. A distant or shared
+> > > input alone does not justify discarding a working trunk. If an
+> > > input really cannot be routed, the search can still reject the site.
+> > > When the placed Forward trace for a distant, unstarted trunk input fails,
+> > > check free backward Takeoff from the new input placement to its mapped
+> > > driver LOCAL. Use the remaining Grounding allowance and the seven-Tile
+> > > corridor before asking Moving for another placement.
+> > >
+> > > ##### Retry with recursive moves only after the held pass
+> > >
+> > > If an input or output cannot reconnect during the held placement pass,
+> > > continue the driver trace from the reached Grounding. If that pass
+> > > exhausts its placement choices, restart before allowing recursive Moving
+> > > of the driver of a failed input or the sink of a failed output. Recheck the
+> > > other connections after each recursive move.
+> > > If the trunk uses the current driver placement and neither endpoint moved,
+> > > an untouched input with an unstarted Fanout keeps its original request.
+> > >
+> > #### 6. Verify the move before returning
+> >
+> > Return success only after the moved cluster's inputs and affected outputs are complete.
+> > Recheck earlier inputs after a nested move because it may invalidate another
+> > connection. Preserve pending displaced branches and other affected work;
+> > never lose a task because recursion completed or invalidated its queued copy.
+> >
+> > > ##### Resume the backward frame after placement rejection
+> > >
+> > > If recursive routing rejects the placement, release its trigger branch
+> > > and return to the active backward frame. Successful nested moves remain
+> > > committed. Reacquire the temporary suffix against live occupancy and
+> > > backtrack past any hop the nested work now occupies. Each reached new site
+> > > uses one attempt from the connection's placement allowance, capped by
+> > > the route recursion limit. Exhausting that allowance fails the task and
+> > > retains the unfinished connection's identity.
+> > >
+
+> ### 2.5. Fanout Routing
+>
+> Fanout routing is direction-driven with immediate combinatorial Grounding/direction change
+> attempts. It starts only after Moving Trunks reaches zero and routes every
+> deferred suffix of each multi-fanout net from the trunk state established by
+> Basic or completed by Moving Trunks. Fanout routing uses the same persistent
+> SRC deadend mask. It may preempt eligible transit on the first jump from a
+> source-connected branch point or on the sink CB's final Grounding path.
+>
+> > #### Trunk arrivals and shared Grounding
+> >
+> > Fanout search advances through downstream arrivals on the trunk and then
+> > completed sibling branches. Prefer Tiles with fewer existing private forks;
+> > reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
+> > Fork usage is recovered from completed routes when the branch index is rebuilt.
+> > First try a source-connected arrival on the sink Crossbar when local search
+> > can Ground to the mapped input using free resources.
+> > Two inputs driven by the same physical source can share a compact Grounding
+> > DST and its first JOINT. Each branch retains ownership of those nodes when
+> > its terminal path differs. Its input LOCAL and any new JOINT must be free.
+> >
+> > #### Separate Takeoff and source fallback
+> >
+> > If the input maps to one Crossbar and all usable Grounding entries are
+> > occupied, check whether a saturated retained branch can make one eligible
+> > Takeoff cut and land directly at a compact entry. Check typed ingress
+> > before trying that branch ahead of remote detours.
+> >
+> > > ##### Source Tile fallback
+> > >
+> > > The source Tile is a last-resort fallback: the already connected driver output
+> > > may drive another free Takeoff without removing its existing trunk, but must
+> > > not consume a new Takeoff while an earlier downstream attempt can succeed.
+> > > This includes a complete local-only trunk: its source-position fragment can
+> > > have no SRC jump (`jump == -1`) while its driver LOCAL is still a valid start
+> > > for a remote suffix. Do not require an existing inter-Tile hop to discover
+> > > that source. Keep the local trunk and its input lease intact.
+> > >
+> > #### Repair and destination Moving
+> >
+> > After a cut, Repair can start again at the mapped driver when the retained
+> > prefix cannot reach a surviving fragment. A retained continuation or an
+> > intermediate LOCAL relay does not create a Takeoff. A proven final Grounding can preempt its exact
+> > DST and JOINTs after the free approach is found.
+> > If a replacement starts at the driver, its first jump can use the same
+> > Takeoff check as a newly routed connection.
+> >
+> > > ##### Reached destinations and placement fallback
+> > >
+> > > A reached destination Tile must be
+> > > tested for Grounding even when it has no free outgoing SRC: completing at its
+> > > input does not require leaving that Tile. Existing same-signal prefixes remain
+> > > shared; new extensions must not steal resources from other signals.
+> > > When the placed search exhausts, the active Fanout calls Moving destinations
+> > > before dispatching another branch. A connection without a routed source exit
+> > > enters Moving destinations directly.
+> > >
+
+
+
 > > #### Retained prefixes and backward allowances
 > >
 > > A moved input trunk with a retained prefix can use remaining Forward work
@@ -118,6 +457,8 @@ already reached by the first direction.
 > > retry the placed driver in that corridor with at most eight JUMPs and 8,000
 > > states from the placement scan allowance.
 > >
+
+
 > > #### Held-driver scan limits
 > >
 > > When Fanout Moving holds the sink while reconnecting an input, eligible new
@@ -128,6 +469,8 @@ already reached by the first direction.
 > > The ordinary pass keeps JUMPs in that corridor. The wider retry can leave
 > > it when a candidate's own seven-Tile corridor can contain the traced path.
 > >
+
+
 > > #### Occupied Grounding and JOINT claims
 > >
 > > If those placed attempts fail, check free arrivals through occupied Grounding
@@ -138,6 +481,8 @@ already reached by the first direction.
 > > check the original heading within the proved hop count and one hop's state
 > > allowance. Keep the complete route when that check finds no improvement.
 > >
+
+
 > > #### Separate occupied endpoints
 > >
 > > When a tentative placement uses separate occupied resources at Takeoff
@@ -150,6 +495,8 @@ already reached by the first direction.
 > > the deep search in the original direction. A failed short search still
 > > allows that deeper search within the remaining budget.
 > >
+
+
 > > #### Occupied Grounding placement order
 > >
 > > An occupied Grounding scan checks routes of up to two JUMPs across all
@@ -167,6 +514,8 @@ already reached by the first direction.
 > > > work. Endpoints eligible for local Const replacement can still use their
 > > > separate proof.
 > > >
+
+
 > > #### Fixed-driver retries and leases
 > >
 > > When retracing a fixed driver to a held sink, different Grounding attempts
@@ -177,40 +526,94 @@ already reached by the first direction.
 > > their owners and Fanouts can try other branches or call Moving destinations
 > > for the active connection.
 > >
-> ### Routing engines
+
+
+
+#### 2.6. Constant Routing
+
+Logical constant inputs remain attached to the design's global constant
+connections. A crossbar database may declare continuously driven local nodes in
+`constant_one_nodes` and `constant_zero_nodes`. `RouteVCC` discovers those
+logical loads, creates stable logical source/net identities, and prepares any
+required tile-local passthrough endpoints. It does not search paths or lease
+nodes.
+
+> ##### Physical constant bindings during Moving
 >
-> > #### Forward
+> A generated target that drives one mux input over its loaded dedicated lane
+> leaves the mapped fabric output LOCAL available for ordinary outputs.
+>
+> Moving must collect the physical distributed-constant binding as an incident
+> route, not reconstruct a generic task from a literal alias. The logical global
+> source belongs to the unplaced top instance; it is not a movable driver.
+> The append-aware net index resolves physical constant nets by
+> `distributed_source` and `distributed_one`, independently of their names.
+> This same incident collection drives old-lease invalidation and immediate
+> constant rerouting after relocation. Unbound constant loads remain owned by
+> Const-stage preparation, not the generic input-task collector.
+>
+
+>
+> ##### Passthrough designators and packing
+>
+> Inserting a target passthrough must preserve the global source's designator
+> (`-1` for zero, `-2` for one). The new passthrough input uses the generated
+> physical net's positive designator while still following the logical global
+> connection. Rewriting the global designator changes every unrelated constant
+> consumer: later incremental placement no longer recognizes their required
+> input endpoints and can admit conflicting controls on one physical local.
+> `fpga.passthrough_global_control` reproduces this corruption through production
+> endpoint insertion, for both polarities and both placed and deferred helpers.
+> It checks that a later chunk rejects constant/signal sharing in previews and
+> committed packing, without importing device node names into the fixture.
+>
+> ##### Dedicated Const stage and local search (test family 10)
+>
+> `RouteDesign` routes every prepared load during the dedicated Const stage. A
+> constant task is neither a Generic trunk nor a Fanout: every target crossbar
+> provides an independent physical root. The stage uses the numeric local graph,
+> commits each root-to-sink path, and must reach zero before Basic begins. A
+> blocked constant is a fatal Const-stage routing failure; it is not deferred to
+> either movement stage. The failure path writes a visualization centered on the
+> blocked sink and highlights the failed logical route.
+>
+> > ###### Short Const paths and numeric masks
 > >
-> > Start at the mapped driver LOCAL or a source-connected
-> > branch DST. Follow available exits toward the sink. The first physical
-> > exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
-> > sink, reverse direction from its input LOCAL and join the exact forward
-> > anchor through available typed arcs. The anchor can reach its departure SRC
-> > through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
-> > window after the reversal. The three-JUMP Grounding screen checks each
-> > final-departure DST once. A complete physical JUMP index screens departures
-> > that cannot reach the sink. When one JUMP remains, match each SRC's
-> > physical mapping before checking its free JOINT or LOCAL relay.
+> > Const tries paths of one, two and three arcs from the declared roots before the
+> > full local search, preserving scarce terminal JOINTs when a short route exists.
+> > The local path search uses only the numeric `local_local`, `local_joint`,
+> > `joint_joint`, and `joint_local` masks. Runtime routing does not inspect node
+> > names or architecture-specific text.
 > >
-> > > ##### Exit order and sink validation
-> > >
-> > > Earlier JUMPs iterate the reachable SRCs in external numeric order.
-> > > Validate the collected sink entries in their
-> > > existing order. A placed Moving trace can still try a direct JUMP
-> > > from the reached DST into the mapped sink after a failed reverse probe.
-> > > The search then returns to the parent frame's next exit if it has work left.
-> > >
-> > > ##### Fixed Grounding and nearby Takeoff
-> > >
-> > > When a fixed Grounding search finishes without inspecting the previous
-> > > Crossbar, trying a different internal chain to the same SRC cannot change
-> > > that result. Keep alternate chains when Grounding can return to that
-> > > Crossbar or the search reached its limit.
-> > > A mapped driver within five Tiles can try its Takeoff exits after a failed
-> > > reverse probe. Choose branch points by distance to the mapped sink before
-> > > applying attempt limits.
-> > >
-> > #### Backward
+> ##### Multi-column endpoints and root continuity
+>
+> When a generated constant endpoint feeds a packed multi-column element chain,
+> placement reserves the predecessor lane selected by the target port. Rehoming
+> accepts a shared output-local identity only when the loaded element graph proves
+> transitive strict-chain connectivity between its owners.
+>
+> The physical net's local root is a mandatory continuously driven resource.
+> Scoped Grounding preemption may replace a private Const branch under item 9.1.
+> A final audit uses the
+> original prepared task identities, not only surviving route bindings, so a
+> removed branch cannot silently disappear after later routing stages.
+>
+> ##### Physical branches and final accounting
+>
+> One logical distributed source may produce several disconnected physical
+> roots. The design-state database writes each connected root as a separate route
+> tree while preserving the common logical net and source identity. This keeps
+> route trees structurally connected and lets an architecture-specific exporter
+> map the generic constant source metadata to its physical static-net source.
+>
+
+
+
+
+
+> ## 3. Routing engines. They can use each other. Dont break numbers here! Dont make chapters too long!
+>
+> > ### 3.1. Backward tracing (test family 1) - to fixed anchor or moving driver
 > >
 > > Start at the mapped sink LOCAL. Ground through available
 > > JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
@@ -223,7 +626,7 @@ already reached by the first direction.
 > > corridor. Within five Tiles of a mapped driver,
 > > search forward from its output LOCAL to the exact DST reached by the backward trace.
 > >
-> > > ##### Exact arrivals and short Takeoff paths
+> > > #### Exact arrivals and short Takeoff paths
 > > >
 > > > Check a resolved JUMP from the mapped driver's Crossbar directly when its
 > > > arrival DST lies beyond the direction-switch distance.
@@ -234,7 +637,7 @@ already reached by the first direction.
 > > > Grounding release of the final SRC or an eligible Takeoff on the mapped
 > > > driver Crossbar. The search checks the active lease view before joining.
 > > >
-> > > ##### Wider and deeper Takeoff proofs
+> > > #### Wider and deeper Takeoff proofs
 > > >
 > > > After the short search fails, use the complete incoming JUMP index to count
 > > > the minimum remaining JUMPs from possible arrivals. Use current Crossbar
@@ -246,7 +649,7 @@ already reached by the first direction.
 > > > bounded pass before the deeper trace. The pass shares the root allowance.
 > > > Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.
 > > >
-> > > ##### Reservations and reverse transit
+> > > #### Reservations and reverse transit
 > > >
 > > > Grounding and Takeoff check packed input reservations and numeric leases.
 > > > Reverse transit checks a blocked DST once for a given SRC. Other JOINT
@@ -255,7 +658,7 @@ already reached by the first direction.
 > > > request a deeper pass. Endpoint checks can still try alternate bridges.
 > > > A fixed I/O driver participates through the LOCAL mapped to its existing site.
 > > >
-> > > ##### Forward Takeoff allowances
+> > > #### Forward Takeoff allowances
 > > >
 > > > One forward Takeoff approach can use up to one hop's search allowance.
 > > > With one mapped driver Crossbar, alternate LOCAL and JOINT chains from the
@@ -266,7 +669,7 @@ already reached by the first direction.
 > > > ordinary allowance for the first free pass and reserve another when
 > > > occupied Takeoff is eligible.
 > > >
-> > > ##### Nearby held inputs and failed retained prefixes
+> > > #### Nearby held inputs and failed retained prefixes
 > > >
 > > > A held input with no retained branch checks its nearby mapped driver
 > > > with a bounded Backward trace before tracing forward from that driver.
@@ -277,7 +680,7 @@ already reached by the first direction.
 > > > encountered a JUMP that fits within seven, try one free search with
 > > > seven Tiles of overshoot before trying occupied Takeoff or Grounding.
 > > >
-> > > ##### Overshoot and bounded driver probes
+> > > #### Overshoot and bounded driver probes
 > > >
 > > > Apply the same held Takeoff allowance when the driver is fixed and the
 > > > enclosing move holds the sink in place.
@@ -286,7 +689,7 @@ already reached by the first direction.
 > > > work was reserved for a wider first arrival, check all free first arrivals
 > > > across the seven-Tile corridor using the remaining placed Takeoff allowance.
 > > >
-> > > > ###### Mapped-driver free scan
+> > > > ##### Mapped-driver free scan
 > > > >
 > > > > Before a deep Grounding scan, give the current mapped driver a bounded
 > > > > free search when an endpoint is held or a direct Takeoff needs seven
@@ -294,779 +697,53 @@ already reached by the first direction.
 > > > > later in the shallow trace needs seven Tiles, retry within the original
 > > > > scan allowance. A fixed driver can use up to 8,000 states for this pass.
 > > > >
-> > #### Moving
+
+
+
+
+> > ### 3.2. Forward tracing (test family 2) - to fixed anchor or moving sink
 > >
-> > Probe packing along the forward trace for an unfixed sink and
-> > along the backward trace for an unfixed driver. A driver with a completed
-> > tree first tries the new connection from its current placement. When a new
-> > remote trunk has one output LOCAL and one sink Crossbar and its Forward
-> > trace fails, try a bounded free Backward proof before occupied Takeoff.
-> > Use seven-Tile bounds for this proof when a free direct Takeoff is outside
-> > the ordinary five-Tile bounds and inside seven.
+> > Start at the mapped driver LOCAL or a source-connected
+> > branch DST. Follow available exits toward the sink. The first physical
+> > exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
+> > sink, reverse direction from its input LOCAL and join the exact forward
+> > anchor through available typed arcs. The anchor can reach its departure SRC
+> > through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
+> > window after the reversal. The three-JUMP Grounding screen checks each
+> > final-departure DST once. A complete physical JUMP index screens departures
+> > that cannot reach the sink. When one JUMP remains, match each SRC's
+> > physical mapping before checking its free JOINT or LOCAL relay.
 > >
-> > > ##### Relocation and reconnection
-> > >
-> > > When the driver can relocate,
-> > > the placed probe allows up to 4,000 states for free
-> > > Grounding and 4,000 for occupied Grounding. The relocation pass selects a
-> > > placement and releases its trial path. A fresh search routes the selected
-> > > fixed endpoint. The fixed sink trace uses at most the hop count already
-> > > proved during placement. Reconnect other connections affected by the relocation
-> > > through recursive calls before returning. After a sink move, first reconnect
-> > > Fanout inputs whose drivers are within the direction switch distance.
-> > >
-> > > ##### Connection order and Grounding allocation
-> > >
-> > > Keep the original order within each group. A longer connection can otherwise
-> > > consume routes needed by a nearby driver and force its entire tree to move.
-> > > Order the tasks before allocating Groundings because the leases refer to
-> > > individual input tasks by address. For any new placement, give inputs
-> > > from drivers held by the active recursion priority over that distance
-> > > ordering. Keep the order within both groups. A held driver cannot move,
-> > > so test these connections before relocating other drivers for a
-> > > placement that may fail. Lease all input Groundings before routing.
-> > >
-> > > ##### Candidate placements and preemption
-> > >
-> > > For both driver and sink Moving, first trace candidate placements and
-> > > reconnect the affected inputs and outputs with their neighboring cells held
-> > > in place. When preemption is disabled, check the connected component of
-> > > a held Fanout input after the immediate connections fail. A complete
-> > > scan that reaches neither the driver nor a retained branch rules out
-> > > longer detours at those positions. Reaching a search limit leaves
-> > > connectivity undecided.
-> > >
-> > > > ###### Fixed-position preemption
-> > > >
-> > > > When preemption is enabled, if ordinary reconnection of an input fails
-> > > > and the driver has a retained prefix or an existing tree, try Grounding back
-> > > > to the driver's current site before rejecting the new placement.
-> > > > Use the same fixed-position search as the first step of driver Moving.
-> > > > This lets the first pass use an occupied path with proven replacements
-> > > > without relocating the driver. If no placement completes and an incident
-> > > > connection needs a neighbor to move, restart from the original heading.
-> > > >
-> > > ##### Reconnection passes and direction switches
-> > >
-> > > After that start, a change of trunk Grounding uses the driver's live
-> > > placement for the next Takeoff probe.
-> > > In the second pass, try each incident connection at its placed endpoints
-> > > before recursively moving its upstream driver or downstream sink.
-> > > Each pass has the ordinary search limits and both use the original
-> > > connection deadline. Finish all affected connections inside the active call.
-> > >
-> > > > ###### Second-pass direction switches
-> > > >
-> > > > When a backward trunk search switches to forward sink placement and
-> > > > those sites require a neighboring cell to move, restart the forward
-> > > > search with the original sink heading. Allow neighbor moves immediately
-> > > > on this second pass. Starting backward from the last rejected sink
-> > > > position can force an input driver to rebuild its entire output tree.
-> > > >
-> > > ##### Incomplete placements and failed Takeoffs
-> > >
-> > > If a driver placement left inputs or outputs disconnected, a later
-> > > forward trace to a new sink must finish those connections too. Keep
-> > > the driver's unfinished bindings when a sink attempt fails.
-> > > When tracing backward to a candidate driver, check an occupied Takeoff
-> > > before testing simultaneous Grounding of the candidate's inputs.
-> > > This avoids repeating that search for an exit already rejected by
-> > > the preemption check.
-> > >
-> > > > ###### Caching failed input checks
-> > > >
-> > > > During the free driver scan, keep a failed simultaneous input check
-> > > > with that exact packing choice. Record which busy nodes and proposed
-> > > > Takeoff nodes prevented Grounding. Another path can reuse the failure
-> > > > only if all of those nodes remain blocked in their respective masks
-> > > > and the published routing revision is unchanged. Preserve the indication
-> > > > that a transit replacement might help. Always check again in the pass
-> > > > that allows those replacements. Discard incomplete checks and checks
-> > > > that inspected a busy node on another Tile. The record lasts only for
-> > > > the current driver search.
-> > > >
-> > > ##### Input ordering by signal and available exits
-> > >
-> > > For Moving Fanouts, check a new sink's other inputs in the signal
-> > > order used when reserving their Groundings. Changing that order can
-> > > admit a placement where an existing driver then fails to reconnect.
-> > > In Moving Trunks, rank independent inputs at candidate sink and
-> > > driver sites by increasing free direct DST count. Driver probes have
-> > > no triggering input because the trunk leaves the cell. Keep the actual
-> > > Grounding lease order unchanged. This ranking avoids spending
-> > > the check's state budget on flexible inputs before testing a blocked pin.
-> > >
-> > > > ###### Free DST counts and signal order
-> > > >
-> > > > Exclude occupied DSTs and the proposed route from this count.
-> > > > Keep the triggering signal first and preserve input order on ties.
-> > > > When multiple pins share a signal, retain the original signal groups.
-> > > > The count only orders the search. A pin with no free direct DST can
-> > > > still use a JOINT, LOCAL or a compatible shared path.
-> > > >
-> > > ##### Sink packing and placement budgets
-> > >
-> > > When Moving Trunks tries a sink placement, each packing choice at
-> > > a target Crossbar gets one allowance of 32,768 states to check
-> > > the other inputs against proposed Groundings for the triggering pin.
-> > > Free and occupied arrivals spend that allowance together. Once the
-> > > placement has used it, continue with the next packing choice.
-> > > Each fastSearch() root still starts its own timer.
-> > >
-> > > > ###### Placement near the old sink
-> > > >
-> > > > When a sink already drives a nearby routed output, moving it to the
-> > > > first reachable site can force the downstream cell to move as well.
-> > > > If every start in the Forward trace is more than twice the direction
-> > > > switch distance from the old site, first try to reduce the Manhattan
-> > > > distance to that site by at least half. Measure from the closest start.
-> > > > Use the initial placement state budget for this trace and the usual
-> > > > packing and Grounding checks. If it fails, restore the full placement
-> > > > range and try the ordinary search in the same call.
-> > > >
-> > > ##### Output rebuild order for smaller groups
-> > >
-> > > When rebuilding outputs of one physical driver with no surviving exit,
-> > > order the sinks by distance from that driver.
-> > > For fewer than 16 outputs during destination placement, check whether
-> > > another ordinary input shares a Tile with its source. Ignore the
-> > > trigger pin and distributed constants. If changing sites would
-> > > separate such an input, keep the distance order.
-> > > Otherwise try sinks that drive at least 16 loads on a port first.
-> > > Preserve distance order within both groups. Testing these sinks
-> > > early leaves the driver free to try a different site before a
-> > > sibling has moved, even when a remote input needs reconnecting.
-> > >
-> > > ##### Output rebuild order for larger groups
-> > >
-> > > For at least 16 outputs, keep the distance order if any sink is
-> > > within the direction-switch distance. With all endpoints placed
-> > > and no nearby sink, connect the sink nearest
-> > > their mean Tile coordinates first. Round down and use Manhattan
-> > > distance. Break ties by driver distance and then original order.
-> > > This first trunk can provide branch points that a short connection
-> > > to the nearest load would leave outside the allowed overshoot.
-> > > Keep the distance order for the remaining sinks.
-> > >
-> > > ##### Displaced outputs and sibling budgets
-> > >
-> > > With preemption enabled, a displaced output that cannot reconnect at
-> > > its current placement gets a backward search from Grounding before
-> > > relocating a movable sink. Keep both endpoints fixed during this search.
-> > > For a trunk, allow 4,000 states each for free and occupied paths after
-> > > the forward and mapped Takeoff checks. For a Fanout, allow 16,384
-> > > states for free paths and normally 8,000 for occupied paths.
-> > >
-> > > > ###### First and subsequent rebuilt siblings
-> > > >
-> > > > For the first rebuilt sibling, allow 32,768 occupied states if the sink
-> > > > drives any nonglobal connection. Even a single downstream connection can
-> > > > force a second cell to move. Once the same physical output has rebuilt a
-> > > > sibling, use that allowance only for a sink with at least 16 downstream
-> > > > connections on one output.
-> > > >
-> > > ##### Occupied Takeoff and replacement validation
-> > >
-> > > Keep the initial occupied Takeoff attempt within 8,000 so that it
-> > > cannot exhaust the Grounding allowance. When an occupied incoming
-> > > JUMP requires both SRC and DST, allow 16,384 states for its first
-> > > full-depth check. All attempts consume the same occupied allowance.
-> > > Verify the replacement routes before transferring the JUMP.
-> > > Within the direction-switch distance, limit the backward trace to
-> > > eight JUMPs so that a nearby sink does not take a long detour.
-> > > After the move reconnects a sibling of the same physical output, this
-> > > probe can still prove Grounding replacements. Leave occupied Takeoff
-> > > replacements to ordinary Fanout routing and Moving.
-> > >
-> > > ##### Held sinks and nested reconnection
-> > >
-> > > A sink held by an enclosing move keeps its full fixed-position search.
-> > > After reserving the new placement's input Groundings, reconnect its
-> > > outputs to sinks held by the current or enclosing moves before moving
-> > > other input drivers. If a held output fails, reject this candidate
-> > > immediately. On success, recheck all displaced outputs after input
-> > > routing because nested moves can change their bindings.
-> > >
-> > > > ###### Unfinished connections after nested moves
-> > > >
-> > > > If a nested attempt leaves a cell
-> > > > at a new placement, carry its unfinished inputs and outputs through the
-> > > > enclosing move's retries. The enclosing move finishes those connections
-> > > > before it can report success. An input may use a completed
-> > > > sibling's Grounding and lease a different LOCAL on the same Crossbar.
-> > > >
-> > > ##### Existing driver placement checks
-> > >
-> > > Moving Trunks checks the existing driver placement for a free path from
-> > > the output LOCAL to the input LOCAL on the sink Crossbar before tracing
-> > > any JUMPs. It checks alternative driver positions for a local path
-> > > before preemption.
-> > >
-> > > > ###### Free retraces from a mapped Takeoff
-> > > >
-> > > > For a remote placed Fanout with a free direct Takeoff that needs the
-> > > > seven-Tile corridor, reserve part of the placed Grounding allowance
-> > > > to trace back to its exact first arrival. Publish the complete path
-> > > > with the mapped Takeoff and Grounding leases.
-> > > > For a held input after driver relocation, check the new mapped site for
-> > > > a free Takeoff and Grounding before repeating an occupied placement route.
-> > > > The bounded retrace can use up to two extra JUMPs within the existing
-> > > > seven-Tile corridor.
-> > > >
-> > > ##### Short probes for held inputs
-> > >
-> > > When an enclosing move holds a sink within five Tiles of its mapped driver,
-> > > a free first JUMP can land one Tile beyond the overshoot limit if one free
-> > > return JUMP reaches the sink Crossbar and Grounding completes there.
-> > >
-> > > > ###### Reverse joins at remote first arrivals
-> > > >
-> > > > For a held input more than five Tiles away, check the free first arrivals
-> > > > from the existing mapped driver before searching alternative placements.
-> > > > Reverse Grounding can join any of those arrivals in up to three JUMPs.
-> > > > Check each joined suffix against the mapped driver's corridor and Takeoff.
-> > > > Continue the active trace if that suffix cannot be joined to the driver.
-> > > > This probe uses the ordinary five-Tile corridor and up to 2,000 states
-> > > > from the free placement scan's allowance.
-> > > >
-> > > > ###### Longer suffixes before driver relocation
-> > > >
-> > > > If the short probe fails and the held sink lies within ten Tiles on each
-> > > > axis, check up to eight suffix JUMPs in the same five-Tile corridor
-> > > > before trying to move the driver. Use the remaining free placement work.
-> > > >
-> > > ##### Relocated-driver scan bounds
-> > >
-> > > When Moving destinations holds a sink whose input needs a relocated
-> > > driver, try up to eight JUMPs within seven Tiles of overshoot after
-> > > the initial free placement scan.
-> > > Use up to 4,000 states from the same scan allowance.
-> > > Limit candidate placements with those bounds and retrace the selected
-> > > free route within the same corridor and the proved JUMP count.
-> > > When searching for a driver placement, give each Grounding entry an initial
-> > > 2,000-state search before retrying with the normal root allowance.
-> > >
-> > > ##### Initial and occupied driver placement passes
-> > >
-> > > When Moving Trunks holds an input's sink and searches for a new position
-> > > for its distant driver with no requested hop limit, check one JUMP at a
-> > > time up to eight within the initial allowance. Each depth keeps the original
-> > > angle order so later departures can reach short placements before deepening.
-> > > A distant retry starts with up to eight JUMPs and 4,000 states.
-> > > For occupied Grounding with a movable driver, try up to two JUMPs and
-> > > 32 states at each eligible entry before the ordinary per-entry search.
-> > > When rechecking a selected driver position, the same first pass checks
-> > > exact one-JUMP Takeoffs across the eligible entries.
-> > > Both passes use the same occupied placement allowance.
-> > >
-> > > ##### Current-site retries and sink repacking
-> > >
-> > > When a movable driver retries its current placement within seven Tiles
-> > > of overshoot, give each Grounding entry up to 500 of the 2,000 states
-> > > available for that pass before trying relocation.
-> > > When a fixed sink is repacked on its original resource Tile, give the
-> > > placed driver up to 3,000 states within five Tiles of overshoot. Keep
-> > > the 2,000-state limit per Grounding entry and reserve 1,000 states for
-> > > an eligible seven-Tile retry within the same placed-probe allowance.
-> > > If the narrow scan exhausts after rejecting a JUMP that fits within seven Tiles,
-> > > give its unused work to the full-depth wider proof after the short pass.
-> > >
-> > > ##### Direction switches and typed Grounding
-> > >
-> > > A direction switch at a nearby arrival uses up to half of that entry's
-> > > work. The reverse trace can still try a direct Takeoff from a later DST.
-> > > Start with up to six reverse JUMPs and keep typed LOCAL Grounding
-> > > inside the same wider corridor. Use at most half the wider pass's
-> > > allowance on this first scan and give the rest to the full reverse scan.
-> > >
-> > > > ###### Local Grounding before incoming JUMPs
-> > > >
-> > > > When a fixed driver shares a resource Tile with a movable sink, check
-> > > > for local Grounding at the current sink position and at other legal
-> > > > positions on that Tile before walking incoming JUMPs.
-> > > > When free Grounding exhausts without an ingress at a movable sink's
-> > > > only mapped Crossbar, check another legal position on the same resource
-> > > > Tile for free Grounding before starting occupied endpoint proofs.
-> > > >
-> > > ##### Packed sink input checks
-> > >
-> > > For a packed trunk sink candidate, first check whether each other input
-> > > can Ground on its own. Reject a candidate with a disconnected input before
-> > > trying combinations with the triggering input. A check that reaches its
-> > > work limit leaves the simultaneous Grounding search available.
-> > > With a nearby driver hint, start with four JUMPs and spend at most half
-> > > the root allowance, up to 4,000 states, on that short placement scan.
-> > > The short and deep passes share the same root timer and state allowance.
-> > > When fixed Grounding can follow LOCAL links outside the sink Crossbar,
-> > > run a STEP pass over the complete backward route.
-> > >
-> > > ##### Grounding fragment and Tile-hop bounds
-> > >
-> > > Count the Grounding fragments before tracing JUMPs, and give the Takeoff
-> > > only the remaining depth. Inspect the other Grounding entries at that
-> > > depth before increasing it. Keep the per-ingress JUMP ceiling and share
-> > > one fixed-search root time and work allowance across the STEP passes.
-> > > Reuse the minimum Grounding length to a DST and the minimum Tile hops
-> > > from the driver to skip branches that cannot fit. The Tile-distance search
-> > > reads the ordered neighbor lists built from resolved JUMPs and LOCAL links
-> > > during topology loading. External Grounding paths that enter the same DST
-> > > share its JUMP work within a STEP.
-> > >
-> > > ##### Retained branches and wider Backward retries
-> > >
-> > > In Moving Destinations, try retained branches nearest the old sink first
-> > > when selecting a placement. Prefer the trigger's retained prefix to
-> > > equivalent starts borrowed from sibling routes.
-> > > For a moved sink's Fanout input, try free Backward Grounding at the
-> > > current placements if the Forward search failed and a free first JUMP
-> > > needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
-> > >
-> > > > ###### Wider Takeoff before deepening a held search
-> > > >
-> > > > When the nearby retained Grounding pass exhausts its allowance on a
-> > > > held input with a remote mapped driver, try the wider Takeoff before
-> > > > the deep retained Forward trace.
-> > > > A narrow placed-driver proof can also report an eligible wider JUMP it
-> > > > did not try. Use the remaining Forward allowance for that Takeoff before
-> > > > deepening the retained search for the held input.
-> > > >
-> > > > ###### Wider Grounding for displaced Fanouts
-> > > >
-> > > > Use the same wider Backward check for a displaced Fanout of the moved
-> > > > driver's output. Charge it to the remaining driver trace allowance before
-> > > > proving replacements for occupied endpoints.
-> > > >
-> > > ##### Held Fanout input checks
-> > >
-> > > If the Forward Grounding allowance runs out on a held Fanout input with
-> > > a nearby mapped driver, use the remaining driver trace allowance for a
-> > > free Backward proof before testing occupied endpoints.
-> > > For a nearby fixed input of a moved cell, try a free Backward proof
-> > > within seven Tiles before replacing an occupied endpoint if the Forward
-> > > trace encountered an eligible wider JUMP. Share its remaining Grounding work.
-> > > For a held Fanout input in Moving Trunks, try the placed driver after
-> > > the nearby branches and before the deep retained scan. Retry within
-> > > seven Tiles when the first Backward search finds a wider JUMP.
-> > > The free and occupied scans each have their own placement scan allowance.
-> > >
-> > > ##### Occupied scans and mapped-driver checks
-> > >
-> > > Limit each initial occupied Grounding trace to 2,000 states before
-> > > deepening. Both passes charge the same occupied scan allowance.
-> > > If a narrow occupied Grounding trace excluded a JUMP that fits within seven
-> > > Tiles, a held driver may retry that entry using the same scan allowance.
-> > >
-> > > > ###### Occupied checks at a held mapped driver
-> > > >
-> > > > For an input of a held Moving destinations cell, also check the mapped
-> > > > driver when a narrow occupied Grounding trace excludes a wider JUMP or
-> > > > reaches 2,000 states before finding a Takeoff. Use the seven-Tile corridor
-> > > > and at most eight JUMPs from the same occupied scan allowance before
-> > > > deepening the driver placement search.
-> > > > Typed Grounding and physical JUMPs use the same remaining scan work, so
-> > > > the last entry can spend only the work that remains after earlier entries.
-> > > >
-> > > ##### Bounded placed probes and wider predecessors
-> > >
-> > > For a distant sink, share a bounded placed probe across its first
-> > > landings before trying endpoint relocation. Moving Trunks and nested Trunks
-> > > in Moving destinations apply this allowance to both mapped driver LOCALs
-> > > and retained partial routes. Keep part of the retained allowance for the
-> > > occupied Grounding proof in both Trunk contexts.
-> > > For an occupied Grounding, retry the retained DSTs within seven Tiles
-> > > when the first reverse proof excluded a free JUMP at that limit.
-> > > First check whether the wider predecessor graph can reach a retained DST.
-> > > A complete disconnected component rules out the wider path search.
-> > > Both checks use the work left in the original Grounding allowance.
-> > >
-> > > ##### Short returns to retained branches
-> > >
-> > > After the immediate checks, try a two-JUMP return to a nearby retained
-> > > Crossbar. Both overshoot limits share up to 2,000 Grounding states.
-> > > An input Fanout held by an enclosing move can use a three-JUMP return
-> > > through a LOCAL relay within the same Grounding allowance.
-> > > If there are nearby retained branches, the short reverse probe can also
-> > > join a farther branch that fits within three JUMPs. Give each ingress a
-> > > small initial share before using the remaining allowance for deeper checks.
-> > > A held input Trunk with a retained prefix can also use three JUMPs when
-> > > its two-JUMP pass identifies an eligible seven-Tile retry.
-> > >
-> > > ##### Immediate returns and wider Fanout probes
-> > >
-> > > For a moved input with a nearby placed driver, check immediate retained
-> > > Grounding and then a free one-JUMP driver Takeoff before deeper detours.
-> > > When a retained DST is on the sink Crossbar, Moving Fanouts can use
-> > > the remaining nearby allowance for a four-JUMP return from another
-> > > retained Crossbar before starting the longer same-Crossbar search.
-> > > When the free placed Fanout probe has tried a wider nearby return or
-> > > spent its nearby return allowance, check Grounding from remote retained
-> > > DSTs before the deeper retained Forward search. Share the existing
-> > > Grounding allowance. Apply the same order when a Fanout inside an
-> > > enclosing move exhausts its nearby return allowance.
-> > >
-> > > ##### Wider departures and placed Takeoff
-> > >
-> > > In Moving Fanouts, if the narrow probe found an eligible wider JUMP
-> > > and the two-JUMP retry fails, trace forward from retained DSTs within
-> > > five Tiles of the sink. Use at most six JUMPs and the remaining work
-> > > in the same allowance.
-> > > If the retained route fails and the mapped driver has a usable output,
-> > > try its free Takeoff before proving an occupied retained Grounding.
-> > > Apply the same order to an input held by an enclosing Trunk move.
-> > > A placed Moving Fanout uses the full seven-Tile Takeoff allowance only
-> > > once for the same mapped endpoints.
-> > >
-> > > ##### Same-Crossbar and remote retained starts
-> > >
-> > > A retained DST on the sink Crossbar can reach a different Grounding
-> > > DST on that Crossbar through a free detour. For that return,
-> > > try five Tiles and then seven if a free JUMP requires the extra room.
-> > > Both passes share up to 8,000 states from the existing Grounding allowance.
-> > > If nearby branches fail, the bounded retry can trace to a retained DST
-> > > outside the nearby Grounding radius before a deep Forward attempt.
-> > > When every retained branch is remote, try a bounded Forward trace and
-> > > the free driver Takeoff before spending the reserved reverse Grounding work.
-> > > The typed and remote reverse probes leave up to 2,000 states of the
-> > > shared Grounding allowance for the subsequent retained Forward trace.
-> > >
-> > > ##### Occupied Grounding and per-departure budgets
-> > >
-> > > Before the long Forward search, a held trunk without a retained branch
-> > > can spend its reserved occupied Takeoff work on a free arrival through
-> > > an occupied Grounding JOINT. A distant placed Trunk can use the same
-> > > proof at its original endpoints after its short free backward pass.
-> > > Lease the JOINT after proving the request and all affected replacements.
-> > > After the immediate Grounding scan, give each start an initial allowance
-> > > divided across its first landings before the full pass, both when selecting
-> > > a sink placement and when retracing it.
-> > > Apply the per-departure allowance to retained branches in ordinary placed
-> > > Moving traces as well, so a first JUMP leaves work for the other departures.
-> > >
-> > > ##### Shared first-JUMP allowances
-> > >
-> > > JOINT alternatives and depth passes to the same first JUMP share its
-> > > allowance for that search root. When every retained start is remote and
-> > > the Fanout can relocate, use the initial placement allowance for the
-> > > placed trace before proceeding to relocation.
-> > > In a mixed set of retained starts, each remote branch still has this
-> > > initial limit. A nearby branch's unused work cannot grow that limit.
-> > > At a placed driver, divide the Grounding allowance using the first
-> > > arrivals found by the shallow scan, including when Moving holds the sink.
-> > > Alternate JOINT paths to the same first landing use its one share of
-> > > Grounding work.
-> > >
-> > > ##### Shallow and deep placed Takeoff passes
-> > >
-> > > Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
-> > > Both passes share the first landing's allowance.
-> > > Before relocating the driver, keep the deeper placed probe within the
-> > > initial placement allowance. Its two-JUMP Forward pass can reach a
-> > > Grounding approach through a LOCAL relay before trying longer detours.
-> > > After the driver is fixed, the two-JUMP occupied Grounding scan only checks
-> > > entries whose incoming SRC Tile is the driver Tile or one JUMP from it.
-> > > For a distant placed Trunk with no retained branch, check a free backward
-> > > route of at most four JUMPs before the long Forward pass. Limit the work on
-> > > each ingress and charge it to the shared Grounding allowance.
-> > >
-> > > ##### Remote held sinks and wider JUMPs
-> > >
-> > > With a remote sink held by an enclosing move, a single mapped driver
-> > > LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
-> > > detour. Charge the proof to the placed connection's Grounding allowance.
-> > > This covers nested Moving Trunks and moved drivers that have lost their trunk.
-> > > When a free JUMP exceeds five Tiles of overshoot and fits seven, retry
-> > > within the same allowance.
-> > >
-> > > ##### Arrival checks before typed Grounding
-> > >
-> > > For a held sink with a single mapped driver, a complete check of the sink's
-> > > free component can rule out both directions of the placed driver's Takeoff.
-> > > The check includes the direction switch and held-route overshoot.
-> > > Begin typed Grounding only at inputs reachable from physical DST arrivals
-> > > or resolved LOCAL ingress through available Crossbar nodes.
-> > > For a route that needs a resolved LOCAL ingress, check its free component
-> > > for a physical arrival before enumerating alternate typed paths.
-> > > Prove occupied Takeoff with its reserved Grounding allowance.
-> > >
-> > > ##### Occupied entries and deeper reverse tracing
-> > >
-> > > For occupied Grounding, check direct JUMPs from retained DSTs across all
-> > > compact entries before spending work on two-JUMP approaches.
-> > > When more than one entry needs a deeper reverse trace, give each a
-> > > small share of the work first. Deepen the entries that reached a
-> > > search limit or exposed a wider approach. Keep the already refused
-> > > suffixes for those entries so the deeper trace can skip them.
-> > > When Moving Trunks proves an occupied Grounding from the placed driver
-> > > in the seven-Tile corridor, it tries each eligible DST with the short
-> > > allowance first. Deeper proofs share the remaining work.
-> > >
-> > > ##### Held Fanout arrivals and moved outputs
-> > >
-> > > During Moving Trunks, a held Fanout with a retained arrival on its
-> > > sink Crossbar tries the bounded paired cut after the shallow free
-> > > checks. This gives the replacement proof time before the deep free
-> > > trace explores paths through other Crossbars.
-> > >
-> > > > ###### Paired cuts from occupied incoming JUMPs
-> > > >
-> > > > A held Fanout in Moving Destinations can also trace back from an
-> > > > occupied incoming JUMP to its retained tree. The existing paired scan
-> > > > allowance covers both the five-Tile and seven-Tile attempts. The
-> > > > incumbent must have a complete replacement before the leases change.
-> > > >
-> > > > ###### Mapped arrivals for moved outputs
-> > > >
-> > > > During Moving Destinations with preemption enabled, a moved output with
-> > > > a nearby sink and a free wider Takeoff tries its mapped arrivals after
-> > > > the shallow retained checks. This pass bounds the suffix to seven JUMPs
-> > > > and shares the connection's Grounding allowance across input arrivals.
-> > > >
-> > > ##### Exhausted Grounding and reserved JOINTs
-> > >
-> > > If the initial Grounding walk uses its allowance while checking both
-> > > nearby and distant retained branches, the free placed Fanout probe can
-> > > check its remote driver before the deep retained search. The wider pass
-> > > uses the driver's reserved Grounding work for up to twelve suffix JUMPs.
-> > > Omit JOINTs reserved by other packed inputs from the placed sink's free
-> > > component. If it cannot reach a retained branch, skip the free trace and
-> > > prove any occupied Grounding or Takeoff separately.
-> > >
-> > > ##### Fixed endpoints and occupied retries
-> > >
-> > > For a separate fixed driver and sink, use the Forward corridor for the
-> > > Forward check. Keep the backward Takeoff eligible where wider JUMPs or
-> > > dedicated LOCAL links can extend its reach. When the check exhausts the
-> > > component, use its DSTs to screen occupied first JUMPs before tracing
-> > > their free suffixes.
-> > > If the exhausted component has no resolved incoming arcs, an occupied
-> > > Takeoff must jump directly into a mapped sink Crossbar. Try those Takeoffs
-> > > with the local Grounding check while the checked leases remain current.
-> > >
-> > > > ###### Short occupied proofs for held Fanouts
-> > > >
-> > > > For a held Fanout input without a partial path, try short occupied Grounding
-> > > > from the retained tree. Then try a short proof from the placed driver with
-> > > > bounded approach and replacement work before searching the retained tree deeper.
-> > > >
-> > > ##### Direct Takeoff and retained DST returns
-> > >
-> > > When a free direct Takeoff leads to the mapped input of a moved cell,
-> > > try it during the immediate driver check, including when the JUMP crosses
-> > > the direction-switch distance.
-> > > When a retained DST on the sink Crossbar needs a return through other
-> > > Tiles, check short returns first. If the placed driver is remote, try
-> > > its free route before spending the remaining work on longer returns.
-> > > For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
-> > > spans cannot reach Grounding range from any mapped driver output. Continue
-> > > with the ordinary Forward pass.
-> > >
-> > > ##### Full placement roots and shared probe work
-> > >
-> > > After the initial open placement scan fails, a full Forward placement root
-> > > tries up to three JUMPs, then up to eight, then its deeper pass. The passes
-> > > keep the same angle order and share the root's state and time allowance
-> > > and each first landing's state allowance.
-> > > The shallow probe from a placed driver also shares work among the direct
-> > > exits from each first arrival. It keeps their angle order and limits each
-> > > early exit before it can consume the arrival's entire allowance.
-> > >
-> > > > ###### Queue handoffs and failure
-> > > >
-> > > > An unbound Fanout already
-> > > > scheduled in Moving destinations follows that queue when only its
-> > > > driver moves. A failed ordinary connection
-> > > > hands off to its next routing stage. An unresolved Moving connection
-> > > > terminates routing.
-> > > >
-> > > ##### Reconnection and stage completion
-> > >
-> > > Endpoint retargeting reconnects affected bindings in the requesting call.
-> > > A moved endpoint's inputs and affected outputs finish in that same call.
-> > > When reconnecting a single moved driver's outputs with no surviving route,
-> > > start at nearby sinks so they can supply branches for later outputs.
-> > > The call can try another placement and finish those connections before
-> > > returning. If it runs out of alternatives, report the connection that failed.
-> > > At stage completion, an unfinished physical binding is a hard failure
-> > > reported directly from the binding.
-> > >
-> > #### Preemption
-> >
-> > Prove the requester's entire connection and every affected
-> >
-> > > ##### Replacement depth and visit limits
-> > >
-> > > owner's replacement before changing any existing route. A requester may
-> > > claim an occupied endpoint only after those proofs succeed. A rejected
-> > > candidate leaves routes and leases intact. Continue through the
-> > > requester's remaining candidates. Replacement search tries STEP depth
-> > > passes and preserves stack space for unwinding the active typed path.
-> > >
-> > > > ###### Shallow replacement search and reachability
-> > > >
-> > > > Try up to eight JUMPs from each retained origin before deepening the
-> > > > replacement search under the same deadline. Use the physical JUMP spans
-> > > > to skip origins that cannot reach the sink within that depth.
-> > > > For ordinary Fanouts, measure reverse reachability within the active
-> > > > retained origin's JUMP bounds. Origins with the same bounds can share
-> > > > that measurement.
-> > > > Check for a usable first JUMP before measuring reverse reachability in
-> > > > the wider corridor.
-> > > >
-> > > > ###### Tile visits in replacement suffixes
-> > > >
-> > > > Count visits in the retained prefix before tracing the replacement suffix,
-> > > > so the search rejects a fourth Tile visit before following it.
-> > > >
-> > > ##### Retained DST retries and bridged SRCs
-> > >
-> > > A retained DST on a different Tile from the input may retry within seven
-> > > Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
-> > > Both corridors share the replacement deadline.
-> > > Before constructing a LOCAL or JOINT path to a bridged SRC, check
-> > > whether a JUMP from it can continue within the remaining depth and leases.
-> > > Try another LOCAL or JOINT chain to the same SRC only when the failed
-> > > continuation entered that Crossbar again within its visit limit.
-> > >
-> > #### Active path marks
-> >
-> > A recursive search frame owns its active path marks. Allow three visits to
-> > a Tile on one candidate path. The forward and reverse directions share the
-> > visit count at their join. A backward frame removes its trial edges on every
-> > return so a full retry starts from the same Grounding ingress with a clean path.
-> >
-> > #### Timing search work
-> >
-> > Each root starts its own search timer. Forward and backward traces
-> > check the clock on entry and every 16 recursive Tile expansions.
-> > Forward and backward transit, endpoint joins and replacement proofs sample
-> > the clock every 64 node probes. This includes the proof that reconnects
-> > a retained tail. Moving checks the same interval when scanning a route
-> > prefix or probing driver and sink candidates. Other Crossbar scans,
-> > Takeoff distance measurements and Moving route snapshots sample every
-> > 16 probes. State limits, stack
-> > bounds and leases still apply on every probe.
-> >
-> > > ##### Deadlines and nested search timers
-> > >
-> > > Search roots check their
-> > > deadline before returning and preemption checks again before publishing
-> > > any replacements. The caller
-> > > suspends its timer while a nested search or placement probe is active.
-> > > This includes the packing eligibility check at a reached or marked landing.
-> > >
-> > #### Connection deadline
-> >
-> > The outer routing request also has ten seconds of elapsed time for the entire
-> > connection. Nested searches, placement attempts, and routing displaced
-> > connections all consume that time. Expiration immediately raises a hard
-> > routing failure and records the active net and its enclosing request.
-> > Moving checks the deadline while reading affected bindings and between
-> > releasing routes, placing the driver and tracing from the new placement.
-> >
-> > #### Reporting and clock calibration
-> >
-> > Failure reporting and rendering run after the connection timer stops.
-> > Stage cancellation and typed Grounding share a reading between their deadline
-> > checks. On x86 with an invariant timestamp counter, elapsed time uses `rdtsc`.
-> > If CPUID omits its frequency, the process calibrates it once against
-> > `gettimeofday()`. The periodic reporter uses `gettimeofday()` to schedule
-> > its wall-clock wait.
-> >
-> > #### Stack limits
-> >
-> > A branch that runs low on stack space returns to its caller, which
-> > can then try shorter paths. A shortened deadend proof leaves the node eligible
-> > for future searches.
-> >
-> ### Angle-guided tracing
->
-> > #### Target direction
-> >
-> > `fastSearch()` tries the target direction first, then nearby angles. At the
-> > same angle it prefers shorter JUMPs. `tryJoint()` walks connected LOCALs and
-> > JOINTs, excluding busy or reserved nodes and tracking the active chain with
-> > masks. It lets a path cross multiple internal nodes inside one Tile. A child
-> > failure returns to the parent's next choice. Hops that move away from the
-> > destination remain eligible.
-> >
-> > #### Direct JUMPs and internal chains
-> >
-> > Each recursive Tile call tries its direct JUMPs before searching internal
-> > LOCAL or JOINT routes. Both groups use angle order. On the internal fallback,
-> > the call computes `STEP = max(1, ceil(1.5 × square_distance))` using its
-> > own Tile and the destination. It tries bridged paths within STEP physical
-> > hops. A branch cut off by that bound can be tried again under 2 × STEP,
-> > 3 × STEP, and up to 10 × STEP, within the enclosing hop limit.
-> >
-> > #### Direction-specific depth passes
-> >
-> > Forward and backward roots compute STEP from their own start and target.
-> > After any bounded endpoint probes, they search at STEP, 2 × STEP, and up to
-> > 10 × STEP, subject to any smaller depth supplied by the caller. They deepen
-> > only when a branch reached the current depth limit. The same schedule applies
-> > to Takeoff and Grounding after a direction switch. All passes share the root
-> > timer and state allowance. A backward root charges each forward Takeoff join
-> > against that allowance. The Takeoff can use only the JUMPs left after counting
-> > the backward suffix in the current STEP. An exact Forward join requests a
-> > deeper backward STEP when it reaches that remaining hop limit. A held remote
-> > Fanout reserves wider Takeoff work for a later JUMP that needs the wider corridor.
-> >
-> > #### Wider retries from mapped endpoints
-> >
-> > On a wider retry from a mapped
-> > driver, each nearby forward join can spend at most 250 states. Charge
-> > all joins against the same backward allowance so that later arrivals
-> > remain eligible. Endpoint checks and the active Tile visit limit still apply.
-> >
-> > > ##### Exact Takeoffs and reverse distance guides
-> > >
-> > > Check short routes first for exact Takeoffs, including a Grounding DST on
-> > > the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
-> > > the exact DST. Leave other arrivals eligible when the search deepens.
-> > > If the short attempt fails,
-> > > the reverse distance guide rules out arrivals that cannot reach the exact
-> > > DST within the remaining JUMPs. This applies when a wider held route
-> > > switches direction before the held sink. Stop measuring when the reverse
-> > > guide reaches the mapped output. The forward trace uses the completed
-> > > distance layers to check the path within the same allowance.
-> > >
-> > #### Using work left after a wider pass
-> >
-> > When the wider pass finds a long route, its unused work can trace a
-> > shorter path through the placed driver's exact first arrival.
-> > An occupied Takeoff can share a bounded reverse component across its
-> > candidate first arrivals. Record a busy DST as a possible first arrival
-> > and require free transit after it. A complete component rules out
-> > unconnected first arrivals before their occupied leases are evaluated.
-> >
-> > #### Local and compact endpoint searches
-> >
-> > `localSearch()` handles connections inside one Crossbar. Compact endpoint
-> > paths store up to two JOINTs. For a typed path, `localSearch()` starts at a
-> > LOCAL, JOINT or DST and recursively follows available LOCALs and JOINTs to
-> > a mapped input. It tries short paths first and uses visited masks to avoid
-> > cycles. Constants and ordinary local connections use the same traversal.
-> >
-> > #### Shared fanout branch selection
-> >
-> > For a shared fanout, the router checks that the existing branch point belongs
-> > to the same driver. It asks `localSearch()` for the remaining path and commits
-> > only the new arcs and input pin. If a lease fails, the sibling keeps its route.
-> >
-> > When several fanout branches compete for search time, `fastSearch()` can
-> > walk backward from the mapped sink pins to check whether any branch can
-> > reach them through free nodes. It shares the predecessor traversal with
-> > the occupied Takeoff check. Only an exhaustive result can rule out every
-> > free connection. Hitting a limit leaves the branches eligible.
-> >
-> > #### Reverse Grounding passes
+> > > #### Exit order and sink validation
+> > >
+> > > Earlier JUMPs iterate the reachable SRCs in external numeric order.
+> > > Validate the collected sink entries in their
+> > > existing order. A placed Moving trace can still try a direct JUMP
+> > > from the reached DST into the mapped sink after a failed reverse probe.
+> > > The search then returns to the parent frame's next exit if it has work left.
+> > >
+> > > #### Fixed Grounding and nearby Takeoff
+> > >
+> > > When a fixed Grounding search finishes without inspecting the previous
+> > > Crossbar, trying a different internal chain to the same SRC cannot change
+> > > that result. Keep alternate chains when Grounding can return to that
+> > > Crossbar or the search reached its limit.
+> > > A mapped driver within five Tiles can try its Takeoff exits after a failed
+> > > reverse probe. Choose branch points by distance to the mapped sink before
+> > > applying attempt limits.
+> > >
+
+
+
+
+> > ### 3.3. Grounding (test family 3)
 > >
 > > Reverse Grounding screens short sink arrivals before the broader search.
 > > Inside the direction switch window, the screen can follow up to three JUMPs within the
 > > caller's depth limit. Compact-only requests cap the screen at two. The reverse
 > > proof checks each connected node's live lease.
 > >
-> > > ##### Broad reverse search and corridor limits
+> > > #### Broad reverse search and corridor limits
 > > >
 > > > The broader search starts at STEP. Each pass tries compact entries, then typed
 > > > entries with available LOCALs and JOINTs. At the final hop, test the exact anchor
@@ -1075,6 +752,197 @@ already reached by the first direction.
 > > > Elsewhere, a JUMP can cross or move away from the anchor by up to five Tiles
 > > > on each axis. A path outside that allowance can move closer or keep that
 > > > coordinate while using the other axis.
+> > >
+
+
+> > ### 3.4. Takeoff (test family 5)
+> >
+> > **Takeoff** leaves a mapped driver LOCAL or an existing branch point.
+> > **Grounding** connects the reached routing node to the mapped input LOCAL.
+> > Search stays in the same connection attempt when changing direction.
+> > `LocalSearch.cpp` handles compact and recursive paths within one Crossbar.
+> > `FastSearch.cpp` supplies ordered numeric Crossbar enumeration.
+> > `FastSearchEndpoints.cpp` uses the loaded reverse topology for endpoint
+> > traces and for checking connectivity across Tiles. Fanout routing selects
+> > eligible branch points and commits the resulting connections. It delegates
+> > path selection to `localSearch()` and `fastSearch()`.
+> >
+> > #### Proving endpoint preemption
+> >
+> > Ordinary routing may preempt eligible transit at Takeoff or Grounding.
+> > `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
+> > requester's resources aside in its search masks, and proves replacement
+> > suffixes from surviving source-connected prefixes. Each additional
+> > replacement respects the previous proofs. Start with the longest usable
+> > prefix and try earlier source-connected arrivals if needed. The replacement
+> > trace uses the same STEP schedule and spends one shared state allowance.
+> >
+> > #### Moving replacement allowances
+> >
+> > Moving Trunks gives a complete endpoint candidate up to 32,768 replacement
+> > states when the proof has to reconnect multiple bindings. Those bindings
+> > share the allowance. A single-binding proof has up to 4,000 states.
+> > An enclosing replacement allowance still applies to nested probes.
+> > A refused candidate leaves its owners in place and the next candidate
+> > keeps the enclosing connection deadline.
+> >
+> > #### Short placement and direct Grounding
+> >
+> > When a short driver placement trace uses an occupied Grounding, the first
+> > fixed retrace checks that arrival and input pin against the live placement.
+> > If one JUMP connects the driver directly to that Grounding and both ends
+> > belong to the same transit, check its exact SRC and DST together. Otherwise
+> > try a free Takeoff within the placement trace's JUMP depth. If the placement
+> > needed independent replacements at both ends, give other Groundings their
+> > bounded chance to use a free Takeoff. A failed replacement at another
+> > Grounding leaves the original arrival and pin available for this driver
+> > slot. Recheck them with a replaceable Takeoff at the placement depth before
+> > searching deeper. The router must prove every replacement before committing.
+> >
+> > #### Cutting a completed shared trunk
+> >
+> > When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
+> > first check for one bounded replacement between the existing prefix and
+> > the shared downstream DST. This check uses part of the candidate's
+> > replacement allowance. Keep each downstream branch leased and verify
+> > every complete path before publishing the new transit.
+> > The first replacement edge claims the retained origin DST before the old
+> > compact departure releases its lease.
+> >
+> > #### Deeper sibling replacements
+> >
+> > After the one- and two-JUMP attempts, a bounded backward walk measures the
+> > minimum remaining JUMPs under the projected leases. The forward trace skips
+> > continuations that cannot fit its current depth. Earlier retained branch
+> > points use the same distance table while the projected leases stay the same.
+> > A surviving sibling can retry within seven Tiles of overshoot when its
+> > five-Tile proof encounters an otherwise eligible JUMP. The retry shares
+> > the replacement proof's timer. A widened proof traces JUMPs directly when
+> > building a new reverse guide could spend its entire remaining allowance.
+> > Siblings that contain the same physical
+> > prefix share the completed search depths for that prefix at each width.
+> >
+> > #### Publishing replacements and retaining owners
+> >
+> > After every proof succeeds, publish complete replacements, transfer shared
+> > claims to surviving bindings and release claims with no owner.
+> >
+> > > ##### Prove a replacement for occupied Grounding
+> > >
+> > > When a request has its own free arrival, it can use an occupied Grounding
+> > > JOINT after proving a replacement to the owner's existing input LOCAL on
+> > > the same Crossbar. The owner's mandatory pin reservations still apply.
+> > >
+> > > ##### Resume Takeoff after rejecting a replacement
+> > >
+> > > If an owner cannot be reconnected during a held trunk search, keep its route
+> > > and return to the active Takeoff search. Skip the rejected path within the
+> > > remaining allowance. Compare typed arcs by their directed nodes and resolved
+> > > JUMP because the compact Takeoff can record extra fragment fields. A compact
+> > > transit and a sequence of directed arcs describe the same path when the
+> > > ordered nodes, Tiles and resolved JUMP match. A different continuation stays
+> > > eligible.
+> > >
+> > #### Continuing after placement rejection
+> >
+> > Moving Trunks uses the same candidate continuation for the current driver
+> > site and new placements. A direct backward arrival, a joined Takeoff, or a
+> > retained first arrival can reach that continuation. The fixed-site retrace
+> > proves occupied endpoint replacements while its own search is active. A
+> > refused replacement returns to another path within that allowance. If the
+> > fixed retrace exhausts its paths, the enclosing trace resumes at its reached
+> > driver candidate. Only an open placement search may retry the same
+> > Takeoff at another slot. During a fixed retrace, a refused Takeoff must
+> > advance to a different path because the driver cannot change slots.
+> >
+> > #### Free scans and held sinks
+> >
+> > The placement scan and fixed retrace each keep separate free
+> > and occupied search allowances across driver placements for the same sink.
+> > For a movable driver feeding a sink held by either Moving stage,
+> > share 32,768 free placement states across all Grounding entries and
+> > passes. Limit the occupied placement scan to 8,000 states. When
+> > trying an occupied Takeoff with a free sink arrival, use at most
+> > half the remaining placement states so the search can also try
+> > occupied Groundings. Share 32,768 occupied retrace states across
+> > reached driver positions. This leaves
+> > the enclosing call time to try another sink position.
+> >
+> > #### Occupied retrace exhaustion
+> >
+> > Check the remaining occupied retrace states both before entering a
+> > Grounding scan and inside the trace after trying a driver. Once these
+> > states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
+> > proofs and separate occupied Grounding probes can use their own allowances.
+> > When both fixed-position scans are exhausted, stop the current search
+> > for new driver positions. Later placement scans can still accept a
+> > direct free JUMP because Moving can revalidate it after packing without
+> > running a fixed-position search. Check the actual path before installing
+> > the driver, including when the Grounding extends into another Tile.
+> >
+> > #### Starting again from new Grounding
+> >
+> > Moving the sink starts a new search at its new Grounding.
+> > When the driver has a complete source exit or the input retains a route
+> > prefix, check the existing site before relocating the driver. Normally
+> > the free and occupied scans each get the initial 4,000 states. If the
+> > enclosing move holds the sink and the input driver can move, give the
+> > occupied scan up to 32,768 states before relocating that driver. Even
+> > a driver with few sinks may require moving its own input drivers and
+> > reconnecting their Fanouts. A rejected replacement can leave another
+> > Grounding available at the same placement.
+> >
+> > #### Probing the current driver site
+> >
+> > When probing a movable input driver at its existing site, first try
+> > a replaceable Takeoff toward a free Grounding. After a refusal try
+> > one more path. If both paths fail, use the remaining occupied states
+> > to check other Groundings, including those that need a replacement.
+> > This leaves all 32,768 states available to find the first candidate.
+> > Each replacement must still succeed before the router can take a lease.
+> >
+> > #### Small unpacked driver groups
+> >
+> > For an unpacked driver with fewer than 16 sinks on each nonglobal
+> > output, limit this occupied probe to eight JUMPs. Prefer relocation
+> > over a longer detour in this case. Retain the normal depth for packed
+> > groups and large Fanouts, whose relocation can disrupt many routes.
+> > Keep the free scan and the individual replacement proofs at 4,000 states.
+> > A fixed or held group still gets only the initial scan allowances.
+> > If the proof fails, start the full driver search.
+> >
+> > #### Publishing, charging, and rolling back moves
+> >
+> > After a published sink fails to connect its incident
+> > routes, the same request selects a different sink placement and continues
+> > from that Grounding with its remaining driver placement allowance.
+> > Charge a driver move when the new placement and its trunk are installed.
+> > A failed replacement proof restores the driver and leaves the rejected
+> > site in the tried set. The search still spends its scan and proof budgets.
+> > A published move counts even if a later input or output fails.
+> > A driver rollback keeps exact refused routes for their slots while the sink
+> > stays fixed. A failed fixed sink retrace restores the previous placement
+> > and returns to the Forward arrival that reached the candidate.
+> >
+> > #### Free ingress and retained Fanout proofs
+> >
+> > When the free Grounding check has ruled out every physical ingress, other
+> > free traces with the same sink and leases can skip that check. An incomplete
+> > check leaves those traces eligible. Occupied Grounding uses its own proof.
+> >
+> > > ##### Check placed Fanout before extending a retained prefix
+> > >
+> > > For a moved input with a retained prefix, check the placed component before
+> > > continuing from the old tip. A completed disconnection check leaves the
+> > > immediate and occupied approaches available before trying driver relocation.
+> > >
+> > > ##### Try alternate mapped outputs and backward proofs
+> > >
+> > > If the placed Fanout still needs a separate Takeoff, include each usable
+> > > LOCAL mapped to its driver pin. For a distant connection between two mapped
+> > > Crossbars, try a bounded backward proof before the deeper Forward trace.
+> > > This proof uses the remaining placed search allowance and keeps both
+> > > endpoints at their current positions.
 > > >
 > > #### Fixed-sink Fanout bounds
 > >
@@ -1139,7 +1007,7 @@ already reached by the first direction.
 > > that cannot end the route there. A deeper pass can still use those
 > > arrivals as transit.
 > >
-> > #### Proving occupied Takeoffs
+> > #### Proving occupied Takeoffs 
 > >
 > > When a sink placement requires an occupied Takeoff, Moving proves the complete
 > > request and every affected owner's replacement before selecting that placement.
@@ -1423,9 +1291,1188 @@ already reached by the first direction.
 > > **Packing cluster:** cells that must stay together because of dedicated connectivity. A proposed position must satisfy resource, connectivity and shared-control rules.
 > > `routeOutTry()` checks local output takeoff availability, not complete routes to downstream cells.
 > >
-> ### Fabric and connectivity
+
+
+
+
+> > ### 3.5. Preemption (test family 5)
+
+An occupied Takeoff or Grounding can be used when the routed requester
+and replacements for every affected physical binding can coexist. Check
+protected routes, the requester's own tree, packed input reservations and
+each affected lease. Preserve surviving source-connected prefixes and
+any sibling route that needs them.
+During occupied Grounding, reuse a refused ownership preview for the same
+incoming SRC and terminal path across retained approaches to that input.
+For a reverse approach, keep temporary path marks separate from the live
+leases so the replacement proof can run at the retained DST. A refused
+proof continues the same reverse search with its remaining work.
+
+> >
+> > Prove the requester's entire connection and every affected
+> >
+> > > #### Replacement depth and visit limits
+> > >
+> > > owner's replacement before changing any existing route. A requester may
+> > > claim an occupied endpoint only after those proofs succeed. A rejected
+> > > candidate leaves routes and leases intact. Continue through the
+> > > requester's remaining candidates. Replacement search tries STEP depth
+> > > passes and preserves stack space for unwinding the active typed path.
+> > >
+> > > > ##### Shallow replacement search and reachability
+> > > >
+> > > > Try up to eight JUMPs from each retained origin before deepening the
+> > > > replacement search under the same deadline. Use the physical JUMP spans
+> > > > to skip origins that cannot reach the sink within that depth.
+> > > > For ordinary Fanouts, measure reverse reachability within the active
+> > > > retained origin's JUMP bounds. Origins with the same bounds can share
+> > > > that measurement.
+> > > > Check for a usable first JUMP before measuring reverse reachability in
+> > > > the wider corridor.
+> > > >
+> > > > ##### Tile visits in replacement suffixes
+> > > >
+> > > > Count visits in the retained prefix before tracing the replacement suffix,
+> > > > so the search rejects a fourth Tile visit before following it.
+> > > >
+> > > #### Retained DST retries and bridged SRCs
+> > >
+> > > A retained DST on a different Tile from the input may retry within seven
+> > > Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
+> > > Both corridors share the replacement deadline.
+> > > Before constructing a LOCAL or JOINT path to a bridged SRC, check
+> > > whether a JUMP from it can continue within the remaining depth and leases.
+> > > Try another LOCAL or JOINT chain to the same SRC only when the failed
+> > > continuation entered that Crossbar again within its visit limit.
+> > >
+
+
+> #### Single-victim and paired Grounding
 >
-> > #### Tile and node identities
+> When a proposed Grounding cuts the sole victim at its input Crossbar,
+> check that its input can still reach a retained origin or a free DST
+> through local predecessors. Include the leases released by the cut and
+> exclude the contested nodes. A closed predecessor graph rules out the
+> terminal before tracing the requester's approaches. An incomplete check
+> leaves the terminal eligible for the complete replacement proof.
+> The complete proof can repeat this check with the requester's exact leases
+> included, before tracing a replacement from any retained prefix.
+>
+> > ##### Paired cuts through transit JUMPs
+> >
+> > When paired Grounding cuts a transit JUMP during Moving Trunks, including a
+> > call inside a destination move, first try a bounded detour to the exact DST
+> > where the affected routes rejoin their retained tails. This proof applies
+> > to a single route and to branches that share the affected segment. Reserve
+> > all nodes in the requester and the common prefix while proving the detour.
+> >
+> #### Shared-return detours
+>
+> For one affected route, use the ordinary JUMP depth bound within the
+> reserved return allowance.
+> Keep the downstream leases and publish the detour after every affected route
+> passes the visit checks.
+> Count the retained tail's Tile entrances before tracing the detour. A JUMP
+> that would exceed the visit limit for any affected route leaves the search
+> free to try another return to the same downstream DST.
+>
+> > ##### Shared returns for occupied JOINTs
+> >
+> > The same shared-return proof can replace a transit segment when the requester
+> > uses one occupied Grounding JOINT. Reserve the full requester and reconnect
+> > all owners to the existing downstream DST before transferring the JOINT.
+> > When a destination move holds the requesting input, this proof can also
+> > reconnect a single transit owner to its existing downstream DST. The route
+> > keeps its original tail if the detour succeeds within the replacement budget.
+> >
+> #### Held Fanout ingress and corridor proofs
+>
+> If a held Fanout's free ingress is disconnected, Moving Destinations can
+> check a free arrival through an occupied Grounding JOINT at the placed driver.
+>
+> When an enclosing trunk move holds either Fanout endpoint and the free
+> ingress check rules out its forward trace, the placed driver can still try
+> the occupied final JUMP using its reserved Grounding work. This search
+> keeps both resource positions and proves every incumbent replacement
+> before the Fanout takes the paired leases.
+> For a held input trunk without a retained route, a failed placed Takeoff
+> can also check paired Grounding. First verify that the free input component
+> is disconnected, then run the bounded proof at the existing endpoints.
+>
+> #### Typed predecessors for remote held trunks
+>
+> For a remote held trunk, free typed predecessors of the input can expose
+> an occupied JOINT beyond the compact Grounding paths. After the wider free
+> probe fails, examine those JOINTs under the remaining Forward state allowance.
+> Permit one occupied JOINT per candidate path and keep other leases and
+> packed reservations in force. Transfer the JOINT only after the complete
+> requester and its incumbent replacements can coexist.
+>
+> > ##### Occupied interior JUMPs for held trunks
+> >
+> > If a remote held trunk still has no free route, the wider backward
+> > probe can consider one occupied interior JUMP. Use only the Grounding
+> > work left by the ordinary search. Check both leases and all live owners
+> > at the reached JUMP and keep the requester and the replacement on their
+> > existing endpoint placements.
+> >
+> #### Retained reverse search and work bounds
+>
+> For a held Fanout input in Moving Trunks, the retained reverse search can
+> start before an eligible occupied final JUMP after the short approaches
+> fail. Keep that exact JUMP in the terminal suffix and bound the search for
+> free preceding JUMPs. Validate the entire suffix against the sink corridor
+> and prove the incumbent replacement before committing the paired cut.
+>
+> > ##### Reverse reachability from the owner’s input
+> >
+> > For a retained arrival in the owner's input Crossbar, try exact local
+> > Grounding first, then check reverse reachability if Grounding fails. For other
+> > arrivals, try short replacements before checking reverse reachability. Count
+> > the minimum JUMPs backward from the fixed input and respect its packed JOINT
+> > reservations. Reverse Transit also respects packed JOINT and LOCAL
+> > reservations on intermediate Tiles.
+> >
+> > ##### Limit the reverse walk to candidate Tiles
+> >
+> > Walk only the Tiles that could belong
+> > to a forward path from one of the retained origins within the existing
+> > overshoot limit. A leased
+> > predecessor records a distance for a retained origin on that node and stops
+> > the reverse walk there. The forward proof still checks its exact origin,
+> > leases, and path before publishing a replacement.
+> >
+> > ##### Reverse measurement allowance
+> >
+> > Reverse measurement uses at most half the remaining replacement work.
+> > An incomplete guide provides lower bounds while the forward proof uses the
+> > remaining states to check complete routes.
+> >
+> #### Retained origins and reverse guide bounds
+>
+> Check short routes from the displaced path's retained prefix and from
+> surviving branches of the same output before searching deeper from either.
+> Resume each retained origin at its first unsearched depth when the bounds
+> and projected leases are unchanged.
+>
+> > ##### Reusing reverse disconnection results
+> >
+> > A complete reverse guide rules out any disconnected origin inside its
+> > measured rectangle before the replacement search copies that route prefix.
+> > If the walk exhausted all predecessors without reaching a corridor boundary,
+> > reuse that disconnection result for earlier origins. A predecessor outside the
+> > corridor keeps those origins eligible for their own search.
+> > For a wider retry, build the reverse guide inside the widened bounds of
+> > the origin being tested and use it before tracing further JUMPs.
+> >
+> #### Arrival pruning and exact local repair
+>
+> When the physical JUMP spans are known, skip each replacement arrival
+> that cannot cover the remaining distance within the current hop limit.
+> The final retained DST can be on the sink Crossbar while an earlier
+> retained DST still needs the wider corridor.
+> When a single complete route owns the cut Grounding JOINT, a retained DST on
+> its input Crossbar can retry within seven Tiles if its prefix already left
+> and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
+>
+> #### Sharing proved replacements
+>
+> A replacement that uses a surviving branch shares its source-connected
+> prefix and owns its new suffix.
+> A proved replacement from an earlier retained prefix can feed both logical
+> inputs when they share the same physical input, driver and preceding route.
+> A victim with a different input can also branch from the proved replacement
+> when its retained route shares the earlier prefix from the same driver.
+> Before searching those branches, try up to two JUMPs from the victim's own
+> retained route. This pass skips reverse measurement and resumes at the next
+> unsearched depth if a longer search is needed.
+>
+> #### Publishing replacements and held endpoints
+>
+> Publish all proved replacements in the requesting call, then release old
+> nodes which no route uses. If a replacement search fails, reject that
+> candidate and continue the requester search.
+>
+> > ##### Refused cuts and occupied budgets at held endpoints
+> >
+> > When Moving holds both endpoints, try Grounding through different occupied
+> > resources before searching another approach to a refused cut. This order also
+> > applies when the refused route needed a Takeoff cut. The caller can
+> > still retry that cut after exploring the other entries.
+> > For a Fanout with both endpoints held, share 8,000 occupied search states
+> > across the Groundings. The enclosing move needs time to try another site
+> > when this placement fails. A caller that supplies its own occupied probe
+> > allowance keeps that allowance. The free search is unchanged.
+> > If a nested Moving Trunks call holds the sink, continue the search at
+> > the existing driver within the remaining scan allowance after a refusal.
+> >
+
+
+
+> > ### 3.6. Fanout seed and branch management (test family 6)
+> >
+> > `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
+> >
+> > When a retained DST is already on the sink Crossbar, Fanouts can check
+> > for a free return before preemption. It does this when immediate Grounding
+> > needs occupied JOINTs or an available SRC can leave the Crossbar.
+> > It tries five Tiles of overshoot and retries
+> > within seven if the first pass encountered an eligible JUMP there. Both
+> > passes share up to 8,000 states from the existing Grounding allowance.
+> >
+> > ### Fanout predecessor checks
+> >
+> > Before spending the ordinary Fanout allowance, check free predecessors
+> > inside the bounds of the retained starts. For a held Fanout input in Moving
+> > Trunks, the Grounding check limits a chain of JUMPs to seven Tiles of
+> > overshoot from the range of eligible starts and the sink. It applies those
+> > bounds even when each individual JUMP would fit. A dedicated LOCAL that can
+> > shift the reverse start to another Crossbar leaves the proof inconclusive.
+> >
+> > ### Shared replacement budgets
+> >
+> > An ordinary Fanout shares 4,000 replacement states across its cut candidates,
+> > their owners' retained prefixes, and reverse reachability checks.
+> > The placed Forward checks in Basic and Moving Trunks use the same allowance.
+> > Before Moving destinations relocates a Fanout sink, a mapped driver Takeoff
+> > can use the remaining Forward allowance to try a wider JUMP it already saw.
+> > For a held Fanout input, use the mapped driver's reserved Forward work
+> > before the deep retained scan when nearby Grounding needed wider bounds
+> > and the driver is within five Tiles of the sink.
+> >
+> > ### Grounding and retained Forward work
+> >
+> > When the nearby checks spend the initial Grounding work, let the selected
+> > remote Grounding use the remaining work before reserving it for Forward.
+> > Basic leaves its remaining connection time for Moving Trunks when the
+> > replacement proof uses up the placed search's states.
+> > Fanout inputs of a held Moving cell share one placed allowance across the
+> > replacement candidates for that input. The allowance also applies when the
+> > retained tree is empty and the input trace starts at the driver.
+> >
+> > ### Protected inputs and nearby reconnection
+> >
+> > Bound replacement proofs in the placed reconnection of a protected input
+> > or output, or when that reconnection precedes endpoint relocation. Share
+> > the allowance across the occupied candidates of that placed attempt.
+> > When the placed Forward trace of a nearby moved input fails, or a moved
+> > input reaches an occupied path, check for a free backward Takeoff. Try up
+> > to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
+> > the first check excluded an eligible landing. Share the Grounding allowance.
+> > When a nested trunk move reconnects a moved output to a nearby sink, try
+> > free Backward routing at that placement before Moving the sink. Check
+> > five Tiles first, then use the same allowance for an eligible wider JUMP.
+> >
+> > ### Distant trunk departure checks
+> >
+> > After the short backward check, a distant placed trunk can try free first
+> > Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
+> > JUMP may need the wider bounds even when the first arrival fits within five
+> > Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Grounding
+> > allowance before tracing forward or moving the driver.
+> > In Moving Trunks, check free first JUMPs outside five Tiles first when a
+> > mapped Takeoff has such a landing. For a nearby placed driver, check up to
+> > six total JUMPs under one state allowance across Grounding entries. Allow
+> > up to twelve suffix JUMPs for remote drivers. Other arrivals can use the
+> > remaining states.
+> >
+> > ### Remote held inputs and Fanout placement
+> >
+> > For a remote input held by Moving Trunks, check longer first arrivals
+> > after the shallow driver placement scan fails and the earlier narrow
+> > proof saw a free predecessor outside its five-Tile corridor. Use the
+> > same free state allowance for up to twenty suffix JUMPs in the seven-Tile
+> > proof. Check whether the physical JUMP spans can cover that distance
+> > before retrying.
+> >
+> > > #### Placed Fanout retries
+> > >
+> > > In Moving Fanouts, the first driver placement scan can move the driver
+> > > and disconnect its other inputs. When the same narrow check sees a
+> > > wider predecessor for a remote held input with a movable driver, first
+> > > trace a free route between the placed endpoints. Fixed drivers keep
+> > > their direct Takeoff check. Charge up to 8,000 states across Groundings
+> > > to the shared free placement allowance. Give each direction half of the
+> > > placed proof allowance and let Forward use any unspent Backward states. Submit
+> > > a complete route through the same placement checks as any other
+> > > Takeoff. If it fails, continue the placement search in this call.
+> > >
+
+
+
+> > ### 3.7. Moving destinations (test family 7)
+>
+> **Engine: direction-driven forward tracing, followed by the same recursive
+> Moving Trunks used above.** It operates on unfinished suffixes and uses the
+> same persistent SRC deadend mask as other forward searches.
+>
+> Trace forward from the driver's mapped LOCAL or a source-connected retained
+> branch, aiming toward the original sink. At a reached Grounding, check the
+> exact packing position, input reservations, and output Takeoffs. Suspend
+> the speculative Forward leases while retracing that fixed site. This retrace
+> uses the reached path's JUMP count and proves any Takeoff replacements before
+> claiming their nodes.
+>
+> > #### Recursive completion and placement allowance
+> >
+> > Once the trigger route is installed, recursively finish the sink's other
+> > inputs and affected outputs while the Forward frame is still active. On
+> > rejection, truncate the private trigger suffix to its retained prefix and
+> > keep successful child moves. Reacquire the temporary path against live
+> > occupancy. If a child move now owns a path node, return to the last usable
+> > frame and continue from there. A first JUMP kept by the trigger becomes a
+> > source-connected start even when the move began without a routed tree.
+> > The connection's allowance of reached placements is capped by the route
+> > recursion limit.
+> >
+> > ### Placed prechecks and retained arrivals
+> >
+> > When a placed Fanout has nearby and remote retained arrivals, try the
+> > Forward suffix before the deep backward search for remote arrivals if the
+> > nearby return finished within its ordinary allowance. Keep part of the
+> > existing Grounding allowance for that remote search if the Forward attempt
+> > fails.
+> > The placed Grounding precheck follows JUMPs inside the bounds of the
+> > available endpoints. A path made of JUMPs must also fit the widest allowed
+> > overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
+> > the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
+> > LOCAL outside the combined bounds can leave the precheck inconclusive.
+> >
+> > ### Separate Takeoff and wider free searches
+> >
+> > For a separate Takeoff from the placed driver, measure the component
+> > inside its corridor. A resolved LOCAL outside that corridor can keep the
+> > backward Takeoff eligible after the Forward Takeoff has been ruled out.
+> > After a retained branch fails,
+> > check a separate free Forward Takeoff within the mapped driver's corridor.
+> > Its search must reach the output LOCAL through free resources. Reaching a
+> > leased retained DST only establishes a possible branch from that DST.
+> >
+> > > #### Shared wider search for remote held trunks
+> > >
+> > > For a remote held trunk with no retained route, share the wider free
+> > > search allowance between tracing backward from the input and forward
+> > > from the placed driver. The forward trace uses the work left when the
+> > > backward trace fails. Both traces honor the same Tile corridor, visit
+> > > limits and packed reservations.
+> > >
+
+
+
+
+> > ### 3.8. Moving sources (test family 8)
+> >
+> > Probe packing along the forward trace for an unfixed sink and
+> > along the backward trace for an unfixed driver. A driver with a completed
+> > tree first tries the new connection from its current placement. When a new
+> > remote trunk has one output LOCAL and one sink Crossbar and its Forward
+> > trace fails, try a bounded free Backward proof before occupied Takeoff.
+> > Use seven-Tile bounds for this proof when a free direct Takeoff is outside
+> > the ordinary five-Tile bounds and inside seven.
+> >
+> > > #### Relocation and reconnection
+> > >
+> > > When the driver can relocate,
+> > > the placed probe allows up to 4,000 states for free
+> > > Grounding and 4,000 for occupied Grounding. The relocation pass selects a
+> > > placement and releases its trial path. A fresh search routes the selected
+> > > fixed endpoint. The fixed sink trace uses at most the hop count already
+> > > proved during placement. Reconnect other connections affected by the relocation
+> > > through recursive calls before returning. After a sink move, first reconnect
+> > > Fanout inputs whose drivers are within the direction switch distance.
+> > >
+> > > #### Connection order and Grounding allocation
+> > >
+> > > Keep the original order within each group. A longer connection can otherwise
+> > > consume routes needed by a nearby driver and force its entire tree to move.
+> > > Order the tasks before allocating Groundings because the leases refer to
+> > > individual input tasks by address. For any new placement, give inputs
+> > > from drivers held by the active recursion priority over that distance
+> > > ordering. Keep the order within both groups. A held driver cannot move,
+> > > so test these connections before relocating other drivers for a
+> > > placement that may fail. Lease all input Groundings before routing.
+> > >
+> > > #### Candidate placements and preemption
+> > >
+> > > For both driver and sink Moving, first trace candidate placements and
+> > > reconnect the affected inputs and outputs with their neighboring cells held
+> > > in place. When preemption is disabled, check the connected component of
+> > > a held Fanout input after the immediate connections fail. A complete
+> > > scan that reaches neither the driver nor a retained branch rules out
+> > > longer detours at those positions. Reaching a search limit leaves
+> > > connectivity undecided.
+> > >
+> > > > ##### Fixed-position preemption
+> > > >
+> > > > When preemption is enabled, if ordinary reconnection of an input fails
+> > > > and the driver has a retained prefix or an existing tree, try Grounding back
+> > > > to the driver's current site before rejecting the new placement.
+> > > > Use the same fixed-position search as the first step of driver Moving.
+> > > > This lets the first pass use an occupied path with proven replacements
+> > > > without relocating the driver. If no placement completes and an incident
+> > > > connection needs a neighbor to move, restart from the original heading.
+> > > >
+> > > #### Reconnection passes and direction switches
+> > >
+> > > After that start, a change of trunk Grounding uses the driver's live
+> > > placement for the next Takeoff probe.
+> > > In the second pass, try each incident connection at its placed endpoints
+> > > before recursively moving its upstream driver or downstream sink.
+> > > Each pass has the ordinary search limits and both use the original
+> > > connection deadline. Finish all affected connections inside the active call.
+> > >
+> > > > ##### Second-pass direction switches
+> > > >
+> > > > When a backward trunk search switches to forward sink placement and
+> > > > those sites require a neighboring cell to move, restart the forward
+> > > > search with the original sink heading. Allow neighbor moves immediately
+> > > > on this second pass. Starting backward from the last rejected sink
+> > > > position can force an input driver to rebuild its entire output tree.
+> > > >
+> > > #### Incomplete placements and failed Takeoffs
+> > >
+> > > If a driver placement left inputs or outputs disconnected, a later
+> > > forward trace to a new sink must finish those connections too. Keep
+> > > the driver's unfinished bindings when a sink attempt fails.
+> > > When tracing backward to a candidate driver, check an occupied Takeoff
+> > > before testing simultaneous Grounding of the candidate's inputs.
+> > > This avoids repeating that search for an exit already rejected by
+> > > the preemption check.
+> > >
+> > > > ##### Caching failed input checks
+> > > >
+> > > > During the free driver scan, keep a failed simultaneous input check
+> > > > with that exact packing choice. Record which busy nodes and proposed
+> > > > Takeoff nodes prevented Grounding. Another path can reuse the failure
+> > > > only if all of those nodes remain blocked in their respective masks
+> > > > and the published routing revision is unchanged. Preserve the indication
+> > > > that a transit replacement might help. Always check again in the pass
+> > > > that allows those replacements. Discard incomplete checks and checks
+> > > > that inspected a busy node on another Tile. The record lasts only for
+> > > > the current driver search.
+> > > >
+> > > #### Input ordering by signal and available exits
+> > >
+> > > For Moving Fanouts, check a new sink's other inputs in the signal
+> > > order used when reserving their Groundings. Changing that order can
+> > > admit a placement where an existing driver then fails to reconnect.
+> > > In Moving Trunks, rank independent inputs at candidate sink and
+> > > driver sites by increasing free direct DST count. Driver probes have
+> > > no triggering input because the trunk leaves the cell. Keep the actual
+> > > Grounding lease order unchanged. This ranking avoids spending
+> > > the check's state budget on flexible inputs before testing a blocked pin.
+> > >
+> > > > ##### Free DST counts and signal order
+> > > >
+> > > > Exclude occupied DSTs and the proposed route from this count.
+> > > > Keep the triggering signal first and preserve input order on ties.
+> > > > When multiple pins share a signal, retain the original signal groups.
+> > > > The count only orders the search. A pin with no free direct DST can
+> > > > still use a JOINT, LOCAL or a compatible shared path.
+> > > >
+> > > #### Sink packing and placement budgets
+> > >
+> > > When Moving Trunks tries a sink placement, each packing choice at
+> > > a target Crossbar gets one allowance of 32,768 states to check
+> > > the other inputs against proposed Groundings for the triggering pin.
+> > > Free and occupied arrivals spend that allowance together. Once the
+> > > placement has used it, continue with the next packing choice.
+> > > Each fastSearch() root still starts its own timer.
+> > >
+> > > > ##### Placement near the old sink
+> > > >
+> > > > When a sink already drives a nearby routed output, moving it to the
+> > > > first reachable site can force the downstream cell to move as well.
+> > > > If every start in the Forward trace is more than twice the direction
+> > > > switch distance from the old site, first try to reduce the Manhattan
+> > > > distance to that site by at least half. Measure from the closest start.
+> > > > Use the initial placement state budget for this trace and the usual
+> > > > packing and Grounding checks. If it fails, restore the full placement
+> > > > range and try the ordinary search in the same call.
+> > > >
+> > > #### Output rebuild order for smaller groups
+> > >
+> > > When rebuilding outputs of one physical driver with no surviving exit,
+> > > order the sinks by distance from that driver.
+> > > For fewer than 16 outputs during destination placement, check whether
+> > > another ordinary input shares a Tile with its source. Ignore the
+> > > trigger pin and distributed constants. If changing sites would
+> > > separate such an input, keep the distance order.
+> > > Otherwise try sinks that drive at least 16 loads on a port first.
+> > > Preserve distance order within both groups. Testing these sinks
+> > > early leaves the driver free to try a different site before a
+> > > sibling has moved, even when a remote input needs reconnecting.
+> > >
+> > > #### Output rebuild order for larger groups
+> > >
+> > > For at least 16 outputs, keep the distance order if any sink is
+> > > within the direction-switch distance. With all endpoints placed
+> > > and no nearby sink, connect the sink nearest
+> > > their mean Tile coordinates first. Round down and use Manhattan
+> > > distance. Break ties by driver distance and then original order.
+> > > This first trunk can provide branch points that a short connection
+> > > to the nearest load would leave outside the allowed overshoot.
+> > > Keep the distance order for the remaining sinks.
+> > >
+> > > #### Displaced outputs and sibling budgets
+> > >
+> > > With preemption enabled, a displaced output that cannot reconnect at
+> > > its current placement gets a backward search from Grounding before
+> > > relocating a movable sink. Keep both endpoints fixed during this search.
+> > > For a trunk, allow 4,000 states each for free and occupied paths after
+> > > the forward and mapped Takeoff checks. For a Fanout, allow 16,384
+> > > states for free paths and normally 8,000 for occupied paths.
+> > >
+> > > > ##### First and subsequent rebuilt siblings
+> > > >
+> > > > For the first rebuilt sibling, allow 32,768 occupied states if the sink
+> > > > drives any nonglobal connection. Even a single downstream connection can
+> > > > force a second cell to move. Once the same physical output has rebuilt a
+> > > > sibling, use that allowance only for a sink with at least 16 downstream
+> > > > connections on one output.
+> > > >
+> > > #### Occupied Takeoff and replacement validation
+> > >
+> > > Keep the initial occupied Takeoff attempt within 8,000 so that it
+> > > cannot exhaust the Grounding allowance. When an occupied incoming
+> > > JUMP requires both SRC and DST, allow 16,384 states for its first
+> > > full-depth check. All attempts consume the same occupied allowance.
+> > > Verify the replacement routes before transferring the JUMP.
+> > > Within the direction-switch distance, limit the backward trace to
+> > > eight JUMPs so that a nearby sink does not take a long detour.
+> > > After the move reconnects a sibling of the same physical output, this
+> > > probe can still prove Grounding replacements. Leave occupied Takeoff
+> > > replacements to ordinary Fanout routing and Moving.
+> > >
+> > > #### Held sinks and nested reconnection
+> > >
+> > > A sink held by an enclosing move keeps its full fixed-position search.
+> > > After reserving the new placement's input Groundings, reconnect its
+> > > outputs to sinks held by the current or enclosing moves before moving
+> > > other input drivers. If a held output fails, reject this candidate
+> > > immediately. On success, recheck all displaced outputs after input
+> > > routing because nested moves can change their bindings.
+> > >
+> > > > ##### Unfinished connections after nested moves
+> > > >
+> > > > If a nested attempt leaves a cell
+> > > > at a new placement, carry its unfinished inputs and outputs through the
+> > > > enclosing move's retries. The enclosing move finishes those connections
+> > > > before it can report success. An input may use a completed
+> > > > sibling's Grounding and lease a different LOCAL on the same Crossbar.
+> > > >
+> > > #### Existing driver placement checks
+> > >
+> > > Moving Trunks checks the existing driver placement for a free path from
+> > > the output LOCAL to the input LOCAL on the sink Crossbar before tracing
+> > > any JUMPs. It checks alternative driver positions for a local path
+> > > before preemption.
+> > >
+> > > > ##### Free retraces from a mapped Takeoff
+> > > >
+> > > > For a remote placed Fanout with a free direct Takeoff that needs the
+> > > > seven-Tile corridor, reserve part of the placed Grounding allowance
+> > > > to trace back to its exact first arrival. Publish the complete path
+> > > > with the mapped Takeoff and Grounding leases.
+> > > > For a held input after driver relocation, check the new mapped site for
+> > > > a free Takeoff and Grounding before repeating an occupied placement route.
+> > > > The bounded retrace can use up to two extra JUMPs within the existing
+> > > > seven-Tile corridor.
+> > > >
+> > > #### Short probes for held inputs
+> > >
+> > > When an enclosing move holds a sink within five Tiles of its mapped driver,
+> > > a free first JUMP can land one Tile beyond the overshoot limit if one free
+> > > return JUMP reaches the sink Crossbar and Grounding completes there.
+> > >
+> > > > ##### Reverse joins at remote first arrivals
+> > > >
+> > > > For a held input more than five Tiles away, check the free first arrivals
+> > > > from the existing mapped driver before searching alternative placements.
+> > > > Reverse Grounding can join any of those arrivals in up to three JUMPs.
+> > > > Check each joined suffix against the mapped driver's corridor and Takeoff.
+> > > > Continue the active trace if that suffix cannot be joined to the driver.
+> > > > This probe uses the ordinary five-Tile corridor and up to 2,000 states
+> > > > from the free placement scan's allowance.
+> > > >
+> > > > ##### Longer suffixes before driver relocation
+> > > >
+> > > > If the short probe fails and the held sink lies within ten Tiles on each
+> > > > axis, check up to eight suffix JUMPs in the same five-Tile corridor
+> > > > before trying to move the driver. Use the remaining free placement work.
+> > > >
+> > > #### Relocated-driver scan bounds
+> > >
+> > > When Moving destinations holds a sink whose input needs a relocated
+> > > driver, try up to eight JUMPs within seven Tiles of overshoot after
+> > > the initial free placement scan.
+> > > Use up to 4,000 states from the same scan allowance.
+> > > Limit candidate placements with those bounds and retrace the selected
+> > > free route within the same corridor and the proved JUMP count.
+> > > When searching for a driver placement, give each Grounding entry an initial
+> > > 2,000-state search before retrying with the normal root allowance.
+> > >
+> > > #### Initial and occupied driver placement passes
+> > >
+> > > When Moving Trunks holds an input's sink and searches for a new position
+> > > for its distant driver with no requested hop limit, check one JUMP at a
+> > > time up to eight within the initial allowance. Each depth keeps the original
+> > > angle order so later departures can reach short placements before deepening.
+> > > A distant retry starts with up to eight JUMPs and 4,000 states.
+> > > For occupied Grounding with a movable driver, try up to two JUMPs and
+> > > 32 states at each eligible entry before the ordinary per-entry search.
+> > > When rechecking a selected driver position, the same first pass checks
+> > > exact one-JUMP Takeoffs across the eligible entries.
+> > > Both passes use the same occupied placement allowance.
+> > >
+> > > #### Current-site retries and sink repacking
+> > >
+> > > When a movable driver retries its current placement within seven Tiles
+> > > of overshoot, give each Grounding entry up to 500 of the 2,000 states
+> > > available for that pass before trying relocation.
+> > > When a fixed sink is repacked on its original resource Tile, give the
+> > > placed driver up to 3,000 states within five Tiles of overshoot. Keep
+> > > the 2,000-state limit per Grounding entry and reserve 1,000 states for
+> > > an eligible seven-Tile retry within the same placed-probe allowance.
+> > > If the narrow scan exhausts after rejecting a JUMP that fits within seven Tiles,
+> > > give its unused work to the full-depth wider proof after the short pass.
+> > >
+> > > #### Direction switches and typed Grounding
+> > >
+> > > A direction switch at a nearby arrival uses up to half of that entry's
+> > > work. The reverse trace can still try a direct Takeoff from a later DST.
+> > > Start with up to six reverse JUMPs and keep typed LOCAL Grounding
+> > > inside the same wider corridor. Use at most half the wider pass's
+> > > allowance on this first scan and give the rest to the full reverse scan.
+> > >
+> > > > ##### Local Grounding before incoming JUMPs
+> > > >
+> > > > When a fixed driver shares a resource Tile with a movable sink, check
+> > > > for local Grounding at the current sink position and at other legal
+> > > > positions on that Tile before walking incoming JUMPs.
+> > > > When free Grounding exhausts without an ingress at a movable sink's
+> > > > only mapped Crossbar, check another legal position on the same resource
+> > > > Tile for free Grounding before starting occupied endpoint proofs.
+> > > >
+> > > #### Packed sink input checks
+> > >
+> > > For a packed trunk sink candidate, first check whether each other input
+> > > can Ground on its own. Reject a candidate with a disconnected input before
+> > > trying combinations with the triggering input. A check that reaches its
+> > > work limit leaves the simultaneous Grounding search available.
+> > > With a nearby driver hint, start with four JUMPs and spend at most half
+> > > the root allowance, up to 4,000 states, on that short placement scan.
+> > > The short and deep passes share the same root timer and state allowance.
+> > > When fixed Grounding can follow LOCAL links outside the sink Crossbar,
+> > > run a STEP pass over the complete backward route.
+> > >
+> > > #### Grounding fragment and Tile-hop bounds
+> > >
+> > > Count the Grounding fragments before tracing JUMPs, and give the Takeoff
+> > > only the remaining depth. Inspect the other Grounding entries at that
+> > > depth before increasing it. Keep the per-ingress JUMP ceiling and share
+> > > one fixed-search root time and work allowance across the STEP passes.
+> > > Reuse the minimum Grounding length to a DST and the minimum Tile hops
+> > > from the driver to skip branches that cannot fit. The Tile-distance search
+> > > reads the ordered neighbor lists built from resolved JUMPs and LOCAL links
+> > > during topology loading. External Grounding paths that enter the same DST
+> > > share its JUMP work within a STEP.
+> > >
+> > > #### Retained branches and wider Backward retries
+> > >
+> > > In Moving Destinations, try retained branches nearest the old sink first
+> > > when selecting a placement. Prefer the trigger's retained prefix to
+> > > equivalent starts borrowed from sibling routes.
+> > > For a moved sink's Fanout input, try free Backward Grounding at the
+> > > current placements if the Forward search failed and a free first JUMP
+> > > needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
+> > >
+> > > > ##### Wider Takeoff before deepening a held search
+> > > >
+> > > > When the nearby retained Grounding pass exhausts its allowance on a
+> > > > held input with a remote mapped driver, try the wider Takeoff before
+> > > > the deep retained Forward trace.
+> > > > A narrow placed-driver proof can also report an eligible wider JUMP it
+> > > > did not try. Use the remaining Forward allowance for that Takeoff before
+> > > > deepening the retained search for the held input.
+> > > >
+> > > > ##### Wider Grounding for displaced Fanouts
+> > > >
+> > > > Use the same wider Backward check for a displaced Fanout of the moved
+> > > > driver's output. Charge it to the remaining driver trace allowance before
+> > > > proving replacements for occupied endpoints.
+> > > >
+> > > #### Held Fanout input checks
+> > >
+> > > If the Forward Grounding allowance runs out on a held Fanout input with
+> > > a nearby mapped driver, use the remaining driver trace allowance for a
+> > > free Backward proof before testing occupied endpoints.
+> > > For a nearby fixed input of a moved cell, try a free Backward proof
+> > > within seven Tiles before replacing an occupied endpoint if the Forward
+> > > trace encountered an eligible wider JUMP. Share its remaining Grounding work.
+> > > For a held Fanout input in Moving Trunks, try the placed driver after
+> > > the nearby branches and before the deep retained scan. Retry within
+> > > seven Tiles when the first Backward search finds a wider JUMP.
+> > > The free and occupied scans each have their own placement scan allowance.
+> > >
+> > > #### Occupied scans and mapped-driver checks
+> > >
+> > > Limit each initial occupied Grounding trace to 2,000 states before
+> > > deepening. Both passes charge the same occupied scan allowance.
+> > > If a narrow occupied Grounding trace excluded a JUMP that fits within seven
+> > > Tiles, a held driver may retry that entry using the same scan allowance.
+> > >
+> > > > ##### Occupied checks at a held mapped driver
+> > > >
+> > > > For an input of a held Moving destinations cell, also check the mapped
+> > > > driver when a narrow occupied Grounding trace excludes a wider JUMP or
+> > > > reaches 2,000 states before finding a Takeoff. Use the seven-Tile corridor
+> > > > and at most eight JUMPs from the same occupied scan allowance before
+> > > > deepening the driver placement search.
+> > > > Typed Grounding and physical JUMPs use the same remaining scan work, so
+> > > > the last entry can spend only the work that remains after earlier entries.
+> > > >
+> > > #### Bounded placed probes and wider predecessors
+> > >
+> > > For a distant sink, share a bounded placed probe across its first
+> > > landings before trying endpoint relocation. Moving Trunks and nested Trunks
+> > > in Moving destinations apply this allowance to both mapped driver LOCALs
+> > > and retained partial routes. Keep part of the retained allowance for the
+> > > occupied Grounding proof in both Trunk contexts.
+> > > For an occupied Grounding, retry the retained DSTs within seven Tiles
+> > > when the first reverse proof excluded a free JUMP at that limit.
+> > > First check whether the wider predecessor graph can reach a retained DST.
+> > > A complete disconnected component rules out the wider path search.
+> > > Both checks use the work left in the original Grounding allowance.
+> > >
+> > > #### Short returns to retained branches
+> > >
+> > > After the immediate checks, try a two-JUMP return to a nearby retained
+> > > Crossbar. Both overshoot limits share up to 2,000 Grounding states.
+> > > An input Fanout held by an enclosing move can use a three-JUMP return
+> > > through a LOCAL relay within the same Grounding allowance.
+> > > If there are nearby retained branches, the short reverse probe can also
+> > > join a farther branch that fits within three JUMPs. Give each ingress a
+> > > small initial share before using the remaining allowance for deeper checks.
+> > > A held input Trunk with a retained prefix can also use three JUMPs when
+> > > its two-JUMP pass identifies an eligible seven-Tile retry.
+> > >
+> > > #### Immediate returns and wider Fanout probes
+> > >
+> > > For a moved input with a nearby placed driver, check immediate retained
+> > > Grounding and then a free one-JUMP driver Takeoff before deeper detours.
+> > > When a retained DST is on the sink Crossbar, Moving Fanouts can use
+> > > the remaining nearby allowance for a four-JUMP return from another
+> > > retained Crossbar before starting the longer same-Crossbar search.
+> > > When the free placed Fanout probe has tried a wider nearby return or
+> > > spent its nearby return allowance, check Grounding from remote retained
+> > > DSTs before the deeper retained Forward search. Share the existing
+> > > Grounding allowance. Apply the same order when a Fanout inside an
+> > > enclosing move exhausts its nearby return allowance.
+> > >
+> > > #### Wider departures and placed Takeoff
+> > >
+> > > In Moving Fanouts, if the narrow probe found an eligible wider JUMP
+> > > and the two-JUMP retry fails, trace forward from retained DSTs within
+> > > five Tiles of the sink. Use at most six JUMPs and the remaining work
+> > > in the same allowance.
+> > > If the retained route fails and the mapped driver has a usable output,
+> > > try its free Takeoff before proving an occupied retained Grounding.
+> > > Apply the same order to an input held by an enclosing Trunk move.
+> > > A placed Moving Fanout uses the full seven-Tile Takeoff allowance only
+> > > once for the same mapped endpoints.
+> > >
+> > > #### Same-Crossbar and remote retained starts
+> > >
+> > > A retained DST on the sink Crossbar can reach a different Grounding
+> > > DST on that Crossbar through a free detour. For that return,
+> > > try five Tiles and then seven if a free JUMP requires the extra room.
+> > > Both passes share up to 8,000 states from the existing Grounding allowance.
+> > > If nearby branches fail, the bounded retry can trace to a retained DST
+> > > outside the nearby Grounding radius before a deep Forward attempt.
+> > > When every retained branch is remote, try a bounded Forward trace and
+> > > the free driver Takeoff before spending the reserved reverse Grounding work.
+> > > The typed and remote reverse probes leave up to 2,000 states of the
+> > > shared Grounding allowance for the subsequent retained Forward trace.
+> > >
+> > > #### Occupied Grounding and per-departure budgets
+> > >
+> > > Before the long Forward search, a held trunk without a retained branch
+> > > can spend its reserved occupied Takeoff work on a free arrival through
+> > > an occupied Grounding JOINT. A distant placed Trunk can use the same
+> > > proof at its original endpoints after its short free backward pass.
+> > > Lease the JOINT after proving the request and all affected replacements.
+> > > After the immediate Grounding scan, give each start an initial allowance
+> > > divided across its first landings before the full pass, both when selecting
+> > > a sink placement and when retracing it.
+> > > Apply the per-departure allowance to retained branches in ordinary placed
+> > > Moving traces as well, so a first JUMP leaves work for the other departures.
+> > >
+> > > #### Shared first-JUMP allowances
+> > >
+> > > JOINT alternatives and depth passes to the same first JUMP share its
+> > > allowance for that search root. When every retained start is remote and
+> > > the Fanout can relocate, use the initial placement allowance for the
+> > > placed trace before proceeding to relocation.
+> > > In a mixed set of retained starts, each remote branch still has this
+> > > initial limit. A nearby branch's unused work cannot grow that limit.
+> > > At a placed driver, divide the Grounding allowance using the first
+> > > arrivals found by the shallow scan, including when Moving holds the sink.
+> > > Alternate JOINT paths to the same first landing use its one share of
+> > > Grounding work.
+> > >
+> > > #### Shallow and deep placed Takeoff passes
+> > >
+> > > Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
+> > > Both passes share the first landing's allowance.
+> > > Before relocating the driver, keep the deeper placed probe within the
+> > > initial placement allowance. Its two-JUMP Forward pass can reach a
+> > > Grounding approach through a LOCAL relay before trying longer detours.
+> > > After the driver is fixed, the two-JUMP occupied Grounding scan only checks
+> > > entries whose incoming SRC Tile is the driver Tile or one JUMP from it.
+> > > For a distant placed Trunk with no retained branch, check a free backward
+> > > route of at most four JUMPs before the long Forward pass. Limit the work on
+> > > each ingress and charge it to the shared Grounding allowance.
+> > >
+> > > #### Remote held sinks and wider JUMPs
+> > >
+> > > With a remote sink held by an enclosing move, a single mapped driver
+> > > LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
+> > > detour. Charge the proof to the placed connection's Grounding allowance.
+> > > This covers nested Moving Trunks and moved drivers that have lost their trunk.
+> > > When a free JUMP exceeds five Tiles of overshoot and fits seven, retry
+> > > within the same allowance.
+> > >
+> > > #### Arrival checks before typed Grounding
+> > >
+> > > For a held sink with a single mapped driver, a complete check of the sink's
+> > > free component can rule out both directions of the placed driver's Takeoff.
+> > > The check includes the direction switch and held-route overshoot.
+> > > Begin typed Grounding only at inputs reachable from physical DST arrivals
+> > > or resolved LOCAL ingress through available Crossbar nodes.
+> > > For a route that needs a resolved LOCAL ingress, check its free component
+> > > for a physical arrival before enumerating alternate typed paths.
+> > > Prove occupied Takeoff with its reserved Grounding allowance.
+> > >
+> > > #### Occupied entries and deeper reverse tracing
+> > >
+> > > For occupied Grounding, check direct JUMPs from retained DSTs across all
+> > > compact entries before spending work on two-JUMP approaches.
+> > > When more than one entry needs a deeper reverse trace, give each a
+> > > small share of the work first. Deepen the entries that reached a
+> > > search limit or exposed a wider approach. Keep the already refused
+> > > suffixes for those entries so the deeper trace can skip them.
+> > > When Moving Trunks proves an occupied Grounding from the placed driver
+> > > in the seven-Tile corridor, it tries each eligible DST with the short
+> > > allowance first. Deeper proofs share the remaining work.
+> > >
+> > > #### Held Fanout arrivals and moved outputs
+> > >
+> > > During Moving Trunks, a held Fanout with a retained arrival on its
+> > > sink Crossbar tries the bounded paired cut after the shallow free
+> > > checks. This gives the replacement proof time before the deep free
+> > > trace explores paths through other Crossbars.
+> > >
+> > > > ##### Paired cuts from occupied incoming JUMPs
+> > > >
+> > > > A held Fanout in Moving Destinations can also trace back from an
+> > > > occupied incoming JUMP to its retained tree. The existing paired scan
+> > > > allowance covers both the five-Tile and seven-Tile attempts. The
+> > > > incumbent must have a complete replacement before the leases change.
+> > > >
+> > > > ##### Mapped arrivals for moved outputs
+> > > >
+> > > > During Moving Destinations with preemption enabled, a moved output with
+> > > > a nearby sink and a free wider Takeoff tries its mapped arrivals after
+> > > > the shallow retained checks. This pass bounds the suffix to seven JUMPs
+> > > > and shares the connection's Grounding allowance across input arrivals.
+> > > >
+> > > #### Exhausted Grounding and reserved JOINTs
+> > >
+> > > If the initial Grounding walk uses its allowance while checking both
+> > > nearby and distant retained branches, the free placed Fanout probe can
+> > > check its remote driver before the deep retained search. The wider pass
+> > > uses the driver's reserved Grounding work for up to twelve suffix JUMPs.
+> > > Omit JOINTs reserved by other packed inputs from the placed sink's free
+> > > component. If it cannot reach a retained branch, skip the free trace and
+> > > prove any occupied Grounding or Takeoff separately.
+> > >
+> > > #### Fixed endpoints and occupied retries
+> > >
+> > > For a separate fixed driver and sink, use the Forward corridor for the
+> > > Forward check. Keep the backward Takeoff eligible where wider JUMPs or
+> > > dedicated LOCAL links can extend its reach. When the check exhausts the
+> > > component, use its DSTs to screen occupied first JUMPs before tracing
+> > > their free suffixes.
+> > > If the exhausted component has no resolved incoming arcs, an occupied
+> > > Takeoff must jump directly into a mapped sink Crossbar. Try those Takeoffs
+> > > with the local Grounding check while the checked leases remain current.
+> > >
+> > > > ##### Short occupied proofs for held Fanouts
+> > > >
+> > > > For a held Fanout input without a partial path, try short occupied Grounding
+> > > > from the retained tree. Then try a short proof from the placed driver with
+> > > > bounded approach and replacement work before searching the retained tree deeper.
+> > > >
+> > > #### Direct Takeoff and retained DST returns
+> > >
+> > > When a free direct Takeoff leads to the mapped input of a moved cell,
+> > > try it during the immediate driver check, including when the JUMP crosses
+> > > the direction-switch distance.
+> > > When a retained DST on the sink Crossbar needs a return through other
+> > > Tiles, check short returns first. If the placed driver is remote, try
+> > > its free route before spending the remaining work on longer returns.
+> > > For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
+> > > spans cannot reach Grounding range from any mapped driver output. Continue
+> > > with the ordinary Forward pass.
+> > >
+> > > #### Full placement roots and shared probe work
+> > >
+> > > After the initial open placement scan fails, a full Forward placement root
+> > > tries up to three JUMPs, then up to eight, then its deeper pass. The passes
+> > > keep the same angle order and share the root's state and time allowance
+> > > and each first landing's state allowance.
+> > > The shallow probe from a placed driver also shares work among the direct
+> > > exits from each first arrival. It keeps their angle order and limits each
+> > > early exit before it can consume the arrival's entire allowance.
+> > >
+> > > > ##### Queue handoffs and failure
+> > > >
+> > > > An unbound Fanout already
+> > > > scheduled in Moving destinations follows that queue when only its
+> > > > driver moves. A failed ordinary connection
+> > > > hands off to its next routing stage. An unresolved Moving connection
+> > > > terminates routing.
+> > > >
+> > > #### Reconnection and stage completion
+> > >
+> > > Endpoint retargeting reconnects affected bindings in the requesting call.
+> > > A moved endpoint's inputs and affected outputs finish in that same call.
+> > > When reconnecting a single moved driver's outputs with no surviving route,
+> > > start at nearby sinks so they can supply branches for later outputs.
+> > > The call can try another placement and finish those connections before
+> > > returning. If it runs out of alternatives, report the connection that failed.
+> > > At stage completion, an unfinished physical binding is a hard failure
+> > > reported directly from the binding.
+> > >
+
+
+
+
+
+> ### 3.9. Restoration and constant-alias regressions (test family 9)
+>
+> For tile-local Const routes, placement restoration retains the affected
+> Crossbars and their Const peers.
+> `pnr.moving_constant_alias` reproduces the erroneous unplaced-top task and
+> requires exactly one physical task for an existing binding, for both values.
+> `pnr.constants` verifies that both values actually route to completion across
+> incremental runs; it does not merely check task discovery.
+
+
+
+> ### 3.10. Angle-guided tracing
+>
+> > #### Target direction
+> >
+> > `fastSearch()` tries the target direction first, then nearby angles. At the
+> > same angle it prefers shorter JUMPs. `tryJoint()` walks connected LOCALs and
+> > JOINTs, excluding busy or reserved nodes and tracking the active chain with
+> > masks. It lets a path cross multiple internal nodes inside one Tile. A child
+> > failure returns to the parent's next choice. Hops that move away from the
+> > destination remain eligible.
+> >
+> > #### Direct JUMPs and internal chains
+> >
+> > Each recursive Tile call tries its direct JUMPs before searching internal
+> > LOCAL or JOINT routes. Both groups use angle order. On the internal fallback,
+> > the call computes `STEP = max(1, ceil(1.5 × square_distance))` using its
+> > own Tile and the destination. It tries bridged paths within STEP physical
+> > hops. A branch cut off by that bound can be tried again under 2 × STEP,
+> > 3 × STEP, and up to 10 × STEP, within the enclosing hop limit.
+> >
+> > #### Direction-specific depth passes
+> >
+> > Forward and backward roots compute STEP from their own start and target.
+> > After any bounded endpoint probes, they search at STEP, 2 × STEP, and up to
+> > 10 × STEP, subject to any smaller depth supplied by the caller. They deepen
+> > only when a branch reached the current depth limit. The same schedule applies
+> > to Takeoff and Grounding after a direction switch. All passes share the root
+> > timer and state allowance. A backward root charges each forward Takeoff join
+> > against that allowance. The Takeoff can use only the JUMPs left after counting
+> > the backward suffix in the current STEP. An exact Forward join requests a
+> > deeper backward STEP when it reaches that remaining hop limit. A held remote
+> > Fanout reserves wider Takeoff work for a later JUMP that needs the wider corridor.
+> >
+> > #### Wider retries from mapped endpoints
+> >
+> > On a wider retry from a mapped
+> > driver, each nearby forward join can spend at most 250 states. Charge
+> > all joins against the same backward allowance so that later arrivals
+> > remain eligible. Endpoint checks and the active Tile visit limit still apply.
+> >
+> > > ##### Exact Takeoffs and reverse distance guides
+> > >
+> > > Check short routes first for exact Takeoffs, including a Grounding DST on
+> > > the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
+> > > the exact DST. Leave other arrivals eligible when the search deepens.
+> > > If the short attempt fails,
+> > > the reverse distance guide rules out arrivals that cannot reach the exact
+> > > DST within the remaining JUMPs. This applies when a wider held route
+> > > switches direction before the held sink. Stop measuring when the reverse
+> > > guide reaches the mapped output. The forward trace uses the completed
+> > > distance layers to check the path within the same allowance.
+> > >
+> > #### Using work left after a wider pass
+> >
+> > When the wider pass finds a long route, its unused work can trace a
+> > shorter path through the placed driver's exact first arrival.
+> > An occupied Takeoff can share a bounded reverse component across its
+> > candidate first arrivals. Record a busy DST as a possible first arrival
+> > and require free transit after it. A complete component rules out
+> > unconnected first arrivals before their occupied leases are evaluated.
+> >
+> > #### Local and compact endpoint searches
+> >
+> > `localSearch()` handles connections inside one Crossbar. Compact endpoint
+> > paths store up to two JOINTs. For a typed path, `localSearch()` starts at a
+> > LOCAL, JOINT or DST and recursively follows available LOCALs and JOINTs to
+> > a mapped input. It tries short paths first and uses visited masks to avoid
+> > cycles. Constants and ordinary local connections use the same traversal.
+> >
+> > #### Shared fanout branch selection
+> >
+> > For a shared fanout, the router checks that the existing branch point belongs
+> > to the same driver. It asks `localSearch()` for the remaining path and commits
+> > only the new arcs and input pin. If a lease fails, the sibling keeps its route.
+> >
+> > When several fanout branches compete for search time, `fastSearch()` can
+> > walk backward from the mapped sink pins to check whether any branch can
+> > reach them through free nodes. It shares the predecessor traversal with
+> > the occupied Takeoff check. Only an exhaustive result can rule out every
+> > free connection. Hitting a limit leaves the branches eligible.
+> >
+
+
+#### 3.11. Clock Routing (test family 11)
+
+Clock routing is the first top-level stage and is implemented by `RouteClocks`.
+It is independent from the four ordinary routing stages and from Const routing.
+Clock tree search reads the forward SRC mask. Any request to learn a mark
+goes through `TraceRouteForward` and its complete next-Tile SRC-mask condition.
+A direct destination landing does not need an outgoing jump. Dedicated
+LOCAL-only pass-through edges have no SRC to mark.
+
+
+
+
+
+
+
+
+
+
+
+> > ## 4. Remote held Fanout fallbacks
+> >
+> > After the retained branches and ordinary Takeoffs of a remote held Fanout
+> > fail, trace backward toward its mapped driver LOCALs. Reserve half of the
+> > bounded wider allowance for a forward trace from those LOCALs if the backward
+> > trace fails. Both traces keep the endpoint placements and complete sibling
+> > leases in place.
+> >
+> > > ### Occupied JOINT and interior JUMP fallbacks
+> > >
+> > > When these probes fail for a Fanout input held by an enclosing move, the
+> > > remaining allowance can also prove typed Grounding through one occupied
+> > > sink JOINT. Keep the sink and completed sibling placements while checking
+> > > the incumbent's replacement.
+> > > If the free paths fail, a remote held trunk or Fanout can use bounded
+> > > remaining work to prove a path through one occupied interior JUMP. A held
+> > > Fanout may draw from its Forward allowance when more work remains there.
+> > >
+> > ## Bounded occupied proofs and paired leases
+> >
+> > For a held Fanout just beyond the direction-switch distance, try the same
+> > bounded interior proof after the ordinary placed searches fail.
+> > These bounded Fanout proofs apply to protected endpoint probes as well.
+> > Within the direction-switch distance, a held Fanout can also use an occupied
+> > final JUMP when otherwise free typed arcs lead from its DST to the input.
+> > The proof transfers the paired SRC and DST together and keeps the same Tile
+> > and state limits. Every incumbent must have a complete replacement.
+> > The requester takes both leases only when all affected routes have complete
+> > replacements. The requester's own tree stays protected.
+> >
+
+
+
+> > ## 5. Active path marks
+> >
+> > A recursive search frame owns its active path marks. Allow three visits to
+> > a Tile on one candidate path. The forward and reverse directions share the
+> > visit count at their join. A backward frame removes its trial edges on every
+> > return so a full retry starts from the same Grounding ingress with a clean path.
+> >
+
+> > ## 6. Timing search work
+> >
+> > Each root starts its own search timer. Forward and backward traces
+> > check the clock on entry and every 16 recursive Tile expansions.
+> > Forward and backward transit, endpoint joins and replacement proofs sample
+> > the clock every 64 node probes. This includes the proof that reconnects
+> > a retained tail. Moving checks the same interval when scanning a route
+> > prefix or probing driver and sink candidates. Other Crossbar scans,
+> > Takeoff distance measurements and Moving route snapshots sample every
+> > 16 probes. State limits, stack
+> > bounds and leases still apply on every probe.
+> >
+> > > ### Deadlines and nested search timers
+> > >
+> > > Search roots check their
+> > > deadline before returning and preemption checks again before publishing
+> > > any replacements. The caller
+> > > suspends its timer while a nested search or placement probe is active.
+> > > This includes the packing eligibility check at a reached or marked landing.
+> > >
+
+> > ## 7. Connection deadline
+> >
+> > The outer routing request also has ten seconds of elapsed time for the entire
+> > connection. Nested searches, placement attempts, and routing displaced
+> > connections all consume that time. Expiration immediately raises a hard
+> > routing failure and records the active net and its enclosing request.
+> > Moving checks the deadline while reading affected bindings and between
+> > releasing routes, placing the driver and tracing from the new placement.
+> >
+
+> > ## 8. Reporting and clock calibration
+> >
+> > Failure reporting and rendering run after the connection timer stops.
+> > Stage cancellation and typed Grounding share a reading between their deadline
+> > checks. On x86 with an invariant timestamp counter, elapsed time uses `rdtsc`.
+> > If CPUID omits its frequency, the process calibrates it once against
+> > `gettimeofday()`. The periodic reporter uses `gettimeofday()` to schedule
+> > its wall-clock wait.
+> >
+
+> > ## 9. Stack limits
+> >
+> > A branch that runs low on stack space returns to its caller, which
+> > can then try shorter paths. A shortened deadend proof leaves the node eligible
+> > for future searches.
+> >
+
+
+
+
+
+
+
+
+
+> ## 10. Fabric and connectivity
+>
+> > ### Tile and node identities
 > >
 > > **Tile / mesh / CB:** a Tile is a grid location with resources and associated crossbar routing; the mesh is their grid. A crossbar (CB) connects routing tracks and local resources.
 > > Resource positions and routing-node positions are different identities; a cell pin maps to a local routing node.
@@ -1433,14 +2480,14 @@ already reached by the first direction.
 > > **LOCAL, JOINT, SRC, DST:** LOCAL connects to local resources or a loaded local relay; JOINT is an internal connecting node; SRC leaves a crossbar; DST receives a jump.
 > > SRC/DST describe fabric roles, not the logical driver and sink. A terminal input LOCAL must not be treated as a jump.
 > >
-> > #### Numeric masks and resolved JUMPs
+> > ### Numeric masks and resolved JUMPs
 > >
 > > **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
 > > After selecting a SRC, `dst_by_src` resolves its numeric destination and grid displacement. Backward tracing reads the incoming JUMPs for a DST from `src_by_dst`.
 > > Each resolved JUMP stores one numeric endpoint in `node`. During topology loading, a SRC with multiple candidate DSTs produces a warning and candidates on its own Crossbar are ignored.
 > > Numeric jump IDs encode a nominal Tile offset and a lane. The name parser uses the technology map's representative offsets. Resolved jumps can span extra grid columns or rows and can exceed the encoded range. The synthetic routing puzzle packs its physical mesh offsets directly into the IDs.
 > >
-> > #### Crossbar loading and types
+> > ### Crossbar loading and types
 > >
 > > **Crossbar loading and type classification:** read database connectivity, compare configurations and group equal ones into shared `CBType` objects rather than copying a configuration into every Tile.
 > > Different numeric connectivity needs a different type/subtype; equal immutable tables and annotations can still share storage. Each Tile keeps its own mutable `CBState` occupancy and deadends.
@@ -1449,16 +2496,20 @@ already reached by the first direction.
 > > **Node names:** annotations for pin associations, diagnostics and export, not strings to search during crossbar routing.
 > > Numeric masks and resolved transitions determine whether a connection exists.
 > >
-> > #### Sparse Tiles and physical connections
+> > ### Sparse Tiles and physical connections
 > >
 > > **Sparse routing Tile:** a location with a poorly connected crossbar neighborhood. Packing limits each resource type there to `SPARSE_ROUTING_TILE_LOAD_MAX`, normally 50%.
 > >
 > > **Direct resource route:** a dedicated or local pin connection that does not require an ordinary crossbar jump; its endpoint identity still belongs in the route.
 > > **Physical fork:** an extra tap on a fixed inter-Tile wire, distinct from a logical fanout; this model intentionally omits additional physical taps.
 > >
-> ### Routes and ownership
+
+
+
+
+> ## 11. Routes and ownership
 >
-> > #### Bindings and route trees
+> > ### Bindings and route trees
 > >
 > > **Driver / sink / binding:** the driver is an output pin; the sink is an input pin. A physical binding identifies those endpoints and their particular routed connection, even when logical net names are aliases.
 > > Routes are stored driver-to-sink, including routes discovered by backward tracing.
@@ -1467,212 +2518,23 @@ already reached by the first direction.
 > > **Anchor:** the first Tile whose CB path the search must build. Forward search selects the Tile's SRC and backward search selects its DST. A neighboring retained route supplies the physical connection at the boundary.
 > > **Branch point:** a connection on an existing route tree from which a new branch can start.
 > >
-> > #### Fragments, leases, and commit
+> > ### Fragments, leases, and commit
 > >
 > > **Prefix / suffix / fragment:** a prefix is the source-connected beginning; a suffix is the continuation toward a sink; a fragment records part of the physical route and its node usage.
 > >
 > > **Lease / owner / commit:** a lease reserves a numeric resource for a route owner; committing records accepted routing and its ownership.
 > > Shared routes may have several dependent owners. Speculative paths must not leave live occupation, and a busy bit must have a real owner.
 > >
-> > #### Unrouting and movement
+> > ### Unrouting and movement
 > >
 > > **Unrouting:** remove whole CB visits of the selected route or private branch. An adjacent Tile keeps its complete CB path. Its jump can describe the next landing without leasing the unrouted Tile's node. Surviving wires keep their leases and persistent deadends stay marked.
 > > Moving a driver invalidates its output trees; moving a sink invalidates its private input suffixes, not unrelated trunks or siblings.
 > >
-> ### Endpoints and preemption
+
+
+> ## 12. Work and failure
 >
-> > #### Takeoff and Grounding
-> >
-> > **Takeoff** leaves a mapped driver LOCAL or an existing branch point.
-> > **Grounding** connects the reached routing node to the mapped input LOCAL.
-> > Search stays in the same connection attempt when changing direction.
-> > `LocalSearch.cpp` handles compact and recursive paths within one Crossbar.
-> > `FastSearch.cpp` supplies ordered numeric Crossbar enumeration.
-> > `FastSearchEndpoints.cpp` uses the loaded reverse topology for endpoint
-> > traces and for checking connectivity across Tiles. Fanout routing selects
-> > eligible branch points and commits the resulting connections. It delegates
-> > path selection to `localSearch()` and `fastSearch()`.
-> >
-> > #### Proving endpoint preemption
-> >
-> > Ordinary routing may preempt eligible transit at Takeoff or Grounding.
-> > `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
-> > requester's resources aside in its search masks, and proves replacement
-> > suffixes from surviving source-connected prefixes. Each additional
-> > replacement respects the previous proofs. Start with the longest usable
-> > prefix and try earlier source-connected arrivals if needed. The replacement
-> > trace uses the same STEP schedule and spends one shared state allowance.
-> >
-> > #### Moving replacement allowances
-> >
-> > Moving Trunks gives a complete endpoint candidate up to 32,768 replacement
-> > states when the proof has to reconnect multiple bindings. Those bindings
-> > share the allowance. A single-binding proof has up to 4,000 states.
-> > An enclosing replacement allowance still applies to nested probes.
-> > A refused candidate leaves its owners in place and the next candidate
-> > keeps the enclosing connection deadline.
-> >
-> > #### Short placement and direct Grounding
-> >
-> > When a short driver placement trace uses an occupied Grounding, the first
-> > fixed retrace checks that arrival and input pin against the live placement.
-> > If one JUMP connects the driver directly to that Grounding and both ends
-> > belong to the same transit, check its exact SRC and DST together. Otherwise
-> > try a free Takeoff within the placement trace's JUMP depth. If the placement
-> > needed independent replacements at both ends, give other Groundings their
-> > bounded chance to use a free Takeoff. A failed replacement at another
-> > Grounding leaves the original arrival and pin available for this driver
-> > slot. Recheck them with a replaceable Takeoff at the placement depth before
-> > searching deeper. The router must prove every replacement before committing.
-> >
-> > #### Cutting a completed shared trunk
-> >
-> > When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
-> > first check for one bounded replacement between the existing prefix and
-> > the shared downstream DST. This check uses part of the candidate's
-> > replacement allowance. Keep each downstream branch leased and verify
-> > every complete path before publishing the new transit.
-> > The first replacement edge claims the retained origin DST before the old
-> > compact departure releases its lease.
-> >
-> > #### Deeper sibling replacements
-> >
-> > After the one- and two-JUMP attempts, a bounded backward walk measures the
-> > minimum remaining JUMPs under the projected leases. The forward trace skips
-> > continuations that cannot fit its current depth. Earlier retained branch
-> > points use the same distance table while the projected leases stay the same.
-> > A surviving sibling can retry within seven Tiles of overshoot when its
-> > five-Tile proof encounters an otherwise eligible JUMP. The retry shares
-> > the replacement proof's timer. A widened proof traces JUMPs directly when
-> > building a new reverse guide could spend its entire remaining allowance.
-> > Siblings that contain the same physical
-> > prefix share the completed search depths for that prefix at each width.
-> >
-> > #### Publishing replacements and retaining owners
-> >
-> > After every proof succeeds, publish complete replacements, transfer shared
-> > claims to surviving bindings and release claims with no owner.
-> >
-> > > ##### Prove a replacement for occupied Grounding
-> > >
-> > > When a request has its own free arrival, it can use an occupied Grounding
-> > > JOINT after proving a replacement to the owner's existing input LOCAL on
-> > > the same Crossbar. The owner's mandatory pin reservations still apply.
-> > >
-> > > ##### Resume Takeoff after rejecting a replacement
-> > >
-> > > If an owner cannot be reconnected during a held trunk search, keep its route
-> > > and return to the active Takeoff search. Skip the rejected path within the
-> > > remaining allowance. Compare typed arcs by their directed nodes and resolved
-> > > JUMP because the compact Takeoff can record extra fragment fields. A compact
-> > > transit and a sequence of directed arcs describe the same path when the
-> > > ordered nodes, Tiles and resolved JUMP match. A different continuation stays
-> > > eligible.
-> > >
-> > #### Continuing after placement rejection
-> >
-> > Moving Trunks uses the same candidate continuation for the current driver
-> > site and new placements. A direct backward arrival, a joined Takeoff, or a
-> > retained first arrival can reach that continuation. The fixed-site retrace
-> > proves occupied endpoint replacements while its own search is active. A
-> > refused replacement returns to another path within that allowance. If the
-> > fixed retrace exhausts its paths, the enclosing trace resumes at its reached
-> > driver candidate. Only an open placement search may retry the same
-> > Takeoff at another slot. During a fixed retrace, a refused Takeoff must
-> > advance to a different path because the driver cannot change slots.
-> >
-> > #### Free scans and held sinks
-> >
-> > The placement scan and fixed retrace each keep separate free
-> > and occupied search allowances across driver placements for the same sink.
-> > For a movable driver feeding a sink held by either Moving stage,
-> > share 32,768 free placement states across all Grounding entries and
-> > passes. Limit the occupied placement scan to 8,000 states. When
-> > trying an occupied Takeoff with a free sink arrival, use at most
-> > half the remaining placement states so the search can also try
-> > occupied Groundings. Share 32,768 occupied retrace states across
-> > reached driver positions. This leaves
-> > the enclosing call time to try another sink position.
-> >
-> > #### Occupied retrace exhaustion
-> >
-> > Check the remaining occupied retrace states both before entering a
-> > Grounding scan and inside the trace after trying a driver. Once these
-> > states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
-> > proofs and separate occupied Grounding probes can use their own allowances.
-> > When both fixed-position scans are exhausted, stop the current search
-> > for new driver positions. Later placement scans can still accept a
-> > direct free JUMP because Moving can revalidate it after packing without
-> > running a fixed-position search. Check the actual path before installing
-> > the driver, including when the Grounding extends into another Tile.
-> >
-> > #### Starting again from new Grounding
-> >
-> > Moving the sink starts a new search at its new Grounding.
-> > When the driver has a complete source exit or the input retains a route
-> > prefix, check the existing site before relocating the driver. Normally
-> > the free and occupied scans each get the initial 4,000 states. If the
-> > enclosing move holds the sink and the input driver can move, give the
-> > occupied scan up to 32,768 states before relocating that driver. Even
-> > a driver with few sinks may require moving its own input drivers and
-> > reconnecting their Fanouts. A rejected replacement can leave another
-> > Grounding available at the same placement.
-> >
-> > #### Probing the current driver site
-> >
-> > When probing a movable input driver at its existing site, first try
-> > a replaceable Takeoff toward a free Grounding. After a refusal try
-> > one more path. If both paths fail, use the remaining occupied states
-> > to check other Groundings, including those that need a replacement.
-> > This leaves all 32,768 states available to find the first candidate.
-> > Each replacement must still succeed before the router can take a lease.
-> >
-> > #### Small unpacked driver groups
-> >
-> > For an unpacked driver with fewer than 16 sinks on each nonglobal
-> > output, limit this occupied probe to eight JUMPs. Prefer relocation
-> > over a longer detour in this case. Retain the normal depth for packed
-> > groups and large Fanouts, whose relocation can disrupt many routes.
-> > Keep the free scan and the individual replacement proofs at 4,000 states.
-> > A fixed or held group still gets only the initial scan allowances.
-> > If the proof fails, start the full driver search.
-> >
-> > #### Publishing, charging, and rolling back moves
-> >
-> > After a published sink fails to connect its incident
-> > routes, the same request selects a different sink placement and continues
-> > from that Grounding with its remaining driver placement allowance.
-> > Charge a driver move when the new placement and its trunk are installed.
-> > A failed replacement proof restores the driver and leaves the rejected
-> > site in the tried set. The search still spends its scan and proof budgets.
-> > A published move counts even if a later input or output fails.
-> > A driver rollback keeps exact refused routes for their slots while the sink
-> > stays fixed. A failed fixed sink retrace restores the previous placement
-> > and returns to the Forward arrival that reached the candidate.
-> >
-> > #### Free ingress and retained Fanout proofs
-> >
-> > When the free Grounding check has ruled out every physical ingress, other
-> > free traces with the same sink and leases can skip that check. An incomplete
-> > check leaves those traces eligible. Occupied Grounding uses its own proof.
-> >
-> > > ##### Check placed Fanout before extending a retained prefix
-> > >
-> > > For a moved input with a retained prefix, check the placed component before
-> > > continuing from the old tip. A completed disconnection check leaves the
-> > > immediate and occupied approaches available before trying driver relocation.
-> > >
-> > > ##### Try alternate mapped outputs and backward proofs
-> > >
-> > > If the placed Fanout still needs a separate Takeoff, include each usable
-> > > LOCAL mapped to its driver pin. For a distant connection between two mapped
-> > > Crossbars, try a bounded backward proof before the deeper Forward trace.
-> > > This proof uses the remaining placed search allowance and keeps both
-> > > endpoints at their current positions.
-> > >
-> ### Work and failure
->
-> > #### Run admission and task ownership
+> > ### Run admission and task ownership
 > >
 > > A run admits part of the design. A routing task owns one physical connection
 > > and returns with that connection complete or failed. Recursive work can
@@ -1685,7 +2547,7 @@ already reached by the first direction.
 > > can share a net. If the placement fails before its new route commits,
 > > restore the saved paths, leases and Tile registrations.
 > >
-> > #### Connection and stage limits
+> > ### Connection and stage limits
 > >
 > > The outer ordinary connection has ten seconds of wall time. Its placed search,
 > > Moving fallback, nested routing, and replacement proofs all use that same
@@ -1696,7 +2558,7 @@ already reached by the first direction.
 > > active connection's enclosing call for its deadline or watchdog report. Failure
 > > reports preserve live state and show the failed path and node ownership.
 > >
-> > #### Failure images and report
+> > ### Failure images and report
 > >
 > > `routing_failure1.png` centers on the placed driver and `routing_failure2.png`
 > > centers on the placed sink. An unplaced endpoint has no image.
@@ -1708,7 +2570,7 @@ already reached by the first direction.
 > > centers, the routing failure location, each placed endpoint's resource
 > > position and the numeric LOCAL nodes on its mapped Crossbars.
 > >
-> > #### Run-based PnR contract
+> > ### Run-based PnR contract
 > >
 > > The global execution contract is [run-based PnR](pnr.md). Routing must
 > > finish the current admitted part before the next run. Earlier runs' placements
@@ -1720,7 +2582,7 @@ already reached by the first direction.
 > > sources. It does not prove input routability with a separate broad search
 > > before selecting the location.
 > >
-> > #### Outline freeze and reopened cells
+> > ### Outline freeze and reopened cells
 > >
 > > An outline freeze alone does not make the driver a fixed endpoint for the
 > > backward search. A driver marked `pnr_completed` or `pnr_reopened` can
@@ -1731,7 +2593,7 @@ already reached by the first direction.
 > > A reopened cell retains its outline freeze and stays eligible for later Moving
 > > requests until the run reconnects its affected ordinary and protected clock routes.
 > >
-> > #### Ownership across runs
+> > ### Ownership across runs
 > >
 > > Earlier routes retain their ownership by default, but
 > > `pnr_preserved` does not forbid validated transit preemption by a
@@ -1739,7 +2601,7 @@ already reached by the first direction.
 > > protections still apply, and every affected connection must be complete
 > > before the current run succeeds.
 > >
-> > #### Numeric connectivity and annotations
+> > ### Numeric connectivity and annotations
 > >
 > > Numeric crossbar masks and resolved numeric jumps define legal connectivity.
 > > Node names and connection names annotate diagnostics and exported fragments;
@@ -1747,7 +2609,9 @@ already reached by the first direction.
 > > `fpga.numeric_transit_annotations` exercises named resources without textual
 > > connection records across three physical jumps, beyond immediate grounding.
 > >
-## Diagnostic Log Retention
+
+
+## 13. Diagnostic Log Retention
 
 > ### Selecting and retaining task diagnostics
 >
@@ -1772,7 +2636,9 @@ already reached by the first direction.
 > If the stage deadline expires between attempts, those records show which
 > recent routing tasks consumed CPU before the scheduler reported an unfinished connection.
 >
-## Main routing method
+
+
+## 14. Main routing method
 
 > ### Angle-priority tracing requirements
 >
@@ -2001,7 +2867,7 @@ already reached by the first direction.
 > > dispatch. Rejected placements can be retried within the active request.
 > > Unfinished work stays with its owning call until that call completes or fails.
 > >
-## Routing failure
+## 15. Routing failure
 
 Capture a terminal failure with the active connection, Tile state, ownership
 audit, backward report and failed-net PNG. Stage-wide cancellation records
@@ -2056,7 +2922,7 @@ records the rejection that exhausted a Moving destination's placement search.
 > deadline interrupts the search. A soft failure preserves existing routes
 > and leases.
 >
-## Shared Crossbar Data
+## 16. Shared Crossbar Data
 
 Crossbar configurations read from the device database are compared and grouped
 into types. Tiles with the same configuration reference the same type instead
@@ -2091,7 +2957,7 @@ require distinct types or subtypes.
 > JOINT. A Tile with a real jump on that wire keeps the jump roles, so its
 > Crossbar subtype can differ from another Tile with the same base type.
 >
-## Sparse Routing Neighborhoods And Placement
+## 17. Sparse Routing Neighborhoods And Placement
 
 Database loading builds a numeric crossbar-presence map after assigning the
 physical crossbar owners and resolving their subtypes. For this capacity map,
@@ -2157,606 +3023,29 @@ An attached resource view of a crossbar does not count a second time.
 > > rounding, and paired LUT resource consumption. Tests use synthetic topology
 > > and neutral resource names, without a vendor database.
 > >
-## Top-Level Routing Requirements
 
-Clock, Const, Basic and Fanouts execute in that order. Moving Trunks and
-Moving destinations execute inside the connection that requires movement.
-Clock and Const complete their own route classes before ordinary routing
-starts. Basic is called Generic routing in the implementation.
 
-> ### 1. Clock Routing
->
-> Clock routing is a combinatorial tree search and runs first. It routes every
-> declared clock through
-> database-identified dedicated resources and must finish with zero unresolved
-> clock sinks. Completed clock trees are protected leases visible to every later
-> stage. Clock tasks never enter the ordinary trunk, fanout, or movement queues.
->
-> ### 2. Const Routing
->
-> Const routing is a combinatorial tile-local search and runs second. It routes
-> every load of VCC, GND, and equivalent
-> database-declared constant sources from the independent constant root in the
-> load's route crossbar. Every sink is a separate physical route root even when
-> the logical signal is shared. Packed Const inputs reserve JOINTs common to all
-> paths from their local roots, including before their leases are installed.
-> Const routing must finish with zero unresolved
-> loads. Its protected routes never enter the ordinary trunk, fanout, or movement
-> queues.
->
-> ### 3. Basic Routing
->
-> Basic routing is direction-driven with immediate combinatorial direction change attempts. It
-> performs an initial, brief allocation of routing resources for
-> every net. For a multi-fanout net, it must select and route only one initial
-> trunk to completion; the not-yet-attempted sink branches are deferred to Fanout
-> routing. An exhausted trunk trace calls Moving Trunks before Basic
-> dispatches another connection.
->
-> > #### Deadend masks and Moving transit
-> >
-> > Every forward routing search reads `CBState::src_deadend`; every reverse
-> > search reads `CBState::dst_deadend`. Direction changes use the same directional
-> > checks as the traces. Only `TraceRouteForward` and `TraceRouteBackward` write
-> > their respective masks, after the next Tile's entire directional exit mask
-> > is occupied or deadend. A failed individual choice, cancellation, or budget
-> > limit cannot substitute for that condition. A direct destination landing is
-> > exempt because it does not require another jump. Both masks survive unrouting.
-> >
-> > > ##### Allow free transit through unsuitable placement Tiles
-> > >
-> > > Moving may traverse a free hop whose Tile cannot host the cell, without a
-> > > placement probe there. An occupied or marked hop is considered only when its
-> > > next Tile permits the endpoint placement; occupancy still requires valid
-> > > ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
-> > >
-> > #### Short-route Grounding
-> >
-> > Grounding is the final search step for a Basic route. A forward trace can call
-> > direction change when its anchor is within five Tiles of the sink. direction change searches
-> > backward within eight Tiles of the sink toward that exact anchor. It
-> > filters DST deadend marks and can finish at the anchor without another jump.
-> >
-> > If the destination is already within five Tiles of the source (the existing
-> > direction change metric, `max(abs(dx), abs(dy)) <= 5`), try Grounding before ordinary
-> > forward routing. Its backward search starts at the destination input LOCAL
-> > and may finish at the exact source output LOCAL, including its Takeoff and
-> > any intervening JOINTs. LOCAL and DST identifiers are separate namespaces.
-> >
-> > #### Exact attachment and endpoint preemption
-> >
-> > Match direct attachments and attachments through one relay against the exact
-> > anchor before descending into longer paths. This keeps a dense Crossbar from
-> > hiding a short completion behind deeper alternatives. The same reverse search
-> > can follow a resolved incoming wire from outside the square, within its
-> > reverse hop limit.
-> > A successful short-route Grounding skips ordinary forward routing; a failed attempt
-> > leaves leases unchanged and allows the normal forward search to continue.
-> >
-> > > ##### Prove endpoint preemption before publishing
-> > >
-> > > Grounding and Takeoff may preempt foreign transit on the exact endpoint
-> > > paths defined above. Before publishing a change, prove the requester and
-> > > every affected binding's replacement. A rejected candidate preserves all
-> > > original routes and releases no leases.
-> > >
-> > #### Basic profiling and append-aware indexing
-> >
-> > Basic throughput must be measured separately from device loading and later
-> > stages. `SCALEPNR_ROUTE_PROFILE=1` with `SCALEPNR_ROUTE_PASS_DETAIL=1` prints
-> > per-pass timings. `priority_ms` measures numeric priority-list construction and
-> > lookup; `conflict_ms` measures takeoff victim lookup. Both are included in
-> > `bf_loop_ms`, so these counters must not be added as independent costs.
-> > `SCALEPNR_DEBUG_STOP_BASIC_PASS` and `SCALEPNR_DEBUG_BASIC_COMPACT=1` allow a
-> > bounded, reproducible comparison from the same saved placement.
-> >
-> > > ##### Extend the index without rebuilding it
-> > >
-> > > Passthrough net appends extend the numeric designator index instead of rebuilding
-> > > it over the entire module. The index stores offsets and resets at each routing
-> > > transaction. Priority construction skips empty fallback masks and uses single-bit
-> > > access without changing angle/length/lane order. Takeoff preemption first checks
-> > > the exact tile/SRC fragment, then applies source-tree protection to its owner;
-> > > unrelated tile routes need no source-identity lookup. These optimizations do not
-> > > change routing priorities, search limits, or victim selection.
-> > >
-> ### 4. Moving Trunks
->
-> **Engine: sink placement followed by angle-guided backward tracing and
-> recursive driver and input routing.** It reads and writes the DST deadend mask through `TraceRouteBackward`. The stage works on
-> unfinished trunks and must finish with zero unfinished trunks before Fanouts
-> starts.
->
-> > #### 1. Select an unfinished trunk
-> >
-> > Select one unfinished physical source-port-to-sink connection. If its live
-> > binding is already complete, skip it without changing placement or leases.
-> > After moving a driver or its cluster, restore its affected routes and
-> > finish other affected trunk outputs, including trunks without a binding.
-> > Untouched Fanout outputs start in Fanouts.
-> >
-> > #### 2. Find a sink and trace back to the driver
-> >
-> > Check Grounding at the old sink position. If there is no legal reverse
-> > ingress there, check sink positions in square spiral order. Start at
-> > the original sink unless a completed enclosing route holds the driver
-> > more than five Tiles away. In that case center the spiral halfway
-> > between the original sink and the driver. Bound the free and occupied
-> > scans at each position so one remote pin cannot spend the entire
-> > connection deadline. The short proof below still starts at the sink.
-> > Move to the first position with a legal packing and Grounding entry.
-> > Resume that sink scan if the placed driver's chosen Grounding needs a
-> > preemption whose replacement proof fails.
-> >
-> > > ##### Prove a nearby sink placement
-> > >
-> > > If the shallow reverse scan reaches its allowance without probing a
-> > > driver candidate, check nearby sink positions within five Tiles. Use
-> > > the placed driver's first Takeoff arrivals to prove the complete trunk
-> > > and check compatible Grounding for the other packed inputs. Share up
-> > > to 10,000 states across the positions. Place a sink only after that
-> > > proof succeeds, then use the proved route. If the search finds no such
-> > > position, continue the driver trace from the original sink.
-> > >
-> > > ##### Follow incoming JUMPs
-> > >
-> > > Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
-> > > the same direction. Use existing numeric mappings, not wire-name lookups.
-> > >
-> > > ##### Prefer free input Grounding
-> > >
-> > > When choosing a new driver position, try sites within four JUMPs
-> > > whose inputs can Ground together without displacing transit routes.
-> > > Keep same-signal sharing available. If the free trunk reaches a site
-> > > whose inputs would need transit replacement, look up to eight JUMPs for
-> > > a site with free input Grounding before allowing those cuts. If that
-> > > search fails, try the original depth with transit replacements allowed.
-> > > All passes use the same state allowance and connection deadline. The
-> > > placed driver still has to lease every input and prove each replacement.
-> > >
-> > > > ###### Recheck Grounding freed by a rejected placement
-> > > >
-> > > > When a rejected driver placement has already replaced the owner of its
-> > > > Grounding, check the released input again with the remaining free scan
-> > > > work. The replacement remains routed and the newly free arrival can
-> > > > reach a different driver position.
-> > > >
-> > > ##### Continue past rejected packing sites
-> > >
-> > > A rejected packing location does not reject the routing node: continue
-> > > tracing from it. Direction-driven tracing does not prohibit revisiting a
-> > > Tile through another routing node. A `direction change` object supplies the driver
-> > > placement probe, stop check, and optional state view to this backward trace.
-> > >
-> > > ##### Preserve typed transit edges
-> > >
-> > > Intra-crossbar transit may use a free `DST -> LOCAL -> SRC` relay or one
-> > > JOINT bridge. Preserve the LOCAL's typed arcs;
-> > > a relay is not a cell input. Pin leases and packing reservations still
-> > > forbid using that LOCAL as transit.
-> > > Start at the mapped input LOCAL, not only its compact DST terminal table.
-> > > Preserve longer JOINT chains and resolved cross-tile LOCAL connections as
-> > > typed numeric edges. An omitted compact terminal entry is not evidence
-> > > that the pin has no free ingress. Suspend temporary tracing leases before
-> > > installing a reached driver position or entering its recursive routing.
-> > >
-> > > ##### Check Takeoff and preemption
-> > >
-> > > Test free Takeoff first at each reached driver candidate. An occupied
-> > > first jump requires an exact route to the selected Grounding.
-> > > A completed output at an unchanged placement keeps its existing Takeoff.
-> > > A new placement must show that each connected output can reach the fabric.
-> > > Preemption validates eligible transit owners and any same-Tile Const
-> > > bypass before releasing nodes. Prove each displaced binding before the
-> > > selected trunk takes ownership.
-> > >
-> > > ##### Resume the active backward frame
-> > >
-> > > A failed child resumes its parent's next incoming source or local transit
-> > > choice. Each frame retains its direction, source and node cursors; returning
-> > > to a parent must not repeat its earlier placement probes. Keep all blocked
-> > > arrivals encountered during free tracing, because a protected first owner
-> > > must not hide another eligible transit edge.
-> > >
-> > #### 3. Choose which endpoint to move
-> >
-> > For a nearby trunk, try moving the sink first if relocating the driver
-> > would disconnect more completed ordinary inputs. If a generated output
-> > adapter drives the trunk, count the inputs of the cell that owns its
-> > placement and feeds it through a dedicated connection.
-> >
-> > > ##### Compare nearby endpoints without completed inputs
-> > >
-> > > When the endpoints are within five Tiles and neither has a completed
-> > > ordinary input, check the other input drivers. If all are within five
-> > > Tiles of the cells they drive, try moving the sink first if it has
-> > > fewer other inputs to reconnect. Exclude the requested connection.
-> > >
-> > > ##### Give an isolated sink a chance to move
-> > >
-> > > Also try the sink first when neither endpoint has completed signal inputs,
-> > > the sink has at least one other input and fewer to reconnect than the driver,
-> > > and the sink is more than five Tiles outside the rectangle containing the
-> > > driver and the sink's other ordinary input sources. If any of those sources
-> > > is unplaced, skip this test. This gives an isolated sink a chance to move
-> > > toward its sources before displacing the larger group of inputs.
-> > > When both endpoints share a Tile and neither has a completed ordinary
-> > > input, prefer moving a sink with only the requested signal input if
-> > > the driver has other signal inputs. Their distance does not matter.
-> > > A moved sink must still reconnect its controls and output branches.
-> > > For endpoints within five Tiles, also compare their longest other
-> > > input distances. Use Manhattan distance between placed cells. Prefer
-> > > moving the sink if it has other ordinary inputs, the driver has at
-> > > least as many and none completed, and the driver has inputs both
-> > > inside and outside the five-Tile range. For this choice the longest
-> > > driver input must exceed the longest sink input by more than the
-> > > distance between the endpoints. Reconnect any displaced sink inputs
-> > > and outputs in the same request.
-> > >
-> > > ##### Check strict packing and local Takeoff
-> > >
-> > > At a reached Crossbar, test legal resource positions for the source's strict
-> > > packing cluster. Packing includes connectivity and shared control-pin
-> > > compatibility. `routeOutTry()` checks local takeoff availability for the
-> > > connected outputs, including the selected trunk's exact SRC. It must not
-> > > launch an input-route proof or a chip-wide output search.
-> > >
-> > #### 4. Validate and install the trunk
-> >
-> > Select the placement attempt before routing its other inputs. Retire routes
-> > whose endpoints change: moving a physical driver invalidates its source
-> > trees; moving an input invalidates its private suffix, preserving shared
-> > trunks and surviving branches. After moving the cluster, revalidate a
-> > free one-JUMP route against the published endpoint mappings and leases,
-> > including typed Grounding within the sink Crossbar.
-> >
-> > > ##### Recheck the placement path
-> > >
-> > > If the fixed searches fail to rediscover a free multi-JUMP placement
-> > > route, recheck that route before undoing the move. The packed driver
-> > > must still expose the same output LOCAL and the sink must still accept
-> > > the input LOCAL. Check reserved JOINTs and intermediate LOCALs against
-> > > the live packing. Commit all leases together or roll them back.
-> > > A route requiring preemption still needs a replacement proof.
-> > > Before leasing a retraced trunk, check that the packed driver's
-> > > inputs can still Ground with the exact trunk's nodes in use. If the
-> > > shorter retrace blocks an input, recheck the original placement path.
-> > >
-> > > ##### Retrace within the shared Grounding allowance
-> > >
-> > > For multi-JUMP routes, start with short fixed searches using the direction switch and the
-> > > placement search's original heading before a deeper scan. Both searches
-> > > use the same Grounding allowance. The early mapped driver searches apply
-> > > the JUMP corridor to resolved LOCAL links. If these searches fail, the
-> > > deeper pass can still consider dedicated LOCAL links outside that corridor.
-> > > A completed scan that excluded no LOCAL predecessors can establish that
-> > > the free Grounding component is disconnected. Give the distinct-node
-> > > check most of the Grounding allowance before enumerating paths, with a
-> > > short allowance left for tracing a usable ingress.
-> > >
-> > > ##### Check arrivals behind external LOCAL links
-> > >
-> > > A physical DST on the sink Crossbar does not establish an arrival behind
-> > > its external LOCAL links. On first reaching such a link, check distinct
-> > > predecessors for an arrival reached through an external link. Skip those
-> > > paths if the check completes without an arrival. Charge the check to the
-> > > same Grounding allowance and keep the paths eligible if it reaches its cap.
-> > >
-> > > ##### Prove occupied Grounding before taking ownership
-> > >
-> > > When testing occupied Grounding after placing the driver, first check a
-> > > resolved one-JUMP predecessor on its mapped Crossbar. This check uses the
-> > > exact Takeoff and the existing owner proof rules. Continue with the other
-> > > traces if the direct path is unavailable.
-> > > Install the proved trunk in source-to-sink order and reconnect former sinks
-> > > from the new trunk in the active request.
-> > > Prove all displaced transit routes before the selected Takeoff or Grounding
-> > > claims their resources.
-> > >
-> > #### 5. Reconnect the driver’s inputs
-> >
-> > Reconstruct every live ordinary input, including inputs without a stored
-> > route binding. `moveInputSources()` first skips completed bindings and can
-> > try normal angle-guided routing at the existing source location. When an
-> > enclosing move holds the input's driver in place, also try the fixed
-> > Moving connection from its mapped output LOCAL before tracing backward.
-> >
-> > > ##### Reconnect inputs with a retained prefix
-> > >
-> > > If moving the sink left an unfinished input route with a retained
-> > > prefix, try the current driver position from Grounding even when the
-> > > driver has no other completed exit. Each replacement proof in this
-> > > preliminary search gets at most 4,000 states, including when several
-> > > routes share the contested JUMP. A smaller enclosing allowance still
-> > > applies.
-> > >
-> > > ##### Use bounded fixed-endpoint proofs before relocating
-> > >
-> > > With preemption enabled, check a newly placed cell's trunk
-> > > input from Grounding before relocating its movable driver if the two
-> > > placements are within twice the direction-switch distance. Use the
-> > > displaced output search with both endpoints fixed only when no route
-> > > prefix remains. Allow 4,000 free and 4,000 occupied states. If there
-> > > is a prefix, leave it intact for the existing driver search above.
-> > > An additional displaced output search can release the prefix on failure.
-> > > Prove every replacement before changing ownership. More distant
-> > > drivers keep the existing remote probes and placement search.
-> > >
-> > > ##### Keep a working trunk at the original driver
-> > >
-> > > If Moving Trunks reaches the driver at its original position,
-> > > keep that trunk while reconnecting its inputs. A distant or shared
-> > > input alone does not justify discarding a working trunk. If an
-> > > input really cannot be routed, the search can still reject the site.
-> > > When the placed Forward trace for a distant, unstarted trunk input fails,
-> > > check free backward Takeoff from the new input placement to its mapped
-> > > driver LOCAL. Use the remaining Grounding allowance and the seven-Tile
-> > > corridor before asking Moving for another placement.
-> > >
-> > > ##### Retry with recursive moves only after the held pass
-> > >
-> > > If an input or output cannot reconnect during the held placement pass,
-> > > continue the driver trace from the reached Grounding. If that pass
-> > > exhausts its placement choices, restart before allowing recursive Moving
-> > > of the driver of a failed input or the sink of a failed output. Recheck the
-> > > other connections after each recursive move.
-> > > If the trunk uses the current driver placement and neither endpoint moved,
-> > > an untouched input with an unstarted Fanout keeps its original request.
-> > >
-> > #### 6. Verify the move before returning
-> >
-> > Return success only after the moved cluster's inputs and affected outputs are complete.
-> > Recheck earlier inputs after a nested move because it may invalidate another
-> > connection. Preserve pending displaced branches and other affected work;
-> > never lose a task because recursion completed or invalidated its queued copy.
-> >
-> > > ##### Resume the backward frame after placement rejection
-> > >
-> > > If recursive routing rejects the placement, release its trigger branch
-> > > and return to the active backward frame. Successful nested moves remain
-> > > committed. Reacquire the temporary suffix against live occupancy and
-> > > backtrack past any hop the nested work now occupies. Each reached new site
-> > > uses one attempt from the connection's placement allowance, capped by
-> > > the route recursion limit. Exhausting that allowance fails the task and
-> > > retains the unfinished connection's identity.
-> > >
-> ### 5. Fanout Routing
->
-> Fanout routing is direction-driven with immediate combinatorial Grounding/direction change
-> attempts. It starts only after Moving Trunks reaches zero and routes every
-> deferred suffix of each multi-fanout net from the trunk state established by
-> Basic or completed by Moving Trunks. Fanout routing uses the same persistent
-> SRC deadend mask. It may preempt eligible transit on the first jump from a
-> source-connected branch point or on the sink CB's final Grounding path.
->
-> > #### Trunk arrivals and shared Grounding
-> >
-> > Fanout search advances through downstream arrivals on the trunk and then
-> > completed sibling branches. Prefer Tiles with fewer existing private forks;
-> > reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
-> > Fork usage is recovered from completed routes when the branch index is rebuilt.
-> > First try a source-connected arrival on the sink Crossbar when local search
-> > can Ground to the mapped input using free resources.
-> > Two inputs driven by the same physical source can share a compact Grounding
-> > DST and its first JOINT. Each branch retains ownership of those nodes when
-> > its terminal path differs. Its input LOCAL and any new JOINT must be free.
-> >
-> > #### Separate Takeoff and source fallback
-> >
-> > If the input maps to one Crossbar and all usable Grounding entries are
-> > occupied, check whether a saturated retained branch can make one eligible
-> > Takeoff cut and land directly at a compact entry. Check typed ingress
-> > before trying that branch ahead of remote detours.
-> >
-> > > ##### Source Tile fallback
-> > >
-> > > The source Tile is a last-resort fallback: the already connected driver output
-> > > may drive another free Takeoff without removing its existing trunk, but must
-> > > not consume a new Takeoff while an earlier downstream attempt can succeed.
-> > > This includes a complete local-only trunk: its source-position fragment can
-> > > have no SRC jump (`jump == -1`) while its driver LOCAL is still a valid start
-> > > for a remote suffix. Do not require an existing inter-Tile hop to discover
-> > > that source. Keep the local trunk and its input lease intact.
-> > >
-> > #### Repair and destination Moving
-> >
-> > After a cut, Repair can start again at the mapped driver when the retained
-> > prefix cannot reach a surviving fragment. A retained continuation or an
-> > intermediate LOCAL relay does not create a Takeoff. A proven final Grounding can preempt its exact
-> > DST and JOINTs after the free approach is found.
-> > If a replacement starts at the driver, its first jump can use the same
-> > Takeoff check as a newly routed connection.
-> >
-> > > ##### Reached destinations and placement fallback
-> > >
-> > > A reached destination Tile must be
-> > > tested for Grounding even when it has no free outgoing SRC: completing at its
-> > > input does not require leaving that Tile. Existing same-signal prefixes remain
-> > > shared; new extensions must not steal resources from other signals.
-> > > When the placed search exhausts, the active Fanout calls Moving destinations
-> > > before dispatching another branch. A connection without a routed source exit
-> > > enters Moving destinations directly.
-> > >
-> ### 6. Moving Destinations
->
-> **Engine: direction-driven forward tracing, followed by the same recursive
-> Moving Trunks used above.** It operates on unfinished suffixes and uses the
-> same persistent SRC deadend mask as other forward searches.
->
-> Trace forward from the driver's mapped LOCAL or a source-connected retained
-> branch, aiming toward the original sink. At a reached Grounding, check the
-> exact packing position, input reservations, and output Takeoffs. Suspend
-> the speculative Forward leases while retracing that fixed site. This retrace
-> uses the reached path's JUMP count and proves any Takeoff replacements before
-> claiming their nodes.
->
-> > #### Recursive completion and placement allowance
-> >
-> > Once the trigger route is installed, recursively finish the sink's other
-> > inputs and affected outputs while the Forward frame is still active. On
-> > rejection, truncate the private trigger suffix to its retained prefix and
-> > keep successful child moves. Reacquire the temporary path against live
-> > occupancy. If a child move now owns a path node, return to the last usable
-> > frame and continue from there. A first JUMP kept by the trigger becomes a
-> > source-connected start even when the move began without a routed tree.
-> > The connection's allowance of reached placements is capped by the route
-> > recursion limit.
-> >
-> > #### Placed prechecks and retained arrivals
-> >
-> > When a placed Fanout has nearby and remote retained arrivals, try the
-> > Forward suffix before the deep backward search for remote arrivals if the
-> > nearby return finished within its ordinary allowance. Keep part of the
-> > existing Grounding allowance for that remote search if the Forward attempt
-> > fails.
-> > The placed Grounding precheck follows JUMPs inside the bounds of the
-> > available endpoints. A path made of JUMPs must also fit the widest allowed
-> > overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
-> > the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
-> > LOCAL outside the combined bounds can leave the precheck inconclusive.
-> >
-> > #### Separate Takeoff and wider free searches
-> >
-> > For a separate Takeoff from the placed driver, measure the component
-> > inside its corridor. A resolved LOCAL outside that corridor can keep the
-> > backward Takeoff eligible after the Forward Takeoff has been ruled out.
-> > After a retained branch fails,
-> > check a separate free Forward Takeoff within the mapped driver's corridor.
-> > Its search must reach the output LOCAL through free resources. Reaching a
-> > leased retained DST only establishes a possible branch from that DST.
-> >
-> > > ##### Shared wider search for remote held trunks
-> > >
-> > > For a remote held trunk with no retained route, share the wider free
-> > > search allowance between tracing backward from the input and forward
-> > > from the placed driver. The forward trace uses the work left when the
-> > > backward trace fails. Both traces honor the same Tile corridor, visit
-> > > limits and packed reservations.
-> > >
-> > #### Remote held Fanout fallbacks
-> >
-> > After the retained branches and ordinary Takeoffs of a remote held Fanout
-> > fail, trace backward toward its mapped driver LOCALs. Reserve half of the
-> > bounded wider allowance for a forward trace from those LOCALs if the backward
-> > trace fails. Both traces keep the endpoint placements and complete sibling
-> > leases in place.
-> >
-> > > ##### Occupied JOINT and interior JUMP fallbacks
-> > >
-> > > When these probes fail for a Fanout input held by an enclosing move, the
-> > > remaining allowance can also prove typed Grounding through one occupied
-> > > sink JOINT. Keep the sink and completed sibling placements while checking
-> > > the incumbent's replacement.
-> > > If the free paths fail, a remote held trunk or Fanout can use bounded
-> > > remaining work to prove a path through one occupied interior JUMP. A held
-> > > Fanout may draw from its Forward allowance when more work remains there.
-> > >
-> > #### Bounded occupied proofs and paired leases
-> >
-> > For a held Fanout just beyond the direction-switch distance, try the same
-> > bounded interior proof after the ordinary placed searches fail.
-> > These bounded Fanout proofs apply to protected endpoint probes as well.
-> > Within the direction-switch distance, a held Fanout can also use an occupied
-> > final JUMP when otherwise free typed arcs lead from its DST to the input.
-> > The proof transfers the paired SRC and DST together and keeps the same Tile
-> > and state limits. Every incumbent must have a complete replacement.
-> > The requester takes both leases only when all affected routes have complete
-> > replacements. The requester's own tree stays protected.
-> >
-## Constant Routing
 
-Logical constant inputs remain attached to the design's global constant
-connections. A crossbar database may declare continuously driven local nodes in
-`constant_one_nodes` and `constant_zero_nodes`. `RouteVCC` discovers those
-logical loads, creates stable logical source/net identities, and prepares any
-required tile-local passthrough endpoints. It does not search paths or lease
-nodes.
 
-> ### Physical constant bindings during Moving
->
-> A generated target that drives one mux input over its loaded dedicated lane
-> leaves the mapped fabric output LOCAL available for ordinary outputs.
->
-> Moving must collect the physical distributed-constant binding as an incident
-> route, not reconstruct a generic task from a literal alias. The logical global
-> source belongs to the unplaced top instance; it is not a movable driver.
-> The append-aware net index resolves physical constant nets by
-> `distributed_source` and `distributed_one`, independently of their names.
-> This same incident collection drives old-lease invalidation and immediate
-> constant rerouting after relocation. Unbound constant loads remain owned by
-> Const-stage preparation, not the generic input-task collector.
->
-> ### Restoration and constant-alias regressions
->
-> For tile-local Const routes, placement restoration retains the affected
-> Crossbars and their Const peers.
-> `pnr.moving_constant_alias` reproduces the erroneous unplaced-top task and
-> requires exactly one physical task for an existing binding, for both values.
-> `pnr.constants` verifies that both values actually route to completion across
-> incremental runs; it does not merely check task discovery.
->
-> ### Passthrough designators and packing
->
-> Inserting a target passthrough must preserve the global source's designator
-> (`-1` for zero, `-2` for one). The new passthrough input uses the generated
-> physical net's positive designator while still following the logical global
-> connection. Rewriting the global designator changes every unrelated constant
-> consumer: later incremental placement no longer recognizes their required
-> input endpoints and can admit conflicting controls on one physical local.
-> `fpga.passthrough_global_control` reproduces this corruption through production
-> endpoint insertion, for both polarities and both placed and deferred helpers.
-> It checks that a later chunk rejects constant/signal sharing in previews and
-> committed packing, without importing device node names into the fixture.
->
-> ### Dedicated Const stage and local search
->
-> `RouteDesign` routes every prepared load during the dedicated Const stage. A
-> constant task is neither a Generic trunk nor a Fanout: every target crossbar
-> provides an independent physical root. The stage uses the numeric local graph,
-> commits each root-to-sink path, and must reach zero before Basic begins. A
-> blocked constant is a fatal Const-stage routing failure; it is not deferred to
-> either movement stage. The failure path writes a visualization centered on the
-> blocked sink and highlights the failed logical route.
->
-> > #### Short Const paths and numeric masks
-> >
-> > Const tries paths of one, two and three arcs from the declared roots before the
-> > full local search, preserving scarce terminal JOINTs when a short route exists.
-> > The local path search uses only the numeric `local_local`, `local_joint`,
-> > `joint_joint`, and `joint_local` masks. Runtime routing does not inspect node
-> > names or architecture-specific text.
-> >
-> ### Multi-column endpoints and root continuity
->
-> When a generated constant endpoint feeds a packed multi-column element chain,
-> placement reserves the predecessor lane selected by the target port. Rehoming
-> accepts a shared output-local identity only when the loaded element graph proves
-> transitive strict-chain connectivity between its owners.
->
-> The physical net's local root is a mandatory continuously driven resource.
-> Scoped Grounding preemption may replace a private Const branch under item 9.1.
-> A final audit uses the
-> original prepared task identities, not only surviving route bindings, so a
-> removed branch cannot silently disappear after later routing stages.
->
-> ### Physical branches and final accounting
->
-> One logical distributed source may produce several disconnected physical
-> roots. The design-state database writes each connected root as a separate route
-> tree while preserving the common logical net and source identity. This keeps
-> route trees structurally connected and lets an architecture-specific exporter
-> map the generic constant source metadata to its physical static-net source.
->
-## Clock Routing
 
-Clock routing is the first top-level stage and is implemented by `RouteClocks`.
-It is independent from the four ordinary routing stages and from Const routing.
-Clock tree search reads the forward SRC mask. Any request to learn a mark
-goes through `TraceRouteForward` and its complete next-Tile SRC-mask condition.
-A direct destination landing does not need an outgoing jump. Dedicated
-LOCAL-only pass-through edges have no SRC to mark.
 
-> ### Device clock resources
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+> ### 18. Device clock resources
 >
 > The device database identifies clock-capable site pins, dedicated buffer sites,
 > programmable crossbar nodes, and cross-tile continuations. Database loading
@@ -2803,185 +3092,15 @@ LOCAL-only pass-through edges have no SRC to mark.
 > clock trees in one dedicated repair transaction and verifies zero unresolved
 > sinks. This repair belongs to Clock routing; it is not a seventh stage.
 >
-## Preemption
 
-An occupied Takeoff or Grounding can be used when the routed requester
-and replacements for every affected physical binding can coexist. Check
-protected routes, the requester's own tree, packed input reservations and
-each affected lease. Preserve surviving source-connected prefixes and
-any sibling route that needs them.
-During occupied Grounding, reuse a refused ownership preview for the same
-incoming SRC and terminal path across retained approaches to that input.
-For a reverse approach, keep temporary path marks separate from the live
-leases so the replacement proof can run at the retained DST. A refused
-proof continues the same reverse search with its remaining work.
 
-> ### Single-victim and paired Grounding
->
-> When a proposed Grounding cuts the sole victim at its input Crossbar,
-> check that its input can still reach a retained origin or a free DST
-> through local predecessors. Include the leases released by the cut and
-> exclude the contested nodes. A closed predecessor graph rules out the
-> terminal before tracing the requester's approaches. An incomplete check
-> leaves the terminal eligible for the complete replacement proof.
-> The complete proof can repeat this check with the requester's exact leases
-> included, before tracing a replacement from any retained prefix.
->
-> > #### Paired cuts through transit JUMPs
-> >
-> > When paired Grounding cuts a transit JUMP during Moving Trunks, including a
-> > call inside a destination move, first try a bounded detour to the exact DST
-> > where the affected routes rejoin their retained tails. This proof applies
-> > to a single route and to branches that share the affected segment. Reserve
-> > all nodes in the requester and the common prefix while proving the detour.
-> >
-> ### Shared-return detours
->
-> For one affected route, use the ordinary JUMP depth bound within the
-> reserved return allowance.
-> Keep the downstream leases and publish the detour after every affected route
-> passes the visit checks.
-> Count the retained tail's Tile entrances before tracing the detour. A JUMP
-> that would exceed the visit limit for any affected route leaves the search
-> free to try another return to the same downstream DST.
->
-> > #### Shared returns for occupied JOINTs
-> >
-> > The same shared-return proof can replace a transit segment when the requester
-> > uses one occupied Grounding JOINT. Reserve the full requester and reconnect
-> > all owners to the existing downstream DST before transferring the JOINT.
-> > When a destination move holds the requesting input, this proof can also
-> > reconnect a single transit owner to its existing downstream DST. The route
-> > keeps its original tail if the detour succeeds within the replacement budget.
-> >
-> ### Held Fanout ingress and corridor proofs
->
-> If a held Fanout's free ingress is disconnected, Moving Destinations can
-> check a free arrival through an occupied Grounding JOINT at the placed driver.
->
-> When an enclosing trunk move holds either Fanout endpoint and the free
-> ingress check rules out its forward trace, the placed driver can still try
-> the occupied final JUMP using its reserved Grounding work. This search
-> keeps both resource positions and proves every incumbent replacement
-> before the Fanout takes the paired leases.
-> For a held input trunk without a retained route, a failed placed Takeoff
-> can also check paired Grounding. First verify that the free input component
-> is disconnected, then run the bounded proof at the existing endpoints.
->
-> ### Typed predecessors for remote held trunks
->
-> For a remote held trunk, free typed predecessors of the input can expose
-> an occupied JOINT beyond the compact Grounding paths. After the wider free
-> probe fails, examine those JOINTs under the remaining Forward state allowance.
-> Permit one occupied JOINT per candidate path and keep other leases and
-> packed reservations in force. Transfer the JOINT only after the complete
-> requester and its incumbent replacements can coexist.
->
-> > #### Occupied interior JUMPs for held trunks
-> >
-> > If a remote held trunk still has no free route, the wider backward
-> > probe can consider one occupied interior JUMP. Use only the Grounding
-> > work left by the ordinary search. Check both leases and all live owners
-> > at the reached JUMP and keep the requester and the replacement on their
-> > existing endpoint placements.
-> >
-> ### Retained reverse search and work bounds
->
-> For a held Fanout input in Moving Trunks, the retained reverse search can
-> start before an eligible occupied final JUMP after the short approaches
-> fail. Keep that exact JUMP in the terminal suffix and bound the search for
-> free preceding JUMPs. Validate the entire suffix against the sink corridor
-> and prove the incumbent replacement before committing the paired cut.
->
-> > #### Reverse reachability from the owner’s input
-> >
-> > For a retained arrival in the owner's input Crossbar, try exact local
-> > Grounding first, then check reverse reachability if Grounding fails. For other
-> > arrivals, try short replacements before checking reverse reachability. Count
-> > the minimum JUMPs backward from the fixed input and respect its packed JOINT
-> > reservations. Reverse Transit also respects packed JOINT and LOCAL
-> > reservations on intermediate Tiles.
-> >
-> > #### Limit the reverse walk to candidate Tiles
-> >
-> > Walk only the Tiles that could belong
-> > to a forward path from one of the retained origins within the existing
-> > overshoot limit. A leased
-> > predecessor records a distance for a retained origin on that node and stops
-> > the reverse walk there. The forward proof still checks its exact origin,
-> > leases, and path before publishing a replacement.
-> >
-> > #### Reverse measurement allowance
-> >
-> > Reverse measurement uses at most half the remaining replacement work.
-> > An incomplete guide provides lower bounds while the forward proof uses the
-> > remaining states to check complete routes.
-> >
-> ### Retained origins and reverse guide bounds
->
-> Check short routes from the displaced path's retained prefix and from
-> surviving branches of the same output before searching deeper from either.
-> Resume each retained origin at its first unsearched depth when the bounds
-> and projected leases are unchanged.
->
-> > #### Reusing reverse disconnection results
-> >
-> > A complete reverse guide rules out any disconnected origin inside its
-> > measured rectangle before the replacement search copies that route prefix.
-> > If the walk exhausted all predecessors without reaching a corridor boundary,
-> > reuse that disconnection result for earlier origins. A predecessor outside the
-> > corridor keeps those origins eligible for their own search.
-> > For a wider retry, build the reverse guide inside the widened bounds of
-> > the origin being tested and use it before tracing further JUMPs.
-> >
-> ### Arrival pruning and exact local repair
->
-> When the physical JUMP spans are known, skip each replacement arrival
-> that cannot cover the remaining distance within the current hop limit.
-> The final retained DST can be on the sink Crossbar while an earlier
-> retained DST still needs the wider corridor.
-> When a single complete route owns the cut Grounding JOINT, a retained DST on
-> its input Crossbar can retry within seven Tiles if its prefix already left
-> and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
->
-> ### Sharing proved replacements
->
-> A replacement that uses a surviving branch shares its source-connected
-> prefix and owns its new suffix.
-> A proved replacement from an earlier retained prefix can feed both logical
-> inputs when they share the same physical input, driver and preceding route.
-> A victim with a different input can also branch from the proved replacement
-> when its retained route shares the earlier prefix from the same driver.
-> Before searching those branches, try up to two JUMPs from the victim's own
-> retained route. This pass skips reverse measurement and resumes at the next
-> unsearched depth if a longer search is needed.
->
-> ### Publishing replacements and held endpoints
->
-> Publish all proved replacements in the requesting call, then release old
-> nodes which no route uses. If a replacement search fails, reject that
-> candidate and continue the requester search.
->
-> > #### Refused cuts and occupied budgets at held endpoints
-> >
-> > When Moving holds both endpoints, try Grounding through different occupied
-> > resources before searching another approach to a refused cut. This order also
-> > applies when the refused route needed a Takeoff cut. The caller can
-> > still retry that cut after exploring the other entries.
-> > For a Fanout with both endpoints held, share 8,000 occupied search states
-> > across the Groundings. The enclosing move needs time to try another site
-> > when this placement fails. A caller that supplies its own occupied probe
-> > allowance keeps that allowance. The free search is unchanged.
-> > If a nested Moving Trunks call holds the sink, continue the search at
-> > the existing driver within the remaining scan allowance after a refusal.
-> >
-## Inter-Tile Physical Forks: Intentional Simplification
+## 19. Inter-Tile Physical Forks: Intentional Simplification
 
 The loader retains the first inter-CB landing along each fixed-wire chain.
 The Fanout stage uses the supported physical jumps and programmable
 Crossbar paths to route each logical sink.
 
-## Intra-CB Wire Continuity
+## 20. Intra-CB Wire Continuity
 
 Programmable connections within a Crossbar use its directed LOCAL and JOINT
 paths, with SRC departures and DST arrivals at the boundary. A physical wire
@@ -2993,7 +3112,7 @@ entries from `dst_by_src` after JOINT conversion. Forward and reverse
 resolution also check the owning Crossbar, including for attached resource
 Tile views.
 
-## Tile Routed Nets
+## 21. Tile Routed Nets
 
 Each tile keeps a list of routed nets that currently use any node of that tile.
 The list is an index for local routing decisions; ownership of the concrete
@@ -3022,7 +3141,7 @@ must be cleared.
 > binding scans on distributed or high-fanout nets without weakening physical
 > ownership checks.
 >
-## Node Lookup
+## 22. Node Lookup
 
 `findNetByNode(tile, node_type, node, transit_only)` searches only nets
 registered on the tile and then scans their route fragments.
@@ -3031,7 +3150,7 @@ With `transit_only = true`, a local-to-exit fragment at route depth 0 is not a
 valid victim. This protects a signal that starts from the tile from being
 preempted by another signal that also wants to start from the same tile.
 
-## Unrouting
+## 23. Unrouting
 
 `unrouteNet(net)` removes all dynamic routing ownership for the net:
 
@@ -3044,7 +3163,7 @@ preempted by another signal that also wants to start from the same tile.
 Deadend masks are not removed by unrouting. They describe explored bad
 directions, not active route ownership.
 
-## Joint Paths
+## 24. Joint Paths
 
 Joint usage is part of the wire fragment metadata. A route that uses a joint can
 be found by node lookup, and a free joint path can be used by a new local start
@@ -3056,7 +3175,7 @@ there is no direct `node -> src` arc. The crossbar outgoing-source index must
 therefore be rebuilt from both direct masks and joint masks after loading or
 constructing a crossbar type.
 
-## Route Direction
+## 25. Route Direction
 
 Route tasks are always driver-output to sink-input. Task collection walks sink
 input ports and follows each connection back to its driver, so the first
@@ -3076,7 +3195,7 @@ source enumeration skips input-only locals.
 > input pin is handled as the route destination and must be leased through the
 > destination local path, not used as the route source.
 >
-## Direct Resource Routes
+## 26. Direct Resource Routes
 
 Some source and sink pins are connected by tile-local or dedicated resource
 fabric rather than by crossbar source nodes. If a source pin has mapped output
@@ -3088,7 +3207,7 @@ This rule is generic: it depends only on abstract source/sink pin mappings and
 absence of a routable crossbar output candidate, not on any vendor-specific
 resource name.
 
-## Regression Tests
+## 27. Regression Tests
 
 Regression fixtures live in `src/tests`. Focused tests, including focused
 placement tests needed to reproduce a bug, may be run individually. Do not run
