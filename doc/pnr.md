@@ -67,8 +67,8 @@ enclosing stage deadline and any input Repair work limit still apply. If an
 incident route exhausts its choices, the requesting mover can continue its
 placement search while the enclosing limits allow it.
 Skip physical bindings already complete when their queued tasks are encountered.
-See [Moving Trunks](routing.md#4-moving-trunks) and
-[Moving Destinations](routing.md#6-moving-destinations) for the algorithm and
+See [Moving Trunks](routing.md#24-moving-trunks) and
+[Moving Destinations](routing.md#37-moving-destinations-test-family-7) for the algorithm and
 ownership rules.
 Retain their routes by default, but allow eligible
 transit preemption when needed, even on `pnr_preserved` nets. Minimize
