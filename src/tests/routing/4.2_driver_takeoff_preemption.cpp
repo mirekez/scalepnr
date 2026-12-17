@@ -89,7 +89,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         mesh.finalize();
         mesh.router.fanout_stage = true;
         require(mesh.router.routeFanoutTask(*sibling), "cannot seed the sibling at the upstream fork");
-        sibling_path = mesh.route(*sibling);
+        sibling_path = traceToDriver(mesh.route(*sibling));
         mesh.router.fanout_stage = false;
         const auto &bypass = owner.bypass[owner.bypass.size() - 4];
         mesh.tile(bypass.from).cb_type->dst_src[bypass.local].nodes.clearBit(bypass.jump);

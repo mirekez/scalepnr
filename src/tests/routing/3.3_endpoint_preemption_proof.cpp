@@ -259,6 +259,10 @@ static void checkReplacementReusesEarlierPrefixForSharedPin()
     expectPath(mesh.route(request), requested);
     expectPath(mesh.route(first), replacement);
     expectPath(mesh.route(second), replacement);
+    const auto &alias = mesh.route(second);
+    require(alias.size() == 2 && alias.front().type == Wire::WIRE_FORK &&
+                alias.front().to_node_type == CB_NODE_LOCAL && alias.front().to_node == secondary_local &&
+                alias.back().shared, "the alias must follow the replacement at the original input pin");
     require(router.pending_route_todo.empty(), "a logical input sharing the replacement was queued");
     mesh.audit();
     const auto first_binding = net.findRouteBinding(first.from, first.to, first.from_port,

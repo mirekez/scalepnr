@@ -1,3 +1,4 @@
+#include "../routing/Mesh.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include "debug.h"
@@ -81,7 +82,7 @@ void fanout_diagnostic_work_regression(int mode) {
       "explicit decisions missing or enabled by coarse Moving detail");
   require((text.find("Moving connection trace:")!=std::string::npos)==(mode!=1),
       "explicit/coarse Moving summary missing or enabled in quiet mode");
-  const auto& b=f.signal->routes.back();const auto& route=b.owner->wires[b.route_index];
+  const auto& b=f.signal->routes.back();const auto route=routing_engines::traceToDriver(b.owner->wires[b.route_index]);
   require(fpga::isRouteComplete(route) && route.front().from==fpga::Coord{7,0} && route.back().from==fpga::Coord{19,2},"diagnostics changed route endpoints");
   std::vector<fpga::Coord> path{{7,0}},expected{{7,0}};
   for(const auto& w:route) {
@@ -93,3 +94,5 @@ void fanout_diagnostic_work_regression(int mode) {
   expected.push_back({19,1});expected.push_back({19,2});
   require(path==expected,"diagnostic settings changed the unique physical routing path");
 }
+// Check diagnostic overhead and the full driver-to-sink path through the fanout fork.
+// Called by main() in landing_preemption.cpp for the three diagnostic modes.

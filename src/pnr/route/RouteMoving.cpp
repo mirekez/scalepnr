@@ -5343,18 +5343,35 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             return false;
     }
 
-    std::vector<Wire> grounded;
     const auto [prefix, count] = (*result_prefixes)[result.anchor];
-    if (prefix && count)
-        grounded.push_back(fpga::forkAfter((*prefix)[count - 1]));
-    grounded.insert(grounded.end(), result.fragments.begin(),
-                    result.fragments.end());
-    const size_t storage = task.to->wires.size();
-    task.to->wires.push_back(std::move(grounded));
-    const size_t binding =
-        fpga::attachNetRoute(*task.net, *task.to, storage, task.from, task.to,
-                             task.from_port, task.to_port, task.net_name);
-    fpga::registerNetRouteTiles(*task.net, task.to->wires[storage], binding);
+    auto *binding = prefix && count
+        ? findNetRouteBinding(*task.net, *task.from, *task.to, task.from_port, task.to_port, task.net_name)
+        : nullptr;
+    auto *existing = binding ? fpga::routeBindingStorage(*binding) : nullptr;
+    if (existing && prefix == existing)
+    {
+        // This connection owns its own prefix. A fork here would lose its parent
+        // as soon as attachNetRoute replaced the old binding.
+        const size_t index = binding - task.net->routes.data();
+        if (count < existing->size() && !fpga::truncateNetRoute(*task.net, index, count))
+        {
+            fpga::releaseRouteLeases(result.fragments);
+            return false;
+        }
+        fpga::leaseRebuiltArrival(existing->back(), result.fragments.front());
+        existing->insert(existing->end(), result.fragments.begin(), result.fragments.end());
+        fpga::registerNetRouteTiles(*task.net, *existing, index);
+    }
+    else
+    {
+        if (prefix && count)
+            result.fragments.insert(result.fragments.begin(), fpga::forkAfter((*prefix)[count - 1]));
+        const size_t storage = task.to->wires.size();
+        task.to->wires.push_back(std::move(result.fragments));
+        const size_t index = fpga::attachNetRoute(*task.net, *task.to, storage, task.from, task.to,
+                                                  task.from_port, task.to_port, task.net_name);
+        fpga::registerNetRouteTiles(*task.net, task.to->wires[storage], index);
+    }
     router.route_changed = router.route_progress = true;
     ++router.route_stats.completed;
     ++router.route_stats.cont_completed;
@@ -5362,7 +5379,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Reconnect placed endpoints using free backward Takeoff for a distant moved trunk input and proved occupied Landing when needed.
+// Reconnect placed endpoints by extending their own retained path or branching from another route.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

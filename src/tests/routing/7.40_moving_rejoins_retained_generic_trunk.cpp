@@ -60,6 +60,9 @@ void checkRetainedGenericTrunk(size_t stage)
         require(work(Engine::moving_destination) - before < 100,
                 "the placed proof explored the disconnected corridor before checking Landing");
     expectPath(mesh.route(request), expected);
+    require(mesh.route(request).front().type == fpga::Wire::WIRE_TILE_PIN &&
+                mesh.tile(branch).cb.dst_busy.nodes.testBit(anchor_node),
+            "resuming the same binding must keep its driver and lease the branch DST");
     require(mesh.router.routeTaskIsComplete(request) &&
                 request.net->routes.size() == binding + 1,
             "resuming the trunk did not complete the original binding");

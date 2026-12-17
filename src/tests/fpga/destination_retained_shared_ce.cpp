@@ -166,8 +166,11 @@ void destination_retained_shared_ce_regression(bool foreign) {
   auto& binding=net->routes[found.index];auto& result=binding.owner->wires[binding.route_index];
   require(fpga::isRouteComplete(result) && result.back().local==64 && result.back().shared,
       "shared CE replacement is not complete and shared");
-  require(result.size()==complete.size() && peer->wires.front().size()==complete.size(),
-      "shared CE replacement changed the sibling or consumed an extra route");
+  require(result.size()==2 && result.front().type==W::WIRE_FORK &&
+      result.front().to==terminal.to && result.front().to_node_type==fpga::CB_NODE_JOINT &&
+      result.front().to_node==terminal.joint && !result.front().owns_dst &&
+      peer->wires.front().size()==complete.size(),
+      "shared CE must branch at JOINT_56 and store only its input pin after that fork");
   require(r.route_stats.continuation_attempts==0 && r.route_stats.preempt_success==0,
       "shared CE replacement performed unnecessary prefix search or preemption");
   require(sink->coord.x==35 && sink->coord.y==11 && sink->pos==8,
@@ -181,7 +184,8 @@ void destination_retained_shared_ce_regression(bool foreign) {
   const auto original=net->findRouteBinding(driver,peer,"O","CE",
       SourceInputFixture::port(*peer,"CE").makeNetName());
   require(fpga::unrouteNetRoute(*net,original.index),"cannot remove the original shared input");
-  require(fpga::isRouteComplete(result) && !result.back().shared &&
+  require(fpga::isRouteComplete(result) && result.size()==complete.size() &&
+      result.front().type==W::WIRE_TILE_PIN && !result.back().shared &&
       f.tile({36,11}).isPinNodeLeased(64),
       "the surviving input lost its shared LOCAL lease when the owner was removed");
   f.auditAll();

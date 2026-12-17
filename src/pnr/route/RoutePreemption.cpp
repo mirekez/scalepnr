@@ -648,7 +648,8 @@ struct SurvivingFork
 
 SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
-    size_t limit = std::numeric_limits<size_t>::max())
+    size_t limit = std::numeric_limits<size_t>::max(),
+    std::vector<rtl::NetRouteBinding *> *pin_aliases = nullptr)
 {
     const auto &route = *routeBindingStorage(binding);
     const auto owner = std::span(route).first(std::min(limit, route.size()));
@@ -666,6 +667,17 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
             auto *child = routeBindingStorage(candidate);
             if (!child || child->empty() || child->front().type != Wire::WIRE_FORK)
                 continue;
+            // A second logical input on the same pin follows the owner's new
+            // Landing. It has no independent route through the old JOINT.
+            if (pin_aliases && child->size() == 2 && child->back().shared &&
+                child->back().type == Wire::WIRE_TILE_PIN && route.size() >= 2 &&
+                route.back().type == Wire::WIRE_TILE_PIN && child->back().from == route.back().from &&
+                child->back().local == route.back().local &&
+                forkMatches(child->front(), route[route.size() - 2]))
+            {
+                pin_aliases->push_back(&candidate);
+                continue;
+            }
             for (size_t i = owner.size(); i > last.end; --i)
             {
                 const auto &step = owner[i - 1];
@@ -687,8 +699,8 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
                 visit(ref.peer);
     return last;
 }
-// Locate a direct child even when the same physical output appears on several logical nets.
-// Called by preserveSurvivingSourcePrefix() and preemption validation.
+// Locate the last dependent fork and optionally collect aliases of the owner's input pin.
+// Called by preserveSurvivingSourcePrefix(), invalidateMovedSinkRoutes() and preservesBranchPoints().
 // Branches register at their individual forks, which can be on different Tiles.
 
 void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &child)
@@ -4921,6 +4933,7 @@ struct ProvedVictimRoute
     std::vector<Wire> route;
     bool uses_sibling_prefix = false;
     size_t retained_tail_size = 0;
+    std::vector<rtl::NetRouteBinding *> pin_aliases{};
 };
 
 static ReplacementEndpoint replacementStart(const Wire &previous)
@@ -5005,27 +5018,37 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
 // Reject a disconnected victim input using the proposed releases and any proved requester leases.
 // Called by preemptLandingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
 
-static bool preservesBranchPoints(const std::vector<ProvedVictimRoute> &proved)
+static bool preservesBranchPoints(std::vector<ProvedVictimRoute> &proved,
+                                  const std::vector<RouteCutNode> &cuts)
 {
     std::unordered_set<const rtl::NetRouteBinding *> replaced;
     for (const auto &proof : proved)
         replaced.insert(&proof.victim.net->routes[proof.victim.binding_index]);
-    for (const auto &proof : proved)
+    for (auto &proof : proved)
     {
         auto &net = *proof.victim.net;
         if (net.distributed_source)
             continue;
         auto &binding = net.routes[proof.victim.binding_index];
-        const auto size = routeBindingStorage(binding)->size();
-        const auto keep = proof.uses_sibling_prefix ? 0 : proof.replacement_start;
+        const auto &original = *routeBindingStorage(binding);
+        const auto size = original.size();
+        // When we rejoin through a sibling, preserveSurvivingSourcePrefix
+        // transfers the intact path up to its fork to that sibling.
+        const auto keep = proof.uses_sibling_prefix
+            ? std::min(routeNodeCut(original, cuts), firstCutTileFragment(original, cuts))
+            : proof.replacement_start;
         // A transit replacement reconnects the old tail at its identical incoming DST.
         const auto end = proof.retained_tail_size ? size - proof.retained_tail_size - 1 : size;
-        if (end > keep && lastSurvivingFork(net, binding, &replaced, end).end > keep)
+        const bool same_pin = proof.route.size() >= 2 && original.back().type == Wire::WIRE_TILE_PIN &&
+            proof.route.back().type == Wire::WIRE_TILE_PIN && proof.route.back().from == original.back().from &&
+            proof.route.back().local == original.back().local;
+        if (end > keep && lastSurvivingFork(net, binding, &replaced, end,
+                                            same_pin ? &proof.pin_aliases : nullptr).end > keep)
             return false;
     }
     return true;
 }
-// Reject a proposed preemption if it removes the departure of an untouched child.
+// Verify surviving branch points and plan how shared inputs will follow a replacement.
 // Called by proveTransitReturn() and replacePreemptionVictims() before preview or publication.
 // Each replacement has a different cut and a different set of child bindings.
 
@@ -5069,6 +5092,12 @@ static void compactReplacementBranches(std::vector<ProvedVictimRoute> &proved)
 static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 {
     compactReplacementBranches(proved);
+    std::unordered_set<const rtl::NetRouteBinding *> replacing;
+    for (auto &proof : proved)
+    {
+        replacing.insert(&proof.victim.net->routes[proof.victim.binding_index]);
+        replacing.insert(proof.pin_aliases.begin(), proof.pin_aliases.end());
+    }
     std::map<rtl::Net *, std::vector<std::vector<Wire>>> old_routes;
     for (auto &proof : proved)
     {
@@ -5077,7 +5106,9 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
         auto &live = *fpga::routeBindingStorage(binding);
         if (!net.distributed_source)
         {
-            fpga::preserveSurvivingSourcePrefix(net, proof.victim.binding_index, nullptr,
+            for (auto *alias : proof.pin_aliases)
+                fpga::routeBindingStorage(*alias)->front() = forkAfter(proof.route[proof.route.size() - 2]);
+            fpga::preserveSurvivingSourcePrefix(net, proof.victim.binding_index, &replacing,
                                                proof.uses_sibling_prefix ? 0 : proof.replacement_start,
                                                live.size() - proof.retained_tail_size - (proof.retained_tail_size != 0));
             if (!proof.uses_sibling_prefix)
@@ -5112,8 +5143,8 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
     }
     clearRouteLeases(removed, true);
 }
-// Install and lease new fragments, preserve each untouched tail, then release old unowned resources.
-// Called by replacePreemptionVictims() after every route has been proved.
+// Transfer intact prefixes and pin aliases, install replacements and release old unowned resources.
+// Called by replacePreemptionVictims(), proveTransitReturn() and constant preemption.
 
 static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester,
@@ -5268,7 +5299,7 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
             return false;
         proofs.push_back(std::move(proof));
     }
-    if (!preservesBranchPoints(proofs))
+    if (!preservesBranchPoints(proofs, cuts))
         return false;
     if (publish)
         publishVictimRoutes(proofs);
@@ -5786,7 +5817,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
     }
     if (interrupted())
         return false;
-    if (!preservesBranchPoints(proved))
+    if (!preservesBranchPoints(proved, cuts))
         return false;
     if (publish_replacements)
         publishVictimRoutes(proved);

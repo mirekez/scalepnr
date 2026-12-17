@@ -1,3 +1,4 @@
+#include "../routing/Mesh.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include "RouteSource.h"
@@ -156,7 +157,7 @@ void run(int mode) {
   require(!net->routes.empty(), "Moving omitted an incident route binding");
   for(const auto&binding:net->routes) {
    require(binding.owner && binding.route_index<binding.owner->wires.size(),"incident route lost storage");
-   const auto&route=binding.owner->wires[binding.route_index];
+   const auto route=routing_engines::traceToDriver(binding.owner->wires[binding.route_index]);
    require(fpga::isRouteComplete(route) && route.front().from==binding.from->tile->cb_coord
            && route.back().from==binding.to->tile->cb_coord,"incident route retained stale placement endpoints");
    if(net==wi && wide_success) {

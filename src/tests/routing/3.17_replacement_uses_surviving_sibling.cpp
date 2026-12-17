@@ -69,6 +69,10 @@ static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven
     expectPath(mesh.route(requester), requested);
     expectPath(mesh.route(victim), bypass);
     expectPath(mesh.route(sibling), surviving);
+    require(mesh.route(sibling).front().type == Wire::WIRE_TILE_PIN &&
+                mesh.route(victim).front().type == Wire::WIRE_FORK &&
+                mesh.route(victim).front().to == sibling_relay,
+            "the surviving sibling must own the trunk up to the replacement fork");
     require(router.pending_route_todo.empty(), "replacement queued surviving routing work");
     mesh.audit();
 

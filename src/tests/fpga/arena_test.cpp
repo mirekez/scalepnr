@@ -1,4 +1,5 @@
 #include "RoutePreemption.h"
+#include "RouteFork.h"
 #include "RouteDesign.h"
 #include "RouteDiagnostic.h"
 #include "TimingPath.h"
@@ -18,7 +19,9 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <set>
 #include <sstream>
+#include <tuple>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -567,6 +570,10 @@ std::string fanout_spreads_over_connected_tiles()
     router.route_preemption_enabled = false;
     router.indexSourceRoute(net, source, "O");
     std::vector<fpga::Tile*> fork_tiles;
+    std::set<std::tuple<int, int, int>> arrivals;
+    for (const auto &step : trunk)
+        if (const int dst = fpga::routeAnchorDst(step); dst >= 0)
+            arrivals.emplace(step.to.x, step.to.y, dst);
     std::ostringstream route_signature;
     for (int i = 0; i < 13; ++i) {
         auto* sink = design.makeInst(std::format("spread_sink_{}", i),
@@ -587,17 +594,24 @@ std::string fanout_spreads_over_connected_tiles()
                 << '>' << edge.to.x << ',' << edge.to.y << ':' << edge.local
                 << ':' << edge.jump << ':' << edge.dst << ':' << edge.joint
                 << ':' << edge.joint2 << ':' << edge.pos << ':' << edge.shared
+                << ':' << edge.to_node_type << ':' << edge.to_node
                 << ':' << edge.owns_dst << ':' << edge.owns_anchor << ';';
         }
         route_signature << '\n';
         require(fpga::isRouteComplete(route), "spread suffix is incomplete");
-        require(route.size() > 1 && route[1].shared && route[1].jump == east &&
-                route[1].from.x == 2 && route[1].from.y == 2,
-                "spread suffix did not retain the original shared Takeoff");
+        const auto &ref = route.front();
+        require(ref.type == fpga::Wire::WIRE_FORK && ref.to_node_type == fpga::CB_NODE_DST &&
+                arrivals.contains({ref.to.x, ref.to.y, ref.to_node}) && !ref.owns_dst,
+                "spread suffix must start at an existing arrival of the same tree");
+        for (const auto &step : route)
+            if (const int dst = fpga::routeAnchorDst(step); dst >= 0)
+                require(arrivals.emplace(step.to.x, step.to.y, dst).second,
+                        "spread suffix contains a second copy of a JUMP");
         auto fork = std::find_if(route.begin(), route.end(), [](const auto& w) {
             return w.type == fpga::Wire::WIRE_CROSSBAR && !w.shared;
         });
-        require(fork != route.end(), "spread suffix has no private connection");
+        require(fork != route.end() && fork->from == ref.to && fork->local == ref.to_node,
+                "spread suffix did not depart from its recorded fork");
         auto* tile = device.getTile(fork->from.x, fork->from.y);
         fork_tiles.push_back(tile);
         std::printf("suffix %d: fork (%d,%d), position %d\n",
@@ -820,12 +834,18 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
             require(sink->wires.size() == 1 && fpga::isRouteComplete(sink->wires.front()),
                     "endpoint fanout did not commit a complete suffix");
             const auto& route = sink->wires.front();
-            require(route.front().shared && route.front().local == 16 &&
-                    route.back().local == (source_start ? 17 : 18),
-                    "endpoint fanout lost its shared driver or destination pin");
+            const auto &start = route.front();
+            if (source_start)
+                require(start.type == fpga::Wire::WIRE_TILE_PIN && start.from == source_tile->coord &&
+                        start.local == 16 && route[1].jump == south,
+                        "the independent Takeoff must start at the driver LOCAL");
+            else
+                require(start.type == fpga::Wire::WIRE_FORK && fpga::forkMatches(start, hop) && !start.owns_dst,
+                        "the new Landing must reference the existing arrival");
+            require(route.back().local == (source_start ? 17 : 18), "endpoint fanout lost its input pin");
             require(std::count_if(route.begin(), route.end(), [](const fpga::Wire& w) {
-                return w.type == fpga::Wire::WIRE_CROSSBAR && w.jump >= 0;
-            }) == 1, "endpoint fanout inserted an unnecessary detour");
+                return fpga::routeAnchorDst(w) >= 0;
+            }) == (source_start ? 1 : 0), "endpoint fanout copied or lost a JUMP");
             if (scenario == 2) {
                 require(fpga::unrouteNetRoute(*net, 0), "could not remove original trunk");
                 require(fpga::isRouteComplete(route) &&
@@ -864,6 +884,9 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
         }
     }
 }
+
+// Check an independent Takeoff and a fork at a completed sink, including both removal orders.
+// Called by the fanout_source and fanout_destination modes in main().
 
 void failed_uncommitted_hop_reports_downstream_congestion()
 {
