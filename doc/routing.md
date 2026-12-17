@@ -657,11 +657,17 @@ starts. Basic is called Generic routing in the implementation.
 
     Tests labeled Bounds::five_and_seven use five Tiles initially and seven
     for held connections. Some synthetic meshes check that exact boundary.
-    Captures 8.87, 8.88, 8.89, 8.162 and 8.167 reproduce the search choices
+    Captures 8.88, 8.89, 8.162 and 8.167 reproduce the search choices
     made with the earlier limits. A different width can finish the trigger
     without exercising its recursive move. Test 2.4 checks the production boundary with a route
     that turns twelve Tiles past the sink and another that turns thirteen
     Tiles past it. These settings leave all timers and state budgets intact.
+
+    A fixed-driver search passes its overshoot limit to the Forward search
+    from the driver to an exact anchor. That limit also applies when checking
+    the component reachable backward from the anchor and when trying an
+    occupied Takeoff. Test 4.14 checks both sides of this boundary. Capture
+    8.87 reads the limit from its recorded search arguments.
 
 ## 3.1. Backward tracing (test family 1) - to fixed anchor or moving driver
 

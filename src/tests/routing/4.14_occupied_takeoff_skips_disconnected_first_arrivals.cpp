@@ -9,7 +9,7 @@ void case414()
 {
     using namespace fpga;
     Mesh mesh(14, 10);
-    constexpr Coord driver{2, 4}, first{5, 4}, anchor{10, 4};
+    constexpr Coord driver{2, 4}, first{5, 6}, anchor{10, 4};
     const auto entry = mesh.jump(driver, first, output_local, anchor_node, 0, true);
     const auto finish = mesh.jump(first, anchor, anchor_node, anchor_node);
     Route expected{entry, finish};
@@ -50,8 +50,13 @@ void case414()
     // Called by fastSearchToTakeoffAnchor() for the fixed driver's occupied exits.
     size_t remaining = 100;
     Route prefix;
+    size_t narrow_work = 100;
+    const bool narrow = pnr::fastSearchToTakeoffAnchor(source, NodeMask{0, 1} << output_local,
+        mesh.tile(anchor), anchor_node, prefix, narrow_work, nullptr, eligible, {}, &index, {.tiles = 1}, 8);
+    require(!narrow && prefix.empty() && !tried_entry && !tried_decoy,
+            "the occupied Takeoff ignored the caller's one-Tile overshoot limit");
     const bool joined = pnr::fastSearchToTakeoffAnchor(source, NodeMask{0, 1} << output_local,
-        mesh.tile(anchor), anchor_node, prefix, remaining, nullptr, eligible, {}, &index, {}, 8);
+        mesh.tile(anchor), anchor_node, prefix, remaining, nullptr, eligible, {}, &index, {.tiles = 2}, 8);
     require(joined, "the occupied Takeoff missed the anchor with " + std::to_string(remaining) +
             " states left, disconnected exit checked=" + std::to_string(tried_decoy) +
             ", usable exit checked=" + std::to_string(tried_entry));

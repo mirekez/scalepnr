@@ -673,7 +673,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.84_moving_reconnects_held_fanout_through_transit_joint", case884},
         Test{"8.85_recursive_moving_performance", case885},
         Test{"8.86_moving_retraces_captured_displaced_fanout", case886},
-        Test{"8.87_moving_replays_fixed_driver_retrace", case887, Bounds::five_and_seven},
+        Test{"8.87_moving_replays_fixed_driver_retrace", case887},
         Test{"8.88_moving_replays_recursive_relocation", case888, Bounds::five_and_seven},
         Test{"8.89_moving_replays_blocked_sibling_landing", case889, Bounds::five_and_seven},
         Test{"8.90_moving_proves_captured_shared_takeoff_replacements", case890},

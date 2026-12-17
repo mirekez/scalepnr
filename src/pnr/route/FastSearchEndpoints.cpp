@@ -1283,6 +1283,7 @@ struct ForwardJoinSearch
     fpga::Tile &driver;
     fpga::Tile &anchor;
     int anchor_dst;
+    int overshoot_tiles;
     size_t &expansions_left;
     const BackwardTakeoffCancel *cancel;
     std::vector<fpga::Wire> &prefix;
@@ -1337,7 +1338,7 @@ struct ForwardJoinSearch
               const fpga::Tile &previous, size_t hops, const Path &path,
               bool occupied_takeoff_anchor = false, const TracePathLeases *leases = nullptr)
     {
-        if (jumpOvershootsTarget(driver.coord, tile.coord, anchor.coord))
+        if (jumpOvershootsTarget(driver.coord, tile.coord, anchor.coord, overshoot_tiles))
             return false;
         auto *entered = &tile == &previous ||
             (shared_anchor && isAnchor(tile, type, node)) ? nullptr : &tile;
@@ -1365,7 +1366,7 @@ struct ForwardJoinSearch
                              *source.tile, source.node, cursor, jump_target))
             return false;
         if (jump_target.tile && jump_target.dst_node >= 0 &&
-            !jumpOvershootsTarget(source.tile->coord, jump_target.tile->coord, anchor.coord) &&
+            !jumpOvershootsTarget(source.tile->coord, jump_target.tile->coord, anchor.coord, overshoot_tiles) &&
             (!marked || isAnchor(*jump_target.tile, fpga::CB_NODE_DST, jump_target.dst_node)))
         {
             auto edge = typedEndpointEdge(source, {jump_target.tile, fpga::CB_NODE_DST, jump_target.dst_node});
@@ -1500,7 +1501,7 @@ struct ForwardJoinSearch
             return false;
 
         if (jump_target.tile && jump_target.dst_node >= 0 &&
-            !jumpOvershootsTarget(driver.coord, jump_target.tile->coord, anchor.coord))
+            !jumpOvershootsTarget(driver.coord, jump_target.tile->coord, anchor.coord, overshoot_tiles))
         {
             auto &target = *jump_target.tile;
             const bool traced_anchor = isAnchor(target, fpga::CB_NODE_DST, jump_target.dst_node);
@@ -2445,8 +2446,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                 };
                 const auto follow = [&](Coord at, Coord to, CBNodeNameType before)
                 {
-                    if (jumpOvershootsTarget(driver_tile.coord, at, anchor_tile.coord) ||
-                        (before == CB_NODE_SRC && jumpOvershootsTarget(at, to, anchor_tile.coord)))
+                    if (jumpOvershootsTarget(driver_tile.coord, at, anchor_tile.coord, overshoot.tiles) ||
+                        (before == CB_NODE_SRC && jumpOvershootsTarget(at, to, anchor_tile.coord, overshoot.tiles)))
                         return ComponentStep::skip;
                     return ComponentStep::expand;
                 };
@@ -2471,7 +2472,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     // Called by iterativeFastSearch() between its passes.
     const auto attempt = [&](size_t depth, bool &cutoff)
     {
-        ForwardJoinSearch search{driver_tile, anchor_tile, anchor_dst,
+        ForwardJoinSearch search{driver_tile, anchor_tile, anchor_dst, overshoot.tiles,
                                  expansions_left, cancel, prefix, accept_prefix, finish_prefix, shared_anchor,
                                  &budget, depth, cutoff, may_reach_anchor};
         bool joined = false;
