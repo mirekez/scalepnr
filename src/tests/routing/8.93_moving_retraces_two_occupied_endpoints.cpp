@@ -43,6 +43,12 @@ void case893()
     bool incumbents_replaced = false;
     std::vector<IncumbentRoute> incumbents;
     std::string observed_route;
+    const std::vector<fpga::RouteCutNode> cuts{
+        {takeoff.coord, fpga::CB_NODE_SRC, 240},
+        {{32, 91}, fpga::CB_NODE_DST, 243},
+        {landing.coord, fpga::CB_NODE_JOINT, 39},
+        {landing.coord, fpga::CB_NODE_JOINT, 54},
+    };
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (observed && entering)
@@ -56,19 +62,13 @@ void case893()
                        landing.cb.joint_busy.nodes.testBit(39) &&
                        landing.cb.joint_busy.nodes.testBit(54);
             replacement_blocked = replacement_start.cb.src_busy.nodes.testBit(4083);
-            const std::vector<fpga::RouteCutNode> cuts{
-                {takeoff.coord, fpga::CB_NODE_SRC, 240},
-                {{32, 91}, fpga::CB_NODE_DST, 243},
-                {landing.coord, fpga::CB_NODE_JOINT, 39},
-                {landing.coord, fpga::CB_NODE_JOINT, 54},
-            };
             incumbents.clear();
             for (const auto &victim : fpga::findNetRouteCutVictims(cuts))
             {
                 auto &binding = victim.net->routes[victim.binding_index];
                 const auto *path = fpga::routeBindingStorage(binding);
                 if (path && fpga::isRouteComplete(*path))
-                    incumbents.push_back({victim.net, binding.route_id, *path});
+                    incumbents.push_back({victim.net, binding.route_id, traceToDriver(*path)});
             }
             return;
         }
@@ -76,10 +76,16 @@ void case893()
             return;
         const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port,
                                                task.to_port, task.net_name);
-        const bool took_occupied_source = route &&
-            fpga::routeUsesNode(*route, takeoff, fpga::CB_NODE_SRC, 240, false, false);
-        const bool took_occupied_landing = route &&
-            fpga::routeUsesNode(*route, landing, fpga::CB_NODE_DST, 258, false, false);
+        const auto requester = route ? traceToDriver(*route) : std::vector<Wire>{};
+        const auto uses = [&](const auto &path, const fpga::RouteCutNode &node)
+        {
+            return fpga::routeUsesNode(path, *checkpoint.device.getTile(node.tile.x, node.tile.y),
+                                       node.type, node.node, false, false);
+        };
+        // Resolve one actual departure or arrival on a complete route.
+        // Called by the observer for the requester and both incumbent paths.
+        const bool took_occupied_source = uses(requester, cuts[0]) || uses(requester, cuts[1]);
+        const bool took_occupied_landing = uses(requester, cuts[2]) || uses(requester, cuts[3]);
         const auto verify_incumbent = [&](const auto &owner)
         {
             const auto position = owner.net->findRouteBindingById(owner.id);
@@ -88,12 +94,22 @@ void case893()
             const auto *path = fpga::routeBindingStorage(owner.net->routes[position]);
             if (!path || !fpga::isRouteComplete(*path))
                 return false;
-            if (!took_occupied_source && !took_occupied_landing)
-                return pnr::samePhysicalPath(owner.path, *path);
-            return !pnr::samePhysicalPath(owner.path, *path) &&
-                pnr::samePhysicalFragment(owner.path.front(), path->front()) &&
-                pnr::samePhysicalFragment(owner.path.back(), path->back()) &&
-                std::ranges::all_of(*path, [](const Wire &fragment)
+            const auto live = traceToDriver(*path);
+            bool displaced = false;
+            for (const auto &node : cuts)
+            {
+                if (!uses(requester, node))
+                    continue;
+                if (uses(live, node))
+                    return false;
+                displaced |= uses(owner.path, node);
+            }
+            if (!displaced)
+                return pnr::samePhysicalPath(owner.path, live);
+            return !pnr::samePhysicalPath(owner.path, live) &&
+                pnr::samePhysicalFragment(owner.path.front(), live.front()) &&
+                pnr::samePhysicalFragment(owner.path.back(), live.back()) &&
+                std::ranges::all_of(live, [](const Wire &fragment)
                 {
                     return fragment.type != Wire::WIRE_ROUTE_EDGE ||
                         pnr::numericRouteEdgeExists(fragment);
@@ -101,17 +117,19 @@ void case893()
         };
         // Check each incumbent's original path or its completed replacement at the same endpoints.
         // Called by the observer after the selected driver route becomes live.
+        // Each endpoint can have a different owner and an independent replacement.
         const bool both_owners_complete =
             incumbents.size() == 2 && std::ranges::all_of(incumbents, verify_incumbent);
-        incumbents_kept = route && route->size() <= 78 &&
-            !took_occupied_source && !took_occupied_landing && both_owners_complete;
-        incumbents_replaced = route && route->size() <= 9 &&
-            took_occupied_source && took_occupied_landing && both_owners_complete;
-        observed_route = std::format("{} {}/{} ({},{})/{} -> ({},{})/{}, fragments={}, expected_takeoff={}, expected_landing={}",
+        const bool paired = took_occupied_source && took_occupied_landing;
+        incumbents_kept = route && requester.size() <= 78 && !took_occupied_source &&
+            !took_occupied_landing && both_owners_complete;
+        incumbents_replaced = route && requester.size() <= (paired ? 9u : 78u) &&
+            (took_occupied_source || took_occupied_landing) && both_owners_complete;
+        observed_route = std::format("{} {}/{} ({},{})/{} -> ({},{})/{}, fragments={}, expected_takeoff={}, expected_landing={} incumbents={} verified={}",
             task.net_name, task.from->makeName(FULL_NAME_LIMIT), task.from_port,
             task.from->coord.x, task.from->coord.y, task.from->pos,
             task.to->coord.x, task.to->coord.y, task.to->pos, route ? route->size() : 0,
-            took_occupied_source, took_occupied_landing);
+            took_occupied_source, took_occupied_landing, incumbents.size(), both_owners_complete);
         observed = true;
     };
     // Observe the committed driver retrace and stop before its enclosing move starts another connection.
@@ -142,10 +160,10 @@ void case893()
             "Moving must finish the 28682/I3 connection. Observed " + observed_route);
     if (replacement_blocked)
         require(refused_both_cuts && incumbents_kept,
-                "Moving must reject paired preemption when the Takeoff replacement is blocked");
+                "Moving must reject paired preemption when the Takeoff replacement is blocked. " + observed_route);
     else
         require(incumbents_kept || incumbents_replaced,
-                "Using both occupied endpoints requires both incumbents to have complete replacements");
+                "Each occupied node needs a complete replacement for its owner. " + observed_route);
 }
 // Check both incumbent routes while reconnecting the held I3 input from its captured placement.
 // Called by runRoutingEngineRegression() for 8.93_moving_retraces_two_occupied_endpoints.

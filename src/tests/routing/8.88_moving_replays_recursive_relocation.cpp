@@ -76,6 +76,9 @@ size_t verifyRecursiveMove(const MovingCheckpoint &checkpoint,
     require(expected_count != 0 && completions.size() == expected_count,
             std::format("expected {} completed route attempts, got {}", expected_count, completions.size()));
     size_t fragments = 0;
+    for (const auto &completion : completions)
+        std::cout << "Completed " << completion.key[3] << '/' << completion.key[4]
+                  << " fragments=" << completion.fragments << '\n';
     for (Json::ArrayIndex i = 0; i < completions.size(); ++i)
     {
         const auto &expected = checkpoint.expected_routes[i];
@@ -140,15 +143,17 @@ void case888()
         const auto *route = boundRoute(task);
         if (!route || !isRouteComplete(*route))
             return;
+        // Captures count the whole route even when the binding stores only its fork and suffix.
+        const size_t fragments = traceToDriver(*route).size();
         const auto same_binding = [&](const RouteCompletion &child)
         {
             return std::equal(frame.key.begin() + 1, frame.key.end(), child.key.begin() + 1) &&
-                   child.fragments == route->size();
+                   child.fragments == fragments;
         };
         // A wrapper and its child can both return the same completed route.
         if (!std::ranges::any_of(std::span(completions).subspan(frame.first_child_completion),
                                  same_binding))
-            completions.push_back({std::move(frame.key), route->size(), task});
+            completions.push_back({std::move(frame.key), fragments, task});
     };
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);

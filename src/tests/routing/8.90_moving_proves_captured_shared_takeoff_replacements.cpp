@@ -106,7 +106,8 @@ void case890()
     {
         const auto &victim = victims[i];
         const auto &live = *routeBindingStorage(victim.net->routes[victim.binding_index]);
-        require(isRouteComplete(live) && pnr::samePhysicalFragment(live.front(), original[i].front()) &&
+        const auto path = traceToDriver(live);
+        require(isRouteComplete(live) && !path.empty() && pnr::samePhysicalFragment(path.front(), original[i].front()) &&
                     pnr::samePhysicalFragment(live.back(), original[i].back()),
                 "a displaced branch no longer connects its original endpoints");
     }

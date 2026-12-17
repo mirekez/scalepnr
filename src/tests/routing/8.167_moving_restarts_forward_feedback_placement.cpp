@@ -56,7 +56,10 @@ void case8167()
             "Moving displaced 31329 instead of restarting the forward trace");
     require(router.routeTaskIsComplete(branch), "lost the completed branch to 31334/I1");
     for (const auto *task : {&sibling, &middle, &upstream})
-        require(router.routeTaskIsComplete(*task), "unfinished input in the chain leading to 37337/I3");
+        require(router.routeTaskIsComplete(*task),
+                std::format("unfinished connection {} to {}/{} upstream of 37337/I3 at ({},{})",
+                            task->from->makeName(FULL_NAME_LIMIT), task->to->makeName(FULL_NAME_LIMIT),
+                            task->to_port, trigger.to->coord.x, trigger.to->coord.y));
     for (const auto port : {"I0", "I1", "I3", "I4"})
         require(router.routeTaskIsComplete(input(*trigger.to, port)), "unfinished input of 37337 on " + std::string(port));
 }

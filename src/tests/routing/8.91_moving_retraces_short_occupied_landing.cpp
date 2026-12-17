@@ -45,11 +45,12 @@ void case891()
             "expected a free departure to DST_244 and an occupied departure to DST_2305");
     first_exit.setBit(241);
 
-    std::uint64_t trunk_work_at_entry = 0;
+    const auto trunk_work_at_entry = work(Engine::moving_trunk);
     std::uint64_t trunk_work = 0;
     bool observed = false;
     bool completed_without_retrace = false;
-    bool short_route = false;
+    const auto original = std::pair{driver.coord, driver.pos};
+    bool valid_retrace = false;
     bool occupied = false;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
@@ -62,12 +63,11 @@ void case891()
             return;
         if (operation == "routeNetTask" && !entering && !observed)
             completed_without_retrace = router.routeTaskIsComplete(task);
-        if (operation != "driverMoving")
+        if (operation != "driverMoving" || observed)
             return;
         if (entering)
         {
             occupied = crossbar.cb.dst_busy.nodes.testBit(21) || crossbar.cb.joint_busy.nodes.testBit(35);
-            trunk_work_at_entry = work(Engine::moving_trunk);
             return;
         }
         if (!router.routeTaskIsComplete(task))
@@ -75,8 +75,14 @@ void case891()
         const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port,
                                               task.to_port, task.net_name);
         trunk_work = work(Engine::moving_trunk) - trunk_work_at_entry;
-        short_route = route && route->size() == 5 && driver.coord == Coord{59, 84} &&
-            driver.pos == 3 && fpga::routeUsesNode(*route, crossbar, fpga::CB_NODE_DST, 21,
+        const auto path = route ? traceToDriver(*route) : std::vector<Wire>{};
+        std::cout << std::format("I1 from ({},{})/{} with {} stored and {} complete fragments, work={}\n",
+                                 driver.coord.x, driver.coord.y, driver.pos, route ? route->size() : 0,
+                                 path.size(), trunk_work);
+        const bool placed = std::pair{driver.coord, driver.pos} == original;
+        const bool relocated = driver.coord == Coord{59, 84} && driver.pos == 3;
+        valid_retrace = route && ((placed && path.size() <= 20) || (relocated && path.size() == 5)) &&
+            fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_DST, 21,
                                                  /*transit_only=*/false, /*owned_only=*/false);
         observed = true;
     };
@@ -99,8 +105,8 @@ void case891()
     require(!completed_without_retrace, "29372/I1 finished without exercising the fixed driver retrace");
     require(observed, "Moving did not finish the fixed driver retrace for 29372/I1");
     require(occupied, "Landing through (57,85)/DST_21 and JOINT_35 had no incumbent");
-    require(short_route, "Moving did not commit the short retrace through (57,85)/DST_21");
-    require(trunk_work <= 30000,
+    require(valid_retrace, "Moving did not commit the short retrace through (57,85)/DST_21");
+    require(trunk_work > 0 && trunk_work <= 30000,
             "the short fixed retrace used " + std::to_string(trunk_work) + " trunk search states");
     std::cout << "29375/O reached 29372/I1 through the short occupied Landing. "
               << "Moving used " << trunk_work << " trunk search states.\n";

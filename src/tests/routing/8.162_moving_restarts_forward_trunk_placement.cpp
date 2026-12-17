@@ -19,6 +19,7 @@ void case8162()
             trigger.from_port == "Q" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28352") &&
             trigger.to_port == "I2" && !router.routeTaskIsComplete(trigger), "expected 15121/Q to 28352/I2");
 
+    const auto original_site = trigger.to->coord;
     const auto inputs = router.movingInputTasks(*trigger.to);
     const auto shared = std::ranges::find(inputs, "I5", &Task::to_port);
     require(shared != inputs.end() && shared->from && shared->from->makeName(FULL_NAME_LIMIT).ends_with("$12524") &&
@@ -46,7 +47,9 @@ void case8162()
     const auto final_inputs = router.movingInputTasks(*trigger.to);
     require(final_inputs.size() == 6, "expected all six inputs on 28352");
     for (const auto &input : final_inputs)
-        require(router.routeTaskIsComplete(input), "unfinished input of 28352 on " + input.to_port);
+        require(router.routeTaskIsComplete(input),
+                std::format("unfinished input of 28352 on {} after ({},{}) to ({},{})",
+                            input.to_port, original_site.x, original_site.y, trigger.to->coord.x, trigger.to->coord.y));
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost a completed output branch of 12524/Q");
 }
