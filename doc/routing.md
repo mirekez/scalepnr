@@ -170,12 +170,20 @@ starts. Basic is called Generic routing in the implementation.
 > > >
 > > > When choosing a new driver position, try sites within four JUMPs
 > > > whose inputs can Ground together without displacing transit routes.
-> > > Keep same-signal sharing available. If the free trunk reaches a site
-> > > whose inputs would need transit replacement, look up to eight JUMPs for
-> > > a site with free input Grounding before allowing those cuts. If that
-> > > search fails, try the original depth with transit replacements allowed.
-> > > All passes use the same state allowance and connection deadline. The
-> > > placed driver still has to lease every input and prove each replacement.
+> > > Keep same-signal sharing available. If an ordinary trunk can still
+> > > trace forward to a new sink, check driver sites with free input
+> > > Grounding first. A DST eligible for preemption does not guarantee
+> > > that the existing routes can all be replaced together. If such sites
+> > > were skipped and no driver position works, release the backward trace
+> > > and try the sink once from the existing output. If the sink cannot
+> > > move and no placement was published, resume the backward search in
+> > > the same call with input replacement allowed.
+> > > When that forward choice is unavailable and the free trunk reaches a
+> > > site needing input replacement, look up to eight JUMPs for a site
+> > > with free input Grounding before trying the original depth with cuts.
+> > > The backward passes share the scan allowance. The connection deadline
+> > > covers both directions. The placed driver still has to lease every
+> > > input and prove each replacement.
 > > >
 > > > > ###### Recheck Grounding freed by a rejected placement
 > > > >
@@ -228,12 +236,30 @@ starts. Basic is called Generic routing in the implementation.
 > > adapter drives the trunk, count the inputs of the cell that owns its
 > > placement and feeds it through a dedicated connection.
 > >
+> > > ##### Close a feedback pair
+> > >
+> > > Check whether the sink drives an input of the driver or its packed
+> > > placement owner. Use the logical connection even if the return route
+> > > has yet to be built. Exclude both directions of the pair when
+> > > comparing the remaining inputs. When the sink has fewer
+> > > other inputs and no completed ordinary input, trace forward to a
+> > > new sink position first. This applies even to distant endpoints.
+> > >
 > > > ##### Compare nearby endpoints without completed inputs
 > > >
 > > > When the endpoints are within five Tiles and neither has a completed
 > > > ordinary input, check the other input drivers. If all are within five
 > > > Tiles of the cells they drive, try moving the sink first if it has
 > > > fewer other inputs to reconnect. Exclude the requested connection.
+> > >
+> > > ##### Preserve the input trees of a distant driver
+> > >
+> > > When neither endpoint has completed ordinary inputs and their separation
+> > > exceeds twice the direction switch distance, check their input sources.
+> > > Try the sink first if the driver has at least two ordinary inputs and
+> > > every one comes from a source with a routed exit, while some other sink
+> > > input lacks one. This avoids moving a shared source and reconnecting its
+> > > other branches when the driver cannot receive that signal at a new site.
 > > >
 > > > ##### Give an isolated sink a chance to move
 > > >
@@ -1781,10 +1807,18 @@ proof continues the same reverse search with its remaining work.
 > > >
 > > > > ##### Placement near the old sink
 > > > >
-> > > > When a sink already drives a nearby routed output, moving it to the
-> > > > first reachable site can force the downstream cell to move as well.
+> > > > Favor the old site when the sink drives a nearby routed output.
+> > > > On a retry, check for routed loads near both the original sink site
+> > > > and its current position. This preserves the original preference
+> > > > while accounting for short branches built during the first attempt.
+> > > > During Moving destinations, also use a preferred site when at
+> > > > least two connected inputs come from outside the moving cluster.
+> > > > Count the connected inputs of each of their drivers, ignoring
+> > > > distributed signals throughout. Aim at the driver with the most
+> > > > connected inputs only if it has more than the sink itself. Otherwise
+> > > > aim at the old sink site. This helps keep upstream routes intact.
 > > > > If every start in the Forward trace is more than twice the direction
-> > > > switch distance from the old site, first try to reduce the Manhattan
+> > > > switch distance from the preferred site, first try to reduce the Manhattan
 > > > > distance to that site by at least half. Measure from the closest start.
 > > > > Use the initial placement state budget for this trace and the usual
 > > > > packing and Grounding checks. If it fails, restore the full placement
@@ -1822,6 +1856,11 @@ proof continues the same reverse search with its remaining work.
 > > > For a trunk, allow 4,000 states each for free and occupied paths after
 > > > the forward and mapped Takeoff checks. For a Fanout, allow 16,384
 > > > states for free paths and normally 8,000 for occupied paths.
+> > > During the pass that holds neighboring cells in place, use the held
+> > > endpoint limit of 32,768 forward states for the final Fanout retry.
+> > > This leaves time for another placement or for moving the sink in
+> > > the recursive pass. A retry after sink relocation fails still uses
+> > > the ordinary connection search.
 > > >
 > > > > ##### First and subsequent rebuilt siblings
 > > > >
@@ -2689,12 +2728,13 @@ LOCAL-only pass-through edges have no SRC to mark.
 > > of their Tile coordinates. Count each input once and exclude distributed
 > > sources. The old driver position remains the heading for fewer inputs.
 > > Keep the existing Takeoff probes at the live driver. When using the
-> > average for direction, also track the rectangle containing all those
-> > input sources and the sink Crossbar. Try placements in that rectangle
-> > with five Tiles of margin first. Skip this preference for a driver
-> > feeding an enclosing move. Its other sinks can lie outside that
-> > rectangle. If the first pass skips sites and cannot
-> > connect, the existing retry can use the remaining work to try farther
+> > average for direction and the original endpoints are within five Tiles,
+> > first try sites inside the rectangle containing the input sources and
+> > sink Crossbar, with five Tiles of margin. For longer connections, keep
+> > the first reachable site eligible even outside that rectangle. Also
+> > skip this preference for a driver feeding an enclosing move. Its other
+> > sinks can lie outside the rectangle. If the first pass skips sites and
+> > cannot connect, the retry can use the remaining work to try farther
 > > sites. Neither the direction nor the rectangle proves routability.
 > > Moving still has to reconnect the inputs before accepting the site.
 > >
@@ -2732,8 +2772,13 @@ LOCAL-only pass-through edges have no SRC to mark.
 > has a completed route or a free Grounding in the local search table.
 > Otherwise try the backward driver placement search first. A longer
 > JOINT chain or a replacement may still work, so the check only chooses
-> the search direction. When extending the existing tree, keep the
-> driver in place and reconnect the feedback and other
+> the search direction. When a return connection still needs routing
+> in Moving Trunks, rank branch points by distance to the feedback
+> receiver. Keep the retained prefix ahead of sibling branches. This
+> lets a new sink reach the driver even when the tree extends far
+> from it. With completed feedback, continue ranking by distance to
+> the old sink. When extending the existing tree, keep the driver
+> in place and reconnect the feedback and other
 > affected connections before returning. If a forward trace installs a sink
 > but needs a neighbor to move, restart that trace from the original heading
 > with child moves enabled. Extend the same tree on both passes. Starting

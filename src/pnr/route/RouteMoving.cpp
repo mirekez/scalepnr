@@ -7113,14 +7113,41 @@ bool RouteDesign::sinkMoving(
         // forms. Outputs confined to the moving cluster do not require a fabric
         // takeoff.
         bool has_nearby_output = false;
+        size_t connected_inputs = 0;
+        size_t most_upstream_inputs = 0;
+        Coord upstream_site = search_origin.first;
         for (const RouteTask &other : candidate_route_tasks)
         {
+            // Keep the heading of a forward trunk restart. During destination moves,
+            // count completed inputs that would have to follow the sink.
+            if (route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && other.from &&
+                !moved_endpoint(other.from) && moved_endpoint(other.to) && other.net &&
+                !other.net->distributed_source && routeTaskIsComplete(other))
+            {
+                ++connected_inputs;
+                auto *owner = movingSourcePlacementOwner(other.from);
+                if (owner && owner->tile.peer)
+                {
+                    size_t upstream_inputs = 0;
+                    for (const auto &input : movingInputTasks(*owner))
+                        if (input.net && !input.net->distributed_source && routeTaskIsComplete(input))
+                            ++upstream_inputs;
+                    if (upstream_inputs > most_upstream_inputs)
+                    {
+                        most_upstream_inputs = upstream_inputs;
+                        upstream_site = owner->coord;
+                    }
+                }
+            }
             if (moved_endpoint(other.from) && !moved_endpoint(other.to) &&
                 (!other.net || !other.net->void_net))
             {
                 add_external_output(other.from, other.from_port);
+                // Preserve both the original nearby loads and short branches connected during a previous attempt.
                 if (!has_nearby_output && other.to && other.to->tile.peer &&
-                    withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                    (withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                     (old_coord != search_origin.first &&
+                      withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))))
                     has_nearby_output = routeTaskIsComplete(other);
             }
         }
@@ -7716,6 +7743,15 @@ bool RouteDesign::sinkMoving(
         {
             if (anchors.size() - first < 2)
                 return;
+            // A sink that drives its own source must also reach that source on the return path.
+            Coord branch_target = search_origin.first;
+            if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer && route_task.from)
+                for (const RouteTask &input : movingInputTasks(*route_task.from))
+                    if (moved_endpoint(input.from) && !routeTaskIsComplete(input))
+                    {
+                        branch_target = trigger_driver->coord;
+                        break;
+                    }
             struct Branch
             {
                 RouteStartNodes::value_type start;
@@ -7729,7 +7765,7 @@ bool RouteDesign::sinkMoving(
             std::ranges::stable_sort(ranked, {}, [&](const Branch &entry)
             {
                 const auto *tile = std::get<0>(entry.start);
-                return std::pair{!entry.retains_trigger, routeDistance(tile->coord, search_origin.first)};
+                return std::pair{!entry.retains_trigger, routeDistance(tile->coord, branch_target)};
             });
             for (size_t i = 0; i < ranked.size(); ++i)
             {
@@ -7738,7 +7774,7 @@ bool RouteDesign::sinkMoving(
                 anchor_retains_trigger[first + i] = ranked[i].retains_trigger;
             }
         };
-        // Try nearby branches first within the trigger's retained prefix and the sibling starts.
+        // Rank starts by distance to the feedback receiver or the old sink, keeping the retained prefix first.
         // Called after collecting indexed branches and after finding additional unindexed branches.
         // Each start must move with its own prefix and ownership flag, which masks cannot reorder together.
 
@@ -8628,10 +8664,13 @@ bool RouteDesign::sinkMoving(
                          resource.coord.y == forced_move_y));
             };
 
+            // Shift the heading only when a single driver has more routed inputs at risk than the sink.
+            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
+                ? upstream_site : search_origin.first;
             int preferred_distance = 0;
             docking.placement_allowed = [&](Tile &route_tile)
             {
-                if (preferred_distance && routeDistance(route_tile.coord, search_origin.first) > preferred_distance)
+                if (preferred_distance && routeDistance(route_tile.coord, preferred_site) > preferred_distance)
                     return false;
                 if (fixed_sink)
                     return std::ranges::find(fixed_targets, &route_tile) != fixed_targets.end();
@@ -8643,7 +8682,7 @@ bool RouteDesign::sinkMoving(
                         return true;
                 return false;
             };
-            // Check proximity to the original site during the first trace, then check packing at any reachable site.
+            // Check proximity to the preferred site during the first trace, then check packing at any reachable site.
             // Called by the Forward placement trace through RouteEndpoints::canPlaceIn().
             // Each attached resource has a separate packing preview and placement constraints.
 
@@ -8730,17 +8769,18 @@ bool RouteDesign::sinkMoving(
                 size_t immediate_work = 0;
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
-                // to the old site. If that fails, keep every ordinary placement eligible.
-                if (has_nearby_output && !fixed_sink && !replaying && !rejected_placements && first < starts.size())
+                // to the preferred site. If that fails, keep every ordinary placement eligible.
+                if ((has_nearby_output || connected_inputs > 1) && !fixed_sink &&
+                    !replaying && !rejected_placements && first < starts.size())
                 {
                     int nearest = std::numeric_limits<int>::max();
                     for (size_t i = first; i < starts.size(); ++i)
-                        nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, search_origin.first));
+                        nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, preferred_site));
                     if (nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
                     {
                         preferred_distance = nearest / 2;
                         docking.inspect_ineligible_arrivals = false;
-                        nearby = run(hop_limit, aim, initial_moving_placement_states);
+                        nearby = run(hop_limit, preferred_site, initial_moving_placement_states);
                         docking.inspect_ineligible_arrivals = true;
                         preferred_distance = 0;
                         if (nearby.success || nearby.cancelled)
@@ -11473,9 +11513,12 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         }
         if (needs_child_moves)
         {
-            if (probe == MovingForwardProbe::before_endpoint_relocation &&
-                route_preemption_enabled && reconnectPlacedConnection(output, MovingForwardProbe::normal,
-                                                                      &failure, needs_child_moves))
+            // This pass holds the output sink in place. Use the held endpoint
+            // allowance for its last Fanout attempt so the enclosing move can
+            // still try another placement or reconnect with its neighbors free.
+            if (probe == MovingForwardProbe::before_endpoint_relocation && route_preemption_enabled &&
+                reconnectPlacedConnection(output, MovingForwardProbe::protected_endpoint,
+                                          &failure, needs_child_moves))
             {
                 ++index;
                 continue;
@@ -11949,6 +11992,8 @@ bool RouteDesign::routeWithDriverMoving(
                     int farthest = 0;
                     bool any_nearby = false;
                     bool all_nearby = true;
+                    bool has_feedback = false;
+                    bool all_routed_sources = true;
                 };
                 const Coord driver_at = task.from->tile->coord;
                 const Coord sink_at = task.to->tile->coord;
@@ -11960,10 +12005,15 @@ bool RouteDesign::routeWithDriverMoving(
                     {
                         if (!input.net || input.net->distributed_source)
                             continue;
-                        cost.complete += routeTaskIsComplete(input);
+                        const bool complete = routeTaskIsComplete(input);
+                        cost.complete += complete;
+                        cost.has_feedback |= input.from == task.to;
                         if (input.to == task.to && input.to_port == task.to_port)
                             continue;
                         ++cost.other;
+                        if (cost.all_routed_sources && (!input.from ||
+                            !sourceTreeHasCompleteExit(*input.from, input.from_port)))
+                            cost.all_routed_sources = false;
                         const bool placed = input.from && input.from->tile.peer;
                         // An unknown source cannot establish that the sink is isolated.
                         const Coord at = placed ? input.from->tile->coord : sink_at;
@@ -12002,7 +12052,15 @@ bool RouteDesign::routeWithDriverMoving(
                 const bool distant_driver_input = !driver.complete && sink.other && driver.other >= sink.other &&
                     driver.any_nearby && !driver.all_nearby && withinSearchWindow(driver_at, sink_at, nearby) &&
                     driver.farthest > sink.farthest + routeDistance(driver_at, sink_at);
-                if (distant_driver_input ||
+                // Recognize feedback even before the return route exists.
+                // Compare the remaining inputs to keep the driver in place
+                // when the sink has fewer signals to reconnect.
+                const bool feedback = driver.has_feedback && !sink.complete && driver.other > sink.other + 1;
+                // Avoid dragging established input trees toward a distant sink with no connected inputs.
+                const bool shared_inputs = !driver.complete && !sink.complete && driver.other >= 2 &&
+                    driver.all_routed_sources && !sink.all_routed_sources &&
+                    !withinSearchWindow(driver_at, sink_at, 2 * nearby);
+                if (feedback || distant_driver_input || shared_inputs ||
                     (driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
                     (!driver.complete && !sink.complete && driver.other > sink.other &&
                      (nearby_inputs || isolated_sink || single_input_same_tile)))
@@ -12895,6 +12953,7 @@ bool RouteDesign::driverMoving(
         }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
         bool leave_grounding = false;
+        bool deferred_input_cuts = false;
         bool finished_reached_driver = false;
         bool leased_retraced_path = false;
         RouteSearchBudget::NodeProbeTimer scan_timer;
@@ -13406,7 +13465,10 @@ bool RouteDesign::driverMoving(
                         source_hint = {static_cast<int>(total_x / drivers), static_cast<int>(total_y / drivers)};
                     // A driver supplying an enclosing move can have other sinks to restore.
                     // The current input and sink rectangle omits those branches.
-                    if (drivers < 2 || moving_input_cells.contains(movingPlacementTarget(task.to)))
+                    // Keep a short connection close to its input sources. On a long
+                    // trace an outlying site can be the first usable Takeoff.
+                    if (drivers < 2 || moving_input_cells.contains(movingPlacementTarget(task.to)) ||
+                        !withinSearchWindow(trace_origin, task.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                         input_bounds.reset();
                 }
             }
@@ -13849,12 +13911,15 @@ bool RouteDesign::driverMoving(
                             used[CB_NODE_JOINT] = takeoff_joints;
                             used[CB_NODE_SRC].setBit(src);
                             bool skipped_transit = false;
+                            const bool try_sink_first = can_move_sink && sink_move.members.empty() &&
+                                sink_move.forward == TrunkSinkMove::ForwardAttempt::available;
                             if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
                                                           route_tile, &used, nullptr, {}, {}, nullptr, false,
-                                                          allow_input_cuts ? nullptr : &skipped_transit,
+                                                          allow_input_cuts && !try_sink_first ? nullptr : &skipped_transit,
                                                           &candidate_pos.refusal))
                             {
-                                skipped_input_cuts |= skipped_transit;
+                                deferred_input_cuts |= try_sink_first && skipped_transit;
+                                skipped_input_cuts |= !try_sink_first && skipped_transit;
                                 last_probe_failure = "candidate inputs cannot ground together";
                                 continue;
                             }
@@ -15149,6 +15214,16 @@ bool RouteDesign::driverMoving(
             return true;
         placement_fragments = backward_route.fragments.size();
         placement_hops = movingTraceHops(backward_route.fragments);
+        // Before relocating a driver onto other nets' transit routes, try a
+        // forward placement from its existing output. If that fails, the same
+        // call retries this backward search with input replacement enabled.
+        if (deferred_input_cuts && can_move_sink && sink_move.members.empty() &&
+            sink_move.forward == TrunkSinkMove::ForwardAttempt::available &&
+            !backward_route.success && !stop_backward())
+        {
+            sink_move.forward = TrunkSinkMove::ForwardAttempt::requested;
+            return false;
+        }
         if (can_move_sink && !rejected_grounding_scan_exhausted && !backward_route.success &&
             !stop_backward() &&
             moveTrunkSink(*this, task, sink_move))

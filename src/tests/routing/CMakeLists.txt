@@ -354,6 +354,15 @@ set(routing_engine_cases
     8.169_moving_relocates_single_input_sink_on_shared_tile
     8.170_moving_preserves_distant_input_of_nearby_driver
     8.171_moving_bounds_driver_sites_by_its_input_sources
+    8.172_moving_checks_packed_driver_grounding_before_relocation
+    8.173_moving_bounds_fanout_retries_while_holding_neighbors
+    8.174_moving_preserves_branches_when_closing_feedback
+    8.175_moving_preserves_connected_input_of_displaced_sink
+    8.176_moving_ranks_branches_for_unrouted_feedback
+    8.177_moving_preserves_trees_feeding_a_distant_driver
+    8.178_moving_detects_unrouted_feedback_on_a_packed_driver
+    8.179_moving_preserves_driver_with_multiple_routed_inputs
+    8.180_moving_restarts_near_the_original_output_loads
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -379,6 +388,15 @@ set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TI
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.180_moving_restarts_near_the_original_output_loads PROPERTIES TIMEOUT 90)
+set_tests_properties(8.179_moving_preserves_driver_with_multiple_routed_inputs PROPERTIES TIMEOUT 90)
+set_tests_properties(8.178_moving_detects_unrouted_feedback_on_a_packed_driver PROPERTIES TIMEOUT 90)
+set_tests_properties(8.177_moving_preserves_trees_feeding_a_distant_driver PROPERTIES TIMEOUT 90)
+set_tests_properties(8.176_moving_ranks_branches_for_unrouted_feedback PROPERTIES TIMEOUT 90)
+set_tests_properties(8.175_moving_preserves_connected_input_of_displaced_sink PROPERTIES TIMEOUT 90)
+set_tests_properties(8.174_moving_preserves_branches_when_closing_feedback PROPERTIES TIMEOUT 90)
+set_tests_properties(8.173_moving_bounds_fanout_retries_while_holding_neighbors PROPERTIES TIMEOUT 90)
+set_tests_properties(8.172_moving_checks_packed_driver_grounding_before_relocation PROPERTIES TIMEOUT 90)
 set_tests_properties(8.171_moving_bounds_driver_sites_by_its_input_sources PROPERTIES TIMEOUT 90)
 set_tests_properties(8.170_moving_preserves_distant_input_of_nearby_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.169_moving_relocates_single_input_sink_on_shared_tile PROPERTIES TIMEOUT 90)

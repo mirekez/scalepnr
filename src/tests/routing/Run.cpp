@@ -361,6 +361,15 @@ void case8168();
 void case8169();
 void case8170();
 void case8171();
+void case8172();
+void case8173();
+void case8174();
+void case8175();
+void case8176();
+void case8177();
+void case8178();
+void case8179();
+void case8180();
 void case91();
 void case92();
 void case101();
@@ -736,6 +745,15 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.169_moving_relocates_single_input_sink_on_shared_tile", case8169},
         Test{"8.170_moving_preserves_distant_input_of_nearby_driver", case8170},
         Test{"8.171_moving_bounds_driver_sites_by_its_input_sources", case8171},
+        Test{"8.172_moving_checks_packed_driver_grounding_before_relocation", case8172},
+        Test{"8.173_moving_bounds_fanout_retries_while_holding_neighbors", case8173},
+        Test{"8.174_moving_preserves_branches_when_closing_feedback", case8174},
+        Test{"8.175_moving_preserves_connected_input_of_displaced_sink", case8175},
+        Test{"8.176_moving_ranks_branches_for_unrouted_feedback", case8176},
+        Test{"8.177_moving_preserves_trees_feeding_a_distant_driver", case8177},
+        Test{"8.178_moving_detects_unrouted_feedback_on_a_packed_driver", case8178},
+        Test{"8.179_moving_preserves_driver_with_multiple_routed_inputs", case8179},
+        Test{"8.180_moving_restarts_near_the_original_output_loads", case8180},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
