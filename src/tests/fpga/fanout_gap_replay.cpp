@@ -52,7 +52,7 @@ bool same(Coord a, Coord b) { return a.x == b.x && a.y == b.y; }
 
 // Numeric replay of the two-state failed repair recorded in Example 1.
 // Preserve the victim's six paths, cut boundaries, outgoing choices and busy
-// landings. All textual names are synthetic. Unrelated owner routes outside
+// anchors. All textual names are synthetic. Unrelated owner routes outside
 // this frontier are short synthetic paths, not a copy of the complete chip.
 // In particular, busy bits are NEVER installed without route owners.
 struct Signal {
@@ -289,7 +289,7 @@ struct Fixture {
         if (w.jump >= 0) t.cb.src_busy.nodes.setBit(w.jump);
         if (w.joint >= 0) t.cb.joint_busy.nodes.setBit(w.joint);
         if (w.joint2 >= 0) t.cb.joint_busy.nodes.setBit(w.joint2);
-        if (w.owns_landing) tile(w.to).cb.dst_busy.nodes.setBit(w.dst);
+        if (w.owns_anchor) tile(w.to).cb.dst_busy.nodes.setBit(w.dst);
       }
     }
     sink.wires.push_back(std::move(r));
@@ -353,7 +353,7 @@ struct Fixture {
     r.push_back(edge({11,28},{11,27},3616,247,241));
     r.push_back(edge({11,27},{15,27},241,1024,1024));
     r.push_back(edge({15,27},{15,29},1024,64,64));
-    // This sibling transits the landing that the last preemption needs.
+    // This sibling transits the anchor that the last preemption needs.
     r.push_back(edge({15,29},{15,30},64,3450,3450));
     terminal(r,{15,30},3450,121); install(162539,std::move(r));
     r=prefix(1,6);
@@ -432,7 +432,7 @@ struct Fixture {
           out << w.type << ' ' << w.from.x << ' ' << w.from.y << ' ' << w.to.x << ' '
               << w.to.y << ' ' << w.local << ' ' << w.jump << ' ' << w.dst << ' '
               << w.pos << ' ' << w.joint << ' ' << w.joint2 << ' ' << w.shared << ' '
-              << w.owns_dst << ' ' << w.owns_landing << ' ' << w.from_node_type << ' '
+              << w.owns_dst << ' ' << w.owns_anchor << ' ' << w.from_node_type << ' '
               << w.from_node << ' ' << w.to_node_type << ' ' << w.to_node << '\n';
       }
     }
@@ -441,7 +441,7 @@ struct Fixture {
 };
 
 // Snapshot the independent signals so a managed GAP failure can be audited after same-source release.
-// Called by the failed GAP replay and the Takeoff and Grounding policy fixtures.
+// Called by the failed GAP replay and the Takeoff and Landing policy fixtures.
 static std::string independentRoutes(Fixture &fixture, const rtl::Net &victim)
 {
     std::ostringstream out;
@@ -457,8 +457,8 @@ static auto retainedFragmentFields(const Wire &wire)
     return std::tie(wire.type, wire.from, wire.to, wire.local, wire.pos, wire.jump,
                     wire.route_jump, wire.dst, wire.joint, wire.joint2,
                     wire.from_node_type, wire.from_node, wire.to_node_type, wire.to_node,
-                    wire.shared, wire.owns_dst, wire.owns_landing, wire.owns_from,
-                    wire.landing_unrouted, pin.resource, pin.resource_node, pin.pin_dir,
+                    wire.shared, wire.owns_dst, wire.owns_anchor, wire.owns_from,
+                    wire.anchor_unrouted, pin.resource, pin.resource_node, pin.pin_dir,
                     pin.cell_type, pin.port);
 }
 // Compare the physical nodes and ownership of each preserved route fragment.
@@ -480,13 +480,13 @@ static auto capturedLeaseMasks(const Fixture &fixture)
 
 
 // Verify the first failed search preserves the captured route except for the oriented GAP boundaries.
-// Called by run_gap_grounding(), retained_suffix_node_cycle(), retained_suffix_tile_reentry(),
+// Called by run_gap_landing(), retained_suffix_node_cycle(), retained_suffix_tile_reentry(),
 // run_retained_suffix_replay(), gap_parent_work_regression(), gap_saturated_frontier_regression(),
 // fanout_retained_frontier_regression() and the typed shared GAP wrong-arrival control.
 
 
 // Check one exhausted Fanouts repair against the surviving branches and the retry queue.
-// Called by the captured GAP, window entry, remote Takeoff and long Grounding fixtures.
+// Called by the captured GAP, window entry, remote Takeoff and long Landing fixtures.
 // Each live sibling can have a different route and lease owner.
 
 
@@ -568,7 +568,7 @@ struct Reachability {
 // An optimistic, read-only upper bound for a wider repair. Start at the real
 // driver and allow ALL resources owned by that source to be reused, even if
 // that would require replacing retained segments. Ignore joint occupancy and
-// accept any arrival at the sink Tile without requiring Grounding. Thus a
+// accept any arrival at the sink Tile without requiring Landing. Thus a
 // negative result proves there is no free bypass in this synthetic topology;
 // a positive result alone does NOT prove a legal replacement route exists.
 Reachability source_reachability(Fixture &f) {
@@ -616,8 +616,8 @@ Reachability source_reachability(Fixture &f) {
 
 
 
-// Compare exact free Grounding with protected terminal ownership across three retained GAPs.
-// Called by fanout_gap_grounding_regression() for direct and two-JOINT controls.
+// Compare exact free Landing with protected terminal ownership across three retained GAPs.
+// Called by fanout_gap_landing_regression() for direct and two-JOINT controls.
 
 
 
@@ -693,7 +693,7 @@ void fanout_island_audit_regression() {
   };
   // Diagnostic-only corruption fixture: both claims have live objects, valid
   // indices and a lease. They still cannot be called VERIFIED: two drivers
-  // feed the same DST, just as after the captured island landing was lost.
+  // feed the same DST, just as after the captured island anchor was lost.
   require(audit().find("status=CONFLICTING_DRIVERS")!=std::string::npos,
           "BUG: congestion audit calls two different drivers on one node VERIFIED");
   two.routes[0].from=one.routes[0].from;
@@ -780,31 +780,31 @@ static void fixed_trace_stops_before_remote_takeoff()
     const auto before = f.state();
     require(!trace() && !complete && route.empty() && f.state() == before &&
                 router.route_stats.preempt_success == 0,
-            "fixed trace restarted beyond the Grounding window");
+            "fixed trace restarted beyond the Landing window");
     require(fpga::unrouteNetRoute(f.signal(9601).net, 0) && trace() && complete,
-            "free control could not reach the Grounding window from the same start");
+            "free control could not reach the Landing window from the same start");
     fpga::releaseRouteLeases(route);
     f.state();
 }
-// Check that the free control can backtrack from a dead leaf outside the Grounding window.
+// Check that the free control can backtrack from a dead leaf outside the Landing window.
 // Called by fanout_remote_takeoff_regression().
 
 
 
 
 // Compare bound and unbound audits, then reconnect to the exact retained input LOCAL.
-// Called by grounding_preemption in retained_audit mode.
+// Called by landing_preemption in retained_audit mode.
 
 
 // Check captured bounded GAP Repair against an independent sink witness and an explicit connection.
-// Called by grounding_preemption in retained_frontier and retained_frontier_capacity modes.
+// Called by landing_preemption in retained_frontier and retained_frontier_capacity modes.
 
 
 
 
 
 // Example 1's Moving timeout spent hundreds of seconds in GAP source searches.
-// The early free probe and the later Grounding fallback see identical leases:
+// The early free probe and the later Landing fallback see identical leases:
 // an exact-boundary search between them is read-only. Reproduce that ordering
 // with a long free corridor ending at a genuinely owned transit obstruction.
 // This isolates repeated work, rather than pretending to copy the whole chip.
@@ -872,15 +872,15 @@ static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
 
 
 // Check ancestry work in one bounded GAP search and verify path claims on Tile re-entry.
-// Called by grounding_preemption for fpga.gap_parent_work.
+// Called by landing_preemption for fpga.gap_parent_work.
 
 
-// Verify the GAP trace and profile while preserving the original Grounding.
+// Verify the GAP trace and profile while preserving the original Landing.
 // Called by repair_statistics_regression().
 
 
 // Match binding-scoped GAP counters and diagnostics to complete retained routes.
-// Called by the repair_statistics mode in grounding_preemption().
+// Called by the repair_statistics mode in landing_preemption().
 
 
 
@@ -903,21 +903,21 @@ static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
 // The second case requires genuine same-source reuse and its owner checks.
 
 
-// Check exact saturation and preserve normalized Grounding when no terminal path exists.
-// Called by grounding_preemption for fpga.gap_saturated_frontier.
+// Check exact saturation and preserve normalized Landing when no terminal path exists.
+// Called by landing_preemption for fpga.gap_saturated_frontier.
 
 
 
 // Measure owner queries and edge coverage across three busy-SRC topologies.
-// Called by grounding_preemption in busy_src_work and busy_src_work_reproduce modes.
+// Called by landing_preemption in busy_src_work and busy_src_work_reproduce modes.
 
 
-// Keep both physical landing proofs of a shared SRC regardless of registration order.
+// Keep both physical anchor proofs of a shared SRC regardless of registration order.
 // Called by typed_shared_gap_reuse_regression().
 
 
 // Check live same-source reuse across typed departures and refuse reuse from a different DST.
-// Called by the typed_shared_gap_reuse mode in grounding_preemption().
+// Called by the typed_shared_gap_reuse mode in landing_preemption().
 
 
 
@@ -934,7 +934,7 @@ enum class SinkGuard
 
 
 // Replay unavailable and exact bridges to a private mapped input and its replicas.
-// Called by the private Grounding regressions and recursively for the disconnected control.
+// Called by the private Landing regressions and recursively for the disconnected control.
 
 
 
@@ -954,7 +954,7 @@ enum class SinkGuard
 
 
 // Check cancellation and bounded GAP search against a captured cut with a synthetic frontier.
-// Called by grounding_preemption.cpp for fanout_gap_budget, fanout_gap_probe_budget and gap_failure_location.
+// Called by landing_preemption.cpp for fanout_gap_budget, fanout_gap_probe_budget and gap_failure_location.
 
 enum class GapReplayTopology
 {
@@ -984,7 +984,7 @@ void retired_local_pin_lease_regression(int mode) {
   f.node_pattern = "pattern_local_retirement";
   const Coord source{40,4}, middle{41,4}, sink{42,4};
   Route first{f.pin(source,144,true), f.edge(source,middle,144,10,11,0)};
-  first.back().owns_landing = true;
+  first.back().owns_anchor = true;
   f.terminal(first,middle,11,113);
   auto &terminal = f.install(8001,std::move(first));
   auto graph = [&](Coord a, int ak, int an, Coord b, int bk, int bn) {
@@ -1065,17 +1065,17 @@ void directional_deadend_destination_regression()
         f.device.rebuildIncomingDstMasks();
         auto &source = f.tile({0, 1});
         source.cb.src_deadend.nodes.setBit(10);
-        const bool destination_landing = mode != 0;
-        const Coord goal = destination_landing ? Coord{1, 1} : Coord{2, 1};
+        const bool destination_anchor = mode != 0;
+        const Coord goal = destination_anchor ? Coord{1, 1} : Coord{2, 1};
         require(pnr::TraceRouteForward::isDeadend(source, 10, goal) !=
-                    destination_landing,
-                "SRC destination exception chose the wrong landing");
+                    destination_anchor,
+                "SRC destination exception chose the wrong anchor");
         if (mode == 4)
             f.tile({4, 1}).cb_coord = {1, 1};
         pnr::RouteEndpoints docking;
         docking.local_terminal = [&](Tile &tile, int local, Route &terminal)
         {
-            if (tile.coord != goal || local != (destination_landing ? 91 : 90))
+            if (tile.coord != goal || local != (destination_anchor ? 91 : 90))
                 return false;
             terminal = {f.pin(goal, local, false)};
             return true;
@@ -1113,7 +1113,7 @@ void directional_deadend_destination_regression()
                 "incoming deadend");
     }
     // An ineligible intermediate Tile remains usable for an unmarked jump.
-    // A marked jump is admitted only when that very landing can host the sink.
+    // A marked jump is admitted only when that very anchor can host the sink.
     for (bool marked : {false, true})
     {
         for (bool place_in_middle : {false, true})
@@ -1188,7 +1188,7 @@ void backward_dst_deadends_regression()
     require(sink.cb.src_deadend.nodes == NodeMask{},
             "reverse exhaustion wrote the forward deadend mask");
     require(!pnr::TraceRouteBackward::isDeadend(sink, 21, {1, 1}, index),
-            "reverse destination landing was rejected");
+            "reverse destination anchor was rejected");
     pnr::BackwardTakeoffProbe probe =
         [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {

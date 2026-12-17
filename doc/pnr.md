@@ -107,7 +107,7 @@ measured before claiming a reduction in preemptions or successful completion.
   timing refinement, Sorting and Swapping preserve their placements. Moving
   can reopen a completed logic placement under the routing rules above.
 - `pnr_preserved` is not preemption protection: validated
-  Takeoff/Grounding may cut eligible transit from earlier runs and repair it
+  Takeoff/Landing may cut eligible transit from earlier runs and repair it
   within the current run. Infrastructure protection and endpoint protections
   still apply. All affected connections must be complete before the run succeeds.
   New fanouts may extend an existing source tree without rebuilding it.
@@ -119,7 +119,7 @@ measured before claiming a reduction in preemptions or successful completion.
   constant root, not merely a free input pin. Check live LOCAL/JOINT owners
   during previews and exact packing; allow sharing with routed constants of
   the same polarity, but not foreign routes. This is local reachability, not
-  ordinary incoming-DST demand or permission to preempt Grounding.
+  ordinary incoming-DST demand or permission to preempt Landing.
 
 ## Development plan and verification
 

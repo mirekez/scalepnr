@@ -14,9 +14,9 @@ Check that a fixed incumbent keeps its route when it has no free replacement.
 
 ## Checks
 
-- Refuse the requesting Grounding when replacement proof fails.
+- Refuse the requesting Landing when replacement proof fails.
 - Preserve the stable sibling and all resources it already holds.
-- Keep the incumbent’s Takeoff, transit and Grounding leases.
+- Keep the incumbent’s Takeoff, transit and Landing leases.
 - Keep the requester incomplete because the occupied route cannot be taken.
 - Check the recorded hard Moving Trunks failure after dispatch restores stage flags.
 - Keep all original cell coordinates.

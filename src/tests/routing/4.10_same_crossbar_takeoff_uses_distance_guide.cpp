@@ -18,7 +18,7 @@ void case410()
         const auto middle_exit = mesh.jump(dead_second, dead_third, second_arrival,
                                            third_arrival + lane, lane);
         const auto dead_exit = mesh.jump(dead_third, dead_fourth, third_arrival,
-                                         landing_node + lane, lane);
+                                         anchor_node + lane, lane);
         for (int arrival = 1; arrival < lanes; ++arrival)
         {
             mesh.arc(dead_first, CB_NODE_DST, first_arrival + arrival, CB_NODE_SRC, early_exit.jump);

@@ -59,7 +59,7 @@ struct CrossbarExit
 struct SearchJump
 {
     CrossbarExit exit;
-    fpga::Tile &landing;
+    fpga::Tile &anchor;
     int dst;
     const SearchJump *suffix;
 };
@@ -122,24 +122,24 @@ struct BackwardTerminalNode
     int node;
 };
 
-struct TypedGroundingPath
+struct TypedLandingPath
 {
     BackwardTerminalNode node;
-    const TypedGroundingPath *parent;
+    const TypedLandingPath *parent;
     size_t size = parent ? parent->size + 1 : 1;
 };
 
 // Limit the number of routing fragments in one complete backward STEP pass.
 struct BackwardRouteDepth
 {
-    using GroundingNode = std::tuple<const fpga::Tile *, fpga::CBNodeNameType, int>;
+    using LandingNode = std::tuple<const fpga::Tile *, fpga::CBNodeNameType, int>;
     size_t fragments;
     bool cutoff = false;
     RouteSearchBudget *budget = nullptr;
     bool first_pass = true;
-    bool grounding_bounds_ready = false;
-    bool grounding_excluded_by_overshoot = false;
-    absl::flat_hash_map<GroundingNode, size_t> distance_to_dst;
+    bool landing_bounds_ready = false;
+    bool landing_excluded_by_overshoot = false;
+    absl::flat_hash_map<LandingNode, size_t> distance_to_dst;
     absl::FunctionRef<bool(const fpga::Tile &, int)> ingress_has_work =
         +[](const fpga::Tile &, int) { return true; };
     absl::FunctionRef<bool(const fpga::Tile &, size_t)> within_driver_hops =
@@ -147,14 +147,14 @@ struct BackwardRouteDepth
 };
 
 // RouteEndpoints supplies the endpoint, lease and budget rules for the typed reverse search.
-struct TypedGroundingSearch
+struct TypedLandingSearch
 {
     fpga::Coord target;
     int radius;
     const BackwardResolveIndex *incoming;
-    absl::FunctionRef<SearchStep(const TypedGroundingPath &)> enter;
-    absl::FunctionRef<bool(const TypedGroundingPath &, const BackwardTerminalNode &)> available;
-    absl::FunctionRef<void(const TypedGroundingPath &)> exhausted;
+    absl::FunctionRef<SearchStep(const TypedLandingPath &)> enter;
+    absl::FunctionRef<bool(const TypedLandingPath &, const BackwardTerminalNode &)> available;
+    absl::FunctionRef<void(const TypedLandingPath &)> exhausted;
     bool count_root = true;
     bool forward = false;
     absl::FunctionRef<bool()> stopped = +[] { return false; };
@@ -176,7 +176,7 @@ struct CrossbarTraversal
         const fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
         absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit);
     // Visit typed predecessors inside one CB, stopping on the first acceptance.
-    // Called by RouteEndpoints::TerminalSearch::trace() and visitTypedGroundingEntries().
+    // Called by RouteEndpoints::TerminalSearch::trace() and visitTypedLandingEntries().
     // Each sparse row owns a distinct predecessor number to emit.
     static bool predecessors(
         const fpga::CBType &type, fpga::CBNodeNameType to_type, int to_node,
@@ -248,11 +248,11 @@ bool fastSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
 // Gather the DSTs with a free Crossbar path to one SRC using the caller's direction.
 // Called by reverse GAP searches and RouteRepair's forward candidate checks.
 NodeMask candidateDstsForSrc(fpga::Tile &tile, int src, bool ignore_reverse_joint_deadends = false);
-// Search every typed predecessor inside the Grounding window, including resolved LOCAL arcs.
+// Search every typed predecessor inside the Landing window, including resolved LOCAL arcs.
 // Called by RouteEndpoints and recursively by fastSearch().
-bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path);
+bool fastSearch(const TypedLandingSearch &search, const TypedLandingPath &path);
 // Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
-// Called by visitTypedGroundingPath() and TraceRouteBackward::next().
+// Called by visitTypedLandingPath() and TraceRouteBackward::next().
 void markJointDstDeadend(fpga::Tile &tile, int joint,
                         const BackwardResolveIndex *index, RouteSearchBudget *budget,
                         const NodeMask *reserved_joints = nullptr,
@@ -385,9 +385,9 @@ bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destinat
 struct RouteOvershoot
 {
     int tiles = route_overshoot_tiles;
-    bool *wider_landing_seen = nullptr;
+    bool *wider_anchor_seen = nullptr;
     std::optional<fpga::Coord> held_sink;
-    bool bound_local_grounding = false;
+    bool bound_local_landing = false;
 
     bool rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to, fpga::Coord target) const;
 };
@@ -478,7 +478,7 @@ inline bool sourceCandidateInPhase(bool leased, int phase)
 // A route starting at a destination reuses it only when a committed trunk already owns the bit.
 // Used in routing_test.cpp.
 //
-// A partial-route landing is unleased and must own it.
+// A partial-route anchor is unleased and must own it.
 inline bool routeStartReusesDestination(const fpga::CBState &state,
                                         bool branch_from_existing,
                                         bool start_from_dst, int dst)

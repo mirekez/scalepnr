@@ -34,13 +34,13 @@ void case718()
                                          output_local, input_local, 3);
     const auto foreign_bypass = mesh.line({foreign_source, {4, 6}, foreign_end},
                                            output_local, input_local, 4);
-    auto bad = mesh.jump(anchor, rejected, landing_node, landing_node, 6);
-    auto good = mesh.jump(anchor, selected, landing_node, landing_node, 7);
+    auto bad = mesh.jump(anchor, rejected, anchor_node, anchor_node, 6);
+    auto good = mesh.jump(anchor, selected, anchor_node, anchor_node, 7);
     bad.pos = good.pos = pnr::route_detail::ROUTE_POS_FORK;
     Route bad_terminal{bad};
-    mesh.ground(bad_terminal, rejected, landing_node);
+    mesh.ground(bad_terminal, rejected, anchor_node);
     Route expected{trunk[0], trunk[1], good};
-    mesh.ground(expected, selected, landing_node);
+    mesh.ground(expected, selected, anchor_node);
     Route new_sibling{mesh.pin(input_source, output_local, true),
                       mesh.jump(input_source, selected, output_local, repair_input, 1, true)};
     mesh.ground(new_sibling, selected, repair_input, secondary_local);
@@ -73,12 +73,12 @@ void case718()
     expectPath(mesh.route(sibling), new_sibling);
     expectPath(mesh.route(stable), trunk);
     expectPath(mesh.route(unrelated), foreign_bypass);
-    const auto grounded = findNetOwnersByNode(mesh.tile(selected), CB_NODE_DST, landing_node);
+    const auto grounded = findNetOwnersByNode(mesh.tile(selected), CB_NODE_DST, anchor_node);
     const auto bypass = findNetOwnersByNode(mesh.tile(foreign_source), CB_NODE_SRC, foreign_bypass[1].jump);
     require(grounded.size() == 1 && grounded.front().net == &signal &&
                 bypass.size() == 1 && bypass.front().net == &external &&
                 !mesh.tile(selected).cb.src_busy.nodes.testBit(foreign_path[2].jump),
-            "the synchronous bypass did not preserve the new Grounding and release the old transit");
+            "the synchronous bypass did not preserve the new Landing and release the old transit");
     require(router.pending_route_todo.empty(),
             "the completed foreign bypass left routing work queued");
     require(router.route_stats.preempt_success == 1,

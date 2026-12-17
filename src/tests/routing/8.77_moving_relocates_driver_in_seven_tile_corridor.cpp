@@ -9,11 +9,11 @@ void case877()
     using namespace pnr::route_detail;
     Mesh mesh(10, 10);
     constexpr Coord original_driver{9, 0}, relocated_driver{7, 1}, sink{9, 9};
-    constexpr Coord first_arrival{0, 4}, south_turn{0, 9}, grounding_approach{7, 9};
+    constexpr Coord first_arrival{0, 4}, south_turn{0, 9}, landing_approach{7, 9};
     auto request = connection(mesh, original_driver, sink);
     mesh.packable(relocated_driver);
     const auto expected = mesh.line(
-        {relocated_driver, first_arrival, south_turn, grounding_approach, sink});
+        {relocated_driver, first_arrival, south_turn, landing_approach, sink});
     mesh.finalize();
 
     auto &router = mesh.router;

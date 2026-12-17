@@ -57,7 +57,7 @@ void checkRecursiveInputs()
     m.audit();
 }
 
-// Reject a driver position where packing reserves a different input's only free Grounding JOINT.
+// Reject a driver position where packing reserves a different input's only free Landing JOINT.
 // Used by case82() to check the live reservations before Moving publishes a driver placement.
 void checkPackedInputReservations()
 {
@@ -181,8 +181,8 @@ void checkDisplacedDriverOutput()
     const auto displaced = mesh.task(net, driver, consumer);
     mesh.store(displaced, mesh.line({old, {3, 3}, sibling}));
     const auto trunk = mesh.line({selected, fork, sink});
-    Route branch{trunk[0], trunk[1], mesh.jump(fork, sibling, landing_node)};
-    mesh.ground(branch, sibling, landing_node);
+    Route branch{trunk[0], trunk[1], mesh.jump(fork, sibling, anchor_node)};
+    mesh.ground(branch, sibling, anchor_node);
     mesh.finalize();
 
     std::string reason;
@@ -330,7 +330,7 @@ void checkCurrentDriverThenRelocate()
 // Continue from a rejected current site to a reached replacement under one placement allowance.
 // Called by case82() to check the same continuation handles the placed and relocated driver.
 
-void checkFreeGroundingDuringInputPreemption()
+void checkFreeLandingDuringInputPreemption()
 {
     using namespace fpga;
     Mesh mesh;
@@ -370,8 +370,8 @@ void checkFreeGroundingDuringInputPreemption()
     const auto owner = mesh.task(owner_net, owner_driver, owner_sink);
     Route owner_route{mesh.pin(other_source, output_local, true),
                       mesh.jump(other_source, selected, output_local, optional_dst, 0, true),
-                      mesh.jump(selected, other_sink, optional_dst, landing_node, 0)};
-    mesh.ground(owner_route, other_sink, landing_node);
+                      mesh.jump(selected, other_sink, optional_dst, anchor_node, 0)};
+    mesh.ground(owner_route, other_sink, anchor_node);
     mesh.finalize();
     mesh.store(owner, owner_route);
 
@@ -388,7 +388,7 @@ void checkFreeGroundingDuringInputPreemption()
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Prove the required occupied Grounding while keeping the other input on a free arrival.
+// Prove the required occupied Landing while keeping the other input on a free arrival.
 // Called by case82() while checking incident routing for a relocated driver.
 
 } // namespace
@@ -400,7 +400,7 @@ void case82()
     checkRecursiveInputs();
     checkCurrentDriverThenRelocate();
     checkPackedInputReservations();
-    checkFreeGroundingDuringInputPreemption();
+    checkFreeLandingDuringInputPreemption();
     checkActiveFeedbackDriver(true);
     checkActiveFeedbackDriver(false);
     checkRetargetedSource();

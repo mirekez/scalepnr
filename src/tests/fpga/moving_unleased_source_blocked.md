@@ -10,7 +10,7 @@ Keep the output LOCAL as a reference to the driver pin.
 Use a reachable alternate sink if a valid prefix supplies its arrival.
 Vary the ownership, topology, placement and driver identity faults.
 Clear the direct output arc in the missing SRC lease case.
-Retain a claim to the missing DST in the landing lease case.
+Retain a claim to the missing DST in the anchor lease case.
 
 ## Checks
 

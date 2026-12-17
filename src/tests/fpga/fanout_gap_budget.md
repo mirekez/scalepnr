@@ -5,10 +5,10 @@ Close a retained GAP in the presence of a broad free dead-end frontier.
 ## Fixture
 
 - The raw cut ends at (5,6)/DST3537. Repair keeps (5,6)/SRC902.
-- Another net owns the original cut SRC and its physical landing.
+- Another net owns the original cut SRC and its physical anchor.
 - The fixture adds 256 distinct, resolved exits with no continuation.
 - The positive control adds one hop between the exact GAP boundaries.
-- The original Takeoff and two-JOINT Grounding stay in the fixture.
+- The original Takeoff and two-JOINT Landing stay in the fixture.
 
 ## Checks
 

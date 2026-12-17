@@ -28,12 +28,12 @@ void checkTransit(bool backward)
     mesh.arc(relay, CB_NODE_JOINT, required_joint, CB_NODE_LOCAL, input_local);
 
     Route expected{mesh.pin(source, output_local, true),
-                   mesh.jump(source, relay, output_local, landing_node, 0, true),
-                   mesh.jump(relay, exit, landing_node, landing_node, 0, false, bypass_joint),
-                   mesh.jump(exit, sink, landing_node)};
-    mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_JOINT, required_joint);
+                   mesh.jump(source, relay, output_local, anchor_node, 0, true),
+                   mesh.jump(relay, exit, anchor_node, anchor_node, 0, false, bypass_joint),
+                   mesh.jump(exit, sink, anchor_node)};
+    mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_JOINT, required_joint);
     mesh.arc(relay, CB_NODE_JOINT, required_joint, CB_NODE_SRC, expected[2].jump);
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
     tile.invalidatePlacementCaches();
     require(packedInputJointReservations(tile).testBit(required_joint) &&

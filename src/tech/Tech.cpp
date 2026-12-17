@@ -712,7 +712,7 @@ Json::Value wireToJson(const fpga::Wire& wire, const std::string& route_name)
     value["dst_wire"] = wire.dst_wire_name.str();
     value["shared"] = wire.shared;
     value["owns_dst"] = wire.owns_dst;
-    value["owns_landing"] = wire.owns_landing;
+    value["owns_anchor"] = wire.owns_anchor;
     value["annotation"] = wireAnnotation(wire);
     return value;
 }
@@ -1061,7 +1061,7 @@ fpga::Wire wireFromJson(const Json::Value& value)
     wire.dst_wire_name = value.get("dst_wire", "").asString();
     wire.shared = value.get("shared", false).asBool();
     wire.owns_dst = value.get("owns_dst", true).asBool();
-    wire.owns_landing = value.get("owns_landing", false).asBool();
+    wire.owns_anchor = value.get("owns_anchor", false).asBool();
     return wire;
 }
 
@@ -1141,7 +1141,7 @@ void restoreWireState(const fpga::Wire& wire)
         markJump(from->cb.joint_busy, wire.joint);
         markJump(from->cb.joint_busy, wire.joint2);
     }
-    if (to && wire.owns_landing && (wire.dst >= 0 || wire.jump >= 0)) {
+    if (to && wire.owns_anchor && (wire.dst >= 0 || wire.jump >= 0)) {
         markJump(to->cb.dst_busy, wire.dst >= 0 ? wire.dst : wire.jump);
     }
 }
@@ -1979,7 +1979,7 @@ void technology::readTechMap(std::string maptext, TechMap& map)
 // Used by the load_cb_spec and load_local_cb_spec commands.
 const char* technology::a7CBTechMapText()
 {
-    // Direction rules can end with a landing lane and its implicit row shift.
+    // Direction rules can end with a anchor lane and its implicit row shift.
     return "BEG=SRC;END=DST;_S0=_SA;_S3=_SD;_N3=_ND;_S1_=_SD_;_N1_=_ND_;BOUNCE=JOINTA;ALT=JOINTB\n"
            "WL=6:1,1,1,1:3,1;WR=6:1,1,1,1:0,-1;EL=2:1,1,1,1:3,1;ER=2:1,1,1,1:0,-1;"
            "NL=0:1,1,1,1;NR=0:1,1,1,1;SL=4:1,1,1,1;SR=4:1,1,1,1;"

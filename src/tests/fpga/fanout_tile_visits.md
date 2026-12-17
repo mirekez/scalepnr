@@ -13,15 +13,15 @@ visits, then Grounds through the third arrival at a distinct DST.
 The blocked control retains three visits before the free fourth exit.
 Both near and distant geometries use the same visit pattern.
 Each geometry also has a control with a legal detour from the parent.
-The near detour initially moves away from the sink and stays within the Grounding window.
+The near detour initially moves away from the sink and stays within the Landing window.
 
 ## Checks
 
 Use a small recursion allowance for the fourth-arrival and detour controls.
 The fourth arrival must leave its SRC and DST free in all blocked cases.
-Require completion when Grounding needs exactly the third arrival.
+Require completion when Landing needs exactly the third arrival.
 With the legal detour, the Fanout must complete and own the detour's exit
-and final landing at the sink.
+and final anchor at the sink.
 Audit every Tile for missing leases, orphan leases and stale registrations.
 
 ## History

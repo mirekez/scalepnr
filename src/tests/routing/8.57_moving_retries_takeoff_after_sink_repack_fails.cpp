@@ -17,11 +17,11 @@ void case857()
     auto incumbent = connection(mesh, incumbent_driver, incumbent_sink);
     mesh.line({original_driver, contested_arrival, sink});
     Route original{mesh.pin(incumbent_driver, output_local, true),
-                   mesh.jump(incumbent_driver, incumbent_relay, output_local, landing_node, 0, true),
-                   mesh.jump(incumbent_relay, original_driver, landing_node, retained_dst),
+                   mesh.jump(incumbent_driver, incumbent_relay, output_local, anchor_node, 0, true),
+                   mesh.jump(incumbent_relay, original_driver, anchor_node, retained_dst),
                    mesh.jump(original_driver, contested_arrival, retained_dst),
-                   mesh.jump(contested_arrival, incumbent_sink, landing_node)};
-    mesh.ground(original, incumbent_sink, landing_node);
+                   mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
+    mesh.ground(original, incumbent_sink, anchor_node);
     mesh.packable(relocated_driver);
     const auto alternate = mesh.line({relocated_driver, sink});
     mesh.finalize();

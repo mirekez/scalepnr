@@ -1,7 +1,7 @@
 # immediate_docking
 
-Verify that Basic can complete a five-hop connection by immediate Grounding.
-The source sits exactly on the Grounding window boundary.
+Verify that Basic can complete a five-hop connection by immediate Landing.
+The source sits exactly on the Landing window boundary.
 
 ## Fixture
 
@@ -27,4 +27,4 @@ Keep the radius boundary independent of incidental search budget use.
 
 ## History
 
-Isolate the immediate Grounding case from the dense arena.
+Isolate the immediate Landing case from the dense arena.

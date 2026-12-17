@@ -26,11 +26,11 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
     if (relocate)
     {
         mesh.packable(alternate);
-        expected = {trunk[0], trunk[1], mesh.jump(fork, alternate, landing_node)};
-        mesh.ground(expected, alternate, landing_node);
+        expected = {trunk[0], trunk[1], mesh.jump(fork, alternate, anchor_node)};
+        mesh.ground(expected, alternate, anchor_node);
         // Let the original LOCAL have a real predecessor outside this source tree.
-        Route isolated{mesh.jump({8, 7}, waiting_at, landing_node)};
-        mesh.ground(isolated, waiting_at, landing_node);
+        Route isolated{mesh.jump({8, 7}, waiting_at, anchor_node)};
+        mesh.ground(isolated, waiting_at, anchor_node);
     }
     else
         expected = mesh.line({source, waiting_at}, output_local, input_local, 1);
@@ -41,14 +41,14 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
         Coord{2, 6}, Coord{1, 6}, Coord{1, 7}, Coord{2, 7}, Coord{3, 7},
         Coord{4, 7}, Coord{5, 7}, Coord{6, 7},
     };
-    constexpr int alternate_landing = 33;
-    mesh.jump(fork, corridor.front(), landing_node);
-    mesh.jump(fork, corridor.front(), landing_node, alternate_landing, 1);
+    constexpr int alternate_anchor = 33;
+    mesh.jump(fork, corridor.front(), anchor_node);
+    mesh.jump(fork, corridor.front(), anchor_node, alternate_anchor, 1);
     for (size_t index = 1; index < corridor.size(); ++index)
-        for (int dst : {landing_node, alternate_landing})
+        for (int dst : {anchor_node, alternate_anchor})
         {
             mesh.jump(corridor[index - 1], corridor[index], dst);
-            mesh.jump(corridor[index - 1], corridor[index], dst, alternate_landing, 1);
+            mesh.jump(corridor[index - 1], corridor[index], dst, alternate_anchor, 1);
         }
     mesh.finalize();
     mesh.store(seed, trunk);
@@ -81,7 +81,7 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
 // Called by case721().
 // The corridor needs two wired departures per Tile to exceed the placed probe allowance.
 
-static void checkRetainedGroundingLimit()
+static void checkRetainedLandingLimit()
 {
     using namespace fpga;
     Mesh mesh;
@@ -98,8 +98,8 @@ static void checkRetainedGroundingLimit()
     const auto trunk = mesh.line({source, far_branch, {5, 1}, {6, 1},
                                  {7, 1}, {8, 1}, {9, 1}, {9, 2}, stable_at});
     const auto takeoff = mesh.line({source, driver_relay, sink}, output_local, input_local, 1);
-    mesh.jump(far_branch, branch_relay, landing_node);
-    Route later_branch{mesh.jump(branch_relay, sink, landing_node, 35, 2)};
+    mesh.jump(far_branch, branch_relay, anchor_node);
+    Route later_branch{mesh.jump(branch_relay, sink, anchor_node, 35, 2)};
     mesh.ground(later_branch, sink, 35, secondary_local);
 
     constexpr int first_arrival = 100, lanes = 12, decoy_dst = 70;
@@ -123,19 +123,19 @@ static void checkRetainedGroundingLimit()
     router.moving_stage = router.moving_trunks_stage = true;
     require(pnr::route_detail::traceMovingConnection(router, branch, true,
                 pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
-            "retained Grounding exhausted its allowance and skipped a free second Takeoff");
+            "retained Landing exhausted its allowance and skipped a free second Takeoff");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("CONNECTION_END phase=retained_tree") &&
                decision.contains("docking_left=0") && decision.contains("success=false");
-    }), "the retained trace did not exhaust its Grounding allowance before the driver probe");
-    // Match the event showing that the fallback was needed after the retained Grounding limit.
+    }), "the retained trace did not exhaust its Landing allowance before the driver probe");
+    // Match the event showing that the fallback was needed after the retained Landing limit.
     // Called by any_of() for each decision recorded during this route.
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(branch), takeoff);
     mesh.audit();
 }
-// Verify that failed retained Grounding leaves an independent search from the placed driver.
+// Verify that failed retained Landing leaves an independent search from the placed driver.
 // Called by case721().
 // Every corridor lane provides physical predecessor choices for the next Tile.
 
@@ -144,7 +144,7 @@ void case721()
     checkRetainedLimit(false);
     checkRetainedLimit(true);
     checkRetainedLimit(true, true);
-    checkRetainedGroundingLimit();
+    checkRetainedLandingLimit();
 }
 // Check that a long placed probe leaves work for Takeoff and for reopening an admitted sink.
 // Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.

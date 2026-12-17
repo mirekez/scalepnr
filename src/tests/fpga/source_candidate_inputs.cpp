@@ -61,7 +61,7 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
     edge(fallback,{0,0},141,300,800,true); terminal({0,0},800,87);
     edge({6,0},fallback,169,900,700,true); terminal(fallback,700,63);
 
-    // Retain eight genuine prefix landings for the control input, matching the
+    // Retain eight genuine prefix anchors for the control input, matching the
     // failed proof's tree shape. The private old terminal must be replaced.
     std::vector<fpga::Coord> path{{6,0},{6,1},{5,1},{4,1},{3,1},{2,1},{1,1},{0,1},{7,0}};
     // The resolved-link case needs a real occupied ordinary input approach,
@@ -397,7 +397,7 @@ void moving_source_candidate_input_work_regression(bool output_conflict) {
 
 
 // Check physical LOCAL reachability, ownership, and replay from the original driver.
-// Called by grounding_preemption for fpga.source_resolved_local.
+// Called by landing_preemption for fpga.source_resolved_local.
 
 
 
@@ -473,7 +473,7 @@ void moving_source_generic_relocation_regression() {
       require(output && control,"whole-task relocation left an unfinished output or control input");
     }
     f.audit();
-    require(f.tile({7,2}).cb.dst_busy.nodes==NodeMask{},"failed Takeoff search leaked its dead landing");
+    require(f.tile({7,2}).cb.dst_busy.nodes==NodeMask{},"failed Takeoff search leaked its dead anchor");
   }
 }
 
@@ -557,16 +557,16 @@ void moving_destination_promoted_source_regression() {
     }
     require(!router.moving_trunks_stage && router.moving_focus_inst==saved_focus,
         "promoted source routing leaked Source-stage or placement focus state");
-    require(f.tile({7,2}).cb.dst_busy.nodes==NodeMask{},"disconnected source exit leaked its landing");
+    require(f.tile({7,2}).cb.dst_busy.nodes==NodeMask{},"disconnected source exit leaked its anchor");
     f.audit();
   }
 }
 
 void moving_source_candidate_input_depth_regression() {
   // The run-5 failure rejected every placement at CE despite finding eight
-  // retained control-tree landings. Both placement growth and input repair
+  // retained control-tree anchors. Both placement growth and input repair
   // used the same ten-hop bound. Isolate that hypothesis: Q has a one-hop
-  // solution, but CE needs twelve hops from a retained landing. This is a
+  // solution, but CE needs twelve hops from a retained anchor. This is a
   // known feasible coupled placement, not a captured bypass in the real run.
   SourceInputFixture f(false);
   auto &router=f.tech.route;
@@ -605,11 +605,11 @@ void moving_source_candidate_input_depth_regression() {
   const size_t sibling_binding=fpga::attachNetRoute(*f.enable,*sibling,0,f.control,sibling,
       "O","CE",ce.makeNetName());
   fpga::registerNetRouteTiles(*f.enable,sibling->wires[0],sibling_binding);
-  pnr::RouteLandingOffsets anchors;
+  pnr::RouteAnchorOffsets anchors;
   for(const auto &w:sibling->wires.front())
     if(w.type==fpga::Wire::WIRE_CROSSBAR && w.dst>=0)
       anchors.try_emplace(std::pair{&f.tile(w.to), w.dst}, anchors.size() + 1);
-  require(anchors.size()==8,"fixture lost the eight real control-tree landings");
+  require(anchors.size()==8,"fixture lost the eight real control-tree anchors");
   auto index=router.backwardResolveIndex({1,0},16);
   auto probe=[&](fpga::Tile &tile,int src,pnr::BackwardTakeoffChoice &choice) {
     return router.routeInputSourceTry(*f.control,"O",tile,src,choice);
@@ -645,7 +645,7 @@ void moving_source_candidate_input_depth_regression() {
   f.audit();
 }
 // Verify that a one-hop Q route can finish with a twelve-hop retained CE connection.
-// Called by grounding_preemption in source_candidate_input_depth mode.
+// Called by landing_preemption in source_candidate_input_depth mode.
 
 void moving_fixed_sink_task_relocation_regression() {
   // The 50K run moved a register to repair its input, then hard-failed on its
@@ -716,11 +716,11 @@ void moving_fixed_sink_task_relocation_regression() {
               "routing escaped its scope or ignored cancellation");
     }
     // The old chunk remains fixed; neither failed probes nor a successful move
-    // may leak a lease on the disconnected output landing.
+    // may leak a lease on the disconnected output anchor.
     require(f.sink->tile.peer == &f.tile({0,0}) && f.sink->outline.fixed &&
             f.sink->pnr_completed && !router.moving_trunks_stage &&
             f.tile({7,2}).cb.dst_busy.nodes == NodeMask{},
-            "routing changed the frozen sink, stage, or disconnected landing");
+            "routing changed the frozen sink, stage, or disconnected anchor");
     f.audit();
   }
 }
@@ -755,7 +755,7 @@ void moving_fixed_sink_source_relocation_regression() {
     std::vector<fpga::Wire> old_route{SourceInputFixture::pin({7,0},141,true),
         f.edge({7,0},{7,2},141,64,64,true),f.terminal({7,2},64,87),
         SourceInputFixture::pin({7,2},87,false)};
-    // Once the required fanout reaches its fixed sink, its landing also
+    // Once the required fanout reaches its fixed sink, its anchor also
     // supplies the replacement branch for the displaced completed sibling.
     f.edge({0,0},{7,2},800,65,65); f.terminal({7,2},65,87);
     for(auto &cb:f.device.cb_types) cb.rebuildOutgoingSrcs();
@@ -807,7 +807,7 @@ void moving_fixed_sink_source_relocation_regression() {
 // Used by source_disconnected_control in both topology modes.
 void moving_source_disconnected_control_regression() {
   // The latest example stopped on a movable register whose CE tree had one
-  // complete sibling with six fabric landings, all outside the explored Q
+  // complete sibling with six fabric anchors, all outside the explored Q
   // destination region. Every candidate failed its free CE proof. This is a
   // minimization of that OBSERVED structure, not an imported real-device
   // bypass: the snapshot does not establish that such a bypass exists.
@@ -851,17 +851,17 @@ void moving_source_disconnected_control_regression() {
     const size_t binding=fpga::attachNetRoute(*f.enable,*sibling,0,f.control,sibling,
                                             "O","CE",input.makeNetName());
     fpga::registerNetRouteTiles(*f.enable,sibling->wires[0],binding);
-    pnr::RouteLandingOffsets landings;
+    pnr::RouteAnchorOffsets anchors;
     for(const auto &w:sibling->wires.front())
       if(w.type==fpga::Wire::WIRE_CROSSBAR && w.dst>=0)
-        landings.try_emplace(std::pair{&f.tile(w.to), w.dst}, landings.size() + 1);
-    require(landings.size()==6,"fixture does not match six retained CE landings");
+        anchors.try_emplace(std::pair{&f.tile(w.to), w.dst}, anchors.size() + 1);
+    require(anchors.size()==6,"fixture does not match six retained CE anchors");
     auto index=router.backwardResolveIndex({1,0},16);
     auto probe=[&](fpga::Tile &tile,int src,pnr::BackwardTakeoffChoice &choice) {
       return router.routeInputSourceTry(*f.control,"O",tile,src,choice);
     };
     const auto proof=pnr::routeBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
-        {6,0},16,probe,&index,{},nullptr,&landings,200);
+        {6,0},16,probe,&index,{},nullptr,&anchors,200);
     require(proof.success==open_control && !proof.expansion_limit_reached &&
         proof.remaining_frontier==0,"control proof disagrees with explicit connectivity");
     f.audit();
@@ -884,7 +884,7 @@ void moving_source_disconnected_control_regression() {
         throw;
       failed_after_cut = true;
     }
-    std::cout << "six-landing CE replay open=" << open_control << " complete=" << done
+    std::cout << "six-anchor CE replay open=" << open_control << " complete=" << done
               << " moved=" << moved << " reason=" << reason << '\n';
     require(done==open_control,
         "source mover disagrees with the known coupled solution: "+reason);
@@ -903,7 +903,7 @@ void moving_source_disconnected_control_regression() {
   }
 }
 // Check a relocated source with and without a path to its incident CE input.
-// Used by the source_disconnected_control case in grounding_preemption.
+// Used by the source_disconnected_control case in landing_preemption.
 
 void moving_source_timeout_diagnostics_regression() {
   // No sleep, shortened search budget, or altered clock is needed to check

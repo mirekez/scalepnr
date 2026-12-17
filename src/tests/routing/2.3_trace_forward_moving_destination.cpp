@@ -7,9 +7,9 @@
 namespace routing_engines
 {
 
-// Reach an alternate mapped Grounding Tile through a terminal-only jump.
+// Reach an alternate mapped Landing Tile through a terminal-only jump.
 // Used by case23() for a fixed sink with multiple mapped Crossbars.
-static void checkMarkedJumpToAlternateGrounding()
+static void checkMarkedJumpToAlternateLanding()
 {
     using namespace fpga;
     Mesh mesh;
@@ -34,10 +34,10 @@ static void checkMarkedJumpToAlternateGrounding()
     const auto traced = pnr::routeForwardToPlacement(
         {{&driver, output_local, CB_NODE_LOCAL}}, docking, 0, nullptr, {},
         preferred, nullptr, nullptr, {}, Engine::moving_destination);
-    require(traced.success, "learned transit mark blocked Grounding on the alternate mapped Crossbar");
+    require(traced.success, "learned transit mark blocked Landing on the alternate mapped Crossbar");
     expectPath(traced.fragments, expected);
     require(driver.cb.src_deadend.nodes.testBit(expected.front().jump),
-            "Grounding changed the learned transit mark");
+            "Landing changed the learned transit mark");
     mesh.audit();
 }
 
@@ -51,11 +51,11 @@ static void checkForwardDeadline()
     auto task = connection(mesh, source, sink);
     for (int x = 0; x < 9; ++x)
         for (int lane : {0, 1})
-            mesh.jump({x, 4}, {x + 1, 4}, x ? landing_node : output_local,
-                      landing_node, lane, x == 0);
+            mesh.jump({x, 4}, {x + 1, 4}, x ? anchor_node : output_local,
+                      anchor_node, lane, x == 0);
     mesh.jump(source, sink, secondary_local, 44, 2, true);
-    Route grounding;
-    mesh.ground(grounding, sink, 44);
+    Route landing;
+    mesh.ground(landing, sink, 44);
     mesh.finalize();
 
     size_t arrivals = 0;
@@ -68,7 +68,7 @@ static void checkForwardDeadline()
         }
         if (tile.coord != sink)
             return false;
-        terminal = grounding;
+        terminal = landing;
         return true;
     }};
     const std::function<bool()> stop = [&] { return mesh.router.routeStageSearchCancelled(); };
@@ -97,7 +97,7 @@ static void checkForwardDeadline()
 // Used by 2.3_trace_forward_moving_destination.
 void case23()
 {
-    checkMarkedJumpToAlternateGrounding();
+    checkMarkedJumpToAlternateLanding();
     checkForwardDeadline();
     Mesh m;
     const Coord branch{3, 3}, rejected{6, 3}, detour{5, 5}, selected{7, 5}, old{9, 3};
@@ -109,12 +109,12 @@ void case23()
     m.packable(selected);
 
     constexpr int selected_dst = 37;
-    const auto preferred = m.jump(branch, rejected, landing_node);
+    const auto preferred = m.jump(branch, rejected, anchor_node);
     const int occupied_exit = m.tile(rejected).cb.src_busy.nodes.firstSetBit();
     require(occupied_exit >= 0, "the rejected Crossbar needs an occupied exit");
-    m.arc(rejected, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_SRC, occupied_exit);
-    Route proposed{m.jump(branch, detour, landing_node),
-                   m.jump(detour, selected, landing_node, selected_dst)};
+    m.arc(rejected, fpga::CB_NODE_DST, anchor_node, fpga::CB_NODE_SRC, occupied_exit);
+    Route proposed{m.jump(branch, detour, anchor_node),
+                   m.jump(detour, selected, anchor_node, selected_dst)};
     m.ground(proposed, selected, selected_dst);
     require(preferred.jump > proposed.front().jump,
             "numeric SRC order must differ from the angle order");
@@ -137,7 +137,7 @@ void case23()
     const auto before = work(Engine::moving_destination);
     std::ostringstream decisions;
     const auto trace = pnr::routeForwardToPlacement(
-        {{&m.tile(branch), landing_node, fpga::CB_NODE_DST}}, placement,
+        {{&m.tile(branch), anchor_node, fpga::CB_NODE_DST}}, placement,
         0, &decisions, {}, old, nullptr, nullptr, {}, Engine::moving_destination);
     require(trace.success && trace.anchor == 0,
             "Moving destination trace did not complete from its retained anchor\n" + decisions.str());

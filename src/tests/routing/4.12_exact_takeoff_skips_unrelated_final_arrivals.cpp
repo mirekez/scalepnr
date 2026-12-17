@@ -10,17 +10,17 @@ void case412()
     Mesh mesh(12, 12);
     constexpr Coord driver{5, 5}, sink{5, 6};
     const auto expected = mesh.line({driver, {8, 5}, {8, 6}, sink});
-    constexpr std::array dead_landings{Coord{5, 6}, Coord{4, 6}};
+    constexpr std::array dead_anchors{Coord{5, 6}, Coord{4, 6}};
     constexpr int lanes = 13, first_arrival = 80, last_arrival = 110;
-    for (const auto landing : dead_landings)
+    for (const auto anchor : dead_anchors)
     {
-        const auto dead_end = landing + (landing - driver);
+        const auto dead_end = anchor + (anchor - driver);
         for (int lane = 0; lane < lanes; ++lane)
         {
-            mesh.jump(driver, landing, output_local, first_arrival + lane, lane, true);
-            const auto exit = mesh.jump(landing, dead_end, first_arrival, last_arrival + lane, lane);
+            mesh.jump(driver, anchor, output_local, first_arrival + lane, lane, true);
+            const auto exit = mesh.jump(anchor, dead_end, first_arrival, last_arrival + lane, lane);
             for (int arrival = 1; arrival < lanes; ++arrival)
-                mesh.arc(landing, CB_NODE_DST, first_arrival + arrival, CB_NODE_SRC, exit.jump);
+                mesh.arc(anchor, CB_NODE_DST, first_arrival + arrival, CB_NODE_SRC, exit.jump);
         }
     }
     mesh.finalize();
@@ -31,7 +31,7 @@ void case412()
     size_t direct_work_left = takeoff_allowance;
     Route direct_prefix;
     const bool joined = pnr::fastSearchToDirectTakeoffAnchor(
-        *fixed.tile, fixed.output_locals, mesh.tile(sink), landing_node, direct_prefix,
+        *fixed.tile, fixed.output_locals, mesh.tile(sink), anchor_node, direct_prefix,
         direct_work_left, nullptr, {}, index, {});
     require(!joined && direct_prefix.empty(), "the adjacent DST cannot be reached in one JUMP");
     require(direct_work_left == takeoff_allowance - 1,

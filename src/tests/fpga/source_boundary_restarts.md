@@ -15,7 +15,7 @@ Routing completes the requester's physical pins and chooses legal placement.
 Its control input remains connected to the fixed control driver.
 Releasing an owner frees the contested Tile's path.
 The retained driver DST has no route to the bypass, so GAP Repair must queue a restart.
-Its undisturbed Grounding keeps the same destination DST and LOCAL.
+Its undisturbed Landing keeps the same destination DST and LOCAL.
 Drain the queued owner through ordinary Moving Trunks and verify its replacement Takeoff.
 The dedicated bypass, released node, and preemption counter prove a cut.
 Unrelated routes retain their owners and resource leases.

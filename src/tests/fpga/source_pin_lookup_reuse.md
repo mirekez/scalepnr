@@ -17,7 +17,7 @@ Check that the lookup scope starts empty.
 Require the source connection and its CE input to complete.
 Verify the physical source and sink identities.
 Require a real cut through a registered transit owner.
-Verify each repaired bypass from the retained driver DST to the original Grounding.
+Verify each repaired bypass from the retained driver DST to the original Landing.
 Require all victims to be complete at return.
 Check that the replaced transit SRC was released.
 Require a single preview of the legal position and more pin lookup hits than misses.

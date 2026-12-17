@@ -15,9 +15,9 @@ void case13()
     auto task = m.task(net, driver, load);
     m.packable(moved);
     Route proposed{m.pin(moved, output_local, true),
-                   m.jump(moved, {6, 5}, output_local, landing_node, 0, true, 310),
-                   m.jump({6, 5}, sink, landing_node)};
-    m.ground(proposed, sink, landing_node);
+                   m.jump(moved, {6, 5}, output_local, anchor_node, 0, true, 310),
+                   m.jump({6, 5}, sink, anchor_node)};
+    m.ground(proposed, sink, anchor_node);
     m.finalize();
     std::string reason;
     const bool completed = m.router.moveUnfinishedTrunk(task, nullptr, &reason);

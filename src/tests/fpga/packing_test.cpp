@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-void incremental_grounding_packing_regression(bool snapshot_only);
+void incremental_landing_packing_regression(bool snapshot_only);
 void incremental_constant_packing_regression(bool snapshot_only);
 
 namespace {
@@ -2734,10 +2734,10 @@ int main(int argc, char** argv)
                 std::string(argv[1]) == "incremental_constant_snapshot");
             return 0;
         }
-        if (argc == 2 && (std::string(argv[1]) == "incremental_grounding_snapshot"
-                         || std::string(argv[1]) == "incremental_grounding_packing")) {
-            incremental_grounding_packing_regression(
-                std::string(argv[1]) == "incremental_grounding_snapshot");
+        if (argc == 2 && (std::string(argv[1]) == "incremental_landing_snapshot"
+                         || std::string(argv[1]) == "incremental_landing_packing")) {
+            incremental_landing_packing_regression(
+                std::string(argv[1]) == "incremental_landing_snapshot");
             return 0;
         }
         unassign_occupancy_matches_full_rebuild();

@@ -21,11 +21,11 @@ static void checkRemotePlacedProbe(bool from_retained, bool expect_disconnection
     const auto trunk_task = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({source, sibling});
     const auto expected = mesh.line({source, new_sink});
-    mesh.jump({24, 4}, old_sink, output_local, landing_node, 5, true);
-    mesh.arc(old_sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.jump({24, 4}, old_sink, output_local, anchor_node, 5, true);
+    mesh.arc(old_sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
 
     const Coord start = from_retained ? sibling : source;
-    const int start_node = from_retained ? landing_node : output_local;
+    const int start_node = from_retained ? anchor_node : output_local;
     const Coord entrance{5, start.y}, corridor_end{18, start.y};
     for (int lane = 0; lane < 9; ++lane)
     {
@@ -64,12 +64,12 @@ static void checkRemotePlacedProbe(bool from_retained, bool expect_disconnection
     require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed Fanout unexpectedly reached the isolated sink");
     const auto phase = expect_disconnection
-        ? "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding"
+        ? "CONNECTION_SKIP phase=source_exit reason=disconnected_landing"
         : from_retained ? "CONNECTION_END phase=retained_tree" : "CONNECTION_END phase=source_exit";
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains(phase);
-    }), "the placed probe used the wrong search phase for its Grounding result");
+    }), "the placed probe used the wrong search phase for its Landing result");
     // Check the retained search or the conclusive free-source skip before measuring work.
     // Called by any_of() for each recorded routing decision.
     require(work(Engine::moving_destination) - before <= initial_moving_placement_states + 40,

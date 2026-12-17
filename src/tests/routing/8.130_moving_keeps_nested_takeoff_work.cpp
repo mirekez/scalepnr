@@ -12,13 +12,13 @@ void case8130()
     const auto trunk = connection(mesh, driver, sibling);
     const auto trunk_path = mesh.line({driver, retained, sibling});
     Route expected{
-        mesh.jump(retained, turn, landing_node),
-        mesh.jump(turn, junction, landing_node),
-        mesh.jump(junction, inner, landing_node),
-        mesh.jump(inner, outer, landing_node),
-        mesh.jump(outer, sink, landing_node),
+        mesh.jump(retained, turn, anchor_node),
+        mesh.jump(turn, junction, anchor_node),
+        mesh.jump(junction, inner, anchor_node),
+        mesh.jump(inner, outer, anchor_node),
+        mesh.jump(outer, sink, anchor_node),
     };
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
 
     constexpr int disconnected = 60;
     mesh.jump({8, 6}, outer, disconnected, disconnected);
@@ -38,8 +38,8 @@ void case8130()
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     auto &sink_tile = mesh.tile(sink);
-    const auto ingress = pnr::RouteEndpoints::compactIngress(sink_tile, input_local, {landing_node, -1, -1});
-    const pnr::RouteLandingOffsets anchors{{{&mesh.tile(retained), landing_node}, 0}};
+    const auto ingress = pnr::RouteEndpoints::compactIngress(sink_tile, input_local, {anchor_node, -1, -1});
+    const pnr::RouteAnchorOffsets anchors{{{&mesh.tile(retained), anchor_node}, 0}};
     const pnr::RouteEndpoints endpoints;
     constexpr size_t allowance = 200;
     size_t work_left = allowance;
@@ -58,7 +58,7 @@ void case8130()
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Reach a free turn inside a remote Grounding branch with nested direct predecessors.
+// Reach a free turn inside a remote Landing branch with nested direct predecessors.
 // Called by runRoutingEngineRegression() for 8.130_moving_keeps_nested_takeoff_work.
 // Each lane contributes a different physical JUMP whose arrival has no onward route.
 

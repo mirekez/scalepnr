@@ -13,7 +13,7 @@ void checkDetachedInput(bool use_adapter)
     Mesh mesh;
     const Coord old{1, 4}, selected{2, 4}, relay{4, 4}, approach{6, 4}, sink{8, 4};
     const Coord upstream{1, 8}, input_relay{3, 7};
-    constexpr int old_arrival = 64, old_grounding = 65;
+    constexpr int old_arrival = 64, old_landing = 65;
     constexpr int lut_pos = 11, mux_pos = 9, lane = 2;
     if (use_adapter)
     {
@@ -63,9 +63,9 @@ void checkDetachedInput(bool use_adapter)
     const auto expected = mesh.line({selected, relay, approach, sink});
     Route old_input{mesh.pin(upstream, output_local, true),
                     mesh.jump(upstream, selected, output_local, old_arrival, 1, true),
-                    mesh.jump(selected, relay, old_arrival, landing_node),
-                    mesh.jump(relay, old, landing_node, old_grounding, 3)};
-    mesh.ground(old_input, old, old_grounding);
+                    mesh.jump(selected, relay, old_arrival, anchor_node),
+                    mesh.jump(relay, old, anchor_node, old_landing, 3)};
+    mesh.ground(old_input, old, old_landing);
     const auto new_input = mesh.line({upstream, input_relay, selected}, output_local, input_local, 3);
     const auto victim = occupyJump(mesh, expected[3], true);
     mesh.finalize();

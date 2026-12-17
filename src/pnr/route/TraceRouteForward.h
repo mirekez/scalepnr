@@ -18,10 +18,10 @@ namespace pnr
 
 struct RouteSearchBudget;
 
-// Keep Grounding work with the active first physical landing.
-struct TakeoffGroundingBudget
+// Keep Landing work with the active first physical anchor.
+struct TakeoffLandingBudget
 {
-    size_t per_landing = 0;
+    size_t per_anchor = 0;
     size_t *remaining = nullptr;
 };
 
@@ -137,7 +137,7 @@ struct TraceRouteForward
     NodeMask root_exclusions;
     NodeMask root_tried;
     std::vector<fpga::Wire> *partial_prefix = nullptr;
-    fpga::Coord partial_landing{-1, -1};
+    fpga::Coord partial_anchor{-1, -1};
     int partial_dst = -1;
     size_t partial_distance = std::numeric_limits<size_t>::max();
     // The deepest fully exhausted hop is reported independently of any
@@ -170,7 +170,7 @@ struct TraceRouteForward
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
              fpga::Coord aim, size_t prefix_size = 0, bool share_arrival_visit = false,
              size_t first_jump_work = 0, const fpga::Coord *forward_origin = nullptr,
-             TakeoffGroundingBudget *takeoff_grounding = nullptr,
+             TakeoffLandingBudget *takeoff_landing = nullptr,
              bool *hop_cutoff = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
@@ -203,14 +203,14 @@ struct TraceRouteForward
     // RouteRepair::RepairSuccessorSearch::sourceAvailable(),
     // RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(),
     // RouteRepair::repairFromSource() and extendTree(), with calls in fanout_gap_replay.cpp.
-    // Each physical landing can have a different Tile and dead-end state.
+    // Each physical anchor can have a different Tile and dead-end state.
     //
     // Filter SRC choices; a jump directly into the destination may terminate.
     static bool isDeadend(fpga::Tile &tile, int src, fpga::Coord destination);
 
-    // Mark the SRC as a dead end after exhausting the eligible continuations at every landing.
+    // Mark the SRC as a dead end after exhausting the eligible continuations at every anchor.
     // Called by TraceRouteForward::recordDeadend(), with calls in fanout_gap_replay.cpp.
-    // Each physical landing has its own destination Tile and node to mark or inspect.
+    // Each physical anchor has its own destination Tile and node to mark or inspect.
     //
     // Mark an incoming SRC only after all successor SRCs are persistently dead. Used only by this trace after a
     // failed continuation.
@@ -259,7 +259,7 @@ struct TraceRouteForward
                           int arrival, int local, bool terminal_only,
                           size_t cursor, RouteSearchBudget *budget);
 
-    // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
+    // Ask the caller for bounded Landing from a reached endpoint-window candidate.
     // Called by TraceRouteForward::next().
     RouteEndpoints::ApproachResult finishApproach(
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
@@ -297,6 +297,6 @@ TraceRouteForward routeForwardToPlacement(
     size_t max_hops = std::numeric_limits<size_t>::max(),
     bool share_expansions = false, size_t first_jump_work = 0,
     const std::function<size_t(size_t, size_t)> &prepare_anchor = {},
-    TakeoffGroundingBudget *takeoff_grounding = nullptr);
+    TakeoffLandingBudget *takeoff_landing = nullptr);
 
 } // namespace pnr

@@ -9,16 +9,16 @@ into the recorded jump.
 ## Fixture
 
 Two Tiles use a single JOINT bridge to reach a physical SRC.
-The source arrival, JOINT, SRC, and landing DST use high node IDs.
-The jump has distinct departure and landing aliases in the numeric tables.
+The source arrival, JOINT, SRC, and anchor DST use high node IDs.
+The jump has distinct departure and anchor aliases in the numeric tables.
 The two cases start from a driver LOCAL or an already-owned DST.
 
 ## Checks
 
-The placement probe receives the expected landing DST.
-The SRC and JOINT are leased while the child checks the landing.
+The placement probe receives the expected anchor DST.
+The SRC and JOINT are leased while the child checks the anchor.
 The resulting compact fragment has the selected source, JOINT and DST IDs.
-The departure and landing aliases survive fragment construction.
+The departure and anchor aliases survive fragment construction.
 An existing DST anchor retains its fork ownership.
 A LOCAL anchor retains source takeoff metadata.
 After return, the trace releases its temporary SRC and JOINT leases.

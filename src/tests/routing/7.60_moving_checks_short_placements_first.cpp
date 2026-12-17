@@ -14,14 +14,14 @@ void checkTwoJumpPlacement()
     constexpr int lanes = 14, first_lane_dst = 80;
     auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}}, true);
     mesh.packable(selected);
-    Route expected{mesh.jump(driver, first, output_local, landing_node, 0, true),
-                   mesh.jump(first, selected, landing_node)};
-    mesh.ground(expected, selected, landing_node);
+    Route expected{mesh.jump(driver, first, output_local, anchor_node, 0, true),
+                   mesh.jump(first, selected, anchor_node)};
+    mesh.ground(expected, selected, anchor_node);
     for (int y = first.y; y > old.y; --y)
-        mesh.jump({first.x, y}, {first.x, y - 1}, landing_node);
+        mesh.jump({first.x, y}, {first.x, y - 1}, anchor_node);
     for (int lane = 0; lane < lanes; ++lane)
     {
-        mesh.jump(old, {old.x + 1, old.y}, landing_node, first_lane_dst + lane, lane);
+        mesh.jump(old, {old.x + 1, old.y}, anchor_node, first_lane_dst + lane, lane);
         for (int x = old.x + 1; x < old.x + 4; ++x)
             for (int arrival = 0; arrival < lanes; ++arrival)
                 mesh.jump({x, old.y}, {x + 1, old.y}, first_lane_dst + arrival,
@@ -44,11 +44,11 @@ void checkTwoJumpPlacement()
         endpoint, 0, nullptr, {}, old, nullptr, nullptr, {}, Engine::moving_destination,
         100, false, 2000);
     require(traced.success && traced.expanded < 32,
-            "the long path spent the first landing's allowance before the nearby placement was tried");
+            "the long path spent the first anchor's allowance before the nearby placement was tried");
     expectPath(traced.fragments, expected);
     mesh.audit();
 }
-// Check the short placement paths before the old heading can exhaust a landing's allowance.
+// Check the short placement paths before the old heading can exhaust a anchor's allowance.
 // Called by case760() for a two-JUMP placement off the old heading.
 // Each lane needs its own physical JUMP and arrival in the decoy corridor.
 
@@ -60,13 +60,13 @@ void checkThreeJumpPlacement()
     constexpr int lanes = 12, first_lane_dst = 80;
     auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}}, true);
     mesh.packable(selected);
-    Route expected{mesh.jump(driver, first, output_local, landing_node, 0, true),
-                   mesh.jump(first, relay, landing_node),
-                   mesh.jump(relay, selected, landing_node)};
-    mesh.ground(expected, selected, landing_node);
+    Route expected{mesh.jump(driver, first, output_local, anchor_node, 0, true),
+                   mesh.jump(first, relay, anchor_node),
+                   mesh.jump(relay, selected, anchor_node)};
+    mesh.ground(expected, selected, anchor_node);
     for (int lane = 0; lane < lanes; ++lane)
     {
-        mesh.jump(first, {3, 7}, landing_node, first_lane_dst + lane, lane);
+        mesh.jump(first, {3, 7}, anchor_node, first_lane_dst + lane, lane);
         for (int y = 7; y > 0; --y)
             for (int arrival = 0; arrival < lanes; ++arrival)
                 mesh.jump({3, y}, {3, y - 1}, first_lane_dst + arrival,
@@ -85,18 +85,18 @@ void checkThreeJumpPlacement()
         return true;
     }};
     endpoint.placement_allowed = [&](Tile &tile) { return tile.coord == selected; };
-    constexpr size_t landing_allowance = 2000;
+    constexpr size_t anchor_allowance = 2000;
     const auto traced = pnr::routeForwardToPlacement({{&mesh.tile(driver), output_local, CB_NODE_LOCAL}},
         endpoint, 32768, nullptr, {}, old, nullptr, nullptr, {}, Engine::moving_destination,
-        200, false, landing_allowance);
-    require(traced.success && traced.expanded < landing_allowance,
-            "the old heading exhausted the first landing before the three-JUMP placement");
+        200, false, anchor_allowance);
+    require(traced.success && traced.expanded < anchor_allowance,
+            "the old heading exhausted the first anchor before the three-JUMP placement");
     expectPath(traced.fragments, expected);
     mesh.audit();
 }
 // Reach a three-JUMP placement before exploring the dense route along the old heading.
-// Called by case760() for a first landing with both a short exit and a near decoy corridor.
-// Each lane needs its own physical JUMP and arrival to consume the shared landing allowance.
+// Called by case760() for a first anchor with both a short exit and a near decoy corridor.
+// Each lane needs its own physical JUMP and arrival to consume the shared anchor allowance.
 
 } // namespace
 

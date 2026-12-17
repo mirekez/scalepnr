@@ -16,7 +16,7 @@ void case838()
     mesh.packable(first);
     mesh.packable(second);
     mesh.packable(new_sink);
-    auto &net = mesh.net(driver, "O", sink, "I0", "needs_grounding");
+    auto &net = mesh.net(driver, "O", sink, "I0", "needs_landing");
     auto task = mesh.task(net, driver, sink);
     mesh.line({first, relay, old_sink});
     mesh.line({second, relay, old_sink});
@@ -25,12 +25,12 @@ void case838()
     constexpr Coord victim_source{1, 1}, victim_sink{8, 1};
     auto &transit_source = mesh.cell(victim_source, "transit_source", {{"O", true}});
     auto &transit_sink = mesh.cell(victim_sink, "transit_sink", {{"I0", false}});
-    auto &owner = mesh.net(transit_source, "O", transit_sink, "I0", "grounding_owner");
+    auto &owner = mesh.net(transit_source, "O", transit_sink, "I0", "landing_owner");
     const auto victim = mesh.task(owner, transit_source, transit_sink);
     Route owned{mesh.pin(victim_source, output_local, true),
                 mesh.jump(victim_source, relay, output_local, 71, 7, true),
-                mesh.jump(relay, old_sink, 71, landing_node, 9),
-                mesh.jump(old_sink, victim_sink, landing_node, 72, 7)};
+                mesh.jump(relay, old_sink, 71, anchor_node, 9),
+                mesh.jump(old_sink, victim_sink, anchor_node, 72, 7)};
     mesh.ground(owned, victim_sink, 72);
 
     constexpr Coord input_source{1, 2}, other_source{1, 0}, other_sink{3, 2};
@@ -72,12 +72,12 @@ void case838()
     require(registration_changes <= 8,
             "Moving repeated the Tile registration refresh for the same net (" +
             std::to_string(registration_changes) + " changes)");
-    const bool rejected_grounding = std::ranges::any_of(router.failure_decisions, [](const auto &decision)
+    const bool rejected_landing = std::ranges::any_of(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
-               decision.contains("occupied_grounding=true");
+               decision.contains("occupied_landing=true");
     });
-    require(rejected_grounding && driver.coord == source && sink.coord == new_sink,
+    require(rejected_landing && driver.coord == source && sink.coord == new_sink,
             "Moving did not reject the first placement and route from the original driver");
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(victim), owned);

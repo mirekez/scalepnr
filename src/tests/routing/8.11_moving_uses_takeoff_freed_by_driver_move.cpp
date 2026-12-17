@@ -28,8 +28,8 @@ void case811()
     const auto expected = mesh.line({selected, relay, approach, sink});
     Route old_path{mesh.pin(old, other_output, true),
                    mesh.jump(old, selected, other_output, old_arrival, 1, true),
-                   mesh.jump(selected, relay, old_arrival, landing_node),
-                   mesh.jump(relay, other_sink, landing_node, other_arrival, 1)};
+                   mesh.jump(selected, relay, old_arrival, anchor_node),
+                   mesh.jump(relay, other_sink, anchor_node, other_arrival, 1)};
     mesh.ground(old_path, other_sink, other_arrival);
     const auto new_output = mesh.line({selected, {3, 7}, other_sink}, other_output, input_local, 3);
     const auto victim = occupyJump(mesh, expected[3], true);
@@ -53,7 +53,7 @@ void case811()
     expectPath(mesh.route(displaced), new_output);
     mesh.audit();
 }
-// Keep a proved Takeoff that the driver's relocation frees before the remaining Grounding cut.
+// Keep a proved Takeoff that the driver's relocation frees before the remaining Landing cut.
 // Called by runRoutingEngineRegression() for 8.11_moving_uses_takeoff_freed_by_driver_move.
 
 } // namespace routing_engines

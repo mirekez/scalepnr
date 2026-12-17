@@ -32,18 +32,18 @@ void case22AttemptBudget()
     auto requester = connection(mesh, {1, 8}, {9, 8});
     requester.net_name = "enclosing_budget_request";
     Route expected{mesh.pin(source, output_local, true),
-                   mesh.jump(source, relay, output_local, landing_node, 0, true),
-                   mesh.jump(relay, sink, landing_node)};
-    Route alternate_path{mesh.jump(alternate, sink, output_local, landing_node, 0, true)};
+                   mesh.jump(source, relay, output_local, anchor_node, 0, true),
+                   mesh.jump(relay, sink, anchor_node)};
+    Route alternate_path{mesh.jump(alternate, sink, output_local, anchor_node, 0, true)};
     Route terminal;
-    mesh.ground(terminal, sink, landing_node);
+    mesh.ground(terminal, sink, anchor_node);
     expected.insert(expected.end(), terminal.begin(), terminal.end());
     alternate_path.insert(alternate_path.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
     pnr::RouteEndpoints docking;
     size_t sink_probes = 0;
-    bool delay_relay = true, delay_grounding = false;
+    bool delay_relay = true, delay_landing = false;
     bool cancel_on_relay = false, stage_cancelled = false;
     const std::function<bool()> cancelled = [&] { return stage_cancelled; };
     docking.search_cancel = &cancelled;
@@ -57,10 +57,10 @@ void case22AttemptBudget()
             return false;
         }
 
-        if (tile.coord != sink || dst != landing_node)
+        if (tile.coord != sink || dst != anchor_node)
             return false;
         ++sink_probes;
-        if (delay_grounding)
+        if (delay_landing)
             wait_past_deadline();
         input = terminal;
         return true;
@@ -108,20 +108,20 @@ void case22AttemptBudget()
     }
 
     delay_relay = false;
-    delay_grounding = true;
+    delay_landing = true;
     require(expect_timeout(run) && sink_probes == 1,
-            "trace accepted Grounding after the root deadline");
+            "trace accepted Landing after the root deadline");
 
     docking.sink_probe_mode = pnr::RouteEndpoints::SinkProbeMode::nested;
     delay_relay = true;
-    delay_grounding = false;
+    delay_landing = false;
     sink_probes = 0;
     require(run() && sink_probes == 1,
             "time in a nested Moving probe expired its parent forward trace");
     expectPath(trace.fragments, expected);
     docking.sink_probe_mode = pnr::RouteEndpoints::SinkProbeMode::simple;
 
-    delay_grounding = false;
+    delay_landing = false;
     delay_relay = true;
     const pnr::RouteStartNodes starts{
         {&mesh.tile(source), output_local, CB_NODE_LOCAL},
@@ -154,14 +154,14 @@ void case22AttemptBudget()
         return true;
     };
     require(expect_timeout([&] { pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
-                input_local, landing_node, {}, slow_local); }),
+                input_local, anchor_node, {}, slow_local); }),
             "LOCAL search accepted a result after its root deadline");
     require(pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
-                input_local, landing_node).has_value(),
+                input_local, anchor_node).has_value(),
             "a new LOCAL search inherited the previous timeout");
 
     bool delay_typed = true;
-    const auto visit_typed = [&](const pnr::TypedGroundingPath &path)
+    const auto visit_typed = [&](const pnr::TypedLandingPath &path)
     {
         if (path.node.type != CB_NODE_DST)
             return pnr::SearchStep::expand;
@@ -169,10 +169,10 @@ void case22AttemptBudget()
             wait_past_deadline();
         return pnr::SearchStep::done;
     };
-    const pnr::TypedGroundingSearch endpoint{sink, 0, nullptr, visit_typed,
-        [](const pnr::TypedGroundingPath &, const pnr::BackwardTerminalNode &) { return true; },
-        [](const pnr::TypedGroundingPath &) {}, false};
-    const pnr::TypedGroundingPath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
+    const pnr::TypedLandingSearch endpoint{sink, 0, nullptr, visit_typed,
+        [](const pnr::TypedLandingPath &, const pnr::BackwardTerminalNode &) { return true; },
+        [](const pnr::TypedLandingPath &) {}, false};
+    const pnr::TypedLandingPath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
     require(expect_timeout([&] { pnr::fastSearch(endpoint, root); }),
             "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;

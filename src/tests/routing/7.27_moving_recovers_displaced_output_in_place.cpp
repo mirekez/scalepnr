@@ -10,7 +10,7 @@ namespace routing_engines
 static void checkPlacedOutputRecovery()
 {
     Mesh mesh;
-    const Coord source{1, 4}, landing{3, 4}, relay{6, 4}, sink{8, 4}, stable{1, 6};
+    const Coord source{1, 4}, anchor{3, 4}, relay{6, 4}, sink{8, 4}, stable{1, 6};
     auto &driver = mesh.cell(source, "moved_driver", {{"I0", false}, {"O", true}});
     auto &output_load = mesh.cell(sink, "output_load", {{"I0", false}});
     auto &parent_driver = mesh.cell(stable, "moving_input_driver", {{"O", true}});
@@ -20,7 +20,7 @@ static void checkPlacedOutputRecovery()
     auto output = mesh.task(net, driver, output_load);
 
     const auto parent_route = mesh.line({stable, source}, output_local, input_local, 1);
-    const auto expected = mesh.line({source, landing, relay, sink});
+    const auto expected = mesh.line({source, anchor, relay, sink});
     mesh.store(parent, parent_route);
     const auto victim = occupyJump(mesh, expected[1]);
     mesh.finalize();
@@ -70,9 +70,9 @@ static void checkNearbyOutputSeedsTree()
     mesh.net(*request.from, "O", nearby_load, "I0", "request");
     const auto nearby_task = mesh.task(*request.net, *request.from, nearby_load);
     const auto nearby_path = mesh.line({source, nearby});
-    Route distant_path{nearby_path[0], nearby_path[1], mesh.jump(nearby, relay, landing_node),
-                       mesh.jump(relay, distant, landing_node)};
-    mesh.ground(distant_path, distant, landing_node);
+    Route distant_path{nearby_path[0], nearby_path[1], mesh.jump(nearby, relay, anchor_node),
+                       mesh.jump(relay, distant, anchor_node)};
+    mesh.ground(distant_path, distant, anchor_node);
     mesh.finalize();
 
     auto &router = mesh.router;

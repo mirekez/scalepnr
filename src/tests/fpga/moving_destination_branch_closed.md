@@ -26,4 +26,4 @@ Verify all private leases clear when the binding is removed.
 
 ## History
 
-Document alongside the physical landing checks in the open control.
+Document alongside the physical anchor checks in the open control.

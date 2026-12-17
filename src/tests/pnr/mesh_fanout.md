@@ -8,7 +8,7 @@ Each Crossbar has eight parallel jumps in each cardinal direction.
 ## Geometry
 
 - Each SRC and DST ID encodes its jump's displacement and lane.
-- Every jump has a matching resolved landing for the adjacent Tile.
+- Every jump has a matching resolved anchor for the adjacent Tile.
 - The 239 edges form a tree with up to three children per driver.
 
 ## Incremental routing

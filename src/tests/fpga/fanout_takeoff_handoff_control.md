@@ -7,14 +7,14 @@ Check that a proved Takeoff and its blocking repair precede the next Fanout.
 The victim has a completed trunk and an untouched sibling.
 The requester has an independent completed seed.
 Its output LOCAL is exactly five Tiles from the requested sink.
-The next connection needs a transit SRC and its landing.
-The victim has a free bypass that rejoins beyond the occupied landing.
+The next connection needs a transit SRC and its anchor.
+The victim has a free bypass that rejoins beyond the occupied anchor.
 Every lease comes from a registered binding on an abstract Crossbar.
 
 ## Execution
 
 Run the normal routing stages with both drivers and all sinks fixed.
-Let bounded Grounding prove the requested branch through the busy Takeoff.
+Let bounded Landing prove the requested branch through the busy Takeoff.
 Keep the sibling behind the victim until the victim owns a complete route.
 The control can also exercise the repair batch if the original barrier fails.
 

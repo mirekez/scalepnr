@@ -44,7 +44,7 @@ void case730()
     router.moving_stage = router.route_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest repair(router, task, true);
     const bool complete = pnr::route_detail::traceMovingConnection(router, task, true);
-    require(repair.finish(complete), "the occupied direct jump can reach typed Grounding");
+    require(repair.finish(complete), "the occupied direct jump can reach typed Landing");
     expectPath(mesh.route(task), {mesh.pin(source, output_local, true), direct,
                                  mesh.pin(target, input_local, false)});
     expectPath(mesh.route(foreign_task), foreign);

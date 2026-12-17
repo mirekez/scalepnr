@@ -19,7 +19,7 @@ and leaves the stable branch intact.
 - Require Moving destinations to report the already queued sibling when no candidate can host it.
 - Check that the stable branch keeps its original physical route.
 - Keep both blocked endpoints unfinished and retain the owner's first two fragments.
-- Release the displaced Grounding DST and LOCAL.
+- Release the displaced Landing DST and LOCAL.
 - Verify no binding claims the released input and no restart remains queued.
 - Maintain the fixed placements.
 - Audit live routes, registered owners and physical leases.

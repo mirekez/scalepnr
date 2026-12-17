@@ -6,9 +6,9 @@ namespace routing_engines
 void case729()
 {
     Mesh mesh;
-    const Coord source{1, 4}, landing{3, 4}, relay{6, 4}, sink{8, 4};
+    const Coord source{1, 4}, anchor{3, 4}, relay{6, 4}, sink{8, 4};
     auto task = connection(mesh, source, sink);
-    const auto expected = mesh.line({source, landing, relay, sink});
+    const auto expected = mesh.line({source, anchor, relay, sink});
     const auto victim = occupyJump(mesh, expected[1]);
     mesh.jump(source, {1, 6}, output_local, 46, 1, true);
     mesh.finalize();

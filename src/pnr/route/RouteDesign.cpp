@@ -2300,7 +2300,7 @@ void logBackwardJoinAttempts(const std::string &net_name, Tile &target,
 
 }
 
-// Trace fixed endpoints whose mapped inputs admit local search or full Grounding.
+// Trace fixed endpoints whose mapped inputs admit local search or full Landing.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and
 // extendPartialRoute(), with calls in Mesh.cpp and fanout_gap_replay.cpp.
 bool traceFixedConnection(
@@ -2345,11 +2345,11 @@ bool traceFixedConnection(
     const bool io_endpoint = isIOBEndpoint(dst_inst);
     const auto &fabric = fpga::Device::current();
     const int radius = std::max(fabric.size_width, fabric.size_height);
-    // Share one allowance across the bounded Grounding calls of this attempt.
+    // Share one allowance across the bounded Landing calls of this attempt.
     size_t local_docking_budget = full_search_states_per_hop * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
     size_t &docking_expansions = docking_budget ? *docking_budget
                                                 : local_docking_budget;
-    bool grounding_limit_reached = false;
+    bool landing_limit_reached = false;
     const RouteDesign::RouteTask task{.from = current_source,
                                       .to = &dst_inst,
                                       .net = current_net,
@@ -2402,7 +2402,7 @@ bool traceFixedConnection(
     {
         std::vector<Wire> route;
         bool takeoff;
-        GroundingTerminalPath entry;
+        LandingTerminalPath entry;
         int pin = -1;
     };
 
@@ -2410,7 +2410,7 @@ bool traceFixedConnection(
     auto remember_blocked_path = [&](const std::vector<Wire> &prefix,
                                      std::vector<Wire> &suffix,
                                      bool takeoff,
-                                     int pin, GroundingTerminalPath entry)
+                                     int pin, LandingTerminalPath entry)
     {
         if (suffix.empty())
             return;
@@ -2472,7 +2472,7 @@ bool traceFixedConnection(
             return true;
         });
     };
-    // Check same-Crossbar Grounding directly and through one available LOCAL.
+    // Check same-Crossbar Landing directly and through one available LOCAL.
     // Called by RouteEndpoints::tryTerminal() before the fixed-window search.
     // Each pin and LOCAL relay can have different leases and a different physical path.
 
@@ -2513,14 +2513,14 @@ bool traceFixedConnection(
         size_t approach_remaining = approach_limit;
         const bool bridged_departure = !prefix.empty() &&
             (prefix.back().type == Wire::WIRE_ROUTE_EDGE || prefix.back().joint >= 0);
-        GroundingDepartureCheck departure{bridged_departure ? prefix.back().from : arrival.coord};
-        ReverseJoinResult path = fastSearchToGroundingAnchor(arrival, node, arrival_wire, to, pins,
+        LandingDepartureCheck departure{bridged_departure ? prefix.back().from : arrival.coord};
+        ReverseJoinResult path = fastSearchToLandingAnchor(arrival, node, arrival_wire, to, pins,
             -1, radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
             source_local, check_takeoff, &approach_remaining, false, &from.coord,
             bridged_departure ? &departure : nullptr);
         docking_expansions -= approach_limit - approach_remaining;
-        grounding_limit_reached |= approach_remaining == 0;
+        landing_limit_reached |= approach_remaining == 0;
         if (congestion)
             congestion->stream() << "FIXED_DOCKING_END connected=" << path.success
                 << " states_left=" << docking_expansions
@@ -2566,7 +2566,7 @@ bool traceFixedConnection(
             return false;
         return forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
         {
-            if (!appendLocalGrounding(tile, local, pin, reserved_joints, terminal))
+            if (!appendLocalLanding(tile, local, pin, reserved_joints, terminal))
                 return false;
             terminal.push_back(make_pin(tile, pin));
             return true;
@@ -2585,7 +2585,7 @@ bool traceFixedConnection(
         withinSearchWindow(from.coord, to.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
     bool wider_jump_seen = false;
     if (nested_fixed_input)
-        trace.overshoot.wider_landing_seen = &wider_jump_seen;
+        trace.overshoot.wider_anchor_seen = &wider_jump_seen;
     trace.max_expansions = fixed_trace_budget;
     trace.max_hops = allow_partial
         ? static_cast<size_t>(std::max(1, router->route_suffix_depth_limit))
@@ -2602,7 +2602,7 @@ bool traceFixedConnection(
         trace.diagnostic = &diagnostic;
     }
 
-    const auto try_free_grounding = [&]
+    const auto try_free_landing = [&]
     {
         if (trace.success || trace.cancelled || trace.timed_out || trace.budget_exhausted ||
             !router || !docking_expansions || stop_trace())
@@ -2625,7 +2625,7 @@ bool traceFixedConnection(
             std::ranges::none_of(blocked_paths, [](const BlockedEndpoint &candidate) { return !candidate.takeoff; }))
             return;
 
-        const RouteLandingOffsets anchors{{{&from, from_pos}, 0}};
+        const RouteAnchorOffsets anchors{{{&from, from_pos}, 0}};
         auto index = router->backwardResolveIndex(to.coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
         RouteEndpoints endpoints;
         endpoints.search_cancel = &stop_trace;
@@ -2651,17 +2651,17 @@ bool traceFixedConnection(
         size_t remaining = allowance;
         backward.moving_work_left = &remaining;
         backward.max_expansions = std::min(remaining, ingress_limit);
-        bool wider_landing_seen = false;
-        backward.overshoot.wider_landing_seen = &wider_landing_seen;
+        bool wider_anchor_seen = false;
+        backward.overshoot.wider_anchor_seen = &wider_anchor_seen;
         const auto run = [&]
         {
             return backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr,
                                 reserved_joints, nullptr, hop_limit, ingress_limit);
         };
-        // Trace the exact placed endpoint within the current Grounding allowance.
-        // Called by try_free_grounding() at both overshoot limits.
+        // Trace the exact placed endpoint within the current Landing allowance.
+        // Called by try_free_landing() at both overshoot limits.
         auto suffix = run();
-        if (!suffix.success && wider_landing_seen && remaining && !stop_trace())
+        if (!suffix.success && wider_anchor_seen && remaining && !stop_trace())
         {
             backward.overshoot = {.tiles = held_route_overshoot_tiles,
                 .held_sink = placed_takeoff ? std::optional{to.coord} : std::nullopt};
@@ -2697,7 +2697,7 @@ bool traceFixedConnection(
             // The trace counts the current anchor and all new physical entrances.
             trace.run(&from, type, from_pos, to.coord,
                       start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0);
-            try_free_grounding();
+            try_free_landing();
             return true;
         }
 
@@ -2758,15 +2758,15 @@ bool traceFixedConnection(
     if (report)
     {
         report->start_expanded |= trace.expanded != 0;
-        // A retained root that fails its own Grounding cannot extend this suffix.
+        // A retained root that fails its own Landing cannot extend this suffix.
         report->start_accepted |= trace.success || trace.expanded > 1;
         report->exhausted = !trace.success && !trace.cancelled &&
-                            !trace.timed_out && !grounding_limit_reached &&
+                            !trace.timed_out && !landing_limit_reached &&
                             docking_expansions != 0;
         report->root_tried |= trace.root_tried;
     }
 
-    // Use only endpoint paths already proved by bounded Grounding on arrival.
+    // Use only endpoint paths already proved by bounded Landing on arrival.
     if (!trace.success && !trace.cancelled && !trace.budget_exhausted && !trace.timed_out &&
         !blocked_paths.empty() && !router->routeStageSearchCancelled())
     {
@@ -2784,7 +2784,7 @@ bool traceFixedConnection(
                            RouteDesign::preemptTakeoff(router, *first, task,
                                                       true, released, false, false, candidate.route);
                 }
-                return router->preemptGroundingTerminal(
+                return router->preemptLandingTerminal(
                            to, candidate.pin, incoming, reserved_joints,
                            task, candidate.entry, released, true, candidate.route).dst >= 0;
             };
@@ -2813,7 +2813,7 @@ bool traceFixedConnection(
 
         else if (stats && trace.partial_dst >= 0)
         {
-            stats->exhausted_coord = trace.partial_landing;
+            stats->exhausted_coord = trace.partial_anchor;
             stats->exhausted_type = CB_NODE_DST;
             stats->exhausted_node = trace.partial_dst;
         }
@@ -2826,7 +2826,7 @@ bool traceFixedConnection(
         return false;
     if (!trace.success)
     {
-        wire.back().landing_unrouted = true;
+        wire.back().anchor_unrouted = true;
         if (wire.back().type == Wire::WIRE_ROUTE_EDGE)
             wire.back().owns_dst = false;
         if (report)
@@ -2868,7 +2868,7 @@ bool traceFixedConnection(
 // Route a fixed connection and check wider free approaches before replacing nested endpoint owners.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 // Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp,
-// 3.2_grounding_via_local_relay.cpp and 3.9_forward_resumes_after_grounding_failure.cpp.
+// 3.2_landing_via_local_relay.cpp and 3.9_forward_resumes_after_landing_failure.cpp.
 
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
@@ -3456,7 +3456,7 @@ bool extendPartialRoute(
     const NodeMask resume_sources = search && !search->levels.empty()
                                         ? search->levels.back().tried_sources
                                         : NodeMask{};
-    bool reuse_arrival = !route.back().landing_unrouted;
+    bool reuse_arrival = !route.back().anchor_unrouted;
     if (!reuse_arrival && route.back().shared && current_source &&
         from_tile->cb.dst_busy.nodes.testBit(from_pos))
     {
@@ -3625,7 +3625,7 @@ bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
     }
 
     // A prepared Takeoff records its driver in the published output endpoint.
-    // The general LOCAL busy mask describes Grounding and relay occupancy.
+    // The general LOCAL busy mask describes Landing and relay occupancy.
     const auto conflicts = [&](rtl::NetRouteBinding &binding)
     {
         const auto *route = fpga::routeBindingStorage(binding);
@@ -4372,7 +4372,7 @@ void TaskCongestionDiagnostic::refresh()
             Tile *resource = inst->tile.peer;
             trace->blocked(*resource, "deadline_endpoint", {});
             const auto reason = output ? "deadline_takeoff_crossbar"
-                                       : "deadline_grounding_crossbar";
+                                       : "deadline_landing_crossbar";
             Tile *canonical = Device::current().routeTile(*resource);
             if (canonical && canonical != resource)
                 trace->blocked(*canonical, reason, {});
@@ -4633,7 +4633,7 @@ void TaskCongestionDiagnostic::state(const char *phase)
                 << " dst=" << w.dst << " joint=" << w.joint
                 << " joint2=" << w.joint2 << " shared=" << w.shared
                 << " owns_dst=" << w.owns_dst
-                << " owns_landing=" << w.owns_landing << '\n';
+                << " owns_anchor=" << w.owns_anchor << '\n';
         }
 
 }
@@ -4815,8 +4815,8 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
 // Route one task whose source is a database-declared local capability.
 // Called by RouteDesign::routeConstantTasksImmediately() and RouteDesign::routeNetTaskImpl(), with calls in
 // 10.1_const_competing_local_paths.cpp, 8.1_moving_source_find_place_preemption.cpp,
-// 8.3_moving_trunks_move_grounding_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
-// grounding_preemption.cpp and partial_preemption.cpp.
+// 8.3_moving_trunks_move_landing_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
+// landing_preemption.cpp and partial_preemption.cpp.
 //
 // Const routing owns retries and bindings; ordinary routing never receives it.
 bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
@@ -5299,7 +5299,7 @@ void RouteDesign::rememberRouteTaskFailure(RouteTask &task,
 // 10.1_const_competing_local_paths.cpp, 2.2_trace_forward.cpp, 4.2_docking_driver_preemption.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
 // 8.1_moving_source_find_place_preemption.cpp, 8.2_moving_source_fix_inputs.cpp,
-// 8.3_moving_trunks_move_grounding_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
+// 8.3_moving_trunks_move_landing_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
 // destination_input_order.cpp, destination_output_island.cpp, destination_triangle.cpp, fanout_gap_replay.cpp,
 // moving_completed_retirement.cpp, moving_incident_retry.cpp, moving_input_crossbar_replay.cpp,
 // moving_local_gap_routing.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
@@ -5535,11 +5535,11 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                 return false;
             }
         }
-        // A source-connected landing may already reach the moved input.
-        // Check its local Grounding before tracing from the old tip.
+        // A source-connected anchor may already reach the moved input.
+        // Check its local Landing before tracing from the old tip.
         if (moving_trunks_stage && route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
             probe != MovingForwardProbe::normal &&
-            traceMovingConnection(*this, task, true, MovingForwardProbe::retained_landing_only))
+            traceMovingConnection(*this, task, true, MovingForwardProbe::retained_anchor_only))
             return true;
 
         size_t before_size = existing_route->size();
@@ -5547,7 +5547,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         int route_depth_limit =
             routeDepthLimitForAttempt(task.attempt, iteration_limit);
         auto route_start = scalepnr::ElapsedClock::now();
-        // A retained continuation can preempt only its final Grounding.
+        // A retained continuation can preempt only its final Landing.
         bool allow_preempt = route_preemption_enabled &&
                              pnr::movingRouteMayPreempt(
                                  moving_stage, moving_focus_inst != nullptr,
@@ -6003,12 +6003,12 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
 // RouteDesign::driverMoving(), RouteDesign::noteRouteTaskRetired(),
-// RouteDesign::routeMovingConnections(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::routeMovingConnections(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
 // RouteDesign::visitTakeoffJumps(), installRetainedFork(), moveTrunkSink(), repairFromRetainedFork(),
-// traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
+// traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
 // destination_direct_move.cpp and moving_test.cpp,
 // also exercised by 2.3_trace_forward_moving_destination.cpp.
 bool RouteDesign::routeStageSearchCancelled()
@@ -6221,7 +6221,7 @@ size_t RouteDesign::sourceTreeRouteCount(rtl::Net &seed_net, rtl::Inst *from,
 
 // Unroute a relocated source and identify the sinks the caller must reconnect.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in grounding_preemption.cpp and
+// RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in landing_preemption.cpp and
 // moving_test.cpp.
 // Each enclosing repair scope has a separate requester that may own the source already.
 size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
@@ -6739,7 +6739,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     }
 
-    // Search backward from Grounding for a released trunk, blocked Takeoff or fixed sink.
+    // Search backward from Landing for a released trunk, blocked Takeoff or fixed sink.
     // A Fanout can reopen a sink admitted by Outline and branch forward from its trunk.
     bool frozen_destination = false;
     bool blocked_takeoff = false;
@@ -6985,7 +6985,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 // 7.35_moving_rechecks_occupied_endpoints_backward.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
 // 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
-// fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
+// fanout_numeric_landing.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
 // moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
 // source_input_branch_preemption.cpp and source_input_preemption.cpp.
 
@@ -8921,7 +8921,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 "edge_rate={:.1f}/s, reject(busy={},target={},deadend={}), "
                 "preempt={}/{}, "
                 "preempt_victims(complete={},partial={},fragments={}), "
-                "preempt_by_kind(takeoff={}/{},grounding={}/{}), "
+                "preempt_by_kind(takeoff={}/{},landing={}/{}), "
                 "deadend_marks={}",
                 routeStageName(index), report.started, report.timed_out,
                 report.watchdog_expired, report.seconds, report.passes,
@@ -8935,8 +8935,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 report.preempt_removed_fragments,
                 report.preempt_takeoff_complete_victims,
                 report.preempt_takeoff_partial_victims,
-                report.preempt_grounding_complete_victims,
-                report.preempt_grounding_partial_victims, report.deadend_marks);
+                report.preempt_landing_complete_victims,
+                report.preempt_landing_partial_victims, report.deadend_marks);
         }
 
     };
@@ -9869,10 +9869,10 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             route_stats.preempt_takeoff_complete_victims;
         pass_stage_report.preempt_takeoff_partial_victims +=
             route_stats.preempt_takeoff_partial_victims;
-        pass_stage_report.preempt_grounding_complete_victims +=
-            route_stats.preempt_grounding_complete_victims;
-        pass_stage_report.preempt_grounding_partial_victims +=
-            route_stats.preempt_grounding_partial_victims;
+        pass_stage_report.preempt_landing_complete_victims +=
+            route_stats.preempt_landing_complete_victims;
+        pass_stage_report.preempt_landing_partial_victims +=
+            route_stats.preempt_landing_partial_victims;
         pass_stage_report.deadend_marks += route_stats.src_deadend_marks;
 
         const char *stage_name =
@@ -9997,7 +9997,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 "routeDesign pass state: stage={}, empty={}, takeoff={}, "
                 "prefix={}, "
                 "preempt={}/{}, victims(complete={},partial={},fragments={}), "
-                "by_kind(takeoff={}/{},grounding={}/{}), "
+                "by_kind(takeoff={}/{},landing={}/{}), "
                 "deadend_bits={}",
                 stage_name, empty_routes, takeoff_routes, prefix_routes,
                 route_stats.preempt_success, route_stats.preempt_attempts,
@@ -10006,8 +10006,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 route_stats.preempt_removed_fragments,
                 route_stats.preempt_takeoff_complete_victims,
                 route_stats.preempt_takeoff_partial_victims,
-                route_stats.preempt_grounding_complete_victims,
-                route_stats.preempt_grounding_partial_victims,
+                route_stats.preempt_landing_complete_victims,
+                route_stats.preempt_landing_partial_victims,
                 countDeadendBits());
             PNR_LOG1(
                 "ROUT",
@@ -10475,7 +10475,7 @@ void RouteDesign::drawConnectedRouting(rtl::Inst &root, RegBunch *bunch,
 // RouteDesign::collectRouteTasks(), RouteDesign::indexSourceRoute(),
 // RouteDesign::driverMoving(), RouteDesign::movingSourceNeedsRelocation(),
 // RouteDesign::movingSourceSeedPending(), RouteDesign::normalizeMovingQueue(),
-// RouteDesign::routeMovingConnections(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::routeMovingConnections(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskIsComplete(),
 // RouteDesign::scheduleOneSeedPerSource(), RouteDesign::sourceTreeHasCompleteExit(),

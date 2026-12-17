@@ -23,33 +23,33 @@ static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven
     const auto victim = mesh.task(net, driver, load, "I1");
     auto sibling = mesh.task(net, driver, other_load);
     Route original{mesh.pin(owner_source, output_local, true),
-                   mesh.jump(owner_source, fork, output_local, landing_node, 0, true),
-                   mesh.jump(fork, original_relay, landing_node),
-                   mesh.jump(original_relay, sink, landing_node, original_dst)};
+                   mesh.jump(owner_source, fork, output_local, anchor_node, 0, true),
+                   mesh.jump(fork, original_relay, anchor_node),
+                   mesh.jump(original_relay, sink, anchor_node, original_dst)};
     mesh.ground(original, sink, original_dst, secondary_local, joint);
 
-    Route surviving{original[0], original[1], mesh.jump(fork, sibling_relay, landing_node, sibling_dst)};
+    Route surviving{original[0], original[1], mesh.jump(fork, sibling_relay, anchor_node, sibling_dst)};
     Route bypass{surviving[0], surviving[1], surviving[2]};
     if (needs_seven_tiles)
     {
         constexpr Coord turn{1, 7};
-        bypass.push_back(mesh.jump(sibling_relay, turn, sibling_dst, landing_node));
-        bypass.push_back(mesh.jump(turn, sink, landing_node, bypass_dst));
+        bypass.push_back(mesh.jump(sibling_relay, turn, sibling_dst, anchor_node));
+        bypass.push_back(mesh.jump(turn, sink, anchor_node, bypass_dst));
     }
     else
         bypass.push_back(mesh.jump(sibling_relay, sink, sibling_dst, bypass_dst));
     mesh.ground(bypass, sink, bypass_dst, secondary_local);
     surviving.push_back(mesh.jump(sibling_relay, sibling_sink, sibling_dst));
-    mesh.ground(surviving, sibling_sink, landing_node);
+    mesh.ground(surviving, sibling_sink, anchor_node);
 
     if (add_long_retained_route)
     {
         const auto detour = mesh.line({original_relay, {6, 5}, {5, 5}, {4, 5}, {4, 4},
                                        {4, 3}, {5, 3}, {6, 3}, {7, 3}, sink},
-                                      landing_node, secondary_local);
+                                      anchor_node, secondary_local);
         // The first hop of mesh.line() starts at a LOCAL. This detour starts
         // from the arrival that the displaced branch already owns.
-        mesh.arc(original_relay, CB_NODE_DST, landing_node, CB_NODE_SRC, detour[1].jump);
+        mesh.arc(original_relay, CB_NODE_DST, anchor_node, CB_NODE_SRC, detour[1].jump);
     }
 
     mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(background_input);
@@ -102,13 +102,13 @@ static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
     auto sibling = mesh.task(net, driver, other_load);
 
     Route original{mesh.pin(owner_source, output_local, true),
-                   mesh.jump(owner_source, fork, output_local, landing_node, 0, true),
-                   mesh.jump(fork, sink, landing_node, original_dst)};
+                   mesh.jump(owner_source, fork, output_local, anchor_node, 0, true),
+                   mesh.jump(fork, sink, anchor_node, original_dst)};
     mesh.ground(original, sink, original_dst, secondary_local, shared_joint);
-    Route surviving{original[0], original[1], mesh.jump(fork, early, landing_node),
-                    mesh.jump(early, relay, landing_node), mesh.jump(relay, late, landing_node),
-                    mesh.jump(late, sibling_sink, landing_node)};
-    mesh.ground(surviving, sibling_sink, landing_node);
+    Route surviving{original[0], original[1], mesh.jump(fork, early, anchor_node),
+                    mesh.jump(early, relay, anchor_node), mesh.jump(relay, late, anchor_node),
+                    mesh.jump(late, sibling_sink, anchor_node)};
+    mesh.ground(surviving, sibling_sink, anchor_node);
     std::vector<Task> additional_tasks;
     std::vector<Route> additional_paths;
     for (int index = 0; index < additional_siblings; ++index)
@@ -118,24 +118,24 @@ static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
         mesh.net(driver, "O", cell, "I0", "branched_source");
         additional_tasks.push_back(mesh.task(net, driver, cell));
         Route &path = additional_paths.emplace_back(surviving.begin(), surviving.end() - 3);
-        path.push_back(mesh.jump(late, terminal, landing_node));
-        mesh.ground(path, terminal, landing_node);
+        path.push_back(mesh.jump(late, terminal, anchor_node));
+        mesh.ground(path, terminal, anchor_node);
     }
     Route bypass{surviving[0], surviving[1], surviving[2],
-                 mesh.jump(early, detour, landing_node),
-                 mesh.jump(detour, sink, landing_node, replacement_dst)};
+                 mesh.jump(early, detour, anchor_node),
+                 mesh.jump(detour, sink, anchor_node, replacement_dst)};
     mesh.ground(bypass, sink, replacement_dst, secondary_local);
 
     constexpr int lanes = 10, first_lane_dst = 80;
     for (int lane = 0; lane < lanes; ++lane)
     {
-        mesh.jump(late, decoy_first, landing_node, first_lane_dst + lane, lane);
+        mesh.jump(late, decoy_first, anchor_node, first_lane_dst + lane, lane);
         for (int arrival = 0; arrival < lanes; ++arrival)
             mesh.jump(decoy_first, decoy_second, first_lane_dst + arrival, first_lane_dst + lane, lane);
         mesh.jump(decoy_second, outside, first_lane_dst + lane);
     }
-    mesh.jump(outside, return_tile, landing_node);
-    mesh.jump(return_tile, sink, landing_node, replacement_dst);
+    mesh.jump(outside, return_tile, anchor_node);
+    mesh.jump(return_tile, sink, anchor_node, replacement_dst);
 
     mesh.finalize();
     mesh.store(victim, original);

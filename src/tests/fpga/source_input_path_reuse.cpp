@@ -30,7 +30,7 @@ void source_input_path_reuse_regression(bool conflict, bool banks) {
   f.edge({6,2},{2,0},169,1500,1500,true);
   if(conflict) {
     // Q exit 100 leaves this CE path free. Q exit 101 leases its SRC and
-    // landing; reusing the saved CE path blindly would double-allocate them.
+    // anchor; reusing the saved CE path blindly would double-allocate them.
     f.tile({2,0}).cb_type->dst_src[1500].nodes.setBit(101);
     f.edge({0,0},{2,0},501,1900,1901);
     f.terminal({2,0},1901,63);

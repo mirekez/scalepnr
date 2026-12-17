@@ -307,14 +307,14 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
         for (size_t i = 0; i < route->size(); ++i)
         {
             const Wire &fragment = (*route)[i];
-            if (fragment.type == Wire::WIRE_CROSSBAR && fragment.owns_landing &&
+            if (fragment.type == Wire::WIRE_CROSSBAR && fragment.owns_anchor &&
                 fragment.dst >= 0)
             {
-                Tile *landing_tile =
+                Tile *anchor_tile =
                     Device::current().getTile(fragment.to.x, fragment.to.y);
-                if (landing_tile)
+                if (anchor_tile)
                 {
-                    landing_tile->cb.dst_busy.nodes &=
+                    anchor_tile->cb.dst_busy.nodes &=
                         ~(NodeMask{0, 1} << fragment.dst);
                 }
 
@@ -412,18 +412,18 @@ void clearRouteLeases(const std::vector<Wire> &route, bool clear_shared = false)
                      clear_shared);
 }
 
-// Drop only the landing claim of an inter-Tile jump.
+// Drop only the anchor claim of an inter-Tile jump.
 // Called by eraseRouteSuffix(), previewNetRouteCuts() and unrouteNetRoutesFromNodes().
 //
 // Its numeric destination remains available to start rebuilding the next Tile.
-std::optional<Wire> detachLanding(Wire &departure)
+std::optional<Wire> detachAnchor(Wire &departure)
 {
     if (departure.from == departure.to)
         return {};
     if (departure.type == Wire::WIRE_ROUTE_EDGE)
     {
         Wire old = departure;
-        departure.landing_unrouted = true;
+        departure.anchor_unrouted = true;
         if (!departure.owns_dst)
             return {};
         old.owns_from = false;
@@ -433,8 +433,8 @@ std::optional<Wire> detachLanding(Wire &departure)
 
     if (departure.type != Wire::WIRE_CROSSBAR || departure.dst < 0)
         return {};
-    departure.landing_unrouted = true;
-    if (!departure.owns_landing)
+    departure.anchor_unrouted = true;
+    if (!departure.owns_anchor)
         return {};
 
     Wire old;
@@ -445,7 +445,7 @@ std::optional<Wire> detachLanding(Wire &departure)
     old.from_node = departure.jump;
     old.to_node_type = CB_NODE_DST;
     old.to_node = departure.dst;
-    departure.owns_landing = false;
+    departure.owns_anchor = false;
     return old;
 }
 
@@ -479,14 +479,14 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
     };
 
     const Wire &fragment = route[fragment_index];
-    if (fragment.type == Wire::WIRE_CROSSBAR && fragment.owns_landing &&
+    if (fragment.type == Wire::WIRE_CROSSBAR && fragment.owns_anchor &&
         fragment.dst >= 0)
     {
-        Tile *landing_tile =
+        Tile *anchor_tile =
             Device::current().getTile(fragment.to.x, fragment.to.y);
-        if (landing_tile && unowned(*landing_tile, CB_NODE_DST, fragment.dst))
+        if (anchor_tile && unowned(*anchor_tile, CB_NODE_DST, fragment.dst))
         {
-            landing_tile->cb.dst_busy.nodes &= ~(NodeMask{0, 1} << fragment.dst);
+            anchor_tile->cb.dst_busy.nodes &= ~(NodeMask{0, 1} << fragment.dst);
         }
 
     }
@@ -608,10 +608,10 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
 // Called by preserveSurvivingSourcePrefix().
 void transferSharedWireOwnership(Wire &removed, Wire &survivor)
 {
-    if (removed.owns_landing && !survivor.landing_unrouted)
+    if (removed.owns_anchor && !survivor.anchor_unrouted)
     {
-        survivor.owns_landing = true;
-        removed.owns_landing = false;
+        survivor.owns_anchor = true;
+        removed.owns_anchor = false;
     }
     if (!removed.shared)
     {
@@ -627,12 +627,12 @@ void transferSharedWireOwnership(Wire &removed, Wire &survivor)
 void transferCompactForkArrival(Wire &arrival, Wire &departure)
 {
     if (arrival.type == Wire::WIRE_CROSSBAR && arrival.jump >= 0 &&
-        arrival.dst >= 0 && !arrival.landing_unrouted &&
+        arrival.dst >= 0 && !arrival.anchor_unrouted &&
         departure.type == Wire::WIRE_CROSSBAR && !departure.shared &&
         departure.pos != 0 && departure.owns_dst &&
         departure.local == arrival.dst && sameCoord(departure.from, arrival.to))
     {
-        arrival.owns_landing = true;
+        arrival.owns_anchor = true;
         departure.owns_dst = false;
     }
 }
@@ -641,7 +641,7 @@ void transferCompactForkArrival(Wire &arrival, Wire &departure)
 
 // Transfer leases of removed wires to surviving bindings that still use them.
 // Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
-// eraseRouteSuffix(), groundFromSiblingLanding(), installRetainedFork(), invalidateMovedSinkRoute(),
+// eraseRouteSuffix(), groundFromSiblingAnchor(), installRetainedFork(), invalidateMovedSinkRoute(),
 // invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
 // unrouteNetRoutesFromNodes().
 void fpga::preserveSurvivingSourcePrefix(
@@ -704,7 +704,7 @@ void fpga::preserveSurvivingSourcePrefix(
             // owner's lease. A partial cut gives each binding its own
             // non-shared GAP record and may promote the first retained fragment
             // after it. Neither flag ends the physically common path. Continue
-            // through identical gaps/islands so their landing ownership
+            // through identical gaps/islands so their anchor ownership
             // survives a sibling's source replacement.
             const size_t common = firstRouteMatch(
                 0, std::min(removed->size(), sibling->size()), [&](size_t index)
@@ -714,9 +714,9 @@ void fpga::preserveSurvivingSourcePrefix(
 
             // A sibling can fork immediately after the common prefix. Its
             // private FORK does not own the incoming DST: the departing route's
-            // next TRANSIT fragment did. Preserve that boundary as a landing of
+            // next TRANSIT fragment did. Preserve that boundary as a anchor of
             // the surviving prefix before source replacement removes the old
-            // fragment. Transferring only explicit owns_landing flags misses
+            // fragment. Transferring only explicit owns_anchor flags misses
             // this owner.
             if (common > 0 && common >= first_removed_fragment && common < removal_end)
                 transferCompactForkArrival((*sibling)[common - 1], (*removed)[common]);
@@ -741,7 +741,7 @@ void fpga::preserveSurvivingSourcePrefix(
                 const size_t match = firstRouteMatch(first, removal_end, [&](size_t candidate)
                 {
                     const Wire &wire = (*removed)[candidate];
-                    return (!wire.shared || wire.owns_landing) && samePhysicalFragment(wire, survivor);
+                    return (!wire.shared || wire.owns_anchor) && samePhysicalFragment(wire, survivor);
                 });
                 if (match == removal_end)
                     continue;
@@ -783,7 +783,7 @@ void fpga::preserveSurvivingSourcePrefix(
 // Read physical node use in route fragments; repair and owner queries share these identity and ownership rules.
 // Called by RouteDesign::preemptLocalConstBranch(), RouteDesign::preemptTakeoff(),
 // RouteOwnerQueries::allMatch(), RouteRepair::collectSharedRepairEdges(), auditTileCongestionImpl(),
-// findNetRoutesByNode(), installRetainedFork(), privateGroundingJoints(), proveConstCanUseOtherWay(),
+// findNetRoutesByNode(), installRetainedFork(), privateLandingJoints(), proveConstCanUseOtherWay(),
 // repairBoundaryIsUnshared(), traceHistoryOwnerLookup() and visitNodeRoutes().
 bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
                          CBNodeNameType node_type, int node, bool transit_only,
@@ -818,7 +818,7 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
                 break;
             case CB_NODE_DST:
                 if (fragment.local != node &&
-                    !(fragment.owns_landing && fragment.dst == node))
+                    !(fragment.owns_anchor && fragment.dst == node))
                     return false;
                 break;
             case CB_NODE_JOINT:
@@ -843,11 +843,11 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
 
         else
             return false;
-        // A shared replica can own an explicitly reserved landing, but that
+        // A shared replica can own an explicitly reserved anchor, but that
         // says nothing about its incoming DST on the other end of the hop.
         if (owned_only && fragment.shared &&
             !(fragment.type == Wire::WIRE_CROSSBAR &&
-              node_type == CB_NODE_DST && fragment.owns_landing &&
+              node_type == CB_NODE_DST && fragment.owns_anchor &&
               sameCoord(fragment.to, tile.coord) && fragment.dst == node))
         {
             return false;
@@ -869,7 +869,7 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
                 return true;
             }
 
-            if (to_tile && !fragment.landing_unrouted &&
+            if (to_tile && !fragment.anchor_unrouted &&
                 (!owned_only || fragment.owns_dst) &&
                 fragment.to_node_type == node_type && fragment.to_node == node)
             {
@@ -897,12 +897,12 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
 
         if (node_type == CB_NODE_DST)
         {
-            // A fragment leases only its source-tile incoming node. Its landing
+            // A fragment leases only its source-tile incoming node. Its anchor
             // is normally owned by the following fragment, except when a
-            // partial route explicitly reserves that landing for its next
+            // partial route explicitly reserves that anchor for its next
             // continuation.
             if (to_tile && fragment.type == Wire::WIRE_CROSSBAR &&
-                fragment.owns_landing && fragment.dst == node &&
+                fragment.owns_anchor && fragment.dst == node &&
                 (!transit_only || (fragment.jump >= 0 && fragment.dst >= 0)))
             {
                 return true;
@@ -949,8 +949,8 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
                 if (!transit_only || fragment.pos != 0)
                 {
                     // A SRC -> DST hop can stay inside one CB. Only a terminal
-                    // fragment (no SRC/landing DST), not zero distance, is
-                    // Grounding.
+                    // fragment (no SRC/anchor DST), not zero distance, is
+                    // Landing.
                     if (transit_only && (fragment.jump < 0 || fragment.dst < 0))
                     {
                         return false;
@@ -970,7 +970,7 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
 
 // Rebuild only tile registrations touched by removed or retargeted routes.
 // Called by RouteRepair::repairFromSource(), RouteRepair::run(), attachNetRoute(), eraseRouteSuffix(),
-// groundFromSiblingLanding(), installRetainedFork(), retargetNetRouteBindings(), unrouteNet(),
+// groundFromSiblingAnchor(), installRetainedFork(), retargetNetRouteBindings(), unrouteNet(),
 // unrouteNetRoute(), unrouteNetRouteTree(), unrouteNetRoutesFromNodes() and unrouteSourceRouteTree().
 // Surviving bindings must be reindexed on each affected Tile after the routes change.
 //
@@ -1017,8 +1017,8 @@ void fpga::releaseRouteFragmentLease(const std::vector<Wire> &route,
 
 // Release a route fragment set using one owner scan per affected tile.
 // Called by RouteDesign::sinkMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
-// groundFromSiblingLanding(), installRetainedFork() and releaseRouteFragments(), with calls in
-// 3.1_start_grounding_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and fanout_gap_replay.cpp.
+// groundFromSiblingAnchor(), installRetainedFork() and releaseRouteFragments(), with calls in
+// 3.1_start_landing_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and fanout_gap_replay.cpp.
 void fpga::releaseRouteLeases(const std::vector<Wire> &route)
 {
     clearRouteLeases(route, true);
@@ -1038,13 +1038,13 @@ void fpga::releaseRouteLeases(
 // RouteDesign::routeNetTaskImpl(), RouteRepair::repairFromSource(),
 // Tech::basic_string::char_traits::allocator::readDesignState(), attachSharedDestinationLocalFanout(),
 // routeTaskTree(), routeTaskTreeBatch() and traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp,
-// basic_grounding_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
+// basic_landing_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
 // fanout_diagnostic_work.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp,
-// fanout_numeric_grounding.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
-// fanout_transit_local.cpp, grounding_preemption.cpp, incremental_constant_packing.cpp,
-// incremental_grounding_packing.cpp, lease_release_owner_work.cpp, moving_completed_retirement.cpp,
+// fanout_numeric_landing.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
+// fanout_transit_local.cpp, landing_preemption.cpp, incremental_constant_packing.cpp,
+// incremental_landing_packing.cpp, lease_release_owner_work.cpp, moving_completed_retirement.cpp,
 // moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_local_gap_routing.cpp,
 // moving_numeric_input_anchor.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
 // moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp, moving_test.cpp, owner_working_set.cpp,
@@ -1121,7 +1121,7 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
                         replacement[i].owns_dst = old.owns_dst;
                     }
 
-                    replacement[i].owns_landing |= old.owns_landing;
+                    replacement[i].owns_anchor |= old.owns_anchor;
                 }
 
                 // This replacement is not a published sibling yet. Its first
@@ -1136,7 +1136,7 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
                         !next.shared && next.pos != 0 && next.owns_dst &&
                         next.local == tip.dst && sameCoord(next.from, tip.to))
                     {
-                        tip.owns_landing = true;
+                        tip.owns_anchor = true;
                         next.owns_dst = false;
                     }
 
@@ -1286,16 +1286,16 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteRepair::repairFromSource(),
 // Tech::basic_string::char_traits::allocator::readDesignState(), attachNetRoute(),
-// attachSharedDestinationLocalFanout(), groundFromSiblingLanding(), installRetainedFork(),
+// attachSharedDestinationLocalFanout(), groundFromSiblingAnchor(), installRetainedFork(),
 // refreshNetRouteTiles(), retargetNetRouteBindings(), routeTaskTree(), routeTaskTreeBatch() and
-// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_grounding_detour.cpp,
+// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_landing_detour.cpp,
 // cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
 // fanout_diagnostic_work.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp,
-// fanout_numeric_grounding.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
-// fanout_transit_local.cpp, grounding_preemption.cpp, incremental_constant_packing.cpp,
-// incremental_grounding_packing.cpp, lease_release_owner_work.cpp, moving_completed_retirement.cpp,
+// fanout_numeric_landing.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
+// fanout_transit_local.cpp, landing_preemption.cpp, incremental_constant_packing.cpp,
+// incremental_landing_packing.cpp, lease_release_owner_work.cpp, moving_completed_retirement.cpp,
 // moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_local_gap_routing.cpp,
 // moving_numeric_input_anchor.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
 // moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp, moving_test.cpp, owner_working_set.cpp,
@@ -1364,8 +1364,8 @@ void fpga::registerNetRouteTilesFrom(rtl::Net &net,
 
 // Return the first matching net that uses a specified typed Tile node.
 // Called by brutalLocalExitFailure(), logTargetTileEntryTable(), nodeOwnerForDump() and
-// printMovingTerminalAlternatives(), with calls in grounding_preemption.cpp, incremental_constant_packing.cpp,
-// incremental_grounding_packing.cpp, moving_test.cpp and routing_test.cpp.
+// printMovingTerminalAlternatives(), with calls in landing_preemption.cpp, incremental_constant_packing.cpp,
+// incremental_landing_packing.cpp, moving_test.cpp and routing_test.cpp.
 rtl::Net *fpga::findNetByNode(Tile &tile, CBNodeNameType node_type, int node,
                               bool transit_only)
 {
@@ -1505,7 +1505,7 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
     };
 
     std::map<std::pair<int, int>, std::vector<Claim>> claims;
-    NodeMask required_tip_landings;
+    NodeMask required_tip_anchors;
     NodeMask required_incoming_dsts;
     // The design scope is the authority for object existence. Do not
     // dereference an indexed pointer that has disappeared from that scope.
@@ -1556,13 +1556,13 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
                 if (node < 0 || node >= CB_MAX_NODES)
                     continue;
                 auto type = static_cast<CBNodeNameType>(kind);
-                // A retained unfinished hop physically needs its landing even
-                // if buggy cleanup lost owns_landing. Do not let the same
+                // A retained unfinished hop physically needs its anchor even
+                // if buggy cleanup lost owns_anchor. Do not let the same
                 // corrupted flag hide the missing lease from this independent
                 // audit.
-                bool tip_landing = f + 1 == route->size() &&
+                bool tip_anchor = f + 1 == route->size() &&
                                    wire.type == Wire::WIRE_CROSSBAR &&
-                                   wire.jump >= 0 && !wire.landing_unrouted &&
+                                   wire.jump >= 0 && !wire.anchor_unrouted &&
                                    !sameCoord(wire.from, wire.to) &&
                                    sameCoord(wire.to, tile.coord) &&
                                    type == CB_NODE_DST && wire.dst == node;
@@ -1570,29 +1570,29 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
                     wire.type == Wire::WIRE_CROSSBAR && wire.pos != 0 &&
                     sameCoord(wire.from, tile.coord) && type == CB_NODE_DST &&
                     wire.local == node;
-                if (!tip_landing && !incoming_dst &&
+                if (!tip_anchor && !incoming_dst &&
                     !routeUsesNode({&wire, 1}, tile, type, node, false,
                                          false))
                     continue;
-                if (tip_landing)
-                    required_tip_landings.setBit(node);
+                if (tip_anchor)
+                    required_tip_anchors.setBit(node);
                 // A FORK borrows its incoming DST; owns_dst=false does not make
                 // that physical dependency optional. Audit it independently of
                 // the exact ownership flag whose corruption can lose the lease.
                 if (incoming_dst)
                     required_incoming_dsts.setBit(node);
                 // Recheck the owning fragment flags directly, not the owner
-                // lookup. A shared hop can own its landing, never its
+                // lookup. A shared hop can own its anchor, never its
                 // source-side DST.
                 bool owns =
                     !wire.shared ||
                     (wire.type == Wire::WIRE_CROSSBAR && type == CB_NODE_DST &&
-                     wire.owns_landing && sameCoord(wire.to, tile.coord) &&
+                     wire.owns_anchor && sameCoord(wire.to, tile.coord) &&
                      wire.dst == node);
-                if (tip_landing)
-                    owns = wire.owns_landing;
+                if (tip_anchor)
+                    owns = wire.owns_anchor;
                 if (incoming_dst && !wire.owns_dst &&
-                    !(wire.owns_landing && sameCoord(wire.to, tile.coord) &&
+                    !(wire.owns_anchor && sameCoord(wire.to, tile.coord) &&
                       wire.dst == node))
                     owns = false;
                 if (wire.type == Wire::WIRE_ROUTE_EDGE)
@@ -1714,7 +1714,7 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
         size_t owners = std::count_if(users.begin(), users.end(),
                                       [](const Claim &c) { return c.owner; });
         bool requires_lease =
-            (type == CB_NODE_DST && (required_tip_landings.testBit(node) ||
+            (type == CB_NODE_DST && (required_tip_anchors.testBit(node) ||
                                      required_incoming_dsts.testBit(node))) ||
             std::any_of(users.begin(), users.end(), [](const Claim &c)
                         { return c.owner && c.requires_lease; });
@@ -1766,7 +1766,7 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
                 << " storage=" << binding.route_index
                 << " fragment=" << claim.fragment << " owns=" << claim.owner
                 << " shared=" << w.shared << " owns_dst=" << w.owns_dst
-                << " owns_landing=" << w.owns_landing << " pos=" << w.pos
+                << " owns_anchor=" << w.owns_anchor << " pos=" << w.pos
                 << " type=" << w.type << " pin_dir=" << w.endpoint().pin_dir
                 << " from_node=" << w.from_node_type << ':' << w.from_node
                 << " to_node=" << w.to_node_type << ':' << w.to_node
@@ -1794,13 +1794,13 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
 
 // Audit a Tile's leases and owners by scanning the supplied design nets.
 // Called by RouteDesign::failRouting() and RouteRepair::repairFromSource(), with calls in Mesh.cpp,
-// arena_test.cpp, basic_detour.cpp, basic_free_detour.cpp, basic_grounding_detour.cpp,
+// arena_test.cpp, basic_detour.cpp, basic_free_detour.cpp, basic_landing_detour.cpp,
 // basic_local_templates.cpp, basic_search_budget.cpp, basic_transit_local.cpp, fanout_complete_input.cpp,
-// fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp, fanout_numeric_grounding.cpp,
+// fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp, fanout_numeric_landing.cpp,
 // fanout_numeric_seed.cpp, fanout_search_budget.cpp, fanout_shared_input_repair.cpp,
 // fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp, fanout_transit_local.cpp,
 // fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp, fixed_endpoint_routing.cpp,
-// grounding_preemption.cpp, incremental_constant_packing.cpp, incremental_grounding_packing.cpp,
+// landing_preemption.cpp, incremental_constant_packing.cpp, incremental_landing_packing.cpp,
 // lease_release_owner_work.cpp, moving_test.cpp, moving_tile_reentry.cpp, packing_perf.cpp,
 // partial_preemption.cpp, recursive_moving.cpp, routing_test.cpp, source_fallback_precedence.cpp,
 // source_input_frontier.cpp and src/tests/pnr/pnr.cpp.
@@ -1945,7 +1945,7 @@ void traceHistoryOwnerLookup(Tile &tile, CBNodeNameType type, int node,
                 continue;
             bool owns =
                 !w.shared || (w.type == Wire::WIRE_CROSSBAR &&
-                              type == CB_NODE_DST && w.owns_landing &&
+                              type == CB_NODE_DST && w.owns_anchor &&
                               sameCoord(w.to, tile.coord) && w.dst == node);
             if (w.type == Wire::WIRE_ROUTE_EDGE)
                 owns = !w.shared &&
@@ -1958,7 +1958,7 @@ void traceHistoryOwnerLookup(Tile &tile, CBNodeNameType type, int node,
                 << w.to.x << ',' << w.to.y << ')' << " local=" << w.local
                 << " dst=" << w.dst << " shared=" << w.shared
                 << " owns_dst=" << w.owns_dst
-                << " owns_landing=" << w.owns_landing << '\n';
+                << " owns_anchor=" << w.owns_anchor << '\n';
         }
 
     }
@@ -2101,8 +2101,8 @@ std::span<const Wire> registeredTileFragments(std::span<const Wire> route,
 
 // Return every route binding using a physical node so shared/stale ownership is handled atomically.
 // Called by RouteDesign::preemptTakeoff(), findNetByNode(), fixedInputHasUsablePredecessor() and
-// proveConstCanUseOtherWay(), with calls in basic_grounding_detour.cpp, fanout_shared_input_repair.cpp,
-// grounding_preemption.cpp, moving_test.cpp, partial_preemption.cpp, routing_test.cpp and
+// proveConstCanUseOtherWay(), with calls in basic_landing_detour.cpp, fanout_shared_input_repair.cpp,
+// landing_preemption.cpp, moving_test.cpp, partial_preemption.cpp, routing_test.cpp and
 // source_fallback_precedence.cpp.
 std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
                                                    CBNodeNameType node_type,
@@ -2228,10 +2228,10 @@ bool fpga::RouteOwnerQueries::allMatch(
                 // Record an owned node in registration order and merge transit eligibility across its fragments.
                 // Called by RouteOwnerQueries::allMatch() while indexing the current Tile.
 
-                // A shared replica owns only an explicitly reserved compact landing.
+                // A shared replica owns only an explicitly reserved compact anchor.
                 if (w.shared)
                 {
-                    if (to && w.type == Wire::WIRE_CROSSBAR && w.owns_landing)
+                    if (to && w.type == Wire::WIRE_CROSSBAR && w.owns_anchor)
                         remember(CB_NODE_DST, w.dst);
                     continue;
                 }
@@ -2241,7 +2241,7 @@ bool fpga::RouteOwnerQueries::allMatch(
                     if (from && w.owns_from)
                         remember(static_cast<CBNodeNameType>(w.from_node_type),
                                  w.from_node);
-                    if (to && !w.landing_unrouted && w.owns_dst && w.to_node_type >= 0 &&
+                    if (to && !w.anchor_unrouted && w.owns_dst && w.to_node_type >= 0 &&
                         w.to_node_type <= CB_NODE_DST)
                         remember(static_cast<CBNodeNameType>(w.to_node_type),
                                  w.to_node);
@@ -2260,7 +2260,7 @@ bool fpga::RouteOwnerQueries::allMatch(
                         remember(CB_NODE_JOINT, w.joint2);
                     }
 
-                    if (to && w.owns_landing)
+                    if (to && w.owns_anchor)
                         remember(CB_NODE_DST, w.dst);
                 }
 
@@ -2299,9 +2299,9 @@ bool fpga::RouteOwnerQueries::allMatch(
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(),
 // RouteRepair::run(), allNetOwnersMatch(), attachSharedDestinationLocalFanout(), auditRouteReachability(),
-// extendPartialRoute(), groundFromSiblingLanding(), localRouteNodeOwnedByNet(), movingConnectedPrefixSize() and
+// extendPartialRoute(), groundFromSiblingAnchor(), localRouteNodeOwnedByNet(), movingConnectedPrefixSize() and
 // reuseCompletedMovedInput(), with calls in 6.1_close_nearby_gap.cpp, fanout_gap_replay.cpp,
-// fanout_numeric_grounding.cpp, fanout_shared_input_repair.cpp, fixed_endpoint_preemption.cpp,
+// fanout_numeric_landing.cpp, fanout_shared_input_repair.cpp, fixed_endpoint_preemption.cpp,
 // lease_release_owner_work.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
 // moving_terminal_ownership.cpp, moving_test.cpp, ownership_query_work.cpp, partial_preemption.cpp,
 // repair_prefixes.cpp, routing_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
@@ -2325,7 +2325,7 @@ std::vector<NetRouteRef> fpga::findNetOwnersByNode(Tile &tile,
 }
 
 // Read-only query: require at least one real owner and every owner to match.
-// Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
 // RouteOwnerQueries::allMatch(), Tile.cpp:constantInputPathAvailable() and repairFromRetainedFork(),
 // with calls in partial_preemption.cpp.
 bool fpga::allNetOwnersMatch(
@@ -2360,9 +2360,9 @@ bool fpga::allNetRouteUsersMatch(
 // Called by RouteDesign::driverMoving(), RouteDesign::preemptLocalConstBranch(),
 // RouteDesign::routeDesign(), RouteDesign::routeDistributedLocalTask(), discardNetBranch(),
 // unrouteLastRouteStep() and unrouteNetConnection(), with calls in 3.3_endpoint_preemption_proof.cpp,
-// arena_test.cpp, basic_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp,
+// arena_test.cpp, basic_detour.cpp, basic_landing_detour.cpp, basic_local_templates.cpp,
 // basic_search_budget.cpp, basic_transit_local.cpp, fanout_complete_input.cpp, fanout_docking_owner.cpp,
-// fanout_gap_replay.cpp, fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_source_priority.cpp,
+// fanout_gap_replay.cpp, fanout_numeric_landing.cpp, fanout_numeric_seed.cpp, fanout_source_priority.cpp,
 // fanout_transit_local.cpp, moving_numeric_input_anchor.cpp, moving_test.cpp, owner_working_set.cpp,
 // ownership_query_work.cpp, packing_perf.cpp, recursive_moving.cpp, repair_prefixes.cpp, routing_test.cpp,
 // source_candidate_inputs.cpp, source_fallback_precedence.cpp, source_input_branch_preemption.cpp,
@@ -2405,12 +2405,12 @@ bool fpga::unrouteNetRouteFromNode(rtl::Net &net, size_t route_binding_index,
         net, route_binding_index, {RouteCutNode{tile_coord, node_type, node}});
 }
 
-// Give a completed replacement ownership of a landing released by a cut.
+// Give a completed replacement ownership of a anchor released by a cut.
 // Called by RouteDesign::sinkMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // extendPartialRoute() and traceMovingConnection(), with calls in moving_test.cpp.
 void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
 {
-    const int dst = routeLandingDst(departure);
+    const int dst = routeAnchorDst(departure);
     if (dst < 0 || departure.to != entry.from)
         return;
     Tile *tile = Device::current().getTile(entry.from.x, entry.from.y);
@@ -2424,7 +2424,7 @@ void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
                          entry.local == dst;
     if (!typed && !compact)
         return;
-    departure.landing_unrouted = false;
+    departure.anchor_unrouted = false;
     if (tile->cb.dst_busy.nodes.testBit(dst))
         return;
     if (typed)
@@ -2451,20 +2451,20 @@ bool eraseRouteSuffix(rtl::Net &net, size_t binding_index, size_t first,
     // A trailing GAP has no remaining island once the suffix is removed.
     preserveSurvivingSourcePrefix(net, binding_index, excluded, first);
     std::vector<Wire> removed(route.begin() + first, route.end());
-    const bool was_closed = first > 0 && !route[first - 1].landing_unrouted;
-    std::optional<Wire> landing;
+    const bool was_closed = first > 0 && !route[first - 1].anchor_unrouted;
+    std::optional<Wire> anchor;
     if (first > 0)
-        landing = detachLanding(route[first - 1]);
+        anchor = detachAnchor(route[first - 1]);
 
-    if (removed.empty() && !landing &&
-        !(was_closed && route[first - 1].landing_unrouted))
+    if (removed.empty() && !anchor &&
+        !(was_closed && route[first - 1].anchor_unrouted))
         return false;
     route.resize(first);
     clearRouteLeases(removed, true);
-    if (landing)
+    if (anchor)
     {
-        clearRouteLeases(std::vector<Wire>{*landing}, true);
-        removed.push_back(std::move(*landing));
+        clearRouteLeases(std::vector<Wire>{*anchor}, true);
+        removed.push_back(std::move(*anchor));
     }
 
     refreshNetRouteTiles(net, {removed});
@@ -2538,7 +2538,7 @@ static size_t routeNodeCut(std::span<const Wire> route,
         {
             return (from_tile && fragment.pos != 0 &&
                     fragment.local == cut.node) ||
-                   (to_tile && fragment.owns_landing && fragment.dst == cut.node);
+                   (to_tile && fragment.owns_anchor && fragment.dst == cut.node);
         }
 
         if (cut.type == CB_NODE_LOCAL)
@@ -2663,10 +2663,10 @@ std::vector<NetRouteRef> indexedCutVictims(std::span<const CutTile> groups, Owne
 } // namespace
 
 // Physical dependencies, including shared replicas and fork arrivals whose owns_dst flag is false.
-// Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptLocalConstBranch(),
+// Called by RouteDesign::preemptLandingTerminal(), RouteDesign::preemptLocalConstBranch(),
 // RouteDesign::preemptTakeoff(), RouteRepair::repairFromSource() and unrouteNetRoutesFromNodes(), with calls in
-// basic_grounding_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, fanout_docking_owner.cpp,
-// fanout_gap_replay.cpp, fanout_shared_terminal_gap.cpp, grounding_preemption.cpp,
+// basic_landing_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, fanout_docking_owner.cpp,
+// fanout_gap_replay.cpp, fanout_shared_terminal_gap.cpp, landing_preemption.cpp,
 // lease_release_owner_work.cpp, moving_foreign_victim.cpp, moving_partial_routing.cpp,
 // moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, partial_preemption.cpp,
 // route_region_replay.cpp, source_fallback_precedence.cpp, source_local_output.cpp and
@@ -2737,7 +2737,7 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
     return result;
 }
 // Collect bindings affected by typed cuts, using the registered fragment range for cuts on one Tile.
-// Called by preemptTakeoff(), preemptGroundingTerminal() and the preemption fixtures.
+// Called by preemptTakeoff(), preemptLandingTerminal() and the preemption fixtures.
 // Each requested Tile has its own registrations and a distinct set of candidate bindings.
 
 // Select whole CB visits to remove while keeping a source prefix and any downstream island.
@@ -2789,23 +2789,23 @@ static size_t transitCutEnd(std::span<const Wire> route, size_t &first,
     });
 
     // A cut through the last visit of a detached prefix leaves no island.
-    if (first > 0 && first < end && end == route.size() && route.back().landing_unrouted)
+    if (first > 0 && first < end && end == route.size() && route.back().anchor_unrouted)
         return end;
     if (first == 0 || end <= first || end >= route.size() ||
         from_dst(route[first]) < 0 || from_dst(route[end]) < 0)
         return first;
 
     const auto &right = route[end - 1];
-    const int landing = right.type == Wire::WIRE_CROSSBAR ? right.dst :
+    const int anchor = right.type == Wire::WIRE_CROSSBAR ? right.dst :
         right.to_node_type == CB_NODE_DST ? right.to_node : -1;
-    return right.to == route[end].from && landing == from_dst(route[end])
+    return right.to == route[end].from && anchor == from_dst(route[end])
                ? end : first;
 }
 
 // Predict the affected suffixes and surviving owners before applying the cuts.
-// Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff() and previewNetRouteCut(),
-// with calls in basic_grounding_detour.cpp, cut_preview_work.cpp, fanout_gap_replay.cpp,
-// grounding_preemption.cpp, moving_test.cpp, partial_preemption.cpp and source_fallback_precedence.cpp.
+// Called by RouteDesign::preemptLandingTerminal(), RouteDesign::preemptTakeoff() and previewNetRouteCut(),
+// with calls in basic_landing_detour.cpp, cut_preview_work.cpp, fanout_gap_replay.cpp,
+// landing_preemption.cpp, moving_test.cpp, partial_preemption.cpp and source_fallback_precedence.cpp.
 std::vector<fpga::RouteCutNode>
 fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                           const std::vector<RouteCutNode> &cuts,
@@ -2827,13 +2827,13 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
         if (!route || route->empty())
             return {};
         size_t cut = firstCutTileFragment(*route, cuts);
-        const bool landing_only = cut == route->size();
-        if (landing_only && routeNodeCut(*route, cuts) == route->size())
+        const bool anchor_only = cut == route->size();
+        if (anchor_only && routeNodeCut(*route, cuts) == route->size())
             return {};
-        const size_t end = preserve_downstream && !landing_only
+        const size_t end = preserve_downstream && !anchor_only
                                ? transitCutEnd(*route, cut, cuts)
                                : route->size();
-        if (!landing_only && end == cut)
+        if (!anchor_only && end == cut)
             return {};
         suffixes.push_back({ref, route, cut, end});
     }
@@ -2869,9 +2869,9 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
         if (cut > 0)
         {
             auto departure = (*route)[cut - 1];
-            if (const auto landing = detachLanding(departure))
-                add(landing->to, static_cast<CBNodeNameType>(landing->to_node_type),
-                    landing->to_node);
+            if (const auto anchor = detachAnchor(departure))
+                add(anchor->to, static_cast<CBNodeNameType>(anchor->to_node_type),
+                    anchor->to_node);
         }
         for (size_t i = cut; i < suffix.end; ++i)
         {
@@ -2903,7 +2903,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     add(fragment.from, CB_NODE_LOCAL, fragment.local);
                 else if (fragment.owns_dst)
                     add(fragment.from, CB_NODE_DST, fragment.local);
-                if (fragment.owns_landing && !(keeps_island && i + 1 == suffix.end))
+                if (fragment.owns_anchor && !(keeps_island && i + 1 == suffix.end))
                     add(fragment.to, CB_NODE_DST, fragment.dst);
             }
 
@@ -2957,7 +2957,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
             const bool detached_arrival =
                 selected != suffixes.end() && fragment_index + 1 == selected->cut;
             // Match routeNodeCut's physical dependencies, including shared
-            // replicas, non-owning landings and both endpoints of explicit
+            // replicas, non-owning anchors and both endpoints of explicit
             // graph edges.
             if (w.type == Wire::WIRE_ROUTE_EDGE)
             {
@@ -2977,7 +2977,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
             {
                 mark(w.from, CB_NODE_SRC, w.jump);
                 mark(w.from, w.pos == 0 ? CB_NODE_LOCAL : CB_NODE_DST, w.local);
-                if (w.owns_landing && !detached_arrival)
+                if (w.owns_anchor && !detached_arrival)
                     mark(w.to, CB_NODE_DST, w.dst);
                 mark(w.from, CB_NODE_JOINT, w.joint);
                 mark(w.from, CB_NODE_JOINT, w.joint2);
@@ -3028,7 +3028,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
     return released;
 }
 
-// Read-only footprint of a suffix cut: excludes retained-prefix landings and resources still owned by another live binding.
+// Read-only footprint of a suffix cut: excludes retained-prefix anchors and resources still owned by another live binding.
 // Used in moving_test.cpp.
 std::vector<fpga::RouteCutNode>
 fpga::previewNetRouteCut(rtl::Net &net, size_t binding_index,
@@ -3038,8 +3038,8 @@ fpga::previewNetRouteCut(rtl::Net &net, size_t binding_index,
 }
 
 // Preemption cannot release the source endpoint or its first physical hop.
-// Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff() and
-// unrouteNetRoutesFromNodes(), with calls in basic_grounding_detour.cpp, fanout_gap_replay.cpp,
+// Called by RouteDesign::preemptLandingTerminal(), RouteDesign::preemptTakeoff() and
+// unrouteNetRoutesFromNodes(), with calls in basic_landing_detour.cpp, fanout_gap_replay.cpp,
 // fixed_endpoint_preemption.cpp, moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp,
 // moving_test.cpp, route_region_replay.cpp, source_fallback_precedence.cpp and source_local_output.cpp.
 // Each fragment before the cut can represent a physical JUMP in one of two formats, so route order matters.
@@ -3160,7 +3160,7 @@ bool fpga::unrouteLastRouteStep(rtl::Net &net, size_t route_binding_index)
     }
 
     --step_index;
-    // The retained prefix keeps its outgoing SRC and records the free landing.
+    // The retained prefix keeps its outgoing SRC and records the free anchor.
     return step_index == 0
                ? unrouteNetRoute(net, route_binding_index)
                : truncateNetRoute(net, route_binding_index, step_index);
@@ -3443,7 +3443,7 @@ bool fpga::discardNetBranch(rtl::Net &net, size_t route_binding_index)
 }
 
 // Clear an atomic route tree, including shared fanout fragments owned by the tree.
-// Used in grounding_preemption.cpp and routing_test.cpp.
+// Used in landing_preemption.cpp and routing_test.cpp.
 // The selected bindings have separate wire storage and potentially overlapping lease owners.
 bool fpga::unrouteNetRouteTree(rtl::Net &net,
                                const std::vector<size_t> &route_binding_indices)
@@ -3491,7 +3491,7 @@ bool fpga::unrouteNetRouteTree(rtl::Net &net,
 }
 
 // Release every binding in one complete physical source tree atomically.
-// Called by RouteDesign::routeDesign() and RouteDesign::unrouteSourceTree(), with calls in fanout_gap_replay.cpp and grounding_preemption.cpp.
+// Called by RouteDesign::routeDesign() and RouteDesign::unrouteSourceTree(), with calls in fanout_gap_replay.cpp and landing_preemption.cpp.
 bool fpga::unrouteSourceRouteTree(const std::vector<NetRouteRef> &routes)
 {
     std::unordered_map<rtl::Net *, std::vector<std::vector<Wire>>>
@@ -3561,7 +3561,7 @@ bool fpga::unrouteSourceRouteTree(const std::vector<NetRouteRef> &routes)
 }
 
 // Remove the net's routes and release their physical leases.
-// Used in fanout_gap_replay.cpp, grounding_preemption.cpp, incremental_grounding_packing.cpp,
+// Used in fanout_gap_replay.cpp, landing_preemption.cpp, incremental_landing_packing.cpp,
 // moving_input_crossbar_replay.cpp, moving_test.cpp, partial_preemption.cpp, routing_test.cpp and
 // source_boundary_restarts.cpp.
 // Each binding must be detached before removing leases from the collected routes.
@@ -3634,12 +3634,12 @@ size_t fpga::unrouteNetConnection(rtl::Net &net, rtl::Inst *from, rtl::Inst *to,
 namespace pnr
 {
 
-// Check the requested prefix and tail and try a legal replacement Grounding.
+// Check the requested prefix and tail and try a legal replacement Landing.
 // Called by RouteRepair::repairFromSource().
-GroundingReplacementResult
-tryGroundingReplacement(const GroundingReplacement &request)
+LandingReplacementResult
+tryLandingReplacement(const LandingReplacement &request)
 {
-    GroundingReplacementResult result;
+    LandingReplacementResult result;
     if (request.prefix.empty() || request.tail.empty() || !request.allowed ||
         !request.preview)
         return result;
@@ -3839,7 +3839,7 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
         {
             // Typed internal arcs own their destination; their source is either
             // the retained anchor or the previous fragment's already committed
-            // landing.
+            // anchor.
             Tile *to =
                 fpga::Device::current().getTile(fragment.to.x, fragment.to.y);
             auto mask = [](Tile *at, int type) -> NodeMask *
@@ -3922,18 +3922,18 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
                 route[index + 1].from_node == fragment.dst &&
                 sameCoord(route[index + 1].from, fragment.to))
             {
-                Tile *landing = fpga::Device::current().getTile(fragment.to.x,
+                Tile *anchor = fpga::Device::current().getTile(fragment.to.x,
                                                                 fragment.to.y);
-                if (!landing || fragment.dst < 0 ||
-                    landing->cb.dst_busy.nodes.testBit(fragment.dst))
+                if (!anchor || fragment.dst < 0 ||
+                    anchor->cb.dst_busy.nodes.testBit(fragment.dst))
                 {
                     rollback();
                     return false;
                 }
 
-                snapshot(landing);
-                landing->cb.dst_busy.nodes.setBit(fragment.dst);
-                fragment.owns_landing = true;
+                snapshot(anchor);
+                anchor->cb.dst_busy.nodes.setBit(fragment.dst);
+                fragment.owns_anchor = true;
             }
 
             continue;
@@ -4197,7 +4197,7 @@ void RouteDesign::finishWatchdogAttempt(const RouteTask &task, bool counted)
 }
 
 // Check whether the live request may preempt a route in this stage.
-// Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::rememberCutRoute(), RouteDesign::unrouteSourceTree() and
 // traceMovingConnection().
 bool RouteDesign::canCutRoutes() const
@@ -4240,7 +4240,7 @@ bool RouteDesign::routeWasCut(const RouteTask &task) const
 }
 
 // Record a cut binding under the active routing request for subsequent repair.
-// Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff() and RouteDesign::unrouteSourceTree().
 void RouteDesign::rememberCutRoute(rtl::Net &net, size_t index)
 {
@@ -4316,7 +4316,7 @@ static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester);
 
 // Protect the nets and physical source trees of every enclosing requesting connection.
-// Called by preemptTakeoff(), preemptGroundingTerminal(), and placementInputsCanGround().
+// Called by preemptTakeoff(), preemptLandingTerminal(), and placementInputsCanGround().
 // Nested repairs have different active nets and endpoints, which cannot be compared by a node mask.
 bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
                                 const rtl::NetRouteBinding &binding)
@@ -4400,7 +4400,7 @@ struct ReplacementDistances
     const bool use_origin_corridor;
     int overshoot_tiles = route_overshoot_tiles;
     int measured_overshoot_tiles = route_overshoot_tiles;
-    bool wider_landing_seen = false;
+    bool wider_anchor_seen = false;
 
     explicit ReplacementDistances(Coord sink, bool use_origin_corridor = false)
         : lowest(sink), highest(sink), use_origin_corridor(use_origin_corridor)
@@ -4548,17 +4548,17 @@ struct ReplacementDistances
                         if (!source.tile || !source.tile->cb_type)
                             continue;
                         const Coord predecessor = source.tile->coord;
-                        const Coord landing{arrival.x, arrival.y};
+                        const Coord anchor{arrival.x, arrival.y};
                         const bool admissible_jump =
-                            !jumpOvershootsTarget(predecessor, landing, finish.tile, overshoot_tiles);
+                            !jumpOvershootsTarget(predecessor, anchor, finish.tile, overshoot_tiles);
                         if (!admissible_jump || !insideCorridor(predecessor, overshoot_tiles))
                         {
                             corridor_clipped |= admissible_jump;
-                            if (!wider_landing_seen && overshoot_tiles == route_overshoot_tiles &&
+                            if (!wider_anchor_seen && overshoot_tiles == route_overshoot_tiles &&
                                 insideCorridor(predecessor, held_route_overshoot_tiles) &&
-                                !jumpOvershootsTarget(predecessor, landing, finish.tile, held_route_overshoot_tiles) &&
+                                !jumpOvershootsTarget(predecessor, anchor, finish.tile, held_route_overshoot_tiles) &&
                                 available(*source.tile, CB_NODE_SRC, source.src))
-                                wider_landing_seen = true;
+                                wider_anchor_seen = true;
                             continue;
                         }
                         if (visit(visit, *source.tile, CB_NODE_SRC, source.src, complete_layers))
@@ -4571,7 +4571,7 @@ struct ReplacementDistances
         exhausted = true;
     }
     // Measure reverse reachability within half the remaining work and track corridor exclusions.
-    // Called by proveReplacementSuffix() after a failed local Grounding or a shallow trace.
+    // Called by proveReplacementSuffix() after a failed local Landing or a shallow trace.
 };
 
 static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
@@ -4599,7 +4599,7 @@ struct ReplacementProofWork
 {
     size_t transit_checks = 0;
     size_t jump_targets = 0;
-    size_t grounding_arcs = 0;
+    size_t landing_arcs = 0;
     size_t skipped_bridged_exits = 0;
 };
 
@@ -4705,7 +4705,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     // Read the occupancy that would remain after admitting the complete requester and its replacements.
     // Called for each departure, arrival, and terminal node during proveReplacementSuffix().
 
-    const auto landing_occupied = [&](const Tile &tile, int dst)
+    const auto anchor_occupied = [&](const Tile &tile, int dst)
     {
         if (const auto claimed = reserved.find(tile.coord);
             claimed != reserved.end() && claimed->second[CB_NODE_DST].testBit(dst))
@@ -4715,7 +4715,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
         return tile.cb.dst_busy.nodes.testBit(dst);
     };
-    // Check one landing DST under the requester and victim leases.
+    // Check one anchor DST under the requester and victim leases.
     // Called by can_follow_jump() before following a physical JUMP.
 
     constexpr size_t max_states = 32768;
@@ -4725,7 +4725,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return states >= max_states || cancelled();
     };
     // Stop this candidate proof without failing the enclosing route search.
-    // Called by the flight and Grounding recursion and by fastSearch().
+    // Called by the flight and Landing recursion and by fastSearch().
     const auto measure_distances = [&]
     {
         if (!distances.measured && (!wider || work_left > ReplacementDistances::max_measurement_states))
@@ -4744,8 +4744,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
 
     const RouteOvershoot overshoot{
         .tiles = distances.overshoot_tiles,
-        .wider_landing_seen = distances.overshoot_tiles == route_overshoot_tiles
-            ? &distances.wider_landing_seen : nullptr,
+        .wider_anchor_seen = distances.overshoot_tiles == route_overshoot_tiles
+            ? &distances.wider_anchor_seen : nullptr,
         .held_sink = std::nullopt};
     const auto can_depart = [&]
     {
@@ -4778,7 +4778,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             stopped, CrossbarTransit::all, [] { return false; }, usable_jump);
     };
     // Reject an origin with no physical exit before measuring the wider reverse graph.
-    // Called by proveReplacementSuffix() after checking local Grounding.
+    // Called by proveReplacementSuffix() after checking local Landing.
     // Each packed input reserves a separate LOCAL.
     const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
                            bool &cutoff) -> bool
@@ -4830,7 +4830,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                     [&](CBNodeNameType kind, int node)
                     {
                         if (diagnostic_work)
-                            ++diagnostic_work->grounding_arcs;
+                            ++diagnostic_work->landing_arcs;
                         if (stopped())
                             return true;
                         const ReplacementEndpoint upstream{tile->coord, kind, node};
@@ -4852,7 +4852,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                         return true;
                     });
             };
-            // Follow free typed predecessors until Grounding reaches this exact arrival.
+            // Follow free typed predecessors until Landing reaches this exact arrival.
             // Called by the replacement trace at the sink and recursively for each usable predecessor.
             const auto size = path.size();
             if (ground(ground, last) && path.size() != size)
@@ -4875,7 +4875,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             locals.setBit(reservation.first);
         const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived)
         {
-            if ((arrived != last && landing_occupied(destination, arrived.node)) ||
+            if ((arrived != last && anchor_occupied(destination, arrived.node)) ||
                 overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
                 return false;
             const size_t remaining_jumps = distances.minimum(arrived);
@@ -5021,7 +5021,7 @@ bool samePreemptionVictim(const fpga::NetRouteRef &left,
     return left.net == right.net && left.binding_index == right.binding_index;
 }
 // Compare the stable binding identity of two preemption owners.
-// Called by RouteDesign::preemptTakeoff() and RouteDesign::preemptGroundingTerminal().
+// Called by RouteDesign::preemptTakeoff() and RouteDesign::preemptLandingTerminal().
 
 struct ProvedVictimRoute
 {
@@ -5113,7 +5113,7 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
     return visit(visit, CB_NODE_LOCAL, pin);
 }
 // Reject a disconnected victim input using the proposed releases and any proved requester leases.
-// Called by preemptGroundingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
+// Called by preemptLandingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
 
 static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 {
@@ -5170,7 +5170,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     if (victims.empty() || requester.empty())
         return false;
 
-    const bool grounding_joint = cuts.size() == 1 &&
+    const bool landing_joint = cuts.size() == 1 &&
         cuts.front().type == CB_NODE_JOINT && requester.back().type == Wire::WIRE_TILE_PIN &&
         requester.back().from == cuts.front().tile && routeNodeCut(requester, cuts) < requester.size();
     const auto matches_paired_jump = [&]
@@ -5196,17 +5196,17 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
             !has_cut(last_jump->from, CB_NODE_SRC, compact_jump ? last_jump->jump : last_jump->from_node) ||
             !has_cut(last_jump->to, CB_NODE_DST, compact_jump ? last_jump->dst : last_jump->to_node))
             return false;
-        const bool final_grounding = requester.back().type == Wire::WIRE_TILE_PIN &&
+        const bool final_landing = requester.back().type == Wire::WIRE_TILE_PIN &&
             requester.back().from == last_jump->to;
         const bool shared_direct_takeoff = victims.size() > 1 && compact_jump &&
             last_jump->pos == route_detail::ROUTE_POS_SOURCE &&
             std::ranges::none_of(std::next(last_jump), requester.rend(),
                                 [](const auto &fragment) { return fragment.from != fragment.to; });
-        return final_grounding || shared_direct_takeoff;
+        return final_landing || shared_direct_takeoff;
     };
     // Check that the two requested cuts are the exact SRC and DST of an eligible JUMP.
     // Called by proveTransitReturn() for SRC and DST cut pairs.
-    if (!grounding_joint && !matches_paired_jump())
+    if (!landing_joint && !matches_paired_jump())
         return false;
 
     struct Segment
@@ -5322,7 +5322,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     return true;
 }
 // Keep the retained origin leased and prove a detour to the exact tail, using ordinary depth for a single route.
-// Called by replacePreemptionVictims() for paired JUMPs and transit Grounding JOINTs during Moving.
+// Called by replacePreemptionVictims() for paired JUMPs and transit Landing JOINTs during Moving.
 
 static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
@@ -5589,13 +5589,13 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
                                  "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={} "
-                                 "transit_checks={} jump_targets={} grounding_arcs={} skipped_bridged_exits={}",
+                                 "transit_checks={} jump_targets={} landing_arcs={} skipped_bridged_exits={}",
                                  kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                  bounds.explored, bounds.complete_layers, bounds.exhausted,
                                  std::chrono::duration_cast<std::chrono::microseconds>(
                                      scalepnr::ElapsedClock::now() - begin).count(),
                                  diagnostic_work.transit_checks, diagnostic_work.jump_targets,
-                                 diagnostic_work.grounding_arcs, diagnostic_work.skipped_bridged_exits);
+                                 diagnostic_work.landing_arcs, diagnostic_work.skipped_bridged_exits);
                     if (!found)
                         return false;
                     proof.first = start;
@@ -5633,7 +5633,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
 
                         // Give the retained DST its observed wider JUMP before tracing earlier prefixes.
                         if (narrow && kept == keep && max_hops == short_replacement_hops &&
-                            depth_progress->exhausted && distances.wider_landing_seen &&
+                            depth_progress->exhausted && distances.wider_anchor_seen &&
                             first.type == CB_NODE_DST && first.tile != last.tile && !stopped())
                         {
                             ReplacementDistances wider(last.tile, use_origin_corridor);
@@ -5649,7 +5649,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Trace retained prefixes and allow wider returns after a proved earlier visit to the sink.
                 // Called by the quick, short, normal and wider replacement passes in replacePreemptionVictims().
                 // Each retained origin has its own exact node and remaining depths.
-                bool sibling_wider_landing_seen = false;
+                bool sibling_wider_anchor_seen = false;
                 struct SiblingPrefixProof
                 {
                     std::span<const Wire> prefix;
@@ -5725,14 +5725,14 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             for (auto &wire : std::span(proof.route).first(size))
                             {
                                 wire.shared = true;
-                                wire.owns_from = wire.owns_dst = wire.owns_landing = false;
+                                wire.owns_from = wire.owns_dst = wire.owns_anchor = false;
                             }
                             proof.first = start;
                             proof.replacement_start = size;
                             proof.uses_sibling_prefix = true;
                             return true;
                         }
-                        sibling_wider_landing_seen |= sibling_distances.wider_landing_seen;
+                        sibling_wider_anchor_seen |= sibling_distances.wider_anchor_seen;
                     }
                     return false;
                 };
@@ -5742,7 +5742,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 {
                     if (stopped())
                         return false;
-                    const bool returns_to_cut_grounding = first.type == CB_NODE_DST &&
+                    const bool returns_to_cut_landing = first.type == CB_NODE_DST &&
                         first.tile == last.tile && victims.size() == 1 && has_original_sink &&
                         std::ranges::any_of(cuts, [&](const auto &cut)
                         {
@@ -5750,13 +5750,13 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         });
                     // The retained route already reached this Crossbar. Try its surviving sibling
                     // before widening the work spent searching earlier parts of the cut route.
-                    const bool try_wider_sibling_first = returns_to_cut_grounding && sibling_wider_landing_seen;
+                    const bool try_wider_sibling_first = returns_to_cut_landing && sibling_wider_anchor_seen;
                     if (try_wider_sibling_first && try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles))
                         return true;
-                    if (first.type == CB_NODE_DST && distances.wider_landing_seen)
+                    if (first.type == CB_NODE_DST && distances.wider_anchor_seen)
                     {
                         size_t minimum_return_prefix = std::numeric_limits<size_t>::max();
-                        if (returns_to_cut_grounding)
+                        if (returns_to_cut_landing)
                         {
                             const auto prefix = std::span(original).first(keep);
                             const auto departure = std::ranges::find_if(prefix, [&](const Wire &wire)
@@ -5770,10 +5770,10 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         if (try_retained_origins(full_replacement_hops, minimum_return_prefix))
                             return true;
                     }
-                    return !try_wider_sibling_first && sibling_wider_landing_seen && !stopped() &&
+                    return !try_wider_sibling_first && sibling_wider_anchor_seen && !stopped() &&
                         try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
-                // Retry wider JUMPs from eligible retained or sibling prefixes, including a proved return to Grounding.
+                // Retry wider JUMPs from eligible retained or sibling prefixes, including a proved return to Landing.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 const bool proved_short_retained_route =
                     !proved.empty() && try_retained_origins(quick_replacement_hops);
@@ -5803,7 +5803,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
             proved.push_back(std::move(proof));
             return true;
         };
-        // Check local Grounding and prove a complete path while keeping the original leases.
+        // Check local Landing and prove a complete path while keeping the original leases.
         // Called for the old endpoint of a complete route and each pin of a relocated sink.
         if (has_original_sink)
         {
@@ -5901,7 +5901,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     return true;
 }
 // Prove all endpoint replacements within one candidate's shared allowance and the existing deadline.
-// Called by driverMoving() and MovingInputGroundings::allocate() after validating a candidate.
+// Called by driverMoving() and MovingInputLandings::allocate() after validating a candidate.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
 // Called by RouteDesign::preemptTakeoff() and continuedTakeoffRoot().
@@ -5938,7 +5938,7 @@ static bool takeoffArcsExist(const Wire &takeoff, fpga::CBNodeNameType from_type
 
 // Recover the leased branch DST before any free same-Crossbar wire continuations.
 // Called by RouteDesign::preemptTakeoff().
-// Each continuation has its own SRC, resolved landing and directed arcs to validate.
+// Each continuation has its own SRC, resolved anchor and directed arcs to validate.
 static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span<const Wire> requester)
 {
     if (requester.empty() || requester.front().pos != ROUTE_POS_FORK || takeoff.from == takeoff.to)
@@ -5963,7 +5963,7 @@ static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
-    bool preview_moving_placement, bool preview_traced_landing,
+    bool preview_moving_placement, bool preview_traced_anchor,
     std::span<const Wire> requester,
     std::span<rtl::Inst *const> detached_source_cluster,
     std::vector<fpga::RouteCutNode> *planned_cuts)
@@ -5979,8 +5979,8 @@ bool RouteDesign::preemptTakeoff(
 
     auto &device = fpga::Device::current();
     auto *departure = device.getTile(takeoff.from.x, takeoff.from.y);
-    auto *landing = device.getTile(takeoff.to.x, takeoff.to.y);
-    if (!departure || !departure->cb_type || !landing)
+    auto *anchor = device.getTile(takeoff.to.x, takeoff.to.y);
+    if (!departure || !departure->cb_type || !anchor)
         return false;
 
     const bool branch_takeoff = takeoff.pos != ROUTE_POS_SOURCE;
@@ -6031,11 +6031,11 @@ bool RouteDesign::preemptTakeoff(
     add(*departure, fpga::CB_NODE_SRC, takeoff.jump);
     add(*departure, fpga::CB_NODE_JOINT, takeoff.joint);
     add(*departure, fpga::CB_NODE_JOINT, takeoff.joint2);
-    // The physical first jump includes its landing, unless it returns to
+    // The physical first jump includes its anchor, unless it returns to
     // the same branch DST, which belongs to the requesting tree.
-    if (!(released_nodes && preview_traced_landing) &&
-        (departure != landing || !branch_takeoff || takeoff.local != takeoff.dst))
-        add(*landing, fpga::CB_NODE_DST, takeoff.dst);
+    if (!(released_nodes && preview_traced_anchor) &&
+        (departure != anchor || !branch_takeoff || takeoff.local != takeoff.dst))
+        add(*anchor, fpga::CB_NODE_DST, takeoff.dst);
     const auto &current_route_name = task.net_name;
     const auto &current_source_port = task.from_port;
     auto *current_net = task.net;
@@ -6053,7 +6053,7 @@ bool RouteDesign::preemptTakeoff(
                 "ROUT",
                 "routeDesign takeoff reject: current='{}', reason={}, "
                 "tile=({},{}), dst={}, src={}, joint={}, joint2={}, "
-                "landing=({},{}):{}",
+                "anchor=({},{}):{}",
                 current_route_name, reason, takeoff.from.x, takeoff.from.y,
                 takeoff.local, takeoff.jump, takeoff.joint, takeoff.joint2,
                 takeoff.to.x, takeoff.to.y,
@@ -6145,11 +6145,11 @@ bool RouteDesign::preemptTakeoff(
                                     "type={}, pos={}, from=({},{}), "
                                     "to=({},{}), local={}, src={}, dst={}, "
                                     "joint={}, joint2={}, shared={}, "
-                                    "owns_dst={}, owns_landing={}",
+                                    "owns_dst={}, owns_anchor={}",
                                     i, static_cast<int>(w.type), w.pos,
                                     w.from.x, w.from.y, w.to.x, w.to.y, w.local,
                                     w.jump, w.dst, w.joint, w.joint2, w.shared,
-                                    w.owns_dst, w.owns_landing);
+                                    w.owns_dst, w.owns_anchor);
                             }
 
                         }
@@ -6164,7 +6164,7 @@ bool RouteDesign::preemptTakeoff(
 
             rtl::NetRouteBinding &binding = ref.net->routes[ref.binding_index];
             // The moved input can still own transit through its new Tile
-            // while its old Grounding has already been detached.
+            // while its old Landing has already been detached.
             const bool detached_input = binding.to == task.from ||
                 std::ranges::find(detached_source_cluster, binding.to) !=
                     detached_source_cluster.end();
@@ -6298,7 +6298,7 @@ bool RouteDesign::preemptTakeoff(
         // signal.
         router->rememberFailureDecision(std::format(
             "CUT kind={} current=\"{}\" victim=\"{}\" route_id={} binding={} "
-            "tile=({},{}) dst={} src={} joint={} joint2={} landing=({},{}):{} "
+            "tile=({},{}) dst={} src={} joint={} joint2={} anchor=({},{}):{} "
             "fragments={}->{} was_complete={}",
             branch_takeoff ? "branch_takeoff" : "takeoff", current_route_name,
             binding.route_name, victim.net->routeId(victim.binding_index),
@@ -6404,9 +6404,9 @@ bool RouteDesign::visitTakeoffJumps(
         const int joint = selectPreferredJointToSrc(tile, type, node, src, joint2, /*allow_occupied=*/true);
         if (joint == -2)
             continue;
-        fpga::Device::JumpTargetCursor landings;
+        fpga::Device::JumpTargetCursor anchors;
         fpga::TileJumpTarget target;
-        while (fpga::Device::current().nextJumpTarget(tile, src, landings, target))
+        while (fpga::Device::current().nextJumpTarget(tile, src, anchors, target))
         {
             if (!target.tile || !target.tile->cb_type || target.dst_node < 0 ||
                 jumpOvershootsTarget(tile.coord, target.tile->coord, aim) ||
@@ -6439,10 +6439,10 @@ bool RouteDesign::visitTakeoffJumps(
 // Visit eligible first JUMPs in angle order, avoiding unnecessary JOINT preemption.
 // Called by sinkMoving(), traceMovingConnectionImpl() and checkTakeoffJointChoice().
 
-// Return the occupied DST and JOINTs of one exact Grounding path.
-// Called by RouteDesign::preemptGroundingTerminal(), with calls in basic_grounding_detour.cpp, fanout_gap_replay.cpp and source_fallback_precedence.cpp.
+// Return the occupied DST and JOINTs of one exact Landing path.
+// Called by RouteDesign::preemptLandingTerminal(), with calls in basic_landing_detour.cpp, fanout_gap_replay.cpp and source_fallback_precedence.cpp.
 std::vector<fpga::RouteCutNode>
-groundingTerminalCuts(Tile &tile, const GroundingTerminalPath &entry)
+landingTerminalCuts(Tile &tile, const LandingTerminalPath &entry)
 {
     std::vector<fpga::RouteCutNode> cuts;
     const auto add = [&](fpga::CBNodeNameType type, int node)
@@ -6526,7 +6526,7 @@ static std::vector<Wire> proveConstCanUseOtherWay(
 }
 
 // Release a privately owned local Const branch for a proven endpoint path.
-// Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
+// Called by RouteDesign::preemptLandingTerminal() and RouteDesign::preemptTakeoff().
 // Every contested JOINT must belong to the requested local path.
 bool RouteDesign::preemptLocalConstBranch(
     Tile &tile, const std::vector<fpga::RouteCutNode> &cuts,
@@ -6534,7 +6534,7 @@ bool RouteDesign::preemptLocalConstBranch(
     std::vector<fpga::RouteCutNode> *planned_cuts)
 {
     // Local Const rerouting can provide only JOINTs on the requester's Tile.
-    // Takeoff and Grounding often also require a SRC or DST lease.
+    // Takeoff and Landing often also require a SRC or DST lease.
     if (cuts.empty() || !std::ranges::all_of(cuts, [&](const auto &cut)
         {
             return cut.tile == tile.coord && cut.type == fpga::CB_NODE_JOINT &&
@@ -6571,9 +6571,9 @@ bool RouteDesign::preemptLocalConstBranch(
     return true;
 }
 
-GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
+LandingTerminalPath RouteDesign::preemptLandingTerminal(
     Tile &tile, int local, NodeMask incoming_dsts, NodeMask unavailable_joints,
-    const RouteTask &task, const GroundingTerminalPath &required_path,
+    const RouteTask &task, const LandingTerminalPath &required_path,
     std::vector<fpga::RouteCutNode> *preview_releases,
     bool allow_complete_victim, std::span<const Wire> requester,
     const fpga::RouteCutNode *incoming_cut, std::vector<fpga::RouteCutNode> *planned_cuts)
@@ -6590,7 +6590,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     if (tile.isPinNodeLeased(local) || tile.cb.local_busy.nodes.testBit(local))
         return {};
 
-    const bool debug_grounding = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
+    const bool debug_landing = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
     const bool shared_arrival = !incoming_cut && !requester.empty() &&
         requester.front().type == Wire::WIRE_CROSSBAR && requester.front().jump < 0 &&
         requester.front().from == tile.coord && requester.front().to == tile.coord &&
@@ -6609,25 +6609,25 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     // disconnected corridor and must not suppress this terminal.
     NodeMask reached_dst;
     reached_dst.setBit(required_path.dst);
-    return groundingPreemptionPath(
+    return landingPreemptionPath(
         *tile.cb_type, tile.cb, local, reached_dst, unavailable_joints,
-        [&](const GroundingTerminalPath &path)
+        [&](const LandingTerminalPath &path)
         {
-            if (!sameGroundingTerminalPath(path, required_path) ||
+            if (!sameLandingTerminalPath(path, required_path) ||
                 (path.joint >= 0 && unavailable_joints.testBit(path.joint)) ||
                 (path.joint2 >= 0 && unavailable_joints.testBit(path.joint2)))
             {
                 return false;
             }
 
-            auto cuts = groundingTerminalCuts(tile, path);
+            auto cuts = landingTerminalCuts(tile, path);
             if (shared_arrival)
                 std::erase_if(cuts, [](const auto &cut) { return cut.type == fpga::CB_NODE_DST; });
-            std::vector<fpga::NetRouteRef> landing_owners;
+            std::vector<fpga::NetRouteRef> anchor_owners;
             std::vector<fpga::NetRouteRef> incoming_owners;
             if (incoming_cut)
             {
-                const fpga::RouteCutNode landing{tile.coord, fpga::CB_NODE_DST, path.dst};
+                const fpga::RouteCutNode anchor{tile.coord, fpga::CB_NODE_DST, path.dst};
                 Wire jump;
                 jump.from = incoming_cut->tile;
                 jump.to = tile.coord;
@@ -6638,11 +6638,11 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 if (incoming_cut->type != fpga::CB_NODE_SRC ||
                     !tile.cb.dst_busy.nodes.testBit(path.dst) || !numericRouteEdgeExists(jump))
                     return false;
-                landing_owners = fpga::findNetRouteCutVictims({landing});
+                anchor_owners = fpga::findNetRouteCutVictims({anchor});
                 incoming_owners = fpga::findNetRouteCutVictims({*incoming_cut});
                 if (incoming_owners.empty() || !std::ranges::all_of(incoming_owners, [&](const auto &user)
                     {
-                        return std::ranges::any_of(landing_owners, [&](const auto &owner)
+                        return std::ranges::any_of(anchor_owners, [&](const auto &owner)
                         { return samePreemptionVictim(owner, user); });
                     }))
                     return false;
@@ -6653,16 +6653,16 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 return true;
 
             // A free or retained arrival can contend solely for internal JOINTs.
-            const bool may_replace_grounding_here = allow_complete_victim &&
+            const bool may_replace_landing_here = allow_complete_victim &&
                 (shared_arrival || !tile.cb.dst_busy.nodes.testBit(path.dst));
             std::vector<fpga::NetRouteRef> victims;
-            bool replaces_grounding_here = false;
+            bool replaces_landing_here = false;
             for (const fpga::RouteCutNode &cut : cuts)
             {
                 // The paired JUMP already resolved both of its node owners.
                 std::vector<fpga::NetRouteRef> owners;
                 if (incoming_cut && cut.type == fpga::CB_NODE_DST)
-                    owners = std::move(landing_owners);
+                    owners = std::move(anchor_owners);
                 else if (incoming_cut && cut.type == fpga::CB_NODE_SRC)
                     owners = std::move(incoming_owners);
                 else
@@ -6696,7 +6696,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                             sourceRouteKey(task.from, task.from_port),
                             sourceRouteKey(binding.from, binding.from_port)) ||
                         preemptionOwnerIsProtected(this, *owner.net, binding) ||
-                        (grounds_here && !may_replace_grounding_here) ||
+                        (grounds_here && !may_replace_landing_here) ||
                         !canPreemptDuringFocusedMove(
                             moving_stage, moving_focus_inst != nullptr,
                             moving_trunks_stage) ||
@@ -6712,7 +6712,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                         return false;
                     }
 
-                    replaces_grounding_here |= grounds_here;
+                    replaces_landing_here |= grounds_here;
                     victims.push_back(owner);
                 }
 
@@ -6724,7 +6724,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             }
 
             // A cut in the owner's final Crossbar replaces its terminal suffix through the input pin.
-            const auto released = fpga::previewNetRouteCuts(victims, cuts, !replaces_grounding_here);
+            const auto released = fpga::previewNetRouteCuts(victims, cuts, !replaces_landing_here);
             if (!std::ranges::all_of(cuts, [&](const auto &cut)
                 {
                     return std::ranges::any_of(released, [&](const auto &node)
@@ -6734,7 +6734,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 return false;
             if (preview_releases)
             {
-                if (requester.empty() && !incoming_cut && replaces_grounding_here && victims.size() == 1 &&
+                if (requester.empty() && !incoming_cut && replaces_landing_here && victims.size() == 1 &&
                     !replacementMayEnterSink(tile, victims.front(), cuts, released))
                     return false;
                 *preview_releases = released;
@@ -6751,23 +6751,23 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 previous.emplace_back(route->size(), routeIsComplete(*route));
             }
 
-            Wire grounding;
-            grounding.from = grounding.to = tile.coord;
-            grounding.pos = ROUTE_POS_TRANSIT;
-            grounding.local = path.dst;
-            grounding.joint = path.joint;
-            grounding.joint2 = path.joint2;
+            Wire landing;
+            landing.from = landing.to = tile.coord;
+            landing.pos = ROUTE_POS_TRANSIT;
+            landing.local = path.dst;
+            landing.joint = path.joint;
+            landing.joint2 = path.joint2;
             Wire endpoint;
             endpoint.type = Wire::WIRE_TILE_PIN;
             endpoint.from = endpoint.to = tile.coord;
             endpoint.local = local;
-            const std::array terminal{grounding, endpoint};
+            const std::array terminal{landing, endpoint};
             const auto requester_route = requester.empty() ? std::span<const Wire>{terminal} : requester;
-            if (debug_grounding)
-                PNR_LOG1("ROUT", "PREEMPTION_GROUNDING_BEGIN route='{}' tile=({},{}) "
+            if (debug_landing)
+                PNR_LOG1("ROUT", "PREEMPTION_LANDING_BEGIN route='{}' tile=({},{}) "
                          "dst={} local={} victims={} cuts={}", task.net_name, tile.coord.x,
                          tile.coord.y, path.dst, local, victims.size(), cuts.size());
-            const bool cuts_transit_joint = !replaces_grounding_here && !requester.empty() &&
+            const bool cuts_transit_joint = !replaces_landing_here && !requester.empty() &&
                 cuts.size() == 1 && cuts.front().type == CB_NODE_JOINT;
             const bool preserve_transit_tail =
                 (moving_trunks_stage && (incoming_cut || (cuts_transit_joint && victims.size() > 1))) ||
@@ -6775,7 +6775,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                  route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX &&
                  moving_input_cells.contains(movingPlacementTarget(task.to)));
             if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
-                    [&] { return routeStageSearchCancelled(); }, debug_grounding,
+                    [&] { return routeStageSearchCancelled(); }, debug_landing,
                     /*publish_replacements=*/true, preserve_transit_tail))
                 return false;
             fanout_branch_indexes.clear();
@@ -6794,13 +6794,13 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 if (complete)
                 {
                     ++route_stats.preempt_complete_victims;
-                    ++route_stats.preempt_grounding_complete_victims;
+                    ++route_stats.preempt_landing_complete_victims;
                 }
 
                 else
                 {
                     ++route_stats.preempt_partial_victims;
-                    ++route_stats.preempt_grounding_partial_victims;
+                    ++route_stats.preempt_landing_partial_victims;
                 }
 
             }
@@ -6811,7 +6811,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 PNR_ASSERT(
                     cut_tile && !fpga::congestionNodeMask(cut_tile->cb, cut.type)
                          .testBit(cut.node),
-                    "grounding retained contested node ({},{}) type={} node={}",
+                    "landing retained contested node ({},{}) type={} node={}",
                     tile.coord.x, tile.coord.y, static_cast<int>(cut.type),
                     cut.node);
             }
@@ -6820,21 +6820,21 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             route_stats.preempt_success += victims.size();
             route_changed = true;
             PNR_LOG1("ROUT",
-                     "routeDesign grounding released: net='{}', tile=({},{}), "
+                     "routeDesign landing released: net='{}', tile=({},{}), "
                      "dst={}, joint={}, joint2={}, local={}, victims={}",
                      task.net_name, tile.coord.x, tile.coord.y, path.dst,
                      path.joint, path.joint2, local, victims.size());
             if (incoming_cut)
-                PNR_LOG1("ROUT", "routeDesign grounding ingress released: net='{}', "
-                    "tile=({},{}) src={} landing=({},{}) dst={}", task.net_name,
+                PNR_LOG1("ROUT", "routeDesign landing ingress released: net='{}', "
+                    "tile=({},{}) src={} anchor=({},{}) dst={}", task.net_name,
                     incoming_cut->tile.x, incoming_cut->tile.y, incoming_cut->node,
                     tile.coord.x, tile.coord.y, path.dst);
             return true;
         });
 }
-// Validate each occupied Grounding owner once and prove its complete replacement before preemption.
+// Validate each occupied Landing owner once and prove its complete replacement before preemption.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
+// traceMovingConnection() and visitTrunkLanding(), with calls in landing_preemption.cpp and partial_preemption.cpp.
 
 } // namespace pnr
 #endif

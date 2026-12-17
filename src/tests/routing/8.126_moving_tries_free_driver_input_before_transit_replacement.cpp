@@ -51,10 +51,10 @@ void case8126()
     mesh.ground(control_path, clear, free_arrival, control_local);
 
     Route transit_path{mesh.pin(owner_at, output_local, true),
-                       mesh.jump(owner_at, owner_relay, output_local, landing_node, 5, true),
-                       mesh.jump(owner_relay, crowded, landing_node, occupied_arrival, 5),
-                       mesh.jump(crowded, owner_sink, occupied_arrival, landing_node, 5)};
-    mesh.ground(transit_path, owner_sink, landing_node);
+                       mesh.jump(owner_at, owner_relay, output_local, anchor_node, 5, true),
+                       mesh.jump(owner_relay, crowded, anchor_node, occupied_arrival, 5),
+                       mesh.jump(crowded, owner_sink, occupied_arrival, anchor_node, 5)};
+    mesh.ground(transit_path, owner_sink, anchor_node);
     mesh.arc(crowded, CB_NODE_DST, occupied_arrival, CB_NODE_LOCAL, control_local);
     mesh.finalize();
     mesh.store(occupied, transit_path);
@@ -72,7 +72,7 @@ void case8126()
         published_crowded_site |= !entering && task.from == &driver &&
                                   operation == "driverMoving" && driver.coord == crowded;
     };
-    // Observe whether driver Moving published any of the positions sharing the occupied input Grounding.
+    // Observe whether driver Moving published any of the positions sharing the occupied input Landing.
     // Called by TaskCongestionDiagnostic when the reached placement exits driverMoving().
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
@@ -81,7 +81,7 @@ void case8126()
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;
     require(router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr, nullptr, &failure), reason);
-    require(!published_crowded_site, "Moving published a position with occupied input Grounding before the free site");
+    require(!published_crowded_site, "Moving published a position with occupied input Landing before the free site");
     require(driver.coord == clear && router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input),
             "Moving did not finish the output trunk and its control input at the free site");
     expectPath(mesh.route(trigger), output);
@@ -89,6 +89,6 @@ void case8126()
     expectPath(mesh.route(occupied), transit_path);
     mesh.audit();
 }
-// Pick the six-JUMP placement with free control Grounding and preserve the existing transit route.
+// Pick the six-JUMP placement with free control Landing and preserve the existing transit route.
 // Called by runRoutingEngineRegression() for 8.126.
 }

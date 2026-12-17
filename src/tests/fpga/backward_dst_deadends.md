@@ -12,7 +12,7 @@ The sink is a mapped input LOCAL, not merely a reached Tile.
 Forward expansion reads SRC deadends.
 Backward expansion reads DST deadends.
 A deadend in the other direction must not reject a connection.
-A direct destination landing does not require another jump.
+A direct destination anchor does not require another jump.
 That exception must preserve the existing deadend bit.
 
 Only TraceRouteForward may add SRC deadends.

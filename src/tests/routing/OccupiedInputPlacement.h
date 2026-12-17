@@ -115,7 +115,7 @@ inline void checkOccupiedPlacement(bool preserve_tree)
     else
         require(tried_driver_move && input.from->coord != Coord{64, 77} &&
                     trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143,
-                "Moving must exercise I2 at the sink site with verified Grounding. " + result);
+                "Moving must exercise I2 at the sink site with verified Landing. " + result);
     for (auto &sibling : siblings)
         require(router.routeTaskIsComplete(sibling), "Moving disconnected " + sibling.net_name);
     require(trunk_work <= 2 * pnr::route_detail::moving_trace_budget,

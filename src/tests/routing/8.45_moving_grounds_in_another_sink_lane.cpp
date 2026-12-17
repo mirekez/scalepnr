@@ -21,9 +21,9 @@ void case845()
     auto task = mesh.task(net, driver, sink, "I0", "Q");
 
     mesh.arc(endpoint, CB_NODE_LOCAL, output_local, CB_NODE_LOCAL, secondary_local);
-    mesh.jump(endpoint, {6, 4}, output_local, landing_node, 1, true);
-    mesh.jump({2, 4}, endpoint, landing_node, landing_node, 1);
-    mesh.arc(endpoint, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.jump(endpoint, {6, 4}, output_local, anchor_node, 1, true);
+    mesh.jump({2, 4}, endpoint, anchor_node, anchor_node, 1);
+    mesh.arc(endpoint, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
     mesh.finalize();
 
     const auto before = work(Engine::moving_trunk);
@@ -31,7 +31,7 @@ void case845()
     const bool routed = mesh.router.routeWithDriverMoving(task, nullptr, &reason);
     require(routed, reason);
     require(driver.coord == endpoint && driver.pos == 0 && sink.coord == endpoint && sink.pos == 11,
-            "Moving did not choose the destination lane with local Grounding");
+            "Moving did not choose the destination lane with local Landing");
     const auto &route = mesh.route(task);
     require(route.size() == 3 && route[1].from_node_type == CB_NODE_LOCAL &&
             route[1].from_node == output_local && route[1].to_node_type == CB_NODE_LOCAL &&
@@ -40,7 +40,7 @@ void case845()
     require(work(Engine::moving_trunk) == before, "Moving scanned JUMPs before trying the alternate lane");
     mesh.audit();
 }
-// Route a fixed driver by selecting a sink lane that provides direct local Grounding.
+// Route a fixed driver by selecting a sink lane that provides direct local Landing.
 // Called by runRoutingEngineRegression() for 8.45_moving_grounds_in_another_sink_lane.
 
 } // namespace routing_engines

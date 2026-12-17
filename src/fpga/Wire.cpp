@@ -107,7 +107,7 @@ fpga::RouteState fpga::routeState(const std::vector<Wire> &route)
                                     : RouteState::PartiallyRouted;
 }
 
-int fpga::routeLandingDst(const Wire &wire)
+int fpga::routeAnchorDst(const Wire &wire)
 {
     if (wire.from == wire.to)
         return -1;

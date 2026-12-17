@@ -13,8 +13,8 @@ void checkTypedRelay()
     Mesh m;
     const Coord source{0, 4}, relay{8, 4}, anchor{5, 4}, sink{9, 4};
     const auto proposed = m.line({source, relay, anchor, sink});
-    m.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
-    m.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
+    m.tile(relay).cb_type->dst_src[anchor_node].nodes.clearBit(proposed[2].jump);
+    m.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, 306);
     m.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
     m.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
     m.finalize();
@@ -74,7 +74,7 @@ void checkTakeoffLeavesBudgetForAnotherEntry()
     expectPath(result.fragments, proposed);
     mesh.audit();
 }
-// Reach the second Grounding entry after the first exact Takeoff spends one hop's allowance.
+// Reach the second Landing entry after the first exact Takeoff spends one hop's allowance.
 // Called by case41() to check forward Takeoff work within the backward trace.
 
 void checkTakeoffSharesTraceAllowance(size_t allowance, bool connects)

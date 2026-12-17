@@ -19,8 +19,8 @@ void case43()
     auto &net = mesh.net(driver, "O", sink, "I", "io_signal");
     auto task = mesh.task(net, driver, sink, "I");
     const auto proposed = mesh.line({source, relay, anchor, io});
-    mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
-    mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
+    mesh.tile(relay).cb_type->dst_src[anchor_node].nodes.clearBit(proposed[2].jump);
+    mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, 306);
     mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
     mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
     mesh.finalize();

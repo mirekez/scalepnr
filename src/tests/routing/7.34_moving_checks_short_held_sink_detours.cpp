@@ -29,9 +29,9 @@ static void checksReachableShortDetour()
         Coord{3, 2}, Coord{4, 2}, Coord{5, 2}, Coord{6, 2}, Coord{7, 2}, Coord{8, 2},
     };
     constexpr int alternate_arrival = 33;
-    mesh.jump(source, corridor.front(), output_local, landing_node, 0, true);
+    mesh.jump(source, corridor.front(), output_local, anchor_node, 0, true);
     for (size_t i = 1; i < corridor.size(); ++i)
-        for (int dst : {landing_node, alternate_arrival})
+        for (int dst : {anchor_node, alternate_arrival})
         {
             mesh.jump(corridor[i - 1], corridor[i], dst);
             mesh.jump(corridor[i - 1], corridor[i], dst, alternate_arrival, 1);
@@ -85,10 +85,10 @@ static void skipsUnreachableShortDetour()
     {
         const bool takeoff = y == source.y;
         expected.push_back(mesh.jump({source.x, y}, {source.x, y + 1},
-                                     takeoff ? output_local : landing_node, landing_node, 0, takeoff));
+                                     takeoff ? output_local : anchor_node, anchor_node, 0, takeoff));
     }
 
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
     mesh.store(seed, seed_path);
     mesh.store(request, request_path);
@@ -115,7 +115,7 @@ static void skipsUnreachableShortDetour()
     // Called for each Takeoff phase asserted by this fixture.
     require(!began("CONNECTION_BEGIN phase=source_short_detour ") &&
                 began("CONNECTION_BEGIN phase=source_exit "),
-            "the held Fanout tried a ten-JUMP pass that could not reach Grounding");
+            "the held Fanout tried a ten-JUMP pass that could not reach Landing");
     require(enclosing_move.finish(true) && driver.coord == source && held.coord == sink,
             "the displaced Fanout changed a held endpoint");
     expectPath(mesh.route(seed), seed_path);
@@ -131,7 +131,7 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
                                            bool retain_trunk = true)
 {
     Mesh mesh(32, 18);
-    constexpr Coord source{4, 4}, landing{11, 4}, sibling_tile{4, 3};
+    constexpr Coord source{4, 4}, anchor{11, 4}, sibling_tile{4, 3};
     constexpr Coord sink{25, 10}, downstream{25, 11};
     auto &driver = mesh.cell(source, "moved_driver", {{"O", true}});
     auto &sibling = mesh.cell(sibling_tile, "sibling_sink", {{"I0", false}});
@@ -147,10 +147,10 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
     const auto seed_path = mesh.line({source, sibling_tile});
     const auto request_path = mesh.line({sink, downstream});
     const Coord turn = needs_wider_overshoot ? Coord{11, 16} : Coord{11, 8};
-    const auto expected = mesh.line({source, landing, turn, {15, 9}, {17, 10}, {20, 10}, {23, 10}, sink});
+    const auto expected = mesh.line({source, anchor, turn, {15, 9}, {17, 10}, {20, 10}, {23, 10}, sink});
     constexpr int lane_a = 90, lane_b = 91;
-    mesh.jump(landing, {12, 4}, landing_node, lane_a);
-    mesh.jump(landing, {12, 4}, landing_node, lane_b, 1);
+    mesh.jump(anchor, {12, 4}, anchor_node, lane_a);
+    mesh.jump(anchor, {12, 4}, anchor_node, lane_b, 1);
     for (int x = 12; x < 22; ++x)
         for (int dst : {lane_a, lane_b})
         {
@@ -190,7 +190,7 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Find a held Fanout from its Grounding before a disconnected corridor consumes Forward work.
+// Find a held Fanout from its Landing before a disconnected corridor consumes Forward work.
 // Called by case734() in Moving destinations and nested Moving Trunks, including after losing the first branch.
 // Each Crossbar needs separate arcs for the two numeric decoy lanes.
 
@@ -213,7 +213,7 @@ static void skipsDisconnectedProtectedConnection(bool retain_trunk)
     mesh.arc({23, 4}, CB_NODE_DST, lane_b, CB_NODE_LOCAL, 182);
     mesh.jump({24, 6}, sink, lane_a);
     Route ingress;
-    mesh.ground(ingress, sink, landing_node);
+    mesh.ground(ingress, sink, anchor_node);
     Task seed;
     Route seed_path;
     if (retain_trunk)
@@ -243,7 +243,7 @@ static void skipsDisconnectedProtectedConnection(bool retain_trunk)
         expectPath(mesh.route(seed), seed_path);
     mesh.audit();
 }
-// Reject a protected connection whose free Grounding cannot reach its driver or sibling trunk.
+// Reject a protected connection whose free Landing cannot reach its driver or sibling trunk.
 // Called by case734() with a large driver component and a small separate sink component.
 // Each Tile in the driver corridor needs separate physical arcs for both numeric lanes.
 

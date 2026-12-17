@@ -149,7 +149,7 @@ struct RouteSearchBudget
             return due() && RouteSearchBudget::expired(budget, other);
         }
         // Check the enclosing connection and any active search clocks together.
-        // Called by the forward and backward traces, typed Grounding, both join searches and Moving scans.
+        // Called by the forward and backward traces, typed Landing, both join searches and Moving scans.
 
     private:
         unsigned probes = 0;
@@ -193,7 +193,7 @@ private:
 
 public:
     // Suspend the parent timer while a nested search or placement probe owns the call stack.
-    // Called by the forward and backward traces and the occupied Grounding proof.
+    // Called by the forward and backward traces and the occupied Landing proof.
     class Pause
     {
     public:

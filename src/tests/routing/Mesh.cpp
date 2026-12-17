@@ -362,15 +362,15 @@ Wire Mesh::jump(Coord from, Coord to, int input, int dst, int lane,
         arc(from, CB_NODE_JOINT, joint, CB_NODE_SRC, src);
     }
 
-    auto &landing = tile(to);
-    nameNode(landing, CB_NODE_DST, dst);
+    auto &anchor = tile(to);
+    nameNode(anchor, CB_NODE_DST, dst);
     auto &mappings = tile(from).cb_type->dst_by_src[src];
     if (mappings.empty())
     {
         CBType::ResolvedJump mapping{};
         mapping.delta = delta;
         mapping.target_tile_coord = true;
-        mapping.target_cb_type_id = landing.cb_type->type_id;
+        mapping.target_cb_type_id = anchor.cb_type->type_id;
         mapping.node = dst;
         mappings.push_back(std::move(mapping));
     }
@@ -385,7 +385,7 @@ Wire Mesh::jump(Coord from, Coord to, int input, int dst, int lane,
     wire.dst = dst;
     wire.joint = joint;
     wire.pos = takeoff ? 0 : 1;
-    wire.owns_landing = true;
+    wire.owns_anchor = true;
     return wire;
 }
 
@@ -434,9 +434,9 @@ Route Mesh::line(std::initializer_list<Coord> tiles, int out, int in, int lane)
     auto from = tiles.begin();
     Route route{pin(*from, out, true)};
     for (auto to = std::next(from); to != tiles.end(); ++from, ++to)
-        route.push_back(jump(*from, *to, from == tiles.begin() ? out : landing_node,
-                             landing_node, lane, from == tiles.begin()));
-    ground(route, *from, landing_node, in);
+        route.push_back(jump(*from, *to, from == tiles.begin() ? out : anchor_node,
+                             anchor_node, lane, from == tiles.begin()));
+    ground(route, *from, anchor_node, in);
     return route;
 }
 
@@ -566,8 +566,8 @@ Task connection(Mesh &mesh, Coord source, Coord sink)
 }
 
 // Give the contested node a real transit owner with a recoverable bypass.
-// Used by the occupied Takeoff, Grounding, and Repair regressions.
-Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only)
+// Used by the occupied Takeoff, Landing, and Repair regressions.
+Transit occupyJump(Mesh &mesh, const Wire &jump, bool anchor_only)
 {
     const Coord source{0, 0}, departure{1, 0}, continuation{5, 0}, sink{8, 0};
     auto &driver = mesh.cell(source, "transit_driver", {{"O", true}});
@@ -578,7 +578,7 @@ Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only)
                    mesh.jump(source, departure, output_local, 70, 7, true),
                    mesh.jump(departure, jump.from, 70, 71, 7),
                    mesh.jump(jump.from, jump.to, 71, jump.dst,
-                             landing_only ? 9 : (jump.jump & 15)),
+                             anchor_only ? 9 : (jump.jump & 15)),
                    mesh.jump(jump.to, continuation, jump.dst, 72, 7),
                    mesh.jump(continuation, sink, 72, 73, 7)};
     mesh.ground(original, sink, 73);

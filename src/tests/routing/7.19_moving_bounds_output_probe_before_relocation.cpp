@@ -33,14 +33,14 @@ static void checkOutputProbeBeforeSinkRelocation(bool admitted, bool preemption)
         Coord{7, 5}, Coord{8, 5}, Coord{8, 6}, Coord{7, 6}, Coord{6, 6},
         Coord{5, 6}, Coord{5, 7}, Coord{6, 7}, Coord{7, 7},
     };
-    constexpr int alternate_landing = 33;
-    mesh.jump(driver_new, corridor.front(), output_local, landing_node, 0, true);
-    mesh.jump(driver_new, corridor.front(), output_local, alternate_landing, 1, true);
+    constexpr int alternate_anchor = 33;
+    mesh.jump(driver_new, corridor.front(), output_local, anchor_node, 0, true);
+    mesh.jump(driver_new, corridor.front(), output_local, alternate_anchor, 1, true);
     for (size_t index = 1; index < corridor.size(); ++index)
-        for (int entry : {landing_node, alternate_landing})
+        for (int entry : {anchor_node, alternate_anchor})
         {
-            mesh.jump(corridor[index - 1], corridor[index], entry, landing_node, 0);
-            mesh.jump(corridor[index - 1], corridor[index], entry, alternate_landing, 1);
+            mesh.jump(corridor[index - 1], corridor[index], entry, anchor_node, 0);
+            mesh.jump(corridor[index - 1], corridor[index], entry, alternate_anchor, 1);
         }
     mesh.finalize();
 
@@ -64,7 +64,7 @@ static void checkOutputProbeBeforeSinkRelocation(bool admitted, bool preemption)
 }
 // Check that a cut output can relocate an admitted or new sink after a bounded placed probe.
 // Called by case719().
-// The corridor needs separate jumps at each Tile and each landing DST to branch in the router.
+// The corridor needs separate jumps at each Tile and each anchor DST to branch in the router.
 
 static void checkOutputIntoProtectedDriver(bool connected)
 {
@@ -85,13 +85,13 @@ static void checkOutputIntoProtectedDriver(bool connected)
         incident_path = mesh.line({source, fork, alternate, protected_at});
     else
     {
-        mesh.jump(source, fork, output_local, landing_node, 0, true);
-        mesh.jump({9, 7}, protected_at, output_local, landing_node, 0, true);
-        mesh.arc(protected_at, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_LOCAL, input_local);
+        mesh.jump(source, fork, output_local, anchor_node, 0, true);
+        mesh.jump({9, 7}, protected_at, output_local, anchor_node, 0, true);
+        mesh.arc(protected_at, fpga::CB_NODE_DST, anchor_node, fpga::CB_NODE_LOCAL, input_local);
     }
     mesh.store(enclosing_task, enclosing_path);
 
-    // The ordinary placed trace spends its limit under the first landing.
+    // The ordinary placed trace spends its limit under the first anchor.
     constexpr std::array corridor{
         Coord{2, 2}, Coord{3, 3}, Coord{4, 4}, Coord{5, 5}, Coord{6, 6},
         Coord{7, 7}, Coord{8, 8}, Coord{8, 7}, Coord{7, 8}, Coord{8, 6}, Coord{7, 6},
@@ -99,13 +99,13 @@ static void checkOutputIntoProtectedDriver(bool connected)
         Coord{8, 9},
     };
     constexpr int second_dst = 33;
-    for (int entry : {landing_node, second_dst})
-        mesh.jump(fork, corridor.front(), landing_node, entry, entry == second_dst ? 1 : 0);
+    for (int entry : {anchor_node, second_dst})
+        mesh.jump(fork, corridor.front(), anchor_node, entry, entry == second_dst ? 1 : 0);
     const size_t corridor_size = connected ? 11 : corridor.size();
     for (size_t index = 1; index < corridor_size; ++index)
-        for (int entry : {landing_node, second_dst})
+        for (int entry : {anchor_node, second_dst})
         {
-            mesh.jump(corridor[index - 1], corridor[index], entry, landing_node);
+            mesh.jump(corridor[index - 1], corridor[index], entry, anchor_node);
             mesh.jump(corridor[index - 1], corridor[index], entry, second_dst, 1);
         }
     mesh.finalize();

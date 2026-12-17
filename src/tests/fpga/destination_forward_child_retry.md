@@ -8,7 +8,7 @@ Resume the parent cursor after one physically dead child.
 - It has no usable terminal LOCAL hidden by placement policy.
 - The second child reaches the requested target through another jump.
 - Accept only the requested target in the docking callback.
-- Record bounded Grounding probes at arrival.
+- Record bounded Landing probes at arrival.
 - Require one probe at each unfinished arrival, including the dead child.
 - Record the forward trace decisions.
 - Check that the first SRC is tried before the second.

@@ -8,7 +8,7 @@ Moving relocates a register and recursively reconnects its control input.
 ## Fixture
 
 The occupied SRC belongs to a complete route through the input’s Takeoff Tile.
-The alternate SRC bypasses the cut and lands at the retained Grounding DST.
+The alternate SRC bypasses the cut and lands at the retained Landing DST.
 The requester and transit owner have independent registered bindings.
 The test uses the production routing and Moving entry points.
 
@@ -29,4 +29,4 @@ Rejecting the contested transit during placement skips the only legal bank.
 
 The original fixture reproduced competition for the control input.
 Updated its assertions for blocking cut repair and hard Moving failure.
-It also guards the simultaneous input Grounding check during driver placement.
+It also guards the simultaneous input Landing check during driver placement.

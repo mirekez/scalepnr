@@ -102,7 +102,7 @@ void case834()
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(30, 10);
-    constexpr Coord old_driver{3, 4}, retained{4, 4}, first_landing{5, 4};
+    constexpr Coord old_driver{3, 4}, retained{4, 4}, first_anchor{5, 4};
     constexpr Coord corridor_end{18, 4}, new_driver{24, 4}, sink{24, 5};
     constexpr int first_lane = 80, track_a = 90, track_b = 91;
     auto &driver = mesh.cell(old_driver, "moving_driver", {{"O", true}}, true);
@@ -112,15 +112,15 @@ void case834()
     auto &net = mesh.net(driver, "O", load, "I0", "remote_nested_input");
     const auto task = mesh.task(net, driver, load);
     Route prefix{mesh.pin(old_driver, output_local, true),
-                 mesh.jump(old_driver, retained, output_local, landing_node, 1, true)};
+                 mesh.jump(old_driver, retained, output_local, anchor_node, 1, true)};
     const auto expected = mesh.line({new_driver, sink});
 
     for (int lane = 0; lane < 9; ++lane)
     {
         const int arrival = first_lane + lane;
-        mesh.jump(retained, first_landing, landing_node, arrival, lane);
-        mesh.jump(first_landing, {6, 4}, arrival, track_a);
-        mesh.jump(first_landing, {6, 4}, arrival, track_b, 1);
+        mesh.jump(retained, first_anchor, anchor_node, arrival, lane);
+        mesh.jump(first_anchor, {6, 4}, arrival, track_a);
+        mesh.jump(first_anchor, {6, 4}, arrival, track_b, 1);
     }
     for (int x = 6; x < corridor_end.x; ++x)
         for (int arrival : {track_a, track_b})
@@ -132,8 +132,8 @@ void case834()
     mesh.arc(corridor_end, CB_NODE_DST, track_b, CB_NODE_LOCAL, 182);
     mesh.finalize();
     mesh.store(task, prefix);
-    // A retained prefix owns the last landing while its next hop is unresolved.
-    mesh.tile(retained).cb.dst_busy.nodes.setBit(landing_node);
+    // A retained prefix owns the last anchor while its next hop is unresolved.
+    mesh.tile(retained).cb.dst_busy.nodes.setBit(anchor_node);
 
     auto &router = mesh.router;
     require(!router.routeTaskIsComplete(task) && !router.sourceTreeHasCompleteExit(driver, "O"),

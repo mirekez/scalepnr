@@ -17,19 +17,19 @@ static void checkFanoutCountsRetainedVisits()
     auto trunk = mesh.task(net, *task.from, load);
     const auto donor = mesh.line({hub, anchor, {1, 2}});
 
-    Route expected{donor[0], donor[1], mesh.jump(anchor, hub, landing_node, second_arrival),
+    Route expected{donor[0], donor[1], mesh.jump(anchor, hub, anchor_node, second_arrival),
                    mesh.jump(hub, {2, 1}, second_arrival),
-                   mesh.jump({2, 1}, hub, landing_node, third_arrival),
+                   mesh.jump({2, 1}, hub, anchor_node, third_arrival),
                    mesh.jump(hub, exit, third_arrival),
-                   mesh.jump(exit, approach, landing_node),
-                   mesh.jump(approach, sink, landing_node)};
+                   mesh.jump(exit, approach, anchor_node),
+                   mesh.jump(approach, sink, anchor_node)};
     mesh.jump(hub, loop_relay, third_arrival);
-    mesh.jump(loop_relay, hub, landing_node, fourth_arrival);
+    mesh.jump(loop_relay, hub, anchor_node, fourth_arrival);
     mesh.jump(hub, approach, fourth_arrival, fourth_arrival);
     mesh.jump(approach, sink, fourth_arrival);
     Route unused_terminal;
     mesh.ground(unused_terminal, sink, fourth_arrival);
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
     mesh.store(trunk, donor);
 
@@ -55,27 +55,27 @@ void case22TileVisits()
     auto task = connection(mesh, hub, sink);
 
     Route expected{mesh.pin(hub, output_local, true),
-                   mesh.jump(hub, first_relay, output_local, landing_node, 0, true),
-                   mesh.jump(first_relay, hub, landing_node, second_arrival),
+                   mesh.jump(hub, first_relay, output_local, anchor_node, 0, true),
+                   mesh.jump(first_relay, hub, anchor_node, second_arrival),
                    mesh.jump(hub, {2, 1}, second_arrival),
-                   mesh.jump({2, 1}, hub, landing_node, third_arrival)};
+                   mesh.jump({2, 1}, hub, anchor_node, third_arrival)};
     mesh.jump(hub, loop_relay, third_arrival);
-    mesh.jump(loop_relay, hub, landing_node, fourth_arrival);
+    mesh.jump(loop_relay, hub, anchor_node, fourth_arrival);
     mesh.jump(hub, approach, fourth_arrival, fourth_arrival);
     mesh.jump(approach, sink, fourth_arrival);
 
     expected.push_back(mesh.jump(hub, exit, third_arrival));
-    expected.push_back(mesh.jump(exit, approach, landing_node));
-    expected.push_back(mesh.jump(approach, sink, landing_node));
+    expected.push_back(mesh.jump(exit, approach, anchor_node));
+    expected.push_back(mesh.jump(approach, sink, anchor_node));
     Route terminal;
-    mesh.ground(terminal, sink, landing_node);
+    mesh.ground(terminal, sink, anchor_node);
     expected.insert(expected.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
     pnr::RouteEndpoints docking;
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
-        if (tile.coord != sink || dst != landing_node)
+        if (tile.coord != sink || dst != anchor_node)
             return false;
         input = terminal;
         return true;

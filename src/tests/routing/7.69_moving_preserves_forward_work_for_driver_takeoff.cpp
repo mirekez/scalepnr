@@ -22,8 +22,8 @@ void case769()
     for (int lane = 0; lane < 15; ++lane)
     {
         const int entry = 80 + lane;
-        mesh.jump(sibling_at, entrance, landing_node, entry, lane);
-        mesh.jump(sibling_at, lower_entrance, landing_node, entry, lane);
+        mesh.jump(sibling_at, entrance, anchor_node, entry, lane);
+        mesh.jump(sibling_at, lower_entrance, anchor_node, entry, lane);
         mesh.jump(entrance, {entrance.x + 1, entrance.y}, entry, lane_a);
         mesh.jump(entrance, {entrance.x + 1, entrance.y}, entry, lane_b, 1);
         mesh.jump(lower_entrance, {entrance.x + 1, entrance.y}, entry, lane_a);

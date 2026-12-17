@@ -29,8 +29,8 @@ void case111()
     {
         auto &sink = mesh.cell(sinks[i], "clock_branch_" + std::to_string(i), {{"I0", false}});
         mesh.net(driver, "O", sink, "I0", "clock_tree");
-        Route entry{mesh.jump(fork, sinks[i], landing_node)};
-        mesh.ground(entry, sinks[i], landing_node);
+        Route entry{mesh.jump(fork, sinks[i], anchor_node)};
+        mesh.ground(entry, sinks[i], anchor_node);
         auto &task = branches.emplace_back(mesh.task(clock, driver, sink));
         task.fanout = true;
     }

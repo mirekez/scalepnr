@@ -10,7 +10,7 @@ Const connects each constant load from its local root and protects the completed
 Clock and Const must finish before ordinary routing begins.
 Basic routes one trunk per ordinary physical driver.
 If the search at the current placement is exhausted, Basic invokes Moving Trunks.
-Moving Trunks establishes sink-side Grounding, traces backward toward a legal source-side Takeoff,
+Moving Trunks establishes sink-side Landing, traces backward toward a legal source-side Takeoff,
 and recursively routes the connections affected by movement.
 After all trunks are complete, Fanouts connects additional sinks from trunks or completed sibling branches.
 If the placed search fails, Moving destinations traces forward to a legal sink placement and routes its inputs through Moving Trunks.
@@ -19,7 +19,7 @@ If the placed search fails, Moving destinations traces forward to a legal sink p
 
     1. **Clock** connects clock sinks through dedicated resources and protects completed clock trees.
     2. **Const** connects each constant load from its local constant root.
-    3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call uses **Moving Trunks** to establish Grounding and trace backward toward a legal Takeoff. It recursively finishes the connections affected by movement.
+    3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call uses **Moving Trunks** to establish Landing and trace backward toward a legal Takeoff. It recursively finishes the connections affected by movement.
     4. **Fanouts** starts after all trunks complete. It connects additional sinks from source-connected trunks or completed siblings. The active call uses **Moving destinations** when the placed search exhausts. Moving destinations traces forward, finds a legal sink placement, and recursively routes its inputs through Moving Trunks.
 
 # 2. Routing stages
@@ -109,7 +109,7 @@ starts. Basic is called Generic routing in the implementation.
         transitive strict-chain connectivity between its owners.
 
         The physical net's local root is a mandatory continuously driven resource.
-        Scoped Grounding preemption may replace a private Const branch under item 9.1.
+        Scoped Landing preemption may replace a private Const branch under item 9.1.
         A final audit uses the
         original prepared task identities, not only surviving route bindings, so a
         removed branch cannot silently disappear after later routing stages.
@@ -139,7 +139,7 @@ starts. Basic is called Generic routing in the implementation.
         checks as the traces. Only `TraceRouteForward` and `TraceRouteBackward` write
         their respective masks, after the next Tile's entire directional exit mask
         is occupied or deadend. A failed individual choice, cancellation, or budget
-        limit cannot substitute for that condition. A direct destination landing is
+        limit cannot substitute for that condition. A direct destination anchor is
         exempt because it does not require another jump. Both masks survive unrouting.
 
 #### 2.3.1.1. Allow free transit through unsuitable placement Tiles
@@ -149,15 +149,15 @@ starts. Basic is called Generic routing in the implementation.
             next Tile permits the endpoint placement; occupancy still requires valid
             ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
 
-### 2.3.2. Short-route Grounding
+### 2.3.2. Short-route Landing
 
-        Grounding is the final search step for a Basic route. A forward trace can call
+        Landing is the final search step for a Basic route. A forward trace can call
         direction change when its anchor is within five Tiles of the sink. direction change searches
         backward within eight Tiles of the sink toward that exact anchor. It
         filters DST deadend marks and can finish at the anchor without another jump.
 
         If the destination is already within five Tiles of the source (the existing
-        direction change metric, `max(abs(dx), abs(dy)) <= 5`), try Grounding before ordinary
+        direction change metric, `max(abs(dx), abs(dy)) <= 5`), try Landing before ordinary
         forward routing. Its backward search starts at the destination input LOCAL
         and may finish at the exact source output LOCAL, including its Takeoff and
         any intervening JOINTs. LOCAL and DST identifiers are separate namespaces.
@@ -169,12 +169,12 @@ starts. Basic is called Generic routing in the implementation.
         hiding a short completion behind deeper alternatives. The same reverse search
         can follow a resolved incoming wire from outside the square, within its
         reverse hop limit.
-        A successful short-route Grounding skips ordinary forward routing; a failed attempt
+        A successful short-route Landing skips ordinary forward routing; a failed attempt
         leaves leases unchanged and allows the normal forward search to continue.
 
 #### 2.3.3.1. Prove endpoint preemption before publishing
 
-            Grounding and Takeoff may preempt foreign transit on the exact endpoint
+            Landing and Takeoff may preempt foreign transit on the exact endpoint
             paths defined above. Before publishing a change, prove the requester and
             every affected binding's replacement. A rejected candidate preserves all
             original routes and releases no leases.
@@ -216,15 +216,15 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 2.4.2. Find a sink and trace back to the driver
 
-        Check Grounding at the old sink position. If there is no legal reverse
+        Check Landing at the old sink position. If there is no legal reverse
         ingress there, check sink positions in square spiral order. Start at
         the original sink unless a completed enclosing route holds the driver
         more than five Tiles away. In that case center the spiral halfway
         between the original sink and the driver. Bound the free and occupied
         scans at each position so one remote pin cannot spend the entire
         connection deadline. The short proof below still starts at the sink.
-        Move to the first position with a legal packing and Grounding entry.
-        Resume that sink scan if the placed driver's chosen Grounding needs a
+        Move to the first position with a legal packing and Landing entry.
+        Resume that sink scan if the placed driver's chosen Landing needs a
         preemption whose replacement proof fails.
 
 #### 2.4.2.1. Prove a nearby sink placement
@@ -232,7 +232,7 @@ starts. Basic is called Generic routing in the implementation.
             If the shallow reverse scan reaches its allowance without probing a
             driver candidate, check nearby sink positions within five Tiles. Use
             the placed driver's first Takeoff arrivals to prove the complete trunk
-            and check compatible Grounding for the other packed inputs. Share up
+            and check compatible Landing for the other packed inputs. Share up
             to 10,000 states across the positions. Place a sink only after that
             proof succeeds, then use the proved route. If the search finds no such
             position, continue the driver trace from the original sink.
@@ -242,13 +242,13 @@ starts. Basic is called Generic routing in the implementation.
             Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
             the same direction. Use existing numeric mappings, not wire-name lookups.
 
-#### 2.4.2.3. Prefer free input Grounding
+#### 2.4.2.3. Prefer free input Landing
 
             When choosing a new driver position, try sites within four JUMPs
             whose inputs can Ground together without displacing transit routes.
             Keep same-signal sharing available. If an ordinary trunk can still
             trace forward to a new sink, check driver sites with free input
-            Grounding first. A DST eligible for preemption does not guarantee
+            Landing first. A DST eligible for preemption does not guarantee
             that the existing routes can all be replaced together. If such sites
             were skipped and no driver position works, release the backward trace
             and try the sink once from the existing output. If the sink cannot
@@ -256,15 +256,15 @@ starts. Basic is called Generic routing in the implementation.
             the same call with input replacement allowed.
             When that forward choice is unavailable and the free trunk reaches a
             site needing input replacement, look up to eight JUMPs for a site
-            with free input Grounding before trying the original depth with cuts.
+            with free input Landing before trying the original depth with cuts.
             The backward passes share the scan allowance. The connection deadline
             covers both directions. The placed driver still has to lease every
             input and prove each replacement.
 
-##### 2.4.2.3.1. Recheck Grounding freed by a rejected placement
+##### 2.4.2.3.1. Recheck Landing freed by a rejected placement
 
                 When a rejected driver placement has already replaced the owner of its
-                Grounding, check the released input again with the remaining free scan
+                Landing, check the released input again with the remaining free scan
                 work. The replacement remains routed and the newly free arrival can
                 reach a different driver position.
 
@@ -290,7 +290,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 2.4.2.6. Check Takeoff and preemption
 
             Test free Takeoff first at each reached driver candidate. An occupied
-            first jump requires an exact route to the selected Grounding.
+            first jump requires an exact route to the selected Landing.
             A completed output at an unchanged placement keeps its existing Takeoff.
             A new placement must show that each connected output can reach the fabric.
             Preemption validates eligible transit owners and any same-Tile Const
@@ -373,7 +373,7 @@ starts. Basic is called Generic routing in the implementation.
         trees; moving an input invalidates its private suffix, preserving shared
         trunks and surviving branches. After moving the cluster, revalidate a
         free one-JUMP route against the published endpoint mappings and leases,
-        including typed Grounding within the sink Crossbar.
+        including typed Landing within the sink Crossbar.
 
 #### 2.4.4.1. Recheck the placement path
 
@@ -387,16 +387,16 @@ starts. Basic is called Generic routing in the implementation.
             inputs can still Ground with the exact trunk's nodes in use. If the
             shorter retrace blocks an input, recheck the original placement path.
 
-#### 2.4.4.2. Retrace within the shared Grounding allowance
+#### 2.4.4.2. Retrace within the shared Landing allowance
 
             For multi-JUMP routes, start with short fixed searches using the direction switch and the
             placement search's original heading before a deeper scan. Both searches
-            use the same Grounding allowance. The early mapped driver searches apply
+            use the same Landing allowance. The early mapped driver searches apply
             the JUMP corridor to resolved LOCAL links. If these searches fail, the
             deeper pass can still consider dedicated LOCAL links outside that corridor.
             A completed scan that excluded no LOCAL predecessors can establish that
-            the free Grounding component is disconnected. Give the distinct-node
-            check most of the Grounding allowance before enumerating paths, with a
+            the free Landing component is disconnected. Give the distinct-node
+            check most of the Landing allowance before enumerating paths, with a
             short allowance left for tracing a usable ingress.
 
 #### 2.4.4.3. Check arrivals behind external LOCAL links
@@ -405,17 +405,17 @@ starts. Basic is called Generic routing in the implementation.
             its external LOCAL links. On first reaching such a link, check distinct
             predecessors for an arrival reached through an external link. Skip those
             paths if the check completes without an arrival. Charge the check to the
-            same Grounding allowance and keep the paths eligible if it reaches its cap.
+            same Landing allowance and keep the paths eligible if it reaches its cap.
 
-#### 2.4.4.4. Prove occupied Grounding before taking ownership
+#### 2.4.4.4. Prove occupied Landing before taking ownership
 
-            When testing occupied Grounding after placing the driver, first check a
+            When testing occupied Landing after placing the driver, first check a
             resolved one-JUMP predecessor on its mapped Crossbar. This check uses the
             exact Takeoff and the existing owner proof rules. Continue with the other
             traces if the direct path is unavailable.
             Install the proved trunk in source-to-sink order and reconnect former sinks
             from the new trunk in the active request.
-            Prove all displaced transit routes before the selected Takeoff or Grounding
+            Prove all displaced transit routes before the selected Takeoff or Landing
             claims their resources.
 
 ### 2.4.5. Reconnect the driver’s inputs
@@ -429,7 +429,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 2.4.5.1. Reconnect inputs with a retained prefix
 
             If moving the sink left an unfinished input route with a retained
-            prefix, try the current driver position from Grounding even when the
+            prefix, try the current driver position from Landing even when the
             driver has no other completed exit. Each replacement proof in this
             preliminary search gets at most 4,000 states, including when several
             routes share the contested JUMP. A smaller enclosing allowance still
@@ -438,7 +438,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 2.4.5.2. Use bounded fixed-endpoint proofs before relocating
 
             With preemption enabled, check a newly placed cell's trunk
-            input from Grounding before relocating its movable driver if the two
+            input from Landing before relocating its movable driver if the two
             placements are within twice the direction-switch distance. Use the
             displaced output search with both endpoints fixed only when no route
             prefix remains. Allow 4,000 free and 4,000 occupied states. If there
@@ -455,13 +455,13 @@ starts. Basic is called Generic routing in the implementation.
             input really cannot be routed, the search can still reject the site.
             When the placed Forward trace for a distant, unstarted trunk input fails,
             check free backward Takeoff from the new input placement to its mapped
-            driver LOCAL. Use the remaining Grounding allowance and the seven-Tile
+            driver LOCAL. Use the remaining Landing allowance and the seven-Tile
             corridor before asking Moving for another placement.
 
 #### 2.4.5.4. Retry with recursive moves only after the held pass
 
             If an input or output cannot reconnect during the held placement pass,
-            continue the driver trace from the reached Grounding. If that pass
+            continue the driver trace from the reached Landing. If that pass
             exhausts its placement choices, restart before allowing recursive Moving
             of the driver of a failed input or the sink of a failed output. Recheck the
             other connections after each recursive move.
@@ -488,14 +488,14 @@ starts. Basic is called Generic routing in the implementation.
 
 ## 2.5. Fanout Routing
 
-    Fanout routing is direction-driven with immediate combinatorial Grounding/direction change
+    Fanout routing is direction-driven with immediate combinatorial Landing/direction change
     attempts. It starts only after Moving Trunks reaches zero and routes every
     deferred suffix of each multi-fanout net from the trunk state established by
     Basic or completed by Moving Trunks. Fanout routing uses the same persistent
     SRC deadend mask. It may preempt eligible transit on the first jump from a
-    source-connected branch point or on the sink CB's final Grounding path.
+    source-connected branch point or on the sink CB's final Landing path.
 
-### 2.5.1. Trunk arrivals and shared Grounding
+### 2.5.1. Trunk arrivals and shared Landing
 
         Fanout search advances through downstream arrivals on the trunk and then
         completed sibling branches. Prefer Tiles with fewer existing private forks;
@@ -503,13 +503,13 @@ starts. Basic is called Generic routing in the implementation.
         Fork usage is recovered from completed routes when the branch index is rebuilt.
         First try a source-connected arrival on the sink Crossbar when local search
         can Ground to the mapped input using free resources.
-        Two inputs driven by the same physical source can share a compact Grounding
+        Two inputs driven by the same physical source can share a compact Landing
         DST and its first JOINT. Each branch retains ownership of those nodes when
         its terminal path differs. Its input LOCAL and any new JOINT must be free.
 
 ### 2.5.2. Separate Takeoff and source fallback
 
-        If the input maps to one Crossbar and all usable Grounding entries are
+        If the input maps to one Crossbar and all usable Landing entries are
         occupied, check whether a saturated retained branch can make one eligible
         Takeoff cut and land directly at a compact entry. Check typed ingress
         before trying that branch ahead of remote detours.
@@ -528,7 +528,7 @@ starts. Basic is called Generic routing in the implementation.
 
         After a cut, Repair can start again at the mapped driver when the retained
         prefix cannot reach a surviving fragment. A retained continuation or an
-        intermediate LOCAL relay does not create a Takeoff. A proven final Grounding can preempt its exact
+        intermediate LOCAL relay does not create a Takeoff. A proven final Landing can preempt its exact
         DST and JOINTs after the free approach is found.
         If a replacement starts at the driver, its first jump can use the same
         Takeoff check as a newly routed connection.
@@ -536,7 +536,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 2.5.3.1. Reached destinations and placement fallback
 
             A reached destination Tile must be
-            tested for Grounding even when it has no free outgoing SRC: completing at its
+            tested for Landing even when it has no free outgoing SRC: completing at its
             input does not require leaving that Tile. Existing same-signal prefixes remain
             shared; new extensions must not steal resources from other signals.
             When the placed search exhausts, the active Fanout calls Moving destinations
@@ -549,9 +549,9 @@ starts. Basic is called Generic routing in the implementation.
 ### 2.5.4. Retained prefixes and backward allowances
 
         A moved input trunk with a retained prefix can use remaining Forward work
-        for the mapped Takeoff when retained Grounding reaches its limit. The same
+        for the mapped Takeoff when retained Landing reaches its limit. The same
         Forward allowance can try wider bounds after a narrow Takeoff sees a wider
-        JUMP and uses up its own Grounding work.
+        JUMP and uses up its own Landing work.
         Backward driver routing has its own search allowance. When Moving retraces
         a free placement proof, it tries free approaches before occupied Takeoffs.
         When the initial probe exhausts its work and the driver has a free first JUMP
@@ -567,13 +567,13 @@ starts. Basic is called Generic routing in the implementation.
         driver sites lie within seven Tiles of the original driver-to-sink corridor.
         Both Moving stages give a held input's movable-driver placement scan up to
         32,768 free states and 8,000 occupied states for the current sink position.
-        All eligible Groundings at that position share these allowances.
+        All eligible Landings at that position share these allowances.
         The ordinary pass keeps JUMPs in that corridor. The wider retry can leave
         it when a candidate's own seven-Tile corridor can contain the traced path.
 
-### 2.5.6. Occupied Grounding and JOINT claims
+### 2.5.6. Occupied Landing and JOINT claims
 
-        If those placed attempts fail, check free arrivals through occupied Grounding
+        If those placed attempts fail, check free arrivals through occupied Landing
         JOINTs within the same seven-Tile corridor before the deep relocation scan.
         These proofs share up to 8,000 occupied states and keep the mapped driver held.
         Claim a JOINT only after proving the request and its owner's replacement.
@@ -585,35 +585,35 @@ starts. Basic is called Generic routing in the implementation.
 ### 2.5.7. Separate occupied endpoints
 
         When a tentative placement uses separate occupied resources at Takeoff
-        and Grounding, its fixed retrace gives a bounded share to choices that
+        and Landing, its fixed retrace gives a bounded share to choices that
         can use a free Takeoff and reserves the rest for proofs covering both ends.
         The single-endpoint allowance is shared across retries at the same placement.
-        After a refused Grounding, use the same allowance to check free Takeoffs
+        After a refused Landing, use the same allowance to check free Takeoffs
         that can reach an entry requiring only one route binding to be replaced.
         If this attempt also fails, check other arrivals within two JUMPs before
         the deep search in the original direction. A failed short search still
         allows that deeper search within the remaining budget.
 
-### 2.5.8. Occupied Grounding placement order
+### 2.5.8. Occupied Landing placement order
 
-        An occupied Grounding scan checks routes of up to two JUMPs across all
+        An occupied Landing scan checks routes of up to two JUMPs across all
         eligible entries before deepening. For a fixed retrace, the short pass
         checks the placed Takeoff directly from the reverse search.
         For a held Moving Trunks input with a movable driver, examine each occupied
-        Grounding briefly at full depth before spending more work on any entry.
+        Landing briefly at full depth before spending more work on any entry.
         For a held Fanout input with a movable driver, check the short placement depths
         during the first occupied pass. Use the existing work allowance for each trace.
 
 #### 2.5.8.1. Exhausted transit replacement allowance
 
             When transit replacement spends its allowance, stop reverse approaches to
-            occupied Grounding entries and occupied Takeoff approaches that need that
+            occupied Landing entries and occupied Takeoff approaches that need that
             work. Endpoints eligible for local Const replacement can still use their
             separate proof.
 
 ### 2.5.9. Fixed-driver retries and leases
 
-        When retracing a fixed driver to a held sink, different Grounding attempts
+        When retracing a fixed driver to a held sink, different Landing attempts
         can reach the same occupied Takeoff. Moving reuses a declined preview
         while the Takeoff's typed cut and live route ownership match.
         JOINT-only cuts retain their local Const proof.
@@ -628,7 +628,7 @@ starts. Basic is called Generic routing in the implementation.
 
     Start at the mapped sink LOCAL. Ground through available
     JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
-    Grounding stay within the connection's backward search radius. A free trunk
+    Landing stay within the connection's backward search radius. A free trunk
     at a placed driver with a LOCAL detour outside the seven-Tile corridor gets
     one bounded probe at the same placement. Use the shorter route if the probe
     proves one. Follow resolved
@@ -645,7 +645,7 @@ starts. Basic is called Generic routing in the implementation.
         including when the driver and that DST are in adjacent Crossbars.
         Free Takeoff skips anchors whose physical ingress lies outside its overshoot bounds.
         An exact anchor with only occupied incoming SRCs needs either a paired
-        Grounding release of the final SRC or an eligible Takeoff on the mapped
+        Landing release of the final SRC or an eligible Takeoff on the mapped
         driver Crossbar. The search checks the active lease view before joining.
 
 ### 3.1.2. Wider and deeper Takeoff proofs
@@ -662,7 +662,7 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.1.3. Reservations and reverse transit
 
-        Grounding and Takeoff check packed input reservations and numeric leases.
+        Landing and Takeoff check packed input reservations and numeric leases.
         Reverse transit checks a blocked DST once for a given SRC. Other JOINT
         chains to that DST can matter once the search has tried continuing from it.
         At the current hop limit, one bridge to a free transit DST is enough to
@@ -676,7 +676,7 @@ starts. Basic is called Generic routing in the implementation.
         same outgoing SRC to the same DST share that allowance. Free and occupied
         Takeoff retain separate work limits.
         When an enclosing move holds both endpoints, the forward Takeoff joins
-        share an allowance across the connection's Grounding attempts. Keep the
+        share an allowance across the connection's Landing attempts. Keep the
         ordinary allowance for the first free pass and reserve another when
         occupied Takeoff is eligible.
 
@@ -689,7 +689,7 @@ starts. Basic is called Generic routing in the implementation.
         Retry within seven Tiles using the remaining work when an eligible JUMP needs it.
         If a held connection fails within five Tiles of overshoot and the trace
         encountered a JUMP that fits within seven, try one free search with
-        seven Tiles of overshoot before trying occupied Takeoff or Grounding.
+        seven Tiles of overshoot before trying occupied Takeoff or Landing.
 
 ### 3.1.6. Overshoot and bounded driver probes
 
@@ -702,7 +702,7 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.1.6.1. Mapped-driver free scan
 
-            Before a deep Grounding scan, give the current mapped driver a bounded
+            Before a deep Landing scan, give the current mapped driver a bounded
             free search when an endpoint is held or a direct Takeoff needs seven
             Tiles of overshoot. Check five Tiles first. If a JUMP at Takeoff or
             later in the shallow trace needs seven Tiles, retry within the original
@@ -715,8 +715,8 @@ starts. Basic is called Generic routing in the implementation.
     exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
     sink, reverse direction from its input LOCAL and join the exact forward
     anchor through available typed arcs. The anchor can reach its departure SRC
-    through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
-    window after the reversal. The three-JUMP Grounding screen checks each
+    through a free LOCAL relay. Landing can turn inside the sink's five-Tile
+    window after the reversal. The three-JUMP Landing screen checks each
     final-departure DST once. A complete physical JUMP index screens departures
     that cannot reach the sink. When one JUMP remains, match each SRC's
     physical mapping before checking its free JOINT or LOCAL relay.
@@ -729,19 +729,19 @@ starts. Basic is called Generic routing in the implementation.
         from the reached DST into the mapped sink after a failed reverse probe.
         The search then returns to the parent frame's next exit if it has work left.
 
-### 3.2.2. Fixed Grounding and nearby Takeoff
+### 3.2.2. Fixed Landing and nearby Takeoff
 
-        When a fixed Grounding search finishes without inspecting the previous
+        When a fixed Landing search finishes without inspecting the previous
         Crossbar, trying a different internal chain to the same SRC cannot change
-        that result. Keep alternate chains when Grounding can return to that
+        that result. Keep alternate chains when Landing can return to that
         Crossbar or the search reached its limit.
         A mapped driver within five Tiles can try its Takeoff exits after a failed
         reverse probe. Choose branch points by distance to the mapped sink before
         applying attempt limits.
 
-## 3.3. Grounding (test family 3)
+## 3.3. Landing (test family 3)
 
-    Reverse Grounding screens short sink arrivals before the broader search.
+    Reverse Landing screens short sink arrivals before the broader search.
     Inside the direction switch window, the screen can follow up to three JUMPs within the
     caller's depth limit. Compact-only requests cap the screen at two. The reverse
     proof checks each connected node's live lease.
@@ -751,42 +751,42 @@ starts. Basic is called Generic routing in the implementation.
         The broader search starts at STEP. Each pass tries compact entries, then typed
         entries with available LOCALs and JOINTs. At the final hop, test the exact anchor
         before expanding unrelated predecessors. When the anchor is inside
-        the sink window, Grounding can follow a JUMP between two Tiles in that window.
+        the sink window, Landing can follow a JUMP between two Tiles in that window.
         Elsewhere, a JUMP can cross or move away from the anchor by up to five Tiles
         on each axis. A path outside that allowance can move closer or keep that
         coordinate while using the other axis.
 
 ### 3.3.2. Free physical ingress
 
-        When the free Grounding check has ruled out every physical ingress, other
+        When the free Landing check has ruled out every physical ingress, other
         free traces with the same sink and leases can skip that check. An incomplete
-        check leaves those traces eligible. Occupied Grounding uses its own proof.
+        check leaves those traces eligible. Occupied Landing uses its own proof.
 
-### 3.3.3. Terminal checks and Grounding reserves
+### 3.3.3. Terminal checks and Landing reserves
 
         Direct terminal connections are checked before a reverse probe.
-        In Moving destinations, a free placed Fanout probe shares its Grounding
+        In Moving destinations, a free placed Fanout probe shares its Landing
         allowance between the retained branches and the independent driver Takeoff.
-        Reserve two hops' Grounding work for the driver component check and trace.
-        After a wider nearby Grounding return fails, check a nearby mapped driver
+        Reserve two hops' Landing work for the driver component check and trace.
+        After a wider nearby Landing return fails, check a nearby mapped driver
         with its reserved work before tracing deeper from retained branches.
 
 ### 3.3.4. Retained arrivals on the sink Crossbar
 
         A source-connected DST already on the sink Crossbar is checked first. It
-        can keep its lease while Grounding requests the occupied JOINTs after it.
-        A free DST followed by an occupied Grounding JOINT can also trace back through
+        can keep its lease while Landing requests the occupied JOINTs after it.
+        A free DST followed by an occupied Landing JOINT can also trace back through
         free JUMPs and typed Crossbar arcs to a retained branch. Try the angle-ranked
         arrivals at the current depth before deepening the trace. All depth passes share
         the states and timer for that ingress. The branch and every
         displaced owner's complete route are proved before the JOINT is reassigned.
 
-### 3.3.5. Reverse JUMPs from remote Grounding
+### 3.3.5. Reverse JUMPs from remote Landing
 
         Each reverse JUMP narrows the retained origins that can reach the sink within
         the forward overshoot limit. Stop following a JUMP when those bounds exclude
         every retained origin.
-        For remote retained Grounding, check a connected retained DST first.
+        For remote retained Landing, check a connected retained DST first.
         Otherwise, start with the free direct predecessor whose live incoming JUMP
         brings the search closest to the retained origin. Leave part of the search
         allowance for other direct predecessors of the same SRC. At deeper forks,
@@ -805,30 +805,30 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.3.7. Reservations and marked JOINT exceptions
 
-        Reverse Grounding also filters `CBState::joint_dst_deadend`. A JOINT can
+        Reverse Landing also filters `CBState::joint_dst_deadend`. A JOINT can
         be marked when a completed search finds zero DSTs behind it. Its predecessor
         check counts occupied resources and reservations belonging to other inputs.
 
-        Reverse Grounding allows the requesting input's own JOINT reservation and leases held by
+        Reverse Landing allows the requesting input's own JOINT reservation and leases held by
         earlier hops on the current path. An unavailable root JOINT leaves its
         predecessors unclassified, so the search does not write a mark. The mask
         persists through lease restoration and Moving. An interrupted search leaves
-        the JOINT unmarked. An exact compact Grounding entry proves its own path
+        the JOINT unmarked. An exact compact Landing entry proves its own path
         from the physical DST with the live leases checked at the current attempt.
-        Backward typed Grounding can also follow a marked JOINT in the sink
+        Backward typed Landing can also follow a marked JOINT in the sink
         Crossbar when it is reachable from a free physical DST through available
         nodes. The trace preserves the mark and checks the exact incoming JUMP.
 
-### 3.3.8. Typed Grounding active paths
+### 3.3.8. Typed Landing active paths
 
-        Typed Grounding keeps active-path membership in two independent node masks
+        Typed Landing keeps active-path membership in two independent node masks
         per visited Tile. LOCALs precede JOINTs in one numbering, and DSTs precede SRCs
         in the other. `CBType::size` selects 256 bits or 1024 bits per mask.
 
 ## 3.4. Takeoff (test family 4)
 
     **Takeoff** leaves a mapped driver LOCAL or an existing branch point.
-    **Grounding** connects the reached routing node to the mapped input LOCAL.
+    **Landing** connects the reached routing node to the mapped input LOCAL.
     Search stays in the same connection attempt when changing direction.
     `LocalSearch.cpp` handles compact and recursive paths within one Crossbar.
     `FastSearch.cpp` supplies ordered numeric Crossbar enumeration.
@@ -839,7 +839,7 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.1. Proving endpoint preemption
 
-        Ordinary routing may preempt eligible transit at Takeoff or Grounding.
+        Ordinary routing may preempt eligible transit at Takeoff or Landing.
         `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
         requester's resources aside in its search masks, and proves replacement
         suffixes from surviving source-connected prefixes. Each additional
@@ -856,22 +856,22 @@ starts. Basic is called Generic routing in the implementation.
         A refused candidate leaves its owners in place and the next candidate
         keeps the enclosing connection deadline.
 
-### 3.4.3. Short placement and direct Grounding
+### 3.4.3. Short placement and direct Landing
 
-        When a short driver placement trace uses an occupied Grounding, the first
+        When a short driver placement trace uses an occupied Landing, the first
         fixed retrace checks that arrival and input pin against the live placement.
-        If one JUMP connects the driver directly to that Grounding and both ends
+        If one JUMP connects the driver directly to that Landing and both ends
         belong to the same transit, check its exact SRC and DST together. Otherwise
         try a free Takeoff within the placement trace's JUMP depth. If the placement
-        needed independent replacements at both ends, give other Groundings their
+        needed independent replacements at both ends, give other Landings their
         bounded chance to use a free Takeoff. A failed replacement at another
-        Grounding leaves the original arrival and pin available for this driver
+        Landing leaves the original arrival and pin available for this driver
         slot. Recheck them with a replaceable Takeoff at the placement depth before
         searching deeper. The router must prove every replacement before committing.
 
 ### 3.4.4. Cutting a completed shared trunk
 
-        When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
+        When a direct JUMP cuts a completed shared trunk at Takeoff and Landing,
         first check for one bounded replacement between the existing prefix and
         the shared downstream DST. This check uses part of the candidate's
         replacement allowance. Keep each downstream branch leased and verify
@@ -897,9 +897,9 @@ starts. Basic is called Generic routing in the implementation.
         After every proof succeeds, publish complete replacements, transfer shared
         claims to surviving bindings and release claims with no owner.
 
-#### 3.4.6.1. Prove a replacement for occupied Grounding
+#### 3.4.6.1. Prove a replacement for occupied Landing
 
-            When a request has its own free arrival, it can use an occupied Grounding
+            When a request has its own free arrival, it can use an occupied Landing
             JOINT after proving a replacement to the owner's existing input LOCAL on
             the same Crossbar. The owner's mandatory pin reservations still apply.
 
@@ -930,29 +930,29 @@ starts. Basic is called Generic routing in the implementation.
         The placement scan and fixed retrace each keep separate free
         and occupied search allowances across driver placements for the same sink.
         For a movable driver feeding a sink held by either Moving stage,
-        share 32,768 free placement states across all Grounding entries and
+        share 32,768 free placement states across all Landing entries and
         passes. Limit the occupied placement scan to 8,000 states. When
         trying an occupied Takeoff with a free sink arrival, use at most
         half the remaining placement states so the search can also try
-        occupied Groundings. Share 32,768 occupied retrace states across
+        occupied Landings. Share 32,768 occupied retrace states across
         reached driver positions. This leaves
         the enclosing call time to try another sink position.
 
 ### 3.4.9. Occupied retrace exhaustion
 
         Check the remaining occupied retrace states both before entering a
-        Grounding scan and inside the trace after trying a driver. Once these
+        Landing scan and inside the trace after trying a driver. Once these
         states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
-        proofs and separate occupied Grounding probes can use their own allowances.
+        proofs and separate occupied Landing probes can use their own allowances.
         When both fixed-position scans are exhausted, stop the current search
         for new driver positions. Later placement scans can still accept a
         direct free JUMP because Moving can revalidate it after packing without
         running a fixed-position search. Check the actual path before installing
-        the driver, including when the Grounding extends into another Tile.
+        the driver, including when the Landing extends into another Tile.
 
-### 3.4.10. Starting again from new Grounding
+### 3.4.10. Starting again from new Landing
 
-        Moving the sink starts a new search at its new Grounding.
+        Moving the sink starts a new search at its new Landing.
         When the driver has a complete source exit or the input retains a route
         prefix, check the existing site before relocating the driver. Normally
         the free and occupied scans each get the initial 4,000 states. If the
@@ -960,14 +960,14 @@ starts. Basic is called Generic routing in the implementation.
         occupied scan up to 32,768 states before relocating that driver. Even
         a driver with few sinks may require moving its own input drivers and
         reconnecting their Fanouts. A rejected replacement can leave another
-        Grounding available at the same placement.
+        Landing available at the same placement.
 
 ### 3.4.11. Probing the current driver site
 
         When probing a movable input driver at its existing site, first try
-        a replaceable Takeoff toward a free Grounding. After a refusal try
+        a replaceable Takeoff toward a free Landing. After a refusal try
         one more path. If both paths fail, use the remaining occupied states
-        to check other Groundings, including those that need a replacement.
+        to check other Landings, including those that need a replacement.
         This leaves all 32,768 states available to find the first candidate.
         Each replacement must still succeed before the router can take a lease.
 
@@ -985,7 +985,7 @@ starts. Basic is called Generic routing in the implementation.
 
         After a published sink fails to connect its incident
         routes, the same request selects a different sink placement and continues
-        from that Grounding with its remaining driver placement allowance.
+        from that Landing with its remaining driver placement allowance.
         Charge a driver move when the new placement and its trunk are installed.
         A failed replacement proof restores the driver and leaves the rejected
         site in the tried set. The search still spends its scan and proof budgets.
@@ -1013,8 +1013,8 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.4.15. Fixed-sink Fanout bounds
 
         Fixed-endpoint Fanout branches reverse search within five Tiles of the mapped sink.
-        Grounding keeps the selected Forward branch as the origin for its overshoot checks.
-        Grounding probes share one expansion allowance across the candidate branch
+        Landing keeps the selected Forward branch as the origin for its overshoot checks.
+        Landing probes share one expansion allowance across the candidate branch
         points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
         hop's expansion allowance. The scheduled Fanouts stage tries up to 64
         branch and target pairs before calling Moving destinations for the active connection.
@@ -1022,23 +1022,23 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.4.16. Sharing work across eligible pairs
 
         When several pairs are eligible, the first pass shares half of the
-        Grounding allowance and caps each pair at one hop's work. The remaining
+        Landing allowance and caps each pair at one hop's work. The remaining
         work is available to the pairs that reached their first-pass limit.
 
 #### 3.4.16.1. Check free predecessors for disconnected movable sinks
 
             For a movable sink with one mapped Crossbar, first check whether any free
             predecessor reaches one of the Fanout starts. A complete disconnection proof
-            leaves a smaller allowance for occupied Takeoff and Grounding before Moving.
+            leaves a smaller allowance for occupied Takeoff and Landing before Moving.
             The component check and the branch attempts use the same allowance.
 
-#### 3.4.16.2. Share the Grounding allowance within a retained tree
+#### 3.4.16.2. Share the Landing allowance within a retained tree
 
             A Moving connection with fixed endpoints shares the same allowance across its
-            Grounding probes within its retained tree. Each forward start receives an
+            Landing probes within its retained tree. Each forward start receives an
             equal share of the work left for the untried branches. Hitting that share
             ends the forward trace from the current branch. Unused work carries
-            forward to the remaining branches. An eligible occupied Grounding proof can
+            forward to the remaining branches. An eligible occupied Landing proof can
             use the states reserved for it after the free probes spend their share.
 
 ### 3.4.17. Proving occupied Takeoffs
@@ -1048,7 +1048,7 @@ starts. Basic is called Generic routing in the implementation.
         Speculative suffixes from the same physical Takeoff JUMP share one Moving trace
         allowance for replacement expansions. All speculative suffixes in the placement
         scan share two such allowances. When one JUMP exhausts its allowance, the scan
-        can try another while shared work remains. Direct Grounding and the
+        can try another while shared work remains. Direct Landing and the
         fixed-placement retrace keep their own proof budgets.
         It checks the Takeoff again at the fixed placement and tries the next candidate
         if the replacement cannot be made.
@@ -1056,11 +1056,11 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.4.17.1. Reserve budget for a second Takeoff at the placed driver
 
             A second Takeoff from the
-            driver's existing output has its own Grounding allowance and can still
+            driver's existing output has its own Landing allowance and can still
             complete the Fanout before Moving considers relocation. When a Takeoff cut is
             eligible, the placed-driver search reserves part of this allowance for the
             occupied exit. Exhausting the free share ends the free trace and allows that
-            occupied Takeoff proof to run. Each first landing
+            occupied Takeoff proof to run. Each first anchor
             from the mapped driver has one hop's expansion allowance during Moving
             Trunks and for Moving Fanouts, including inside a parent move. The same
             allowance applies to each first JUMP from a retained branch during a bounded
@@ -1071,7 +1071,7 @@ starts. Basic is called Generic routing in the implementation.
         When preemption is disabled and the nearby driver has a free seven-Tile exit,
         give its first arrivals up to 1,000 states from the reserved driver work
         before the deep retained scan. The shallow retained checks run first.
-        For a placed Takeoff, a short Forward pass spends only part of each landing's
+        For a placed Takeoff, a short Forward pass spends only part of each anchor's
         allowance before the deeper trace. Both passes use the same root timer.
         When reconnecting a Fanout from a moved driver, its short and deep occupied
         Takeoff passes share 4,000 states for each search from the retained tree or
@@ -1081,11 +1081,11 @@ starts. Basic is called Generic routing in the implementation.
 
         For a Fanout whose driver is more than ten Tiles from the mapped sink,
         the placed probe shares two hops' search allowance across the driver's
-        first landings when relocation is available.
+        first anchors when relocation is available.
 
-### 3.4.19. Driver fallback after Grounding
+### 3.4.19. Driver fallback after Landing
 
-        When the free Grounding component reaches its work limit, a distant mapped
+        When the free Landing component reaches its work limit, a distant mapped
         driver with a free seven-Tile Takeoff can use its reserved work before the
         deep retained trace.
         When the retained search finishes, its unused share stays available to the
@@ -1097,11 +1097,11 @@ starts. Basic is called Generic routing in the implementation.
         For a single moved register, check which LOCALs the current arrival can
         reach before packing any position in its mapped Crossbar. Skip positions
         whose input has no path from that arrival. A reachable position still
-        needs legal packing and Grounding under the live leases.
+        needs legal packing and Landing under the live leases.
         A moved input with one mapped Crossbar and a retained prefix first checks
         an immediate continuation. When its distant driver also maps to one
         Crossbar, a bounded backward search tries the placed Takeoff before
-        deepening the retained trace. Both approaches share the Grounding allowance.
+        deepening the retained trace. Both approaches share the Landing allowance.
 
 ### 3.4.21. Unrouted drivers and displaced trunks
 
@@ -1112,7 +1112,7 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.4.21.1. Widen arrivals for remote displaced trunks
 
-            For a remote displaced trunk, use the remaining Grounding allowance for
+            For a remote displaced trunk, use the remaining Landing allowance for
             wider first arrivals when the placed Forward trace fails.
             A displaced trunk with endpoints six to ten Tiles apart also tries the
             bounded Takeoff if its mapped output has a free first JUMP that needs
@@ -1128,7 +1128,7 @@ starts. Basic is called Generic routing in the implementation.
         A recursive input with a protected driver and a displaced output with a
         protected sink use the bounded placed Forward allowance so the parent can
         try another placement. A remote trunk with a held sink can spend that same
-        allowance on a free recursive Grounding proof within seven Tiles of
+        allowance on a free recursive Landing proof within seven Tiles of
         overshoot. The proof ranks typed paths by length and remaining distance to
         the driver. It leaves one quarter of the available work for the source-side
         trace and leases a selected path through the ordinary placed route commit.
@@ -1138,7 +1138,7 @@ starts. Basic is called Generic routing in the implementation.
         A bounded Fanout reserves Forward work for the driver Takeoff before trying
         the retained tree. Moving can skip deeper retained branch searches
         after exhausting the sink's reverse component with no path to a branch.
-        The component includes eligible occupied compact Grounding entries.
+        The component includes eligible occupied compact Landing entries.
         With preemption disabled, a completed component that reaches neither a
         branch nor the mapped driver lets Moving proceed directly to sink relocation.
         An incomplete prefix may end at a free arrival. If the arrival is occupied,
@@ -1147,9 +1147,9 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.24. Returning from a placed trace
 
-        During Moving, the placed trace returns to its parent frame when Grounding
+        During Moving, the placed trace returns to its parent frame when Landing
         fails within five Tiles of every mapped sink.
-        After the direction switch, reverse Grounding keeps the five-Tile overshoot
+        After the direction switch, reverse Landing keeps the five-Tile overshoot
         bounds from the original Forward start to the mapped sink. The same limit
         applies to each JUMP in the suffix.
 
@@ -1171,32 +1171,32 @@ starts. Basic is called Generic routing in the implementation.
             Takeoff JUMP also narrows that range before its suffix is searched. The scan
             abandons a branch as soon as its JUMPs exclude every destination.
 
-### 3.4.26. First-landing and nearby Takeoff proofs
+### 3.4.26. First-anchor and nearby Takeoff proofs
 
-        During open placement and the fixed retrace, each first landing can spend
+        During open placement and the fixed retrace, each first anchor can spend
         one hop's search allowance before the trace tries another exit from the same
-        branch point or driver. Increase the pass depth only when a landing reaches
+        branch point or driver. Increase the pass depth only when a anchor reaches
         the depth limit with search states remaining.
         For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
         two more physical JUMPs from an arrival six to ten Tiles from the sink.
         The first JUMP can exceed the usual five-Tile margin for this short proof.
-        These checks use part of the shared Grounding allowance before deeper
-        Forward tracing. If compact reverse Grounding fails at a long landing with an
+        These checks use part of the shared Landing allowance before deeper
+        Forward tracing. If compact reverse Landing fails at a long anchor with an
         available LOCAL exit, the short probe can follow that typed exit Forward.
 
 ### 3.4.27. Limits on two-JUMP proofs
 
-        It shares the active landing's Tile visit and uses the same two-JUMP limit.
+        It shares the active anchor's Tile visit and uses the same two-JUMP limit.
         Its last JUMP must enter a mapped sink Crossbar. A two-JUMP reverse proof
         also screens relays within five Tiles of either endpoint. The deeper placed
         Takeoff search uses the usual margin and gives each free or occupied first
-        landing up to one hop's work allowance before trying another exit from the
+        anchor up to one hop's work allowance before trying another exit from the
         driver or retained branch point. Each path uses the same hop limit as
         fixed-endpoint Basic routing.
 
 ### 3.4.28. First occupied Takeoff and placed search
 
-        The first occupied Takeoff pass checks compact reverse Grounding and typed
+        The first occupied Takeoff pass checks compact reverse Landing and typed
         entries from the screened short arrivals. The deeper pass also searches
         longer LOCAL and JOINT terminal chains. When an occupied Takeoff lands at an
         anchor that can leave through a free LOCAL, the deeper pass screens up to
@@ -1214,11 +1214,11 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.30. Moving and recursive packing
 
-        **Moving.** Moving Trunks finds Grounding at the original or a nearby sink,
+        **Moving.** Moving Trunks finds Landing at the original or a nearby sink,
         then traces backward to a routable driver placement. A forward JUMP crossing
         the fixed input's coordinate on either axis may go at most five Tiles past
         it. Check this before testing the next driver placement or Crossbar.
-        If replacement for occupied Grounding fails, restore the rejected driver
+        If replacement for occupied Landing fails, restore the rejected driver
         placement and try an eligible sink placement before trying more driver
         positions. Moving Destinations traces forward to a routable Fanout sink placement.
         Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
@@ -1238,7 +1238,7 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.4.31.1. Keep held feedback with the enclosing call
 
-            If the feedback driver is already active, leave its input Groundings
+            If the feedback driver is already active, leave its input Landings
             with the enclosing call. When installing an occupied Takeoff recursively,
             only the search that registered the driver may remove that registration.
 
@@ -1301,12 +1301,12 @@ starts. Basic is called Generic routing in the implementation.
 
 ## 3.5. Preemption (test family 5)
 
-    An occupied Takeoff or Grounding can be used when the routed requester
+    An occupied Takeoff or Landing can be used when the routed requester
     and replacements for every affected physical binding can coexist. Check
     protected routes, the requester's own tree, packed input reservations and
     each affected lease. Preserve surviving source-connected prefixes and
     any sibling route that needs them.
-    During occupied Grounding, reuse a refused ownership preview for the same
+    During occupied Landing, reuse a refused ownership preview for the same
     incoming SRC and terminal path across retained approaches to that input.
     For a reverse approach, keep temporary path marks separate from the live
     leases so the replacement proof can run at the retained DST. A refused
@@ -1349,9 +1349,9 @@ starts. Basic is called Generic routing in the implementation.
         Try another LOCAL or JOINT chain to the same SRC only when the failed
         continuation entered that Crossbar again within its visit limit.
 
-### 3.5.3. Single-victim and paired Grounding
+### 3.5.3. Single-victim and paired Landing
 
-        When a proposed Grounding cuts the sole victim at its input Crossbar,
+        When a proposed Landing cuts the sole victim at its input Crossbar,
         check that its input can still reach a retained origin or a free DST
         through local predecessors. Include the leases released by the cut and
         exclude the contested nodes. A closed predecessor graph rules out the
@@ -1362,7 +1362,7 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.5.3.1. Paired cuts through transit JUMPs
 
-            When paired Grounding cuts a transit JUMP during Moving Trunks, including a
+            When paired Landing cuts a transit JUMP during Moving Trunks, including a
             call inside a destination move, first try a bounded detour to the exact DST
             where the affected routes rejoin their retained tails. This proof applies
             to a single route and to branches that share the affected segment. Reserve
@@ -1381,7 +1381,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.5.4.1. Shared returns for occupied JOINTs
 
             The same shared-return proof can replace a transit segment when the requester
-            uses one occupied Grounding JOINT. Reserve the full requester and reconnect
+            uses one occupied Landing JOINT. Reserve the full requester and reconnect
             all owners to the existing downstream DST before transferring the JOINT.
             When a destination move holds the requesting input, this proof can also
             reconnect a single transit owner to its existing downstream DST. The route
@@ -1390,21 +1390,21 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.5.5. Held Fanout ingress and corridor proofs
 
         If a held Fanout's free ingress is disconnected, Moving Destinations can
-        check a free arrival through an occupied Grounding JOINT at the placed driver.
+        check a free arrival through an occupied Landing JOINT at the placed driver.
 
         When an enclosing trunk move holds either Fanout endpoint and the free
         ingress check rules out its forward trace, the placed driver can still try
-        the occupied final JUMP using its reserved Grounding work. This search
+        the occupied final JUMP using its reserved Landing work. This search
         keeps both resource positions and proves every incumbent replacement
         before the Fanout takes the paired leases.
         For a held input trunk without a retained route, a failed placed Takeoff
-        can also check paired Grounding. First verify that the free input component
+        can also check paired Landing. First verify that the free input component
         is disconnected, then run the bounded proof at the existing endpoints.
 
 ### 3.5.6. Typed predecessors for remote held trunks
 
         For a remote held trunk, free typed predecessors of the input can expose
-        an occupied JOINT beyond the compact Grounding paths. After the wider free
+        an occupied JOINT beyond the compact Landing paths. After the wider free
         probe fails, examine those JOINTs under the remaining Forward state allowance.
         Permit one occupied JOINT per candidate path and keep other leases and
         packed reservations in force. Transfer the JOINT only after the complete
@@ -1413,7 +1413,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.5.6.1. Occupied interior JUMPs for held trunks
 
             If a remote held trunk still has no free route, the wider backward
-            probe can consider one occupied interior JUMP. Use only the Grounding
+            probe can consider one occupied interior JUMP. Use only the Landing
             work left by the ordinary search. Check both leases and all live owners
             at the reached JUMP and keep the requester and the replacement on their
             existing endpoint placements.
@@ -1429,7 +1429,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.5.7.1. Reverse reachability from the owner’s input
 
             For a retained arrival in the owner's input Crossbar, try exact local
-            Grounding first, then check reverse reachability if Grounding fails. For other
+            Landing first, then check reverse reachability if Landing fails. For other
             arrivals, try short replacements before checking reverse reachability. Count
             the minimum JUMPs backward from the fixed input and respect its packed JOINT
             reservations. Reverse Transit also respects packed JOINT and LOCAL
@@ -1473,7 +1473,7 @@ starts. Basic is called Generic routing in the implementation.
         that cannot cover the remaining distance within the current hop limit.
         The final retained DST can be on the sink Crossbar while an earlier
         retained DST still needs the wider corridor.
-        When a single complete route owns the cut Grounding JOINT, a retained DST on
+        When a single complete route owns the cut Landing JOINT, a retained DST on
         its input Crossbar can retry within seven Tiles if its prefix already left
         and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
 
@@ -1497,12 +1497,12 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.5.11.1. Refused cuts and occupied budgets at held endpoints
 
-            When Moving holds both endpoints, try Grounding through different occupied
+            When Moving holds both endpoints, try Landing through different occupied
             resources before searching another approach to a refused cut. This order also
             applies when the refused route needed a Takeoff cut. The caller can
             still retry that cut after exploring the other entries.
             For a Fanout with both endpoints held, share 8,000 occupied search states
-            across the Groundings. The enclosing move needs time to try another site
+            across the Landings. The enclosing move needs time to try another site
             when this placement fails. A caller that supplies its own occupied probe
             allowance keeps that allowance. The free search is unchanged.
             If a nested Moving Trunks call holds the sink, continue the search at
@@ -1516,17 +1516,17 @@ starts. Basic is called Generic routing in the implementation.
     `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
 
     When a retained DST is already on the sink Crossbar, Fanouts can check
-    for a free return before preemption. It does this when immediate Grounding
+    for a free return before preemption. It does this when immediate Landing
     needs occupied JOINTs or an available SRC can leave the Crossbar.
     It tries five Tiles of overshoot and retries
     within seven if the first pass encountered an eligible JUMP there. Both
-    passes share up to 8,000 states from the existing Grounding allowance.
+    passes share up to 8,000 states from the existing Landing allowance.
 
 ### 3.6.1. Fanout predecessor checks
 
         Before spending the ordinary Fanout allowance, check free predecessors
         inside the bounds of the retained starts. For a held Fanout input in Moving
-        Trunks, the Grounding check limits a chain of JUMPs to seven Tiles of
+        Trunks, the Landing check limits a chain of JUMPs to seven Tiles of
         overshoot from the range of eligible starts and the sink. It applies those
         bounds even when each individual JUMP would fit. A dedicated LOCAL that can
         shift the reverse start to another Crossbar leaves the proof inconclusive.
@@ -1539,13 +1539,13 @@ starts. Basic is called Generic routing in the implementation.
         Before Moving destinations relocates a Fanout sink, a mapped driver Takeoff
         can use the remaining Forward allowance to try a wider JUMP it already saw.
         For a held Fanout input, use the mapped driver's reserved Forward work
-        before the deep retained scan when nearby Grounding needed wider bounds
+        before the deep retained scan when nearby Landing needed wider bounds
         and the driver is within five Tiles of the sink.
 
-### 3.6.3. Grounding and retained Forward work
+### 3.6.3. Landing and retained Forward work
 
-        When the nearby checks spend the initial Grounding work, let the selected
-        remote Grounding use the remaining work before reserving it for Forward.
+        When the nearby checks spend the initial Landing work, let the selected
+        remote Landing use the remaining work before reserving it for Forward.
         Basic leaves its remaining connection time for Moving Trunks when the
         replacement proof uses up the placed search's states.
         Fanout inputs of a held Moving cell share one placed allowance across the
@@ -1560,7 +1560,7 @@ starts. Basic is called Generic routing in the implementation.
         When the placed Forward trace of a nearby moved input fails, or a moved
         input reaches an occupied path, check for a free backward Takeoff. Try up
         to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
-        the first check excluded an eligible landing. Share the Grounding allowance.
+        the first check excluded an eligible anchor. Share the Landing allowance.
         When a nested trunk move reconnects a moved output to a nearby sink, try
         free Backward routing at that placement before Moving the sink. Check
         five Tiles first, then use the same allowance for an eligible wider JUMP.
@@ -1570,11 +1570,11 @@ starts. Basic is called Generic routing in the implementation.
         After the short backward check, a distant placed trunk can try free first
         Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
         JUMP may need the wider bounds even when the first arrival fits within five
-        Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Grounding
+        Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Landing
         allowance before tracing forward or moving the driver.
         In Moving Trunks, check free first JUMPs outside five Tiles first when a
-        mapped Takeoff has such a landing. For a nearby placed driver, check up to
-        six total JUMPs under one state allowance across Grounding entries. Allow
+        mapped Takeoff has such a anchor. For a nearby placed driver, check up to
+        six total JUMPs under one state allowance across Landing entries. Allow
         up to twelve suffix JUMPs for remote drivers. Other arrivals can use the
         remaining states.
 
@@ -1593,7 +1593,7 @@ starts. Basic is called Generic routing in the implementation.
         and disconnect its other inputs. When the same narrow check sees a
         wider predecessor for a remote held input with a movable driver, first
         trace a free route between the placed endpoints. Fixed drivers keep
-        their direct Takeoff check. Charge up to 8,000 states across Groundings
+        their direct Takeoff check. Charge up to 8,000 states across Landings
         to the shared free placement allowance. Give each direction half of the
         placed proof allowance and let Forward use any unspent Backward states. Submit
         a complete route through the same placement checks as any other
@@ -1606,7 +1606,7 @@ starts. Basic is called Generic routing in the implementation.
     same persistent SRC deadend mask as other forward searches.
 
     Trace forward from the driver's mapped LOCAL or a source-connected retained
-    branch, aiming toward the original sink. At a reached Grounding, check the
+    branch, aiming toward the original sink. At a reached Landing, check the
     exact packing position, input reservations, and output Takeoffs. Suspend
     the speculative Forward leases while retracing that fixed site. This retrace
     uses the reached path's JUMP count and proves any Takeoff replacements before
@@ -1629,9 +1629,9 @@ starts. Basic is called Generic routing in the implementation.
         When a placed Fanout has nearby and remote retained arrivals, try the
         Forward suffix before the deep backward search for remote arrivals if the
         nearby return finished within its ordinary allowance. Keep part of the
-        existing Grounding allowance for that remote search if the Forward attempt
+        existing Landing allowance for that remote search if the Forward attempt
         fails.
-        The placed Grounding precheck follows JUMPs inside the bounds of the
+        The placed Landing precheck follows JUMPs inside the bounds of the
         available endpoints. A path made of JUMPs must also fit the widest allowed
         overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
         the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
@@ -1673,10 +1673,10 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.7.7. Input ordering for candidate sinks
 
         For Moving Fanouts, check a new sink's other inputs in the signal
-        order used when reserving their Groundings. Changing that order can
+        order used when reserving their Landings. Changing that order can
         admit a placement where an existing driver then fails to reconnect.
         In Moving Trunks, rank independent inputs at candidate sink sites
-        by increasing free direct DST count. Keep the actual Grounding
+        by increasing free direct DST count. Keep the actual Landing
         lease order unchanged. This ranking avoids spending the check’s
         state budget on flexible inputs before testing a blocked pin.
 
@@ -1692,7 +1692,7 @@ starts. Basic is called Generic routing in the implementation.
 
         When Moving Trunks tries a sink placement, each packing choice at
         a target Crossbar gets one allowance of 32,768 states to check
-        the other inputs against proposed Groundings for the triggering pin.
+        the other inputs against proposed Landings for the triggering pin.
         Free and occupied arrivals spend that allowance together. Once the
         placement has used it, continue with the next packing choice.
         Each fastSearch() root still starts its own timer.
@@ -1713,7 +1713,7 @@ starts. Basic is called Generic routing in the implementation.
             switch distance from the preferred site, first try to reduce the Manhattan
             distance to that site by at least half. Measure from the closest start.
             Use the initial placement state budget for this trace and the usual
-            packing and Grounding checks. If it fails, restore the full placement
+            packing and Landing checks. If it fails, restore the full placement
             range and try the ordinary search in the same call.
 
 ### 3.7.9. Output rebuild order for smaller groups
@@ -1729,25 +1729,25 @@ starts. Basic is called Generic routing in the implementation.
         early leaves the driver free to try a different site before a
         sibling has moved, even when a remote input needs reconnecting.
 
-### 3.7.10. Local Grounding before incoming JUMPs
+### 3.7.10. Local Landing before incoming JUMPs
 
         When a fixed driver shares a resource Tile with a movable sink, check
-        for local Grounding at the current sink position and at other legal
+        for local Landing at the current sink position and at other legal
         positions on that Tile before walking incoming JUMPs.
-        When free Grounding exhausts without an ingress at a movable sink's
+        When free Landing exhausts without an ingress at a movable sink's
         only mapped Crossbar, check another legal position on the same resource
-        Tile for free Grounding before starting occupied endpoint proofs.
+        Tile for free Landing before starting occupied endpoint proofs.
 
 ### 3.7.11. Packed sink input checks
 
         For a packed trunk sink candidate, first check whether each other input
         can Ground on its own. Reject a candidate with a disconnected input before
         trying combinations with the triggering input. A check that reaches its
-        work limit leaves the simultaneous Grounding search available.
+        work limit leaves the simultaneous Landing search available.
         With a nearby driver hint, start with four JUMPs and spend at most half
         the root allowance, up to 4,000 states, on that short placement scan.
         The short and deep passes share the same root timer and state allowance.
-        When fixed Grounding can follow LOCAL links outside the sink Crossbar,
+        When fixed Landing can follow LOCAL links outside the sink Crossbar,
         run a STEP pass over the complete backward route.
 
 ### 3.7.12. Retained branches and wider Backward retries
@@ -1755,7 +1755,7 @@ starts. Basic is called Generic routing in the implementation.
         In Moving Destinations, try retained branches nearest the old sink first
         when selecting a placement. Prefer the trigger's retained prefix to
         equivalent starts borrowed from sibling routes.
-        For a moved sink's Fanout input, try free Backward Grounding at the
+        For a moved sink's Fanout input, try free Backward Landing at the
         current placements if the Forward search failed and a free first JUMP
         needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
 
@@ -1772,21 +1772,21 @@ starts. Basic is called Generic routing in the implementation.
 
         When the driver can relocate,
         the placed probe allows up to 4,000 states for free
-        Grounding and 4,000 for occupied Grounding. The relocation pass selects a
+        Landing and 4,000 for occupied Landing. The relocation pass selects a
         placement and releases its trial path. A fresh search routes the selected
         fixed endpoint. Reconnect other connections affected by the relocation
         through recursive calls before returning.
 
-### 3.8.2. Connection order and Grounding allocation
+### 3.8.2. Connection order and Landing allocation
 
         Keep the original order within each group. A longer connection can otherwise
         consume routes needed by a nearby driver and force its entire tree to move.
-        Order the tasks before allocating Groundings because the leases refer to
+        Order the tasks before allocating Landings because the leases refer to
         individual input tasks by address. For any new placement, give inputs
         from drivers held by the active recursion priority over that distance
         ordering. Keep the order within both groups. A held driver cannot move,
         so test these connections before relocating other drivers for a
-        placement that may fail. Lease all input Groundings before routing.
+        placement that may fail. Lease all input Landings before routing.
 
 ### 3.8.3. Candidate placements and preemption
 
@@ -1801,7 +1801,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.8.3.1. Fixed-position preemption
 
             When preemption is enabled, if ordinary reconnection of an input fails
-            and the driver has a retained prefix or an existing tree, try Grounding back
+            and the driver has a retained prefix or an existing tree, try Landing back
             to the driver's current site before rejecting the new placement.
             Use the same fixed-position search as the first step of driver Moving.
             This lets the first pass use an occupied path with proven replacements
@@ -1810,7 +1810,7 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.8.4. Reconnection passes and direction switches
 
-        After that start, a change of trunk Grounding uses the driver's live
+        After that start, a change of trunk Landing uses the driver's live
         placement for the next Takeoff probe.
         In the second pass, try each incident connection at its placed endpoints
         before recursively moving its upstream driver or downstream sink.
@@ -1823,7 +1823,7 @@ starts. Basic is called Generic routing in the implementation.
         forward trace to a new sink must finish those connections too. Keep
         the driver's unfinished bindings when a sink attempt fails.
         When tracing backward to a candidate driver, check an occupied Takeoff
-        before testing simultaneous Grounding of the candidate's inputs.
+        before testing simultaneous Landing of the candidate's inputs.
         This avoids repeating that search for an exit already rejected by
         the preemption check.
 
@@ -1831,7 +1831,7 @@ starts. Basic is called Generic routing in the implementation.
 
             During the free driver scan, keep a failed simultaneous input check
             with that exact packing choice. Record which busy nodes and proposed
-            Takeoff nodes prevented Grounding. Another path can reuse the failure
+            Takeoff nodes prevented Landing. Another path can reuse the failure
             only if all of those nodes remain blocked in their respective masks
             and the published routing revision is unchanged. Preserve the indication
             that a transit replacement might help. Always check again in the pass
@@ -1844,7 +1844,7 @@ starts. Basic is called Generic routing in the implementation.
         In Moving Trunks, rank independent inputs at candidate driver sites
         by increasing free direct DST count. Driver probes have no
         triggering input because the trunk leaves the cell. Keep the actual
-        Grounding lease order unchanged. This ranking avoids spending
+        Landing lease order unchanged. This ranking avoids spending
         the check's state budget on flexible inputs before testing a blocked pin.
 
 #### 3.8.6.1. Free DST counts and signal order
@@ -1874,7 +1874,7 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.8.9. Displaced outputs and sibling budgets
 
         With preemption enabled, a displaced output that cannot reconnect at
-        its current placement gets a backward search from Grounding before
+        its current placement gets a backward search from Landing before
         relocating a movable sink. Keep both endpoints fixed during this search.
         For a trunk, allow 4,000 states each for free and occupied paths after
         the forward and mapped Takeoff checks. For a Fanout, allow 16,384
@@ -1896,20 +1896,20 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.8.10. Occupied Takeoff and replacement validation
 
         Keep the initial occupied Takeoff attempt within 8,000 so that it
-        cannot exhaust the Grounding allowance. When an occupied incoming
+        cannot exhaust the Landing allowance. When an occupied incoming
         JUMP requires both SRC and DST, allow 16,384 states for its first
         full-depth check. All attempts consume the same occupied allowance.
         Verify the replacement routes before transferring the JUMP.
         Within the direction-switch distance, limit the backward trace to
         eight JUMPs so that a nearby sink does not take a long detour.
         After the move reconnects a sibling of the same physical output, this
-        probe can still prove Grounding replacements. Leave occupied Takeoff
+        probe can still prove Landing replacements. Leave occupied Takeoff
         replacements to ordinary Fanout routing and Moving.
 
 ### 3.8.11. Held sinks and nested reconnection
 
         A sink held by an enclosing move keeps its full fixed-position search.
-        After reserving the new placement's input Groundings, reconnect its
+        After reserving the new placement's input Landings, reconnect its
         outputs to sinks held by the current or enclosing moves before moving
         other input drivers. If a held output fails, reject this candidate
         immediately. On success, recheck all displaced outputs after input
@@ -1921,7 +1921,7 @@ starts. Basic is called Generic routing in the implementation.
             at a new placement, carry its unfinished inputs and outputs through the
             enclosing move's retries. The enclosing move finishes those connections
             before it can report success. An input may use a completed
-            sibling's Grounding and lease a different LOCAL on the same Crossbar.
+            sibling's Landing and lease a different LOCAL on the same Crossbar.
 
 ### 3.8.12. Existing driver placement checks
 
@@ -1933,11 +1933,11 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.8.12.1. Free retraces from a mapped Takeoff
 
             For a remote placed Fanout with a free direct Takeoff that needs the
-            seven-Tile corridor, reserve part of the placed Grounding allowance
+            seven-Tile corridor, reserve part of the placed Landing allowance
             to trace back to its exact first arrival. Publish the complete path
-            with the mapped Takeoff and Grounding leases.
+            with the mapped Takeoff and Landing leases.
             For a held input after driver relocation, check the new mapped site for
-            a free Takeoff and Grounding before repeating an occupied placement route.
+            a free Takeoff and Landing before repeating an occupied placement route.
             The bounded retrace can use up to two extra JUMPs within the existing
             seven-Tile corridor.
 
@@ -1945,13 +1945,13 @@ starts. Basic is called Generic routing in the implementation.
 
         When an enclosing move holds a sink within five Tiles of its mapped driver,
         a free first JUMP can land one Tile beyond the overshoot limit if one free
-        return JUMP reaches the sink Crossbar and Grounding completes there.
+        return JUMP reaches the sink Crossbar and Landing completes there.
 
 #### 3.8.13.1. Reverse joins at remote first arrivals
 
             For a held input more than five Tiles away, check the free first arrivals
             from the existing mapped driver before searching alternative placements.
-            Reverse Grounding can join any of those arrivals in up to three JUMPs.
+            Reverse Landing can join any of those arrivals in up to three JUMPs.
             Check each joined suffix against the mapped driver's corridor and Takeoff.
             Continue the active trace if that suffix cannot be joined to the driver.
             This probe uses the ordinary five-Tile corridor and up to 2,000 states
@@ -1971,7 +1971,7 @@ starts. Basic is called Generic routing in the implementation.
         Use up to 4,000 states from the same scan allowance.
         Limit candidate placements with those bounds and retrace the selected
         free route within the same corridor and the proved JUMP count.
-        When searching for a driver placement, give each Grounding entry an initial
+        When searching for a driver placement, give each Landing entry an initial
         2,000-state search before retrying with the normal root allowance.
 
 ### 3.8.15. Initial and occupied driver placement passes
@@ -1981,7 +1981,7 @@ starts. Basic is called Generic routing in the implementation.
         time up to eight within the initial allowance. Each depth keeps the original
         angle order so later departures can reach short placements before deepening.
         A distant retry starts with up to eight JUMPs and 4,000 states.
-        For occupied Grounding with a movable driver, try up to two JUMPs and
+        For occupied Landing with a movable driver, try up to two JUMPs and
         32 states at each eligible entry before the ordinary per-entry search.
         When rechecking a selected driver position, the same first pass checks
         exact one-JUMP Takeoffs across the eligible entries.
@@ -1990,45 +1990,45 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.8.16. Current-site retries and sink repacking
 
         When a movable driver retries its current placement within seven Tiles
-        of overshoot, give each Grounding entry up to 500 of the 2,000 states
+        of overshoot, give each Landing entry up to 500 of the 2,000 states
         available for that pass before trying relocation.
         When a fixed sink is repacked on its original resource Tile, give the
         placed driver up to 3,000 states within five Tiles of overshoot. Keep
-        the 2,000-state limit per Grounding entry and reserve 1,000 states for
+        the 2,000-state limit per Landing entry and reserve 1,000 states for
         an eligible seven-Tile retry within the same placed-probe allowance.
         If the narrow scan exhausts after rejecting a JUMP that fits within seven Tiles,
         give its unused work to the full-depth wider proof after the short pass.
 
-### 3.8.17. Direction switches and typed Grounding
+### 3.8.17. Direction switches and typed Landing
 
         A direction switch at a nearby arrival uses up to half of that entry's
         work. The reverse trace can still try a direct Takeoff from a later DST.
-        Start with up to six reverse JUMPs and keep typed LOCAL Grounding
+        Start with up to six reverse JUMPs and keep typed LOCAL Landing
         inside the same wider corridor. Use at most half the wider pass's
         allowance on this first scan and give the rest to the full reverse scan.
 
-### 3.8.18. Grounding fragment and Tile-hop bounds
+### 3.8.18. Landing fragment and Tile-hop bounds
 
-        Count the Grounding fragments before tracing JUMPs, and give the Takeoff
-        only the remaining depth. Inspect the other Grounding entries at that
+        Count the Landing fragments before tracing JUMPs, and give the Takeoff
+        only the remaining depth. Inspect the other Landing entries at that
         depth before increasing it. Keep the per-ingress JUMP ceiling and share
         one fixed-search root time and work allowance across the STEP passes.
-        Reuse the minimum Grounding length to a DST and the minimum Tile hops
+        Reuse the minimum Landing length to a DST and the minimum Tile hops
         from the driver to skip branches that cannot fit. The Tile-distance search
         reads the ordered neighbor lists built from resolved JUMPs and LOCAL links
-        during topology loading. External Grounding paths that enter the same DST
+        during topology loading. External Landing paths that enter the same DST
         share its JUMP work within a STEP.
 
 ### 3.8.19. Wider Takeoff before deepening a held search
 
-        When the nearby retained Grounding pass exhausts its allowance on a
+        When the nearby retained Landing pass exhausts its allowance on a
         held input with a remote mapped driver, try the wider Takeoff before
         the deep retained Forward trace.
         A narrow placed-driver proof can also report an eligible wider JUMP it
         did not try. Use the remaining Forward allowance for that Takeoff before
         deepening the retained search for the held input.
 
-#### 3.8.19.1. Wider Grounding for displaced Fanouts
+#### 3.8.19.1. Wider Landing for displaced Fanouts
 
             Use the same wider Backward check for a displaced Fanout of the moved
             driver's output. Charge it to the remaining driver trace allowance before
@@ -2036,12 +2036,12 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.8.20. Held Fanout input checks
 
-        If the Forward Grounding allowance runs out on a held Fanout input with
+        If the Forward Landing allowance runs out on a held Fanout input with
         a nearby mapped driver, use the remaining driver trace allowance for a
         free Backward proof before testing occupied endpoints.
         For a nearby fixed input of a moved cell, try a free Backward proof
         within seven Tiles before replacing an occupied endpoint if the Forward
-        trace encountered an eligible wider JUMP. Share its remaining Grounding work.
+        trace encountered an eligible wider JUMP. Share its remaining Landing work.
         For a held Fanout input in Moving Trunks, try the placed driver after
         the nearby branches and before the deep retained scan. Retry within
         seven Tiles when the first Backward search finds a wider JUMP.
@@ -2049,40 +2049,40 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.8.21. Occupied scans and mapped-driver checks
 
-        Limit each initial occupied Grounding trace to 2,000 states before
+        Limit each initial occupied Landing trace to 2,000 states before
         deepening. Both passes charge the same occupied scan allowance.
-        If a narrow occupied Grounding trace excluded a JUMP that fits within seven
+        If a narrow occupied Landing trace excluded a JUMP that fits within seven
         Tiles, a held driver may retry that entry using the same scan allowance.
 
 #### 3.8.21.1. Occupied checks at a held mapped driver
 
             For an input of a held Moving destinations cell, also check the mapped
-            driver when a narrow occupied Grounding trace excludes a wider JUMP or
+            driver when a narrow occupied Landing trace excludes a wider JUMP or
             reaches 2,000 states before finding a Takeoff. Use the seven-Tile corridor
             and at most eight JUMPs from the same occupied scan allowance before
             deepening the driver placement search.
-            Typed Grounding and physical JUMPs use the same remaining scan work, so
+            Typed Landing and physical JUMPs use the same remaining scan work, so
             the last entry can spend only the work that remains after earlier entries.
 
 ### 3.8.22. Bounded placed probes and wider predecessors
 
         For a distant sink, share a bounded placed probe across its first
-        landings before trying endpoint relocation. Moving Trunks and nested Trunks
+        anchors before trying endpoint relocation. Moving Trunks and nested Trunks
         in Moving destinations apply this allowance to both mapped driver LOCALs
         and retained partial routes. Keep part of the retained allowance for the
-        occupied Grounding proof in both Trunk contexts.
-        For an occupied Grounding, retry the retained DSTs within seven Tiles
+        occupied Landing proof in both Trunk contexts.
+        For an occupied Landing, retry the retained DSTs within seven Tiles
         when the first reverse proof excluded a free JUMP at that limit.
         First check whether the wider predecessor graph can reach a retained DST.
         A complete disconnected component rules out the wider path search.
-        Both checks use the work left in the original Grounding allowance.
+        Both checks use the work left in the original Landing allowance.
 
 ### 3.8.23. Short returns to retained branches
 
         After the immediate checks, try a two-JUMP return to a nearby retained
-        Crossbar. Both overshoot limits share up to 2,000 Grounding states.
+        Crossbar. Both overshoot limits share up to 2,000 Landing states.
         An input Fanout held by an enclosing move can use a three-JUMP return
-        through a LOCAL relay within the same Grounding allowance.
+        through a LOCAL relay within the same Landing allowance.
         If there are nearby retained branches, the short reverse probe can also
         join a farther branch that fits within three JUMPs. Give each ingress a
         small initial share before using the remaining allowance for deeper checks.
@@ -2092,14 +2092,14 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.8.24. Immediate returns and wider Fanout probes
 
         For a moved input with a nearby placed driver, check immediate retained
-        Grounding and then a free one-JUMP driver Takeoff before deeper detours.
+        Landing and then a free one-JUMP driver Takeoff before deeper detours.
         When a retained DST is on the sink Crossbar, Moving Fanouts can use
         the remaining nearby allowance for a four-JUMP return from another
         retained Crossbar before starting the longer same-Crossbar search.
         When the free placed Fanout probe has tried a wider nearby return or
-        spent its nearby return allowance, check Grounding from remote retained
+        spent its nearby return allowance, check Landing from remote retained
         DSTs before the deeper retained Forward search. Share the existing
-        Grounding allowance. Apply the same order when a Fanout inside an
+        Landing allowance. Apply the same order when a Fanout inside an
         enclosing move exhausts its nearby return allowance.
 
 ### 3.8.25. Wider departures and placed Takeoff
@@ -2109,33 +2109,33 @@ starts. Basic is called Generic routing in the implementation.
         five Tiles of the sink. Use at most six JUMPs and the remaining work
         in the same allowance.
         If the retained route fails and the mapped driver has a usable output,
-        try its free Takeoff before proving an occupied retained Grounding.
+        try its free Takeoff before proving an occupied retained Landing.
         Apply the same order to an input held by an enclosing Trunk move.
         A placed Moving Fanout uses the full seven-Tile Takeoff allowance only
         once for the same mapped endpoints.
 
 ### 3.8.26. Same-Crossbar and remote retained starts
 
-        A retained DST on the sink Crossbar can reach a different Grounding
+        A retained DST on the sink Crossbar can reach a different Landing
         DST on that Crossbar through a free detour. For that return,
         try five Tiles and then seven if a free JUMP requires the extra room.
-        Both passes share up to 8,000 states from the existing Grounding allowance.
+        Both passes share up to 8,000 states from the existing Landing allowance.
         If nearby branches fail, the bounded retry can trace to a retained DST
-        outside the nearby Grounding radius before a deep Forward attempt.
+        outside the nearby Landing radius before a deep Forward attempt.
         When every retained branch is remote, try a bounded Forward trace and
-        the free driver Takeoff before spending the reserved reverse Grounding work.
+        the free driver Takeoff before spending the reserved reverse Landing work.
         The typed and remote reverse probes leave up to 2,000 states of the
-        shared Grounding allowance for the subsequent retained Forward trace.
+        shared Landing allowance for the subsequent retained Forward trace.
 
-### 3.8.27. Occupied Grounding and per-departure budgets
+### 3.8.27. Occupied Landing and per-departure budgets
 
         Before the long Forward search, a held trunk without a retained branch
         can spend its reserved occupied Takeoff work on a free arrival through
-        an occupied Grounding JOINT. A distant placed Trunk can use the same
+        an occupied Landing JOINT. A distant placed Trunk can use the same
         proof at its original endpoints after its short free backward pass.
         Lease the JOINT after proving the request and all affected replacements.
-        After the immediate Grounding scan, give each start an initial allowance
-        divided across its first landings before the full pass, both when selecting
+        After the immediate Landing scan, give each start an initial allowance
+        divided across its first anchors before the full pass, both when selecting
         a sink placement and when retracing it.
         Apply the per-departure allowance to retained branches in ordinary placed
         Moving traces as well, so a first JUMP leaves work for the other departures.
@@ -2148,53 +2148,53 @@ starts. Basic is called Generic routing in the implementation.
         placed trace before proceeding to relocation.
         In a mixed set of retained starts, each remote branch still has this
         initial limit. A nearby branch's unused work cannot grow that limit.
-        At a placed driver, divide the Grounding allowance using the first
+        At a placed driver, divide the Landing allowance using the first
         arrivals found by the shallow scan, including when Moving holds the sink.
-        Alternate JOINT paths to the same first landing use its one share of
-        Grounding work.
+        Alternate JOINT paths to the same first anchor use its one share of
+        Landing work.
 
 ### 3.8.29. Shallow and deep placed Takeoff passes
 
         Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
-        Both passes share the first landing's allowance.
+        Both passes share the first anchor's allowance.
         Before relocating the driver, keep the deeper placed probe within the
         initial placement allowance. Its two-JUMP Forward pass can reach a
-        Grounding approach through a LOCAL relay before trying longer detours.
-        After the driver is fixed, the two-JUMP occupied Grounding scan only checks
+        Landing approach through a LOCAL relay before trying longer detours.
+        After the driver is fixed, the two-JUMP occupied Landing scan only checks
         entries whose incoming SRC Tile is the driver Tile or one JUMP from it.
         For a distant placed Trunk with no retained branch, check a free backward
         route of at most four JUMPs before the long Forward pass. Limit the work on
-        each ingress and charge it to the shared Grounding allowance.
+        each ingress and charge it to the shared Landing allowance.
 
 ### 3.8.30. Remote held sinks and wider JUMPs
 
         With a remote sink held by an enclosing move, a single mapped driver
         LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
-        detour. Charge the proof to the placed connection's Grounding allowance.
+        detour. Charge the proof to the placed connection's Landing allowance.
         This covers nested Moving Trunks and moved drivers that have lost their trunk.
         When a free JUMP exceeds five Tiles of overshoot and fits seven, retry
         within the same allowance.
 
-### 3.8.31. Arrival checks before typed Grounding
+### 3.8.31. Arrival checks before typed Landing
 
         For a held sink with a single mapped driver, a complete check of the sink's
         free component can rule out both directions of the placed driver's Takeoff.
         The check includes the direction switch and held-route overshoot.
-        Begin typed Grounding only at inputs reachable from physical DST arrivals
+        Begin typed Landing only at inputs reachable from physical DST arrivals
         or resolved LOCAL ingress through available Crossbar nodes.
         For a route that needs a resolved LOCAL ingress, check its free component
         for a physical arrival before enumerating alternate typed paths.
-        Prove occupied Takeoff with its reserved Grounding allowance.
+        Prove occupied Takeoff with its reserved Landing allowance.
 
 ### 3.8.32. Occupied entries and deeper reverse tracing
 
-        For occupied Grounding, check direct JUMPs from retained DSTs across all
+        For occupied Landing, check direct JUMPs from retained DSTs across all
         compact entries before spending work on two-JUMP approaches.
         When more than one entry needs a deeper reverse trace, give each a
         small share of the work first. Deepen the entries that reached a
         search limit or exposed a wider approach. Keep the already refused
         suffixes for those entries so the deeper trace can skip them.
-        When Moving Trunks proves an occupied Grounding from the placed driver
+        When Moving Trunks proves an occupied Landing from the placed driver
         in the seven-Tile corridor, it tries each eligible DST with the short
         allowance first. Deeper proofs share the remaining work.
 
@@ -2217,17 +2217,17 @@ starts. Basic is called Generic routing in the implementation.
             During Moving Destinations with preemption enabled, a moved output with
             a nearby sink and a free wider Takeoff tries its mapped arrivals after
             the shallow retained checks. This pass bounds the suffix to seven JUMPs
-            and shares the connection's Grounding allowance across input arrivals.
+            and shares the connection's Landing allowance across input arrivals.
 
-### 3.8.34. Exhausted Grounding and reserved JOINTs
+### 3.8.34. Exhausted Landing and reserved JOINTs
 
-        If the initial Grounding walk uses its allowance while checking both
+        If the initial Landing walk uses its allowance while checking both
         nearby and distant retained branches, the free placed Fanout probe can
         check its remote driver before the deep retained search. The wider pass
-        uses the driver's reserved Grounding work for up to twelve suffix JUMPs.
+        uses the driver's reserved Landing work for up to twelve suffix JUMPs.
         Omit JOINTs reserved by other packed inputs from the placed sink's free
         component. If it cannot reach a retained branch, skip the free trace and
-        prove any occupied Grounding or Takeoff separately.
+        prove any occupied Landing or Takeoff separately.
 
 ### 3.8.35. Fixed endpoints and occupied retries
 
@@ -2238,11 +2238,11 @@ starts. Basic is called Generic routing in the implementation.
         their free suffixes.
         If the exhausted component has no resolved incoming arcs, an occupied
         Takeoff must jump directly into a mapped sink Crossbar. Try those Takeoffs
-        with the local Grounding check while the checked leases remain current.
+        with the local Landing check while the checked leases remain current.
 
 #### 3.8.35.1. Short occupied proofs for held Fanouts
 
-            For a held Fanout input without a partial path, try short occupied Grounding
+            For a held Fanout input without a partial path, try short occupied Landing
             from the retained tree. Then try a short proof from the placed driver with
             bounded approach and replacement work before searching the retained tree deeper.
 
@@ -2255,7 +2255,7 @@ starts. Basic is called Generic routing in the implementation.
         Tiles, check short returns first. If the placed driver is remote, try
         its free route before spending the remaining work on longer returns.
         For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
-        spans cannot reach Grounding range from any mapped driver output. Continue
+        spans cannot reach Landing range from any mapped driver output. Continue
         with the ordinary Forward pass.
 
 ### 3.8.37. Full placement roots and shared probe work
@@ -2263,7 +2263,7 @@ starts. Basic is called Generic routing in the implementation.
         After the initial open placement scan fails, a full Forward placement root
         tries up to three JUMPs, then up to eight, then its deeper pass. The passes
         keep the same angle order and share the root's state and time allowance
-        and each first landing's state allowance.
+        and each first anchor's state allowance.
         The shallow probe from a placed driver also shares work among the direct
         exits from each first arrival. It keeps their angle order and limits each
         early exit before it can consume the arrival's entire allowance.
@@ -2322,7 +2322,7 @@ starts. Basic is called Generic routing in the implementation.
         After any bounded endpoint probes, they search at STEP, 2 × STEP, and up to
         10 × STEP, subject to any smaller depth supplied by the caller. They deepen
         only when a branch reached the current depth limit. The same schedule applies
-        to Takeoff and Grounding after a direction switch. All passes share the root
+        to Takeoff and Landing after a direction switch. All passes share the root
         timer and state allowance. A backward root charges each forward Takeoff join
         against that allowance. The Takeoff can use only the JUMPs left after counting
         the backward suffix in the current STEP. An exact Forward join requests a
@@ -2338,7 +2338,7 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.10.4.1. Exact Takeoffs and reverse distance guides
 
-            Check short routes first for exact Takeoffs, including a Grounding DST on
+            Check short routes first for exact Takeoffs, including a Landing DST on
             the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
             the exact DST. Leave other arrivals eligible when the search deepens.
             If the short attempt fails,
@@ -2383,7 +2383,7 @@ starts. Basic is called Generic routing in the implementation.
     It is independent from the four ordinary routing stages and from Const routing.
     Clock tree search reads the forward SRC mask. Any request to learn a mark
     goes through `TraceRouteForward` and its complete next-Tile SRC-mask condition.
-    A direct destination landing does not need an outgoing jump. Dedicated
+    A direct destination anchor does not need an outgoing jump. Dedicated
     LOCAL-only pass-through edges have no SRC to mark.
 
 # 4. Remote held Fanout fallbacks
@@ -2397,7 +2397,7 @@ leases in place.
 ## 4.1. Occupied JOINT and interior JUMP fallbacks
 
     When these probes fail for a Fanout input held by an enclosing move, the
-    remaining allowance can also prove typed Grounding through one occupied
+    remaining allowance can also prove typed Landing through one occupied
     sink JOINT. Keep the sink and completed sibling placements while checking
     the incumbent's replacement.
     If the free paths fail, a remote held trunk or Fanout can use bounded
@@ -2421,7 +2421,7 @@ leases in place.
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
 visit count at their join. A backward frame removes its trial edges on every
-return so a full retry starts from the same Grounding ingress with a clean path.
+return so a full retry starts from the same Landing ingress with a clean path.
 
 # 6. Timing search work
 
@@ -2441,7 +2441,7 @@ bounds and leases still apply on every probe.
     deadline before returning and preemption checks again before publishing
     any replacements. The caller
     suspends its timer while a nested search or placement probe is active.
-    This includes the packing eligibility check at a reached or marked landing.
+    This includes the packing eligibility check at a reached or marked anchor.
 
 # 7. Connection deadline
 
@@ -2456,7 +2456,7 @@ releasing routes, placing the driver and tracing from the new placement.
 # 8. Reporting and clock calibration
 
 Failure reporting and rendering run after the connection timer stops.
-Stage cancellation and typed Grounding share a reading between their deadline
+Stage cancellation and typed Landing share a reading between their deadline
 checks. On x86 with an invariant timestamp counter, elapsed time uses `rdtsc`.
 If CPUID omits its frequency, the process calibrates it once against
 `gettimeofday()`. The periodic reporter uses `gettimeofday()` to schedule
@@ -2522,7 +2522,7 @@ for future searches.
 
 ## 11.3. Unrouting and movement
 
-    **Unrouting:** remove whole CB visits of the selected route or private branch. An adjacent Tile keeps its complete CB path. Its jump can describe the next landing without leasing the unrouted Tile's node. Surviving wires keep their leases and persistent deadends stay marked.
+    **Unrouting:** remove whole CB visits of the selected route or private branch. An adjacent Tile keeps its complete CB path. Its jump can describe the next anchor without leasing the unrouted Tile's node. Surviving wires keep their leases and persistent deadends stay marked.
     Moving a driver invalidates its output trees; moving a sink invalidates its private input suffixes, not unrelated trunks or siblings.
 
 # 12. Work and failure
@@ -2600,7 +2600,7 @@ for future searches.
     Node names and connection names annotate diagnostics and exported fragments;
     missing textual connection annotations must not veto a valid numeric transit.
     `fpga.numeric_transit_annotations` exercises named resources without textual
-    connection records across three physical jumps, beyond immediate grounding.
+    connection records across three physical jumps, beyond immediate landing.
 
 
 
@@ -2659,7 +2659,7 @@ for future searches.
     Source and Destination Moving use direction-driven traces, not broad route
     searches. Their recursion over input cells is a dependency traversal: each
     nested call tries a new placement and tries to route that cell's inputs. Only bounded
-    grounding/takeoff helpers perform combinatorial wire search. They retain their
+    landing/takeoff helpers perform combinatorial wire search. They retain their
     own search limits; those limits are not input-proof budgets for Moving.
 
 ## 14.4. Resolved Tile bounds
@@ -2703,9 +2703,9 @@ for future searches.
     If no placement was installed and the attempt failed, continue with
     the ordinary backward placement search.
 
-### 14.5.1. Try a Forward fallback after a refused Grounding replacement
+### 14.5.1. Try a Forward fallback after a refused Landing replacement
 
-        When the driver has no existing output tree and a Grounding replacement
+        When the driver has no existing output tree and a Landing replacement
         is refused, the sink may need a different position. This applies to sinks
         in the active placement group and in completed groups. At the root of
         Moving Trunks, unwind the backward trace and try tracing forward from
@@ -2721,7 +2721,7 @@ for future searches.
     same driver. If that driver already has a completed branch and the
     current positions fail, check the return connection from the sink.
     Prefer Moving destinations from the existing tree if the feedback input
-    has a completed route or a free Grounding in the local search table.
+    has a completed route or a free Landing in the local search table.
     Otherwise try the backward driver placement search first. A longer
     JOINT chain or a replacement may still work, so the check only chooses
     the search direction. When a return connection still needs routing
@@ -2748,10 +2748,10 @@ for future searches.
         in the existing retry with the remaining scan budget. Keep the current
         placement eligible throughout.
 
-## 14.7. Compatible Grounding for packed inputs
+## 14.7. Compatible Landing for packed inputs
 
-    Moving checks that the packed inputs have compatible local Grounding paths
-    with the selected Grounding or Takeoff in place. Inputs of different drivers
+    Moving checks that the packed inputs have compatible local Landing paths
+    with the selected Landing or Takeoff in place. Inputs of different drivers
     need separate Crossbar nodes.
 
 ### 14.7.1. Follow incoming dedicated LOCAL links
@@ -2760,7 +2760,7 @@ for future searches.
         to a disconnected chain. Follow its predecessors with backward fastSearch
         until reaching the driving output or a DST with an incoming JUMP.
 
-### 14.7.2. Bounds and leases for remote Grounding paths
+### 14.7.2. Bounds and leases for remote Landing paths
 
         Use the same placement state allowance and keep the remote nodes within
         the rectangle between the driver and the candidate extended by the
@@ -2771,14 +2771,14 @@ for future searches.
 ### 14.7.3. Check Const paths before accepting the sink site
 
         Before accepting a sink site, check that the
-        selected Grounding leaves a Const path for every moved and rehomed endpoint.
+        selected Landing leaves a Const path for every moved and rehomed endpoint.
 
-## 14.8. Transit candidates and Grounding leases
+## 14.8. Transit candidates and Landing leases
 
     During the placement search, a cuttable transit DST can be considered as a
     possible input arrival. After installing the
     placement and its triggering route, finish local Const inputs and select
-    compatible Grounding paths from the live Crossbar state for the remaining
+    compatible Landing paths from the live Crossbar state for the remaining
     inputs. Claim their DST, JOINT and LOCAL nodes and pin leases together before
     reconnecting any of these inputs.
 
@@ -2794,7 +2794,7 @@ for future searches.
 
 ### 14.8.2. Keep other inputs’ leases occupied during reconnection
 
-        Only the current input can take over its Grounding leases. The other inputs'
+        Only the current input can take over its Landing leases. The other inputs'
         resources stay occupied during routing and preemption, including while proving
         replacement paths. Release unused claims when the input recursion returns or
         abandons the placement.
@@ -2804,9 +2804,9 @@ for future searches.
     Placement searches use the old coordinates to rank JUMPs while the new
     endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
     Crossbar arcs as the rest of the search. The five-Tile distance triggers
-    the reversal. For a placed input, try direct Grounding only on a Crossbar
+    the reversal. For a placed input, try direct Landing only on a Crossbar
     that maps that input. Check the distance to each mapped Crossbar before
-    pausing the Forward timer to start reverse Grounding. These filters apply
+    pausing the Forward timer to start reverse Landing. These filters apply
     to the placed input trace and its occupied Takeoff suffix. The immediate
     Takeoff probe keeps its separate long-JUMP checks, and a movable endpoint
     can still inspect candidate placements. The reversed search can explore the fabric within its
@@ -2848,7 +2848,7 @@ for future searches.
 
     A remote placed trunk without retained branches can use the same
     first-arrival trace after its forward search fails. The seven-Tile
-    retry uses the remaining Grounding allowance before occupied Takeoffs.
+    retry uses the remaining Landing allowance before occupied Takeoffs.
     Each terminal arrival receives at most one third of the full retry allowance.
 
 ### 14.11.1. Account for Moving work and dispatch displaced bindings
@@ -2912,7 +2912,7 @@ records the rejection that exhausted a Moving destination's placement search.
     deadline interrupts a fixed-endpoint trace of a relocated cell's cut output.
     Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
     The deadline trace captures the placement Tiles and their mapped Takeoff and
-    Grounding Crossbars even if the active search remains far from either endpoint.
+    Landing Crossbars even if the active search remains far from either endpoint.
 
     Preemption and placement alternatives stay inside their enclosing call.
     Report the active connection and its enclosing requests if a watchdog or
@@ -3039,7 +3039,7 @@ and `dst_joint` according to the current node role.
     target-node mask. Construction starts from numeric nodes in explicitly loaded
     dedicated-fabric types and expands only their connected tile-connection
     components. This permits pass-through interface nodes to be allocated without
-    importing unrelated database wires. If the landing wire is already a `DST`,
+    importing unrelated database wires. If the anchor wire is already a `DST`,
     `SRC`, or `JOINT`, its existing role and number are retained instead of creating
     a duplicate local node.
 
@@ -3071,7 +3071,7 @@ and `dst_joint` according to the current node role.
 
 # 19. Inter-Tile Physical Forks: Intentional Simplification
 
-The loader retains the first inter-CB landing along each fixed-wire chain.
+The loader retains the first inter-CB anchor along each fixed-wire chain.
 The Fanout stage uses the supported physical jumps and programmable
 Crossbar paths to route each logical sink.
 
@@ -3104,7 +3104,7 @@ must be cleared.
     so the Tile's owner index reads only the relevant span.
     Emit owners in registration order while reading those fragments. A binding
     appears once per typed node and qualifies for transit if any of its fragments
-    does. Shared replicas contribute only explicitly reserved compact landings.
+    does. Shared replicas contribute only explicitly reserved compact anchors.
 
 ## 21.2. Endpoint identity index
 

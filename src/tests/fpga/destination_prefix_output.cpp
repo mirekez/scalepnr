@@ -69,7 +69,7 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
         arc(f,node(w.from,4,w.local),node(w.from,0,route[i+1].local));
       }
       if(w.pos!=0 && w.owns_dst)lease(w.from,4,w.local);
-      if(w.owns_landing)lease(w.to,4,w.dst);
+      if(w.owns_anchor)lease(w.to,4,w.dst);
       lease(w.from,1,w.joint);lease(w.from,1,w.joint2);
     } else if(w.type==W::WIRE_ROUTE_EDGE) {
       arc(f,node(w.from,w.from_node_type,w.from_node),node(w.to,w.to_node_type,w.to_node));
@@ -184,18 +184,18 @@ void destination_prefix_alternate_output_regression(int mode)
   if(mode==1)f.tile({40,30}).cb_type->local_local[128].nodes.clearBit(165);
   for(int copy=0;copy<2;++copy) {
     Route route;
-    { W w;w.type=W::Type(1);w.local=156;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=true;w.owns_dst=true;w.owns_landing=false;w.from={54,9};w.to={54,9};w.setEndpoint({.resource = {55,9}, .pin_dir = 1});route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=156;w.pos=0;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={54,9};w.to={53,8};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=3811;w.pos=1;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={53,8};w.to={50,7};route.push_back(w); }
-    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3811;w.to_node_type=0;w.to_node=140;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={50,7};route.push_back(w); }
-    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=0;w.from_node=140;w.to_node_type=3;w.to_node=3536;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={50,7};route.push_back(w); }
-    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=3;w.from_node=3536;w.to_node_type=4;w.to_node=3536;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={45,3};route.push_back(w); }
-    { W w;w.type=W::Type(3);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3536;w.to_node_type=4;w.to_node=817;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={45,3};w.to={45,3};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=817;w.pos=1;w.jump=737;w.dst=737;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={45,3};w.to={49,2};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=737;w.pos=1;w.jump=3809;w.dst=3809;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={49,2};w.to={45,1};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=3809;w.pos=1;w.jump=246;w.dst=3843;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={45,1};w.to={44,2};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=3843;w.pos=1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={44,2};w.to={44,2};route.push_back(w); }
-    { W w;w.type=W::Type(1);w.local=118;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={44,2};w.to={44,2};w.setEndpoint({.resource = {43,2}, .pin_dir = 0});route.push_back(w); }
+    { W w;w.type=W::Type(1);w.local=156;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=true;w.owns_dst=true;w.owns_anchor=false;w.from={54,9};w.to={54,9};w.setEndpoint({.resource = {55,9}, .pin_dir = 1});route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=156;w.pos=0;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=true;w.from={54,9};w.to={53,8};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=3811;w.pos=1;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=true;w.from={53,8};w.to={50,7};route.push_back(w); }
+    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3811;w.to_node_type=0;w.to_node=140;w.shared=false;w.owns_dst=true;w.owns_anchor=false;w.from={50,7};w.to={50,7};route.push_back(w); }
+    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=0;w.from_node=140;w.to_node_type=3;w.to_node=3536;w.shared=false;w.owns_dst=true;w.owns_anchor=false;w.from={50,7};w.to={50,7};route.push_back(w); }
+    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=3;w.from_node=3536;w.to_node_type=4;w.to_node=3536;w.shared=false;w.owns_dst=true;w.owns_anchor=false;w.from={50,7};w.to={45,3};route.push_back(w); }
+    { W w;w.type=W::Type(3);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3536;w.to_node_type=4;w.to_node=817;w.shared=false;w.owns_dst=true;w.owns_anchor=false;w.from={45,3};w.to={45,3};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=817;w.pos=1;w.jump=737;w.dst=737;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=true;w.from={45,3};w.to={49,2};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=737;w.pos=1;w.jump=3809;w.dst=3809;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=true;w.from={49,2};w.to={45,1};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=3809;w.pos=1;w.jump=246;w.dst=3843;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=true;w.from={45,1};w.to={44,2};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=3843;w.pos=1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=false;w.from={44,2};w.to={44,2};route.push_back(w); }
+    { W w;w.type=W::Type(1);w.local=118;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_anchor=false;w.from={44,2};w.to={44,2};w.setEndpoint({.resource = {43,2}, .pin_dir = 0});route.push_back(w); }
     route.front().shared=false;
     if(copy){route.back().local=111;route.back().pos=11;}
     install(f,*victim,owner,copy?b:a,"I0",std::move(route));
@@ -217,7 +217,7 @@ void destination_prefix_alternate_output_regression(int mode)
   const auto requester_signature=[](const W& w) {
     return std::tuple{w.type,w.from.x,w.from.y,w.to.x,w.to.y,w.local,w.pos,
       w.jump,w.dst,w.joint,w.joint2,w.from_node_type,w.from_node,
-      w.to_node_type,w.to_node,w.endpoint().pin_dir,w.shared,w.owns_dst,w.owns_landing};
+      w.to_node_type,w.to_node,w.endpoint().pin_dir,w.shared,w.owns_dst,w.owns_anchor};
   };
   // Moving must exercise its angle-led entry, not the disabled broad source
   // proof. The retained prefix and alternate mapped output remain unchanged.

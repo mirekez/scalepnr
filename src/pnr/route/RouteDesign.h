@@ -54,7 +54,7 @@ enum class MovingForwardProbe
     before_endpoint_relocation,
     after_placed_driver_probe,
     protected_endpoint,
-    retained_landing_only,
+    retained_anchor_only,
     displaced_output_trunk,
 };
 }
@@ -243,8 +243,8 @@ struct RouteDesign
         size_t preempt_removed_fragments = 0;
         size_t preempt_takeoff_complete_victims = 0;
         size_t preempt_takeoff_partial_victims = 0;
-        size_t preempt_grounding_complete_victims = 0;
-        size_t preempt_grounding_partial_victims = 0;
+        size_t preempt_landing_complete_victims = 0;
+        size_t preempt_landing_partial_victims = 0;
         bool has_last_busy = false;
         fpga::Coord last_busy_coord;
         int last_busy_depth = 0;
@@ -376,7 +376,7 @@ struct RouteDesign
     // Called by RouteDesign::ActiveRouteRequest::~ActiveRouteRequest() and TaskCongestionDiagnostic::~TaskCongestionDiagnostic().
     void finishWatchdogAttempt(const RouteTask &task, bool counted);
     // Check whether the live request may preempt a route in this stage.
-    // Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+    // Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
     // RouteDesign::preemptTakeoff(), RouteDesign::rememberCutRoute(), RouteDesign::unrouteSourceTree() and
     // traceMovingConnection().
     bool canCutRoutes() const;
@@ -390,7 +390,7 @@ struct RouteDesign
     // Cut records carry individual net and binding identities.
     bool routeWasCut(const RouteTask &task) const;
     // Record a cut binding under the active routing request for subsequent repair.
-    // Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+    // Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
     // RouteDesign::preemptTakeoff() and RouteDesign::unrouteSourceTree().
     void rememberCutRoute(rtl::Net &net, size_t index);
     // Reconnect one invalidated binding while the requesting route stays leased.
@@ -525,12 +525,12 @@ struct RouteDesign
     // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
     // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
     // RouteDesign::driverMoving(), RouteDesign::noteRouteTaskRetired(),
-    // RouteDesign::routeMovingConnections(), RouteDesign::preemptGroundingTerminal(),
+    // RouteDesign::routeMovingConnections(), RouteDesign::preemptLandingTerminal(),
     // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
     // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
     // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
     // RouteDesign::visitTakeoffJumps(), installRetainedFork(), moveTrunkSink(), repairFromRetainedFork(),
-    // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
+    // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
     // destination_direct_move.cpp and moving_test.cpp,
     // also exercised by 2.3_trace_forward_moving_destination.cpp.
     bool routeStageSearchCancelled();
@@ -576,11 +576,11 @@ struct RouteDesign
     // Route one task whose source is a database-declared local capability.
     // Called by RouteDesign::routeConstantTasksImmediately() and RouteDesign::routeNetTaskImpl(), with calls in
     // 10.1_const_competing_local_paths.cpp, 8.1_moving_source_find_place_preemption.cpp,
-    // 8.3_moving_trunks_move_grounding_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
-    // grounding_preemption.cpp and partial_preemption.cpp.
+    // 8.3_moving_trunks_move_landing_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
+    // landing_preemption.cpp and partial_preemption.cpp.
     bool routeDistributedLocalTask(RouteTask &task);
     // Rebuild constant branches invalidated by a placement change before the move is exposed to ordinary routing.
-    // Called by RouteDesign::moveInputSources() and RouteDesign::sinkMoving(), with calls in grounding_preemption.cpp.
+    // Called by RouteDesign::moveInputSources() and RouteDesign::sinkMoving(), with calls in landing_preemption.cpp.
     // Each constant task requires its own routing attempt and result.
     bool routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
                                        std::string *fail_reason = nullptr);
@@ -611,7 +611,7 @@ struct RouteDesign
     // traceMovingConnection(), with calls in 10.1_const_competing_local_paths.cpp, 2.2_trace_forward.cpp,
     // 4.2_docking_driver_preemption.cpp, 7.4_moving_destination_to_io.cpp,
     // 7.6_unattempted_fanout_at_placed_sink.cpp, 8.1_moving_source_find_place_preemption.cpp,
-    // 8.2_moving_source_fix_inputs.cpp, 8.3_moving_trunks_move_grounding_preemption.cpp,
+    // 8.2_moving_source_fix_inputs.cpp, 8.3_moving_trunks_move_landing_preemption.cpp,
     // 9.1_const_repair_during_preemption.cpp, destination_input_order.cpp, destination_output_island.cpp,
     // destination_triangle.cpp, fanout_gap_replay.cpp, moving_completed_retirement.cpp,
     // moving_incident_retry.cpp, moving_input_crossbar_replay.cpp, moving_local_gap_routing.cpp,
@@ -704,7 +704,7 @@ struct RouteDesign
     // with calls in 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
     // 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp,
     // basic_transit_local.cpp, fanout_local_trunk.cpp,
-    // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp,
+    // fanout_numeric_landing.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp,
     // moving_foreign_victim.cpp, moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp,
     // source_candidate_inputs.cpp, source_input_branch_preemption.cpp and source_input_preemption.cpp.
     //
@@ -821,7 +821,7 @@ struct RouteDesign
                                        const std::string &from_port) const;
     // Unroute a physical source tree for reconnection by the current move.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-    // RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in grounding_preemption.cpp and
+    // RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in landing_preemption.cpp and
     // moving_test.cpp.
     size_t unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                              const std::string &from_port,
@@ -858,7 +858,7 @@ struct RouteDesign
         Missed
     };
 
-    // Complete one retained Generic prefix by routing backward from its sink to the newest reachable numeric landing; no placement is changed here.
+    // Complete one retained Generic prefix by routing backward from its sink to the newest reachable numeric anchor; no placement is changed here.
     // No in-tree callers.
     MovingSourceAnchorResult tryCompleteMovingSourcePrefix(
         RouteTask &task, rtl::Inst &source, size_t max_expansions,
@@ -869,7 +869,7 @@ struct RouteDesign
     // 1.1_start_from_local_also_preemption.cpp, 1.3_trace_backward_moving_source.cpp,
     // 1.4_trace_docking_5x5.cpp, 4.2_docking_driver_preemption.cpp, 4.3_docking_driver_io.cpp,
     // 8.1_moving_source_find_place_preemption.cpp, 8.2_moving_source_fix_inputs.cpp,
-    // 8.3_moving_trunks_move_grounding_preemption.cpp, 8.8_nested_trunk_allows_parent_retry.cpp,
+    // 8.3_moving_trunks_move_landing_preemption.cpp, 8.8_nested_trunk_allows_parent_retry.cpp,
     // 9.1_const_repair_during_preemption.cpp,
     // destination_triangle.cpp, moving_fixed_cells.cpp, moving_test.cpp, recursive_moving.cpp,
     // source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_input_branch_preemption.cpp,
@@ -882,7 +882,7 @@ struct RouteDesign
                               size_t *released_prefixes = nullptr,
                               bool *source_moved = nullptr,
                               bool *candidate_retryable = nullptr);
-    // Establish a trunk from Grounding, relocating the driver when allowed.
+    // Establish a trunk from Landing, relocating the driver when allowed.
     // Called by moveUnfinishedTrunk(), moveInputSources(), routeWithSinkMoving(), routeMovingConnections() and routeTaskOrFail().
     bool routeWithDriverMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
                       std::string *fail_reason = nullptr, size_t *released_prefixes = nullptr,
@@ -941,17 +941,17 @@ struct RouteDesign
     bool routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
                     std::string *fail_reason = nullptr, bool allow_source_relocation = true,
                     MovingConnectionFailure *parent_failure = nullptr, bool *needs_child_moves = nullptr);
-    // Free one exact grounding path atomically, trying later paths after rejection.
+    // Free one exact landing path atomically, trying later paths after rejection.
     // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(),
-    // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
-    // grounding_preemption.cpp and partial_preemption.cpp.
+    // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
+    // landing_preemption.cpp and partial_preemption.cpp.
     //
     // A non-null preview_releases performs only validation and returns the cut footprint; it does not mutate
     // routes, leases, counters, or pending tasks.
-    GroundingTerminalPath preemptGroundingTerminal(
+    LandingTerminalPath preemptLandingTerminal(
         fpga::Tile &tile, int local, NodeMask incoming_dsts,
         NodeMask unavailable_joints, const RouteTask &task,
-        const GroundingTerminalPath &required_path,
+        const LandingTerminalPath &required_path,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool allow_complete_victim = true,
         std::span<const fpga::Wire> requester = {},
@@ -960,7 +960,7 @@ struct RouteDesign
     bool replacePreemptedRoutes(const RouteTask &task,
         const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> requester);
     // Release a privately owned local Const branch for a proven endpoint path.
-    // Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
+    // Called by RouteDesign::preemptLandingTerminal() and RouteDesign::preemptTakeoff().
     bool preemptLocalConstBranch(fpga::Tile &tile,
         const std::vector<fpga::RouteCutNode> &cuts,
         std::span<const fpga::Wire> requester,
@@ -975,7 +975,7 @@ struct RouteDesign
         bool allow_complete_victim,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool preview_moving_placement = false,
-        bool preview_traced_landing = false,
+        bool preview_traced_anchor = false,
         std::span<const fpga::Wire> requester = {},
         std::span<rtl::Inst *const> detached_source_cluster = {},
         std::vector<fpga::RouteCutNode> *planned_cuts = nullptr);
@@ -992,7 +992,7 @@ struct RouteDesign
     // Trace a Fanout from a source-connected branch to its placed sink.
     // Called by RouteDesign::routeFanoutTask().
     bool routeFanoutConnection(RouteTask &task, int depth, route_detail::MovingForwardProbe probe);
-    // Apply the caller's victim protection to Grounding during a repair.
+    // Apply the caller's victim protection to Landing during a repair.
     // Called by RouteDesign::repairCutRoute() and RouteDesign::repairTaskGaps().
 
     // Incident connections from one accepted placement are handled by the calling routing task.
@@ -1027,14 +1027,14 @@ struct RouteDesign
     struct ReachedDriverPlacement;
     using FinishDriverPlacement = absl::FunctionRef<bool(MovedRouteConnections &)>;
     // Trace backward to the mapped driver or a legal replacement placement.
-    // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
+    // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverLanding().
     bool driverMoving(
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move,
         MovedRouteConnections &connections,
         bool allow_sink_move, DriverPlacementSearch placement_search,
-        std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_grounding_probe_work = nullptr,
+        std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_landing_probe_work = nullptr,
         const FinishDriverPlacement *finish_candidate = nullptr, size_t *placements_left = nullptr,
         const ReachedDriverPlacement *reached = nullptr, std::optional<std::pair<fpga::Coord, int>> search_origin = std::nullopt);
 
@@ -1062,7 +1062,7 @@ bool attachSharedDestinationLocalFanout(
 
 namespace route_detail
 {
-// Borrow the complete Grounding from this exact DST to a same-source input.
+// Borrow the complete Landing from this exact DST to a same-source input.
 // Called by RouteDesign::sinkMoving() during placement validation.
 std::vector<fpga::Wire> borrowCompleteTerminal(
     const RouteDesign::RouteTask &task, fpga::Tile &tile, int dst, int pin,
@@ -1077,7 +1077,7 @@ class RouteCongestionTrace;
 // RouteDesign::collectRouteTasks(), RouteDesign::indexSourceRoute(),
 // RouteDesign::driverMoving(), RouteDesign::movingSourceNeedsRelocation(),
 // RouteDesign::movingSourceSeedPending(), RouteDesign::normalizeMovingQueue(),
-// RouteDesign::routeMovingConnections(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::routeMovingConnections(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskIsComplete(),
 // RouteDesign::scheduleOneSeedPerSource(), RouteDesign::sourceTreeHasCompleteExit(),
@@ -1145,7 +1145,7 @@ namespace pnr::route_detail
 
 struct RouteSearchReport;
 
-// Trace fixed endpoints whose mapped inputs admit local search or full Grounding.
+// Trace fixed endpoints whose mapped inputs admit local search or full Landing.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and
 // extendPartialRoute(), with calls in Mesh.cpp and fanout_gap_replay.cpp.
 bool traceFixedConnection(
@@ -1191,7 +1191,7 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp,
+// 7.14_moving_checks_later_landing_before_detour.cpp,
 // 7.15_moving_branches_from_inter_tile_jump.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

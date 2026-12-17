@@ -38,8 +38,8 @@ void case879()
     }
 
     Route expected{mesh.pin(selected_driver, output_local, true),
-        mesh.jump(selected_driver, valid_approach, output_local, landing_node, 1, true),
-        mesh.jump(valid_approach, sink, landing_node, occupied_dst)};
+        mesh.jump(selected_driver, valid_approach, output_local, anchor_node, 1, true),
+        mesh.jump(valid_approach, sink, anchor_node, occupied_dst)};
     mesh.ground(expected, sink, occupied_dst, input_local, shared_joint);
 
     auto &sender = mesh.cell(incumbent_driver, "incumbent_driver", {{"O", true}});
@@ -47,11 +47,11 @@ void case879()
     auto &net = mesh.net(sender, "O", receiver, "I1", "incumbent");
     const auto incumbent = mesh.task(net, sender, receiver, "I1");
     Route occupied_route{mesh.pin(incumbent_driver, output_local, true),
-        mesh.jump(incumbent_driver, incumbent_anchor, output_local, landing_node, 0, true),
-        mesh.jump(incumbent_anchor, sink, landing_node, incumbent_dst)};
+        mesh.jump(incumbent_driver, incumbent_anchor, output_local, anchor_node, 0, true),
+        mesh.jump(incumbent_anchor, sink, anchor_node, incumbent_dst)};
     mesh.ground(occupied_route, sink, incumbent_dst, secondary_local, shared_joint);
     Route bypass{occupied_route[0], occupied_route[1],
-        mesh.jump(incumbent_anchor, sink, landing_node, incumbent_alternate, 1)};
+        mesh.jump(incumbent_anchor, sink, anchor_node, incumbent_alternate, 1)};
     mesh.ground(bypass, sink, incumbent_alternate, secondary_local);
     mesh.finalize();
     mesh.store(protected_route, protected_path);
@@ -68,7 +68,7 @@ void case879()
     require(request.from->coord == selected_driver && request.to->coord == sink,
             "the router changed the held sink or missed the selected driver position");
     require(router.route_stats.preempt_success == 1,
-            "the router did not prove the single replaceable Grounding owner");
+            "the router did not prove the single replaceable Landing owner");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(protected_route), protected_path);
     expectPath(mesh.route(incumbent), bypass);
@@ -76,9 +76,9 @@ void case879()
     require(std::ranges::any_of(router.failure_decisions, [](const auto &entry)
     {
         return entry.contains("MOVING_TRUNK_TAKEOFF_PREVIEWS") && entry.contains("reused=");
-    }), "the fixed driver queried the protected Takeoff again for each Grounding");
+    }), "the fixed driver queried the protected Takeoff again for each Landing");
 }
-// Verify that Moving reuses declined Takeoff previews and completes an eligible Grounding replacement.
+// Verify that Moving reuses declined Takeoff previews and completes an eligible Landing replacement.
 // Called by runRoutingEngineRegression() for 8.79_moving_reuses_declined_takeoff_previews.
 
 } // namespace routing_engines

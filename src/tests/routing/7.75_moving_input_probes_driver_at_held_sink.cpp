@@ -76,10 +76,10 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
         const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop) + ' ';
         require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
         {
-            return event.contains("phase=nearby_retained_grounding ") && event.contains(spent) &&
+            return event.contains("phase=nearby_retained_landing ") && event.contains(spent) &&
                    event.contains("success=false");
-        }), "the remote input did not exhaust its nearby Grounding work");
-        // Confirm that the disconnected JOINT chains exhaust the nearby Grounding work.
+        }), "the remote input did not exhaust its nearby Landing work");
+        // Confirm that the disconnected JOINT chains exhaust the nearby Landing work.
         // Called by any_of() on the held input's decisions.
         require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
         {
@@ -97,7 +97,7 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
     expectPath(mesh.route(request), trigger);
     mesh.audit();
 }
-// Route a moved sink's input through a wider Takeoff, including after nearby Grounding exhausts.
+// Route a moved sink's input through a wider Takeoff, including after nearby Landing exhausts.
 // Called by case775() at five and six Tiles from the sink and for a held cluster.
 
 } // namespace

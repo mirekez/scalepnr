@@ -22,11 +22,11 @@ void case522()
     const auto old_return = mesh.jump(contested, rejoin, contested_dst, rejoin_dst);
     Route tail{mesh.jump(rejoin, crowded, rejoin_dst, 80),
         mesh.jump(crowded, {5, 3}, 80),
-        mesh.jump({5, 3}, crowded, landing_node, 81),
+        mesh.jump({5, 3}, crowded, anchor_node, 81),
         mesh.jump(crowded, {5, 2}, 81),
-        mesh.jump({5, 2}, crowded, landing_node, 82),
+        mesh.jump({5, 2}, crowded, anchor_node, 82),
         mesh.jump(crowded, sink, 82)};
-    mesh.ground(tail, sink, landing_node);
+    mesh.ground(tail, sink, anchor_node);
     auto original = prefix;
     original.insert(original.end(), {paired, old_return});
     original.insert(original.end(), tail.begin(), tail.end());
@@ -36,8 +36,8 @@ void case522()
     mesh.arc(contested, CB_NODE_DST, short_dst, CB_NODE_SRC, old_return.jump);
     auto expected = prefix;
     expected.push_back(mesh.jump(departure, bypass_first, departure_dst));
-    expected.push_back(mesh.jump(bypass_first, bypass_last, landing_node));
-    expected.push_back(mesh.jump(bypass_last, contested, landing_node, bypass_dst));
+    expected.push_back(mesh.jump(bypass_first, bypass_last, anchor_node));
+    expected.push_back(mesh.jump(bypass_last, contested, anchor_node, bypass_dst));
     mesh.arc(contested, CB_NODE_DST, bypass_dst, CB_NODE_SRC, old_return.jump);
     auto final_jump = old_return;
     final_jump.local = bypass_dst;
@@ -80,7 +80,7 @@ void case522()
                                           request.from_port, request.to_port, request.net_name);
     registerNetRouteTiles(*request.net, request.to->wires.front(), binding);
     mesh.audit();
-    require(active.finish(replaced), "the paired Grounding left unfinished routing work");
+    require(active.finish(replaced), "the paired Landing left unfinished routing work");
 }
 // Pick a legal detour when the shorter return would exceed visits already used by the retained tail.
 // Called by runRoutingEngineRegression() for 5.22_preemption_counts_retained_tail_visits.

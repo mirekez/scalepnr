@@ -7,7 +7,7 @@ Check how each identity affects retained boundary ownership.
 ## Fixture
 
 Build four Tiles with distinct Crossbar types and a linear connection.
-Install one physical route with its own source and Grounding.
+Install one physical route with its own source and Landing.
 Add a second logical binding to the same sink and physical fragments.
 Give the second binding the helper's output identity.
 Connect the helper to the true source only in the alias control.

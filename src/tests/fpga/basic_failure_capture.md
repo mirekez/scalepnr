@@ -15,7 +15,7 @@ An initial harness omitted `preserve_routes`, so the production failure
 handler exited before the assertions. That run was discarded, not counted
 as RED. With throwable failure mode enabled, linking the corrected test to
 the pre-change production handler reaches the expected missing-capture
-assertion. The new handler passes. A separate positive Grounding preview
+assertion. The new handler passes. A separate positive Landing preview
 uses a real transit obstruction and verifies no victim cut or route attachment.
 
 This tests diagnostics and snapshot fidelity, not a new routing algorithm.

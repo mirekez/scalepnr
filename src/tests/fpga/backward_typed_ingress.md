@@ -13,7 +13,7 @@ The blocked JOINT, occupied input pin and cancelled attempts must fail.
 Those attempts must never report a free terminal ingress.
 A disconnected compact entry cannot be counted as a physical arrival.
 The shared-tail rejection retains the typed diagnostic suffix.
-The long LOCAL chain connects the exact landing DST to the mapped input.
+The long LOCAL chain connects the exact anchor DST to the mapped input.
 The diagnostic trace writes each typed node kind as a number.
 A busy LOCAL can be bypassed through an independent LOCAL relay.
 The resolved LOCAL link from a neighboring Tile reaches the mapped input.

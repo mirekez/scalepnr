@@ -55,15 +55,15 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool ne
     constexpr int owner_entry = 70, alternate_terminal = 71;
     auto owner = connection(mesh, owner_source, owner_sink);
     const auto first = mesh.jump(owner_source, departure, output_local, owner_entry, 0, true);
-    const auto occupied = mesh.jump(departure, arrival, owner_entry, landing_node, wanted->jump & 15);
+    const auto occupied = mesh.jump(departure, arrival, owner_entry, anchor_node, wanted->jump & 15);
     Route incumbent{mesh.pin(owner_source, output_local, true), first, occupied,
-                    mesh.jump(arrival, owner_sink, landing_node)};
-    mesh.ground(incumbent, owner_sink, landing_node);
+                    mesh.jump(arrival, owner_sink, anchor_node)};
+    mesh.ground(incumbent, owner_sink, anchor_node);
     Route replacement{incumbent[0], first};
     if (arrangement != TransitOwner::trapped)
     {
         replacement.push_back(mesh.jump(departure, bypass, owner_entry));
-        replacement.push_back(mesh.jump(bypass, owner_sink, landing_node, alternate_terminal));
+        replacement.push_back(mesh.jump(bypass, owner_sink, anchor_node, alternate_terminal));
         mesh.ground(replacement, owner_sink, alternate_terminal);
     }
     mesh.finalize();

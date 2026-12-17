@@ -53,7 +53,7 @@ static void checkDirectionPriority()
     const Coord driver{2, 4}, detour{2, 5}, anchor{4, 4};
     constexpr int detour_dst = 90;
     constexpr size_t state_limit = 12;
-    const auto direct = mesh.jump(driver, anchor, output_local, landing_node, 1, true);
+    const auto direct = mesh.jump(driver, anchor, output_local, anchor_node, 1, true);
     const auto decoy = mesh.jump(driver, detour, output_local, detour_dst, 1, true);
     require(decoy.jump < direct.jump, "the detour must precede the direct SRC in numeric order");
     mesh.arc(detour, CB_NODE_DST, detour_dst, CB_NODE_LOCAL, 100);
@@ -61,13 +61,13 @@ static void checkDirectionPriority()
         mesh.arc(detour, CB_NODE_LOCAL, local, CB_NODE_LOCAL, local + 1);
 
     Route expected{direct};
-    mesh.ground(expected, anchor, landing_node);
+    mesh.ground(expected, anchor, anchor_node);
     mesh.finalize();
 
     Route prefix;
     size_t remaining = state_limit;
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                                      mesh.tile(anchor), landing_node, prefix, remaining),
+                                      mesh.tile(anchor), anchor_node, prefix, remaining),
             "the perpendicular detour exhausted RouteEndpoints before the direct SRC was tried");
     require(state_limit - remaining == 2, "fixed Takeoff expanded nodes outside the direct path");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
@@ -91,14 +91,14 @@ static void checkEquivalentBridges()
         mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, node);
         mesh.arc(driver, CB_NODE_JOINT, node, CB_NODE_SRC, dead.jump);
     }
-    Route expected{mesh.jump(driver, anchor, output_local, landing_node, 1, true, accepted_joint)};
-    mesh.ground(expected, anchor, landing_node);
+    Route expected{mesh.jump(driver, anchor, output_local, anchor_node, 1, true, accepted_joint)};
+    mesh.ground(expected, anchor, anchor_node);
     mesh.finalize();
 
     Route prefix;
     size_t remaining = 3;
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                                          mesh.tile(anchor), landing_node, prefix, remaining),
+                                          mesh.tile(anchor), anchor_node, prefix, remaining),
             "retries of a dead physical departure exhausted the state allowance");
     require(remaining == 0, "the short dead departure must be examined once");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
@@ -121,14 +121,14 @@ static void checkExactJumpBeforeShorterExits()
             mesh.jump(detour[i - 1], detour[i], arrival, decoy_dst);
             mesh.jump(detour[i - 1], detour[i], arrival, decoy_dst + 1, 1);
         }
-    Route expected{mesh.jump(driver, anchor, output_local, landing_node, 0, true)};
-    mesh.ground(expected, anchor, landing_node);
+    Route expected{mesh.jump(driver, anchor, output_local, anchor_node, 0, true)};
+    mesh.ground(expected, anchor, anchor_node);
     mesh.finalize();
 
     Route prefix;
     size_t remaining = state_limit;
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                mesh.tile(anchor), landing_node, prefix, remaining),
+                mesh.tile(anchor), anchor_node, prefix, remaining),
             "a shorter JUMP in the same direction exhausted the proof before the exact JUMP");
     require(state_limit - remaining == 2, "the exact Takeoff visited an unrelated Tile");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
@@ -148,13 +148,13 @@ static void checkDisconnectedIngressSources()
     constexpr int first_local = 24, anchor_local = 25, disconnected_local = 26;
     constexpr int first_decoy_dst = 50, decoy_count = 4;
 
-    Route expected{mesh.jump(driver, first, output_local, landing_node, 0, true)};
-    mesh.arc(first, CB_NODE_DST, landing_node, CB_NODE_LOCAL, first_local);
-    expected.push_back(mesh.jump(first, anchor, first_local, landing_node, 0, true));
-    mesh.arc(anchor, CB_NODE_DST, landing_node, CB_NODE_LOCAL, anchor_local);
-    expected.push_back(mesh.jump(anchor, relay, anchor_local, landing_node, 0, true));
-    expected.push_back(mesh.jump(relay, sink, landing_node));
-    mesh.ground(expected, sink, landing_node);
+    Route expected{mesh.jump(driver, first, output_local, anchor_node, 0, true)};
+    mesh.arc(first, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, first_local);
+    expected.push_back(mesh.jump(first, anchor, first_local, anchor_node, 0, true));
+    mesh.arc(anchor, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, anchor_local);
+    expected.push_back(mesh.jump(anchor, relay, anchor_local, anchor_node, 0, true));
+    expected.push_back(mesh.jump(relay, sink, anchor_node));
+    mesh.ground(expected, sink, anchor_node);
 
     for (int lane = 0; lane < decoy_count; ++lane)
     {
@@ -204,7 +204,7 @@ static void checkTwoJumpsBeforeDeepDetour()
     Route prefix;
     size_t remaining = state_limit;
     const bool joined = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver),
-        NodeMask{0, 1} << output_local, mesh.tile(anchor), landing_node, prefix, remaining);
+        NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node, prefix, remaining);
     require(joined, "a deeper same-angle detour exhausted the exact two-JUMP Takeoff");
     prefix.push_back(expected.back());
     expectPath(prefix, expected);
@@ -212,7 +212,7 @@ static void checkTwoJumpsBeforeDeepDetour()
 }
 // Find an exact two-JUMP Takeoff before following a shorter initial departure into a deep detour.
 // Called by case46() with a state allowance shared across both choices.
-// Each decoy JUMP has two physical lanes with distinct landing nodes.
+// Each decoy JUMP has two physical lanes with distinct anchor nodes.
 
 static void checkThreeJumpsBeforeDeepTakeoff(bool complete_index)
 {
@@ -230,7 +230,7 @@ static void checkThreeJumpsBeforeDeepTakeoff(bool complete_index)
     constexpr size_t allowance = pnr::route_detail::full_search_states_per_hop;
     size_t remaining = allowance;
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                mesh.tile(anchor), landing_node, prefix, remaining, nullptr, {}, {}, &index),
+                mesh.tile(anchor), anchor_node, prefix, remaining, nullptr, {}, {}, &index),
             "fixed Takeoff missed the short outward turn");
     prefix.push_back(expected.back());
     expectPath(prefix, expected);
@@ -278,15 +278,15 @@ static void checkOccupiedFinalDeparture()
     constexpr Coord other_driver{4, 3}, other_sink{6, 4};
     constexpr int other_arrival = 91, anchor_dst = 2;
 
-    Route expected{mesh.jump(driver, predecessor, output_local, landing_node, 0, true),
-                   mesh.jump(predecessor, sink, landing_node, anchor_dst, 1)};
+    Route expected{mesh.jump(driver, predecessor, output_local, anchor_node, 0, true),
+                   mesh.jump(predecessor, sink, anchor_node, anchor_dst, 1)};
     mesh.ground(expected, sink, anchor_dst);
     const auto incumbent = connection(mesh, other_driver, other_sink);
     Route transit{mesh.pin(other_driver, output_local, true),
                   mesh.jump(other_driver, predecessor, output_local, other_arrival, 0, true),
                   mesh.jump(predecessor, sink, other_arrival, anchor_dst, 1),
                   mesh.jump(sink, other_sink, anchor_dst)};
-    mesh.ground(transit, other_sink, landing_node);
+    mesh.ground(transit, other_sink, anchor_node);
     mesh.finalize();
     mesh.store(incumbent, transit);
 
@@ -297,7 +297,7 @@ static void checkOccupiedFinalDeparture()
     inputs.setBit(input_local);
     outputs.setBit(output_local);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), outputs};
-    const auto grounding = pnr::RouteEndpoints::compactIngress(anchor, input_local,
+    const auto landing = pnr::RouteEndpoints::compactIngress(anchor, input_local,
         CBType::TerminalEntry{.dst = anchor_dst, .joint = -1, .joint2 = -1});
     pnr::BackwardTakeoffStateView projected;
     projected.emplace(&anchor, anchor.cb).first->second.dst_busy.nodes.clearBit(anchor_dst);
@@ -306,9 +306,9 @@ static void checkOccupiedFinalDeparture()
     {
         return pnr::traceBackwardToTakeoff(anchor, inputs, driver, index, {}, {}, &projected,
             nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1},
-            [](const Wire &, bool) { return false; }, &grounding);
+            [](const Wire &, bool) { return false; }, &landing);
     };
-    // Prove the exact Grounding under the same lease view used for occupied endpoints.
+    // Prove the exact Landing under the same lease view used for occupied endpoints.
     // Called before and after making the final departure available in the proof.
     const auto before = work(Engine::forward_join);
     const auto blocked = search();
@@ -317,12 +317,12 @@ static void checkOccupiedFinalDeparture()
 
     projected.emplace(&departure, departure.cb).first->second.src_busy.nodes.clearBit(expected[1].jump);
     const auto available = search();
-    require(available.success, "fixed Takeoff missed a final SRC released by paired Grounding");
+    require(available.success, "fixed Takeoff missed a final SRC released by paired Landing");
     expectPath(available.fragments, expected);
     expectPath(mesh.route(incumbent), transit);
     mesh.audit();
 }
-// Skip an anchor with only a busy transit SRC and keep one released by paired Grounding.
+// Skip an anchor with only a busy transit SRC and keep one released by paired Landing.
 // Called by case46() with a live independent transit owner.
 
 static void checkBridgeTakeoffAllowance()
@@ -334,10 +334,10 @@ static void checkBridgeTakeoffAllowance()
     Mesh mesh(16, 12);
     constexpr Coord driver{1, 4}, anchor{6, 4}, relay{13, 4}, sink{14, 4};
     constexpr int decoy_dst = 2, incoming = 88, first_joint = 60, last_joint = 66;
-    Route expected{mesh.jump(driver, anchor, output_local, landing_node, 0, true),
-        mesh.jump(anchor, relay, landing_node, landing_node, 0, false, last_joint),
-        mesh.jump(relay, sink, landing_node)};
-    mesh.ground(expected, sink, landing_node);
+    Route expected{mesh.jump(driver, anchor, output_local, anchor_node, 0, true),
+        mesh.jump(anchor, relay, anchor_node, anchor_node, 0, false, last_joint),
+        mesh.jump(relay, sink, anchor_node)};
+    mesh.ground(expected, sink, anchor_node);
 
     mesh.jump({5, 3}, {5, 4}, 180, incoming, 1, true);
     mesh.jump({5, 4}, anchor, incoming, decoy_dst, 1);
@@ -447,8 +447,8 @@ void case46()
     for (int i = 0; i < dead_ingresses; ++i)
     {
         const int ingress = 2 + i;
-        const int landing = 34 + i;
-        mesh.jump(relay, sink, landing, ingress, i + 1);
+        const int anchor = 34 + i;
+        mesh.jump(relay, sink, anchor, ingress, i + 1);
         mesh.arc(sink, CB_NODE_DST, ingress, CB_NODE_LOCAL, input_local);
     }
 

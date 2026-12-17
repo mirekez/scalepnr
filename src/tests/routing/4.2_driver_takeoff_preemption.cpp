@@ -20,7 +20,7 @@ enum class TakeoffBlocker
 // Used by checkDriverPreemption() to isolate JOINT occupancy from SRC and DST occupancy.
 Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
 {
-    const Coord source{0, 0}, departure{1, 0}, landing{3, 3}, sink{8, 0};
+    const Coord source{0, 0}, departure{1, 0}, anchor{3, 3}, sink{8, 0};
     auto &driver = mesh.cell(source, "transit_driver", {{"O", true}});
     auto &load = mesh.cell(sink, "transit_sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", load, "I0", "transit_owner");
@@ -28,11 +28,11 @@ Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
     Route original{mesh.pin(source, output_local, true),
                    mesh.jump(source, departure, output_local, 70, 7, true),
                    mesh.jump(departure, takeoff, 70, 71, 7),
-                   mesh.jump(takeoff, landing, 71, 72, 7, false, joint),
-                   mesh.jump(landing, sink, 72, 73, 7)};
+                   mesh.jump(takeoff, anchor, 71, 72, 7, false, joint),
+                   mesh.jump(anchor, sink, 72, 73, 7)};
     mesh.ground(original, sink, 73);
     Route bypass{original[0], original[1], original[2],
-                 mesh.jump(takeoff, landing, 71, 72, 8)};
+                 mesh.jump(takeoff, anchor, 71, 72, 8)};
     bypass.insert(bypass.end(), original.end() - 3, original.end());
     const auto binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
@@ -64,8 +64,8 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 
     else
     {
-        mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
-        mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
+        mesh.tile(relay).cb_type->dst_src[anchor_node].nodes.clearBit(proposed[2].jump);
+        mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, 306);
         mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
         if (blocker != TakeoffBlocker::disconnected)
             mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
@@ -99,7 +99,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
     if (joint_only)
         require(mesh.tile(source).cb.joint_busy.nodes.testBit(joint) &&
                     !mesh.tile(source).cb.src_busy.nodes.testBit(proposed[1].jump) &&
-                    !mesh.tile(anchor).cb.dst_busy.nodes.testBit(landing_node),
+                    !mesh.tile(anchor).cb.dst_busy.nodes.testBit(anchor_node),
                 "the JOINT fixture also blocked the requested physical jump");
     mesh.router.route_preemption_enabled = true;
     std::string reason;
@@ -153,21 +153,21 @@ void checkOccupiedTakeoffOvershoot()
     Mesh mesh;
     constexpr Coord driver{1, 4}, first{2, 4}, relay{2, 5}, anchor{3, 4};
     constexpr Coord near_detour{5, 4}, far_detour{9, 4};
-    const auto start = mesh.jump(driver, first, output_local, landing_node, 0, true);
+    const auto start = mesh.jump(driver, first, output_local, anchor_node, 0, true);
     const auto owner = occupyJump(mesh, start);
-    Route expected{start, mesh.jump(first, relay, landing_node),
-        mesh.jump(relay, anchor, landing_node)};
-    mesh.ground(expected, anchor, landing_node);
+    Route expected{start, mesh.jump(first, relay, anchor_node),
+        mesh.jump(relay, anchor, anchor_node)};
+    mesh.ground(expected, anchor, anchor_node);
 
-    mesh.jump(first, near_detour, landing_node);
-    mesh.jump(near_detour, far_detour, landing_node);
-    mesh.jump(far_detour, anchor, landing_node);
+    mesh.jump(first, near_detour, anchor_node);
+    mesh.jump(near_detour, far_detour, anchor_node);
+    mesh.jump(far_detour, anchor, anchor_node);
     mesh.finalize();
 
     size_t remaining = 64;
     Route prefix;
     require(pnr::fastSearchToTakeoffAnchor(
-        mesh.tile(driver), NodeMask{0, 1} << output_local, mesh.tile(anchor), landing_node,
+        mesh.tile(driver), NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node,
         prefix, remaining, nullptr, [&](const Wire &candidate, bool)
         {
             return candidate.jump == start.jump && candidate.to == start.to &&
@@ -187,10 +187,10 @@ void checkTakeoffJointChoice()
     Mesh mesh(6, 6);
     constexpr Coord driver{2, 2}, target{3, 2};
     constexpr int first = 2, second = 3;
-    const auto jump = mesh.jump(driver, target, output_local, landing_node, 0, true, first);
+    const auto jump = mesh.jump(driver, target, output_local, anchor_node, 0, true, first);
     mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, second);
     mesh.arc(driver, CB_NODE_JOINT, second, CB_NODE_SRC, jump.jump);
-    mesh.arc(target, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.arc(target, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
     mesh.finalize();
     auto &source = mesh.tile(driver);
     source.cb.src_busy.nodes.setBit(jump.jump);

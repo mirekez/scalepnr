@@ -14,11 +14,11 @@ void case815()
     constexpr Coord source{9, 9}, relay{9, 3}, sink{6, 9};
     constexpr int return_dst = 99, relay_local = 196, decoy_a = 90, decoy_b = 91;
     auto task = connection(mesh, source, sink);
-    Route expected{mesh.jump(source, relay, output_local, landing_node, 0, true)};
-    mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay_local);
+    Route expected{mesh.jump(source, relay, output_local, anchor_node, 0, true)};
+    mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, relay_local);
     expected.push_back(mesh.jump(relay, source, relay_local, return_dst, 0, true));
     expected.push_back(mesh.jump(source, sink, return_dst));
-    mesh.ground(expected, sink, landing_node, input_local, 24);
+    mesh.ground(expected, sink, anchor_node, input_local, 24);
 
     constexpr std::array corridor{
         Coord{8, 9}, Coord{7, 9}, Coord{6, 9}, Coord{5, 9}, Coord{4, 9},
@@ -49,7 +49,7 @@ void case815()
     require(std::ranges::any_of(route, [&](const Wire &wire)
             {
                 return wire.type == Wire::WIRE_ROUTE_EDGE && wire.from == relay &&
-                    wire.from_node_type == CB_NODE_DST && wire.from_node == landing_node &&
+                    wire.from_node_type == CB_NODE_DST && wire.from_node == anchor_node &&
                     wire.to_node_type == CB_NODE_LOCAL && wire.to_node == relay_local;
             }), "Moving Trunks omitted the exact LOCAL bridge");
     mesh.audit();

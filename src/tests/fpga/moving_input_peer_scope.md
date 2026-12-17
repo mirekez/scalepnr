@@ -18,8 +18,8 @@ A separate control exercises preemption with a proved replacement for eligible f
 - Keep the existing peer route complete.
 - Compare its live fragments with their original physical nodes.
 - Finish before the peer-case deadline.
-- Release the contested Grounding DST for the requested input in the foreign case.
-- Replace the suffix from DST80 through SRC106 to DST92 and preserve Takeoff and Grounding.
+- Release the contested Landing DST for the requested input in the foreign case.
+- Replace the suffix from DST80 through SRC106 to DST92 and preserve Takeoff and Landing.
 - Verify exclusive ownership of the bypass and the requester's DST90 with no queued work.
 - Leave the outer protection key in place.
 - Audit registered route owners and leases.

@@ -342,9 +342,9 @@ std::string routeTailSummary(const pnr::RouteDesign::RouteTask& task)
     return out.str();
 }
 
-// Verify immediate reverse Grounding for a source at the window boundary.
+// Verify immediate reverse Landing for a source at the window boundary.
 // Used by immediate_docking and the aggregate arena regression.
-void nearby_source_routes_by_reverse_grounding()
+void nearby_source_routes_by_reverse_landing()
 {
     resetArenaGrid(9, 5);
     auto& device = fpga::Device::current();
@@ -381,11 +381,11 @@ void nearby_source_routes_by_reverse_grounding()
                                         tasks, tasks.size(), 5);
     require(result.completed == 1 && router.route_stats.search_pops == 1 &&
                 router.route_stats.edge_trials == 0,
-            "nearby source used forward routing instead of immediate Grounding");
+            "nearby source used forward routing instead of immediate Landing");
     require(!target->wires.empty() && fpga::isRouteComplete(target->wires.front()),
             "backwards-only short route did not commit a complete connection");
     require(source_tile.cb.dst_busy.nodes == old_dsts && source_tile.cb.src_busy.nodes != NodeMask{},
-            "Grounding committed its source LOCAL as a transit DST");
+            "Landing committed its source LOCAL as a transit DST");
 }
 
 void routing_retries_parent_after_blocked_docking_endpoint()
@@ -444,7 +444,7 @@ void routing_retries_parent_after_blocked_docking_endpoint()
         router.iteration_limit = 5;
         router.moving_stage = moving;
         std::ostringstream decisions;
-        pnr::RouteCongestionTrace trace(net->name, "arena alternate Grounding", {net}, &decisions);
+        pnr::RouteCongestionTrace trace(net->name, "arena alternate Landing", {net}, &decisions);
         std::vector<std::string> retry_log;
         for (int pass = 0; pass < 8 && !tasks.empty(); ++pass) {
             pnr::RouteDesign::RouteBatchResult result =
@@ -481,7 +481,7 @@ void routing_retries_parent_after_blocked_docking_endpoint()
         const auto failed_join = decision_text.find("FIXED_DOCKING_END connected=0", rejected);
         require(rejected < failed_join && failed_join < accepted &&
                     decision_text.find("FIXED_DOCKING_END connected=1", accepted) != std::string::npos,
-                "routing did not reject the first Grounding before trying its alternate");
+                "routing did not reject the first Landing before trying its alternate");
         bool used_blocked_tile = std::any_of(target->wires.front().begin(), target->wires.front().end(),
             [&](const fpga::Wire& wire) {
                 return wire.type == fpga::Wire::WIRE_CROSSBAR
@@ -506,7 +506,7 @@ void routing_retries_parent_after_blocked_docking_endpoint()
     run_mode(pnr::RouteDesign::RouteTaskMode::Generic, false);
     run_mode(pnr::RouteDesign::RouteTaskMode::Moving, true);
 }
-// Verify that a failed Grounding returns to the source and tries its next exit.
+// Verify that a failed Landing returns to the source and tries its next exit.
 // Used by the aggregate arena test in both Generic and Moving modes.
 // The fixture masks each departure outside the two intentionally reachable branches.
 
@@ -587,7 +587,7 @@ std::string fanout_spreads_over_connected_tiles()
                 << '>' << edge.to.x << ',' << edge.to.y << ':' << edge.local
                 << ':' << edge.jump << ':' << edge.dst << ':' << edge.joint
                 << ':' << edge.joint2 << ':' << edge.pos << ':' << edge.shared
-                << ':' << edge.owns_dst << ':' << edge.owns_landing << ';';
+                << ':' << edge.owns_dst << ':' << edge.owns_anchor << ';';
         }
         route_signature << '\n';
         require(fpga::isRouteComplete(route), "spread suffix is incomplete");
@@ -609,13 +609,13 @@ std::string fanout_spreads_over_connected_tiles()
             "the first suffix missed the closest trunk Tile");
     require(fork_tiles[1] == device.getTile(7, 3) &&
                 fork_tiles[2] == device.getTile(8, 3),
-            "later suffixes missed closer landings on the completed branches");
+            "later suffixes missed closer anchors on the completed branches");
     require(fpga::isRouteComplete(trunk), "spreading damaged the trunk");
     route_signature << router.route_stats.search_pops << ':'
         << router.route_stats.edge_trials << ':' << router.route_stats.edge_accepted;
     return route_signature.str();
 }
-// Keep the shared Takeoff while later Fanouts reuse closer landings from completed siblings.
+// Keep the shared Takeoff while later Fanouts reuse closer anchors from completed siblings.
 // Called by fanout_exit_classification_preserves_routing().
 
 void fanout_exit_classification_preserves_routing()
@@ -646,8 +646,8 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
     auto* sink_tile = device.getTile(3, 3);
     const int east = encodeJump(1, 0, 0);
 
-    // Every other exit is occupied. The trunk's last landing has three free
-    // exits, all ending in saturated tiles; its earlier landing has one or two
+    // Every other exit is occupied. The trunk's last anchor has three free
+    // exits, all ending in saturated tiles; its earlier anchor has one or two
     // free exits, which reach the requested sink directly.
     const NodeMask all_srcs = source_tile->cb_type->local_src[16].nodes;
     for (auto* tile : tiles) tile->cb.src_busy.nodes = all_srcs;
@@ -685,11 +685,11 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
     hop.local = east;
     hop.pos = 1;
     trunk.push_back(hop);
-    fpga::Wire grounding;
-    grounding.from = grounding.to = seed_tile->coord;
-    grounding.local = east;
-    grounding.pos = 1;
-    trunk.push_back(grounding);
+    fpga::Wire landing;
+    landing.from = landing.to = seed_tile->coord;
+    landing.local = east;
+    landing.pos = 1;
+    trunk.push_back(landing);
     pin.from = pin.to = seed_tile->coord;
     pin.local = 17;
     trunk.push_back(pin);
@@ -725,7 +725,7 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
 }
 
 // A completed one-hop trunk must not hide either endpoint Tile from Fanouts:
-// the driver can take another exit, and the landing can ground without any
+// the driver can take another exit, and the anchor can ground without any
 // outgoing exit. The occupied controls must leave the original tree intact.
 void fanout_search_includes_endpoint_tiles(bool source_start)
 {
@@ -970,7 +970,7 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
     rememberJumpTarget(source_cb, victim_bypass, east, {2, 0});
     source_cb.rebuildOutgoingSrcs();
     start->cb_type = start->cb.type = &source_cb;
-    // Only the contested landing can take the free exit to the new sink.
+    // Only the contested anchor can take the free exit to the new sink.
     fpga::CBType turn_cb = *turn->cb_type;
     turn_cb.dst_src.clear();
     turn_cb.dst_src[east].nodes = bit(east) | bit(to_target);
@@ -1012,11 +1012,11 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
             tile_at(wire.to)->cb.dst_busy.nodes.setBit(wire.dst);
             route.push_back(wire);
         }
-        fpga::Wire grounding;
-        grounding.from = grounding.to = hops.back().to;
-        grounding.local = hops.back().dst;
-        grounding.pos = 1;
-        route.push_back(grounding);
+        fpga::Wire landing;
+        landing.from = landing.to = hops.back().to;
+        landing.local = hops.back().dst;
+        landing.pos = 1;
+        route.push_back(landing);
         pin.setPinDirection(0);
         pin.from = pin.to = hops.back().to;
         pin.local = 17;
@@ -1065,7 +1065,7 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
                     wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
                         wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
                 return wire.from == fpga::Coord{2, 3} && wire.to == fpga::Coord{4, 3} &&
-                       src == victim_bypass && fpga::routeLandingDst(wire) == east;
+                       src == victim_bypass && fpga::routeAnchorDst(wire) == east;
             }) &&
             retained.back().type == fpga::Wire::WIRE_TILE_PIN &&
             retained.back().endpoint().pin_dir == 0 && retained.back().local == 17 &&
@@ -1304,7 +1304,7 @@ void docking_preserves_occupied_transit()
             sibling->wires.push_back(victim_sink->wires.front());
             for (auto& wire : sibling->wires.front()) wire.shared = true;
         }
-        // This sibling leaves the same takeoff landing by another SRC, before
+        // This sibling leaves the same takeoff anchor by another SRC, before
         // the contested joint. It must survive every search variant.
         auto* earlier = design.makeInst("sink_683", *device.getTile(11,8));
         auto separate = edge(path[6], {11,8}, 1500, encodeJump(1,0,13), 1502, false);
@@ -1650,7 +1650,7 @@ int main(int argc, char** argv)
         }
         if (argc == 2 && std::string(argv[1]) == "immediate_docking") {
             if (std::getenv("SCALEPNR_DEBUG_ROUTE_NET")) debug_level = 1;
-            nearby_source_routes_by_reverse_grounding();
+            nearby_source_routes_by_reverse_landing();
             docking_preserves_occupied_transit();
             return EXIT_SUCCESS;
         }

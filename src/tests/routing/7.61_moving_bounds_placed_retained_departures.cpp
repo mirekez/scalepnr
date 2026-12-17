@@ -18,16 +18,16 @@ static void checkRetainedDepartureWork(bool use_joints)
     const auto trunk = mesh.line({driver, branch, sibling});
     const auto expected = mesh.line({driver, branch, {3, 7}, {9, 7}, {15, 7}, {21, 7}, {25, 6}, sink});
 
-    const auto first = mesh.jump(branch, {4, 4}, landing_node, lane_a, 0, false, use_joints ? 51 : -1);
+    const auto first = mesh.jump(branch, {4, 4}, anchor_node, lane_a, 0, false, use_joints ? 51 : -1);
     if (use_joints)
     {
         for (int joint : {52, 53, 54})
         {
-            mesh.arc(branch, CB_NODE_DST, landing_node, CB_NODE_JOINT, joint);
+            mesh.arc(branch, CB_NODE_DST, anchor_node, CB_NODE_JOINT, joint);
             mesh.arc(branch, CB_NODE_JOINT, joint, CB_NODE_SRC, first.jump);
         }
-        mesh.tile(branch).cb_type->dst_src[landing_node].nodes.clearBit(expected[2].jump);
-        mesh.arc(branch, CB_NODE_DST, landing_node, CB_NODE_JOINT, 55);
+        mesh.tile(branch).cb_type->dst_src[anchor_node].nodes.clearBit(expected[2].jump);
+        mesh.arc(branch, CB_NODE_DST, anchor_node, CB_NODE_JOINT, 55);
         mesh.arc(branch, CB_NODE_JOINT, 55, CB_NODE_SRC, expected[2].jump);
     }
     for (int x = 4; x < 17; ++x)

@@ -29,4 +29,4 @@ A new call then completes the trunk without moving either endpoint.
 
 The original case checked a retry after a physical connectivity change.
 The blocked-ingress control fixes the sink now that Moving Trunks can relocate
-a movable sink with blocked Grounding.
+a movable sink with blocked Landing.

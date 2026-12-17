@@ -49,12 +49,12 @@ void case885()
     const auto new_middle_route = branch(new_middle, new_sink, middle_arrival, secondary_local, 0);
     const auto old_driver_route = branch(old_driver, old_middle, driver_arrival, input_local, 0);
     Route new_driver_route{mesh.pin(new_driver, output_local, true),
-                           mesh.jump(new_driver, {4, 5}, output_local, landing_node, 0, true),
-                           mesh.jump({4, 5}, {5, 5}, landing_node),
-                           mesh.jump({5, 5}, new_middle, landing_node, driver_arrival)};
+                           mesh.jump(new_driver, {4, 5}, output_local, anchor_node, 0, true),
+                           mesh.jump({4, 5}, {5, 5}, anchor_node),
+                           mesh.jump({5, 5}, new_middle, anchor_node, driver_arrival)};
     mesh.ground(new_driver_route, new_middle, driver_arrival, input_local);
-    const auto old_input_route = branch(input_source, old_driver, landing_node, input_local, 0);
-    const auto new_input_route = branch(input_source, new_driver, landing_node, input_local, 1);
+    const auto old_input_route = branch(input_source, old_driver, anchor_node, input_local, 0);
+    const auto new_input_route = branch(input_source, new_driver, anchor_node, input_local, 1);
     const auto old_side_route = branch(old_driver, side_sink, side_arrival, input_local, 1);
     const auto new_side_route = branch(new_driver, side_sink, side_arrival, input_local, 1);
 

@@ -580,8 +580,8 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
     for (size_t step = 0; step < hops.size(); ++step) {
         const GeneratedHop& hop = hops[step];
         fpga::Tile* tile = device.getTile(hop.from.x, hop.from.y);
-        fpga::Tile* landing = device.getTile(hop.to.x, hop.to.y);
-        require(tile && landing && tile->cb_type,
+        fpga::Tile* anchor = device.getTile(hop.to.x, hop.to.y);
+        require(tile && anchor && tile->cb_type,
             "routing-puzzle route traverses a missing tile");
         fpga::Coord delta{
             hop.to.x - hop.from.x,
@@ -618,7 +618,7 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
         fpga::Wire wire;
         wire.type = fpga::Wire::WIRE_CROSSBAR;
         wire.from = tile->coord;
-        wire.to = landing->coord;
+        wire.to = anchor->coord;
         wire.local = step == 0 ? outputLocal(from) : incoming_dst;
         wire.jump = src;
         wire.route_jump = src;
@@ -628,7 +628,7 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
         wire.from_wire_name = nodeName(*tile->cb_type,
             step == 0 ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST, wire.local);
         wire.src_wire_name = nodeName(*tile->cb_type, fpga::CB_NODE_SRC, src);
-        wire.dst_wire_name = nodeName(*landing->cb_type, fpga::CB_NODE_DST, dst);
+        wire.dst_wire_name = nodeName(*anchor->cb_type, fpga::CB_NODE_DST, dst);
         route.push_back(std::move(wire));
         incoming_dst = dst;
     }

@@ -65,10 +65,10 @@ void checkPlacementAfterOccupiedTakeoff()
     const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(moved, reason);
     require(task.to->coord == selected && router.routeTaskIsComplete(task),
-            "the later occupied landing did not reach the packable sink");
+            "the later occupied anchor did not reach the packable sink");
     require(work(Engine::moving_destination) - before <
                 3 * pnr::route_detail::full_search_states_per_hop,
-            "sink placement repeated expensive occupied landing work");
+            "sink placement repeated expensive occupied anchor work");
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "the accepted cut did not finish the incumbent's replacement in the same call");
     expectPath(mesh.route(task), expected);
@@ -76,9 +76,9 @@ void checkPlacementAfterOccupiedTakeoff()
     expectPath(mesh.route(useful_owner.task), useful_owner.bypass);
     mesh.audit();
 }
-// Move the sink past a later occupied Takeoff after one landing's bounded proof fails.
+// Move the sink past a later occupied Takeoff after one anchor's bounded proof fails.
 // Called by case753() before the fixed-endpoint proof.
-// Six physical lanes per Tile create more suffix states than one landing can spend.
+// Six physical lanes per Tile create more suffix states than one anchor can spend.
 
 void checkUnreplaceableTakeoff()
 {
@@ -185,21 +185,21 @@ void checkOccupiedPlacementBounds()
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord source{2, 4}, old_sink{9, 4}, far_landing{9, 3},
-                    overshot_sink{3, 3}, near_landing{2, 6}, selected{3, 7};
+    constexpr Coord source{2, 4}, old_sink{9, 4}, far_anchor{9, 3},
+                    overshot_sink{3, 3}, near_anchor{2, 6}, selected{3, 7};
     constexpr int far_dst = 90, near_dst = 55;
     auto task = connection(mesh, source, old_sink);
     task.from->outline.fixed = true;
     mesh.packable(overshot_sink);
     mesh.packable(selected);
-    const auto far = mesh.jump(source, far_landing, output_local, far_dst, 0, true);
-    const auto near = mesh.jump(source, near_landing, output_local, near_dst, 0, true);
+    const auto far = mesh.jump(source, far_anchor, output_local, far_dst, 0, true);
+    const auto near = mesh.jump(source, near_anchor, output_local, near_dst, 0, true);
     const auto far_owner = occupyTakeoff(mesh, far, {3, 0}, {7, 0}, 70, "far_owner");
     const auto near_owner = occupyTakeoff(mesh, near, {1, 1}, {1, 7}, 71, "near_owner");
-    Route decoy{far, mesh.jump(far_landing, overshot_sink, far_dst, far_dst)};
+    Route decoy{far, mesh.jump(far_anchor, overshot_sink, far_dst, far_dst)};
     mesh.ground(decoy, overshot_sink, far_dst);
     Route expected{mesh.pin(source, output_local, true), near,
-                   mesh.jump(near_landing, selected, near_dst, near_dst)};
+                   mesh.jump(near_anchor, selected, near_dst, near_dst)};
     mesh.ground(expected, selected, near_dst);
     mesh.finalize();
 
@@ -209,7 +209,7 @@ void checkOccupiedPlacementBounds()
     const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(moved, reason);
     require(task.to->coord == selected && router.routeTaskIsComplete(task),
-            "Moving accepted the out-of-bounds first landing");
+            "Moving accepted the out-of-bounds first anchor");
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "Moving failed to reconnect the displaced transit in the same call");
     expectPath(mesh.route(task), expected);
@@ -270,9 +270,9 @@ void case753()
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const bool complete = traceMovingConnection(router, task, true,
                                                MovingForwardProbe::before_endpoint_relocation);
-    require(request.finish(complete), "an expensive occupied landing prevented the later Takeoff proof");
+    require(request.finish(complete), "an expensive occupied anchor prevented the later Takeoff proof");
     require(work(Engine::moving_destination) - before <= 2 * full_search_states_per_hop,
-            "one occupied landing used the shared suffix allowance");
+            "one occupied anchor used the shared suffix allowance");
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "the cut did not finish the useful owner's replacement in the same call");
     expectPath(mesh.route(task), expected);

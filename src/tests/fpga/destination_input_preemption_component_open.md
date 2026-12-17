@@ -8,7 +8,7 @@ Fixture
 - Lay out its 61 Crossbars in a four-column corridor inside the fixed endpoint trace bounds.
 - Keep a completed trigger trunk from a stationary register.
 - Move the sink and output, giving the independent input a numeric Takeoff.
-- Give the foreign transit a bypass to its exact retained Grounding DST.
+- Give the foreign transit a bypass to its exact retained Landing DST.
 - Register the owning binding of every occupied node.
 
 Checks
@@ -17,9 +17,9 @@ Checks
 - Require zero expansions by the retired input proof.
 - Require the trigger, independent input, and output to be complete on return.
 - Require preemption to return with the complete incumbent bypass.
-- Verify the preserved transit Takeoff and Grounding alongside the requester.
-- Require Moving to pass the disconnected landing and reach Tile `(3,15)`.
-- Find slot 3 on the final Tile, where the independent input has its only Grounding.
+- Verify the preserved transit Takeoff and Landing alongside the requester.
+- Require Moving to pass the disconnected anchor and reach Tile `(3,15)`.
+- Find slot 3 on the final Tile, where the independent input has its only Landing.
 - Use the topology control to distinguish an available path from a cut.
 - Exercise the ordinary completed transit eligibility checks.
 - Preserve stationary endpoint placements in the open control.

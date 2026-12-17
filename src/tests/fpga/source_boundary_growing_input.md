@@ -7,7 +7,7 @@ The data route must finish at the CE-compatible source location.
 
 Install independently owned transit paths across the reverse boundary.
 Give each transit a bypass into its original sink DST.
-Connect the valid source position to one occupied boundary landing.
+Connect the valid source position to one occupied boundary anchor.
 Let each boundary contribute an additional CE predecessor.
 Keep the competing CE component disconnected from the control driver.
 Use numeric CB nodes and ordinary resource pin mappings.

@@ -6,7 +6,7 @@ namespace routing_engines
 namespace
 {
 
-void checkInterTileLanding(bool relocate, bool bridged)
+void checkInterTileAnchor(bool relocate, bool bridged)
 {
     using namespace fpga;
     Mesh mesh;
@@ -23,22 +23,22 @@ void checkInterTileLanding(bool relocate, bool bridged)
     auto pending = mesh.task(net, driver, sink);
     pending.fanout = true;
 
-    constexpr int branch_landing = 35;
-    constexpr int self_landing = 36;
-    const auto invalid_landing = mesh.jump(transit, transit, landing_node, self_landing, 1);
-    mesh.arc(transit, CB_NODE_DST, self_landing, CB_NODE_LOCAL, input_local);
-    const auto retained_landing = mesh.jump(transit, branch, landing_node, branch_landing,
+    constexpr int branch_anchor = 35;
+    constexpr int self_anchor = 36;
+    const auto invalid_anchor = mesh.jump(transit, transit, anchor_node, self_anchor, 1);
+    mesh.arc(transit, CB_NODE_DST, self_anchor, CB_NODE_LOCAL, input_local);
+    const auto retained_anchor = mesh.jump(transit, branch, anchor_node, branch_anchor,
                                             0, false, bridged ? 11 : -1);
     Route trunk{mesh.pin(source, output_local, true),
-                mesh.jump(source, transit, output_local, landing_node, 0, true),
-                retained_landing};
+                mesh.jump(source, transit, output_local, anchor_node, 0, true),
+                retained_anchor};
     Route expected = trunk;
-    trunk.push_back(mesh.jump(branch, healthy_sink, branch_landing));
-    mesh.ground(trunk, healthy_sink, landing_node);
-    expected.push_back(mesh.jump(branch, selected, branch_landing));
-    mesh.ground(expected, selected, landing_node);
+    trunk.push_back(mesh.jump(branch, healthy_sink, branch_anchor));
+    mesh.ground(trunk, healthy_sink, anchor_node);
+    expected.push_back(mesh.jump(branch, selected, branch_anchor));
+    mesh.ground(expected, selected, anchor_node);
     mesh.finalize();
-    require(Device::current().resolveJumpTargets(mesh.tile(transit), invalid_landing.jump).empty(),
+    require(Device::current().resolveJumpTargets(mesh.tile(transit), invalid_anchor.jump).empty(),
             "the same-Tile SRC resolved to a different DST in its own Tile");
     mesh.store(stable, trunk);
 
@@ -47,7 +47,7 @@ void checkInterTileLanding(bool relocate, bool bridged)
     const bool complete = relocate
         ? mesh.router.moveSinkAndReconnect(pending, nullptr, &pending, &reason)
         : pnr::route_detail::traceMovingConnection(mesh.router, pending);
-    require(complete, "Moving missed the retained inter-Tile landing: " + reason);
+    require(complete, "Moving missed the retained inter-Tile anchor: " + reason);
     require(sink.coord == selected, "Moving selected a different destination placement");
     const auto &completed = mesh.route(pending);
     require(completed.size() == expected.size() &&
@@ -57,17 +57,17 @@ void checkInterTileLanding(bool relocate, bool bridged)
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
 }
-// Finish from the retained inter-Tile arrival and reject a synthetic self-landing.
+// Finish from the retained inter-Tile arrival and reject a synthetic self-anchor.
 // Called by case715() for fixed and relocatable sinks with direct and JOINT approaches.
 
 } // namespace
 
 void case715()
 {
-    checkInterTileLanding(true, false);
-    checkInterTileLanding(false, false);
-    checkInterTileLanding(true, true);
-    checkInterTileLanding(false, true);
+    checkInterTileAnchor(true, false);
+    checkInterTileAnchor(false, false);
+    checkInterTileAnchor(true, true);
+    checkInterTileAnchor(false, true);
 }
 // Exercise the source-connected inter-Tile branch through both Moving entry points.
 // Called by runRoutingEngineRegression() for 7.15_moving_branches_from_inter_tile_jump.

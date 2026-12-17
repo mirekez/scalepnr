@@ -1,12 +1,12 @@
 # bounded_deadend
 
-Purpose: Directional mask filtering in bounded Grounding.
+Purpose: Directional mask filtering in bounded Landing.
 
 Fixture:
-Grounding uses the sink-originated path through real numeric connectivity.
-A source LOCAL at five Tiles has a reachable Grounding path.
+Landing uses the sink-originated path through real numeric connectivity.
+A source LOCAL at five Tiles has a reachable Landing path.
 The four-JUMP corridor is too long for a two-JUMP search allowance.
-Its marked SRC is useful to reverse Grounding, which already has the suffix.
+Its marked SRC is useful to reverse Landing, which already has the suffix.
 
 Focused checks:
 Reverse search ignores SRC marks and uses DST marks.

@@ -6,14 +6,14 @@ Repair partially routed nets while preserving their fixed endpoints.
 - Eight branches share a contested transit hop.
 - The other 24 branches fork before that hop.
 - Preserve the source tree and mark its endpoints fixed before preemption.
-- Grounding preemption cuts the shared transit.
+- Landing preemption cuts the shared transit.
 - Queue the eight affected connections through production Fanouts.
 - Keep the requester's newly grounded route occupied.
 - Repair each GAP through a free bypass.
 - Require the private trunk prefix to remain a Fanouts repair task.
 - Require all 32 connections to finish.
 - Reject repairs left in a deferred Moving queue.
-- Preserve unaffected branch geometry and allow one survivor to own the shared Takeoff landing.
+- Preserve unaffected branch geometry and allow one survivor to own the shared Takeoff anchor.
 - Verify fixed endpoint placement and audit every Tile's leases against live route owners.
 - Repeat the repair with the router's explicit device pointer.
 - Measure four, five, and six Tiles between the driver DST and sink SRC.

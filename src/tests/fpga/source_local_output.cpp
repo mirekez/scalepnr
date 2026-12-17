@@ -9,7 +9,7 @@ struct Node { int x,y,kind,id; };
 // Chunk 5 snapshot: a live-compatible register slot has disjoint Q/CE/D
 // paths (8/7/9 jumps). Q traverses DST->LOCAL->SRC twice. The old reverse
 // walker only considered DST->[JOINTs]->SRC, so it never reached this slot.
-// One real transit owner occupies both its Takeoff SRC and landing DST.
+// One real transit owner occupies both its Takeoff SRC and anchor DST.
 // Import that owner's complete path too; never manufacture busy bits.
 // Resource coordinates are mapped to their CB coordinates; names are neutral.
 struct LocalOutputFixture : SourceInputFixture {
@@ -356,7 +356,7 @@ void moving_source_local_output_regression() {
   }
 }
 // Check typed Takeoff, exact replacement of its transit, and rejection of unreplaceable owners.
-// Called by grounding_preemption for fpga.source_local_output.
+// Called by landing_preemption for fpga.source_local_output.
 
 // Verify a protected frontier does not hide the one eligible LOCAL bridge cut.
 // Used by source_local_output_frontier.

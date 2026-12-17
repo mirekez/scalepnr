@@ -22,11 +22,11 @@ void case777()
     mesh.net(*request.from, "O", sibling, "I1", "request");
     const auto seed = mesh.task(*request.net, *request.from, sibling, "I1");
     Route trunk{mesh.pin(driver, output_local, true),
-                mesh.jump(driver, nearby, output_local, landing_node, 0, true),
-                mesh.jump(nearby, sink, landing_node, sibling_arrival)};
+                mesh.jump(driver, nearby, output_local, anchor_node, 0, true),
+                mesh.jump(nearby, sink, anchor_node, sibling_arrival)};
     mesh.ground(trunk, sink, sibling_arrival, secondary_local);
 
-    Route expected{trunk[0], trunk[1], mesh.jump(nearby, turn, landing_node, first_arrival),
+    Route expected{trunk[0], trunk[1], mesh.jump(nearby, turn, anchor_node, first_arrival),
                    mesh.jump(turn, detour, first_arrival, second_arrival),
                    mesh.jump(detour, turn, second_arrival, return_arrival),
                    mesh.jump(turn, sink, return_arrival, terminal_arrival)};
@@ -42,10 +42,10 @@ void case777()
             "Moving did not Ground the four-JUMP nearby branch");
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
-        return event.contains("phase=retained_crossbar_grounding");
+        return event.contains("phase=retained_crossbar_landing");
     }), "Moving searched the same-Crossbar return before the free nearby branch");
     // Detect the expensive return that must follow the nearby branch check.
-    // Called for each placed Moving Grounding decision in case777().
+    // Called for each placed Moving Landing decision in case777().
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(seed), trunk);
     require(router.route_stats.preempt_success == 0,

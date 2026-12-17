@@ -1,11 +1,11 @@
 set(routing_engine_cases
     1.1_start_from_local_also_preemption
     1.2_trace_backward
-    1.2_trace_backward_blocked_landing_work
+    1.2_trace_backward_blocked_anchor_work
     1.2_trace_backward_bridge_depth
     1.2_trace_backward_skips_unusable_ingress
     1.2_trace_backward_detour
-    1.2_trace_backward_landing_placement_timer
+    1.2_trace_backward_anchor_placement_timer
     1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
     1.4_backward_joint_stack_limit
@@ -17,30 +17,30 @@ set(routing_engine_cases
     2.2_trace_forward_attempt_budget
     2.2_trace_forward_depth
     2.3_trace_forward_moving_destination
-    2.3_trace_forward_landing_placement_timer
-    2.4_forward_skips_bridges_to_overshooting_landing
-    3.2_grounding_via_local_relay
+    2.3_trace_forward_anchor_placement_timer
+    2.4_forward_skips_bridges_to_overshooting_anchor
+    3.2_landing_via_local_relay
     3.3_endpoint_preemption_proof
-    3.4_io_grounding
-    3.5_grounding_checks_released_joint_lease
-    3.6_grounding_rechecks_exact_arrival
-    3.7_reverse_search_compact_grounding
-    3.8_reverse_search_short_grounding
-    3.9_forward_resumes_after_grounding_failure
-    3.10_reverse_grounding_filters_short_arrivals
-    3.11_grounding_preserves_later_approach
-    3.12_reverse_grounding_checks_both_short_windows
-    3.13_reverse_grounding_through_local_transit
+    3.4_io_landing
+    3.5_landing_checks_released_joint_lease
+    3.6_landing_rechecks_exact_arrival
+    3.7_reverse_search_compact_landing
+    3.8_reverse_search_short_landing
+    3.9_forward_resumes_after_landing_failure
+    3.10_reverse_landing_filters_short_arrivals
+    3.11_landing_preserves_later_approach
+    3.12_reverse_landing_checks_both_short_windows
+    3.13_reverse_landing_through_local_transit
     3.14_replacement_skips_equivalent_joint_chains
     3.15_replacement_rejects_unreachable_local_arrival
     3.16_replacement_skips_refused_tile_reentry
     3.17_replacement_uses_surviving_sibling
     3.18_replacement_checks_short_retained_origins
     3.19_replacement_skips_geometrically_unreachable_origins
-    3.20_reverse_grounding_keeps_sink_window
-    3.21_forward_checks_direct_grounding_after_reverse_probe
-    3.22_reverse_grounding_checks_each_last_arrival_once
-    3.23_grounding_skips_equivalent_departure_bridges
+    3.20_reverse_landing_keeps_sink_window
+    3.21_forward_checks_direct_landing_after_reverse_probe
+    3.22_reverse_landing_checks_each_last_arrival_once
+    3.23_landing_skips_equivalent_departure_bridges
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -59,17 +59,17 @@ set(routing_engine_cases
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
     5.4_preemption_retries_wider_retained_suffix
-    5.5_fanout_checks_free_return_before_grounding_cut
+    5.5_fanout_checks_free_return_before_landing_cut
     5.6_fanout_limits_replacement_work
-    5.7_fanout_returns_without_direct_grounding
+    5.7_fanout_returns_without_direct_landing
     5.8_fanout_bounds_replacement_guide_by_origin
     5.9_replacement_skips_blocked_bridged_exit
     5.10_basic_leaves_replacement_work_for_moving
     5.11_held_fanout_limits_replacement_work
     5.12_placed_moving_reconnection_limits_replacement_work
-    5.13_fanout_shares_compact_grounding_prefix
+    5.13_fanout_shares_compact_landing_prefix
     5.14_replacement_shares_earlier_retained_prefix
-    5.15_fanout_shares_grounding_work_between_branches
+    5.15_fanout_shares_landing_work_between_branches
     5.16_fanout_bounds_work_at_disconnected_sink
     5.17_replacement_widens_earlier_retained_prefix
     5.18_replacement_checks_remaining_jump_distance
@@ -88,7 +88,7 @@ set(routing_engine_cases
     7.11_moving_prefers_nearby_branch
     7.12_moving_reports_rejected_destination
     7.13_moving_preserves_deadline_cancellation
-    7.14_moving_checks_later_grounding_before_detour
+    7.14_moving_checks_later_landing_before_detour
     7.15_moving_branches_from_inter_tile_jump
     7.17_moving_checks_single_anchor_exits
     7.18_moving_rechecks_takeoff_after_packing
@@ -98,10 +98,10 @@ set(routing_engine_cases
     7.22_moving_retries_from_original_branch
     7.23_moving_checks_input_through_physical_net
     7.24_moving_retries_after_displaced_output
-    7.25_moving_claims_typed_grounding_arrival
+    7.25_moving_claims_typed_landing_arrival
     7.26_moving_recovers_placed_fanout
     7.27_moving_recovers_displaced_output_in_place
-    7.28_moving_preserves_candidate_const_grounding
+    7.28_moving_preserves_candidate_const_landing
     7.29_moving_recovers_placed_generic
     7.30_moving_grounds_occupied_takeoff_before_detour
     7.31_moving_recovers_blocked_adapter_takeoff
@@ -112,122 +112,122 @@ set(routing_engine_cases
     7.36_moving_relocates_driver_after_sink_exhaustion
     7.37_moving_follows_occupied_takeoff_to_later_sink
     7.38_moving_checks_occupied_takeoffs_before_deep_trace
-    7.39_moving_rejoins_retained_branch_through_typed_grounding
+    7.39_moving_rejoins_retained_branch_through_typed_landing
     7.40_moving_rejoins_retained_generic_trunk
-    7.41_moving_skips_disconnected_retained_grounding
-    7.42_moving_preserves_requester_grounding_joint
-    7.43_moving_joins_paired_grounding_from_retained_relay
+    7.41_moving_skips_disconnected_retained_landing
+    7.42_moving_preserves_requester_landing_joint
+    7.43_moving_joins_paired_landing_from_retained_relay
     7.44_moving_checks_placed_fanout_source
-    7.45_moving_backtracks_from_failed_grounding
+    7.45_moving_backtracks_from_failed_landing
     7.46_moving_tries_later_retained_takeoff
     7.47_moving_held_fanout_tries_later_driver_takeoff
     7.48_moving_rejects_overshooting_placement_path
     7.49_moving_prunes_paths_without_a_possible_sink
     7.50_moving_placement_tries_later_takeoff
     7.51_moving_remote_fanout_leaves_work_for_relocation
-    7.52_moving_reuses_sibling_grounding
+    7.52_moving_reuses_sibling_landing
     7.53_moving_checks_later_occupied_takeoff
     7.54_moving_keeps_bounds_when_retrying_old_heading
     7.55_moving_leases_typed_driver_takeoff
     7.56_moving_keeps_bounds_after_occupied_takeoff
     7.57_moving_checks_later_retained_placement_branch
     7.58_moving_shares_work_during_fixed_sink_retrace
-    7.59_moving_prunes_landings_outside_packing_extent
+    7.59_moving_prunes_anchors_outside_packing_extent
     7.60_moving_checks_short_placements_first
     7.61_moving_bounds_placed_retained_departures
     7.62_moving_grounds_held_sink_after_long_jump
     7.63_moving_rejects_foreign_prefix_arrival
-    7.64_moving_shares_grounding_between_branches
+    7.64_moving_shares_landing_between_branches
     7.65_moving_bounds_late_remote_retained_branch
     7.66_moving_grounds_from_shared_arrival
-    7.67_moving_bounds_grounding_before_remote_sink_move
-    7.68_moving_nested_trunk_uses_occupied_grounding
+    7.67_moving_bounds_landing_before_remote_sink_move
+    7.68_moving_nested_trunk_uses_occupied_landing
     7.69_moving_preserves_forward_work_for_driver_takeoff
-    7.70_moving_keeps_occupied_takeoff_after_grounding_limit
-    7.71_moving_reserves_work_after_remote_retained_grounding
+    7.70_moving_keeps_occupied_takeoff_after_landing_limit
+    7.71_moving_reserves_work_after_remote_retained_landing
     7.72_moving_starts_placement_near_old_sink
     7.73_moving_tries_driver_before_single_remote_reverse
-    7.74_moving_traces_free_driver_before_grounding_cut
+    7.74_moving_traces_free_driver_before_landing_cut
     7.75_moving_input_probes_driver_at_held_sink
     7.76_moving_grounds_retained_branch_through_wider_detour
     7.77_moving_tries_nearby_return_before_same_crossbar
     7.78_moving_probes_wider_displaced_output
-    7.79_moving_reconnects_nearby_input_with_short_grounding
-    7.80_moving_checks_wider_remote_retained_grounding
+    7.79_moving_reconnects_nearby_input_with_short_landing
+    7.80_moving_checks_wider_remote_retained_landing
     7.81_moving_checks_wider_fixed_input_before_preemption
-    7.82_retained_grounding_checks_later_predecessor
-    7.83_retained_grounding_checks_shallow_path_first
-    7.84_retained_grounding_skips_unrelated_final_arrivals
+    7.82_retained_landing_checks_later_predecessor
+    7.83_retained_landing_checks_shallow_path_first
+    7.84_retained_landing_skips_unrelated_final_arrivals
     7.85_moving_checks_wider_free_takeoff_arrivals
     7.86_moving_tries_driver_before_deep_crossbar_return
-    7.87_moving_shares_placed_fanout_grounding
-    7.88_moving_checks_victim_grounding_before_reverse_trace
+    7.87_moving_shares_placed_fanout_landing
+    7.88_moving_checks_victim_landing_before_reverse_trace
     7.89_moving_bounds_remote_occupied_takeoffs
-    7.90_retained_grounding_stops_without_replacement_work
+    7.90_retained_landing_stops_without_replacement_work
     7.91_moving_checks_nearby_driver_wider_takeoff_before_retained_scan
     7.92_moving_skips_occupied_takeoff_without_replacement_work
     7.93_moving_reconnects_nested_output_in_wider_corridor
-    7.94_moving_skips_register_positions_without_grounding
-    7.95_moving_joins_retained_paired_grounding_past_two_jumps
+    7.94_moving_skips_register_positions_without_landing
+    7.95_moving_joins_retained_paired_landing_past_two_jumps
     7.96_moving_checks_mapped_arrivals_before_deep_partial_fanout
     7.97_moving_checks_wider_placed_takeoff_before_destination_move
     7.98_moving_checks_remote_driver_before_retained_scan
     7.99_moving_checks_shallow_moved_output_arrivals
     7.100_moving_checks_remote_fanout_takeoff_before_retained_trace
-    7.101_moving_bounds_pure_jump_grounding
-    7.102_moving_checks_joint_input_grounding
-    7.103_moving_replaces_held_local_grounding
-    7.104_moving_replaces_held_remote_grounding_joint
+    7.101_moving_bounds_pure_jump_landing
+    7.102_moving_checks_joint_input_landing
+    7.103_moving_replaces_held_local_landing
+    7.104_moving_replaces_held_remote_landing_joint
     7.105_moving_traces_wider_held_route_from_driver
     7.106_moving_reconnects_held_remote_fanout_from_driver
     7.107_moving_replaces_one_transit_jump_in_held_trunk
     7.108_moving_refreshes_input_local_reservations
-    7.109_moving_replaces_typed_grounding_jump
+    7.109_moving_replaces_typed_landing_jump
     7.110_moving_preserves_checked_output_source
     7.111_moving_input_preserves_held_takeoff
     7.112_moving_sink_restarts_placement_search
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
-    8.3_moving_trunks_move_grounding_preemption
+    8.3_moving_trunks_move_landing_preemption
     8.4_moving_trunks_keep_unbound_output
-    8.5_moving_trunks_respect_grounding_reservations
-    8.6_moving_trunks_find_typed_only_grounding
+    8.5_moving_trunks_respect_landing_reservations
+    8.6_moving_trunks_find_typed_only_landing
     8.8_nested_trunk_allows_parent_retry
-    8.9_moving_trunks_preserve_candidate_const_grounding
+    8.9_moving_trunks_preserve_candidate_const_landing
     8.10_recursive_input_reuses_active_driver
     8.11_moving_uses_takeoff_freed_by_driver_move
     8.12_moving_cuts_transit_of_detached_input
-    8.13_moving_uses_ingress_freed_by_grounding
-    8.14_moving_trunks_check_short_grounding_after_long_takeoff
+    8.13_moving_uses_ingress_freed_by_landing
+    8.14_moving_trunks_check_short_landing_after_long_takeoff
     8.15_moving_trunks_check_typed_takeoff_return
-    8.16_moving_trunks_try_takeoff_after_expensive_landing
+    8.16_moving_trunks_try_takeoff_after_expensive_anchor
     8.17_moving_trunks_prove_fixed_input_takeoff
     8.18_moving_trunks_retry_rejected_preemption
-    8.19_moving_trunks_move_sink_after_rejected_grounding
-    8.20_moving_trunks_try_new_grounding_after_rejected_driver_move
+    8.19_moving_trunks_move_sink_after_rejected_landing
+    8.20_moving_trunks_try_new_landing_after_rejected_driver_move
     8.21_moving_held_trunk_bounds_repeated_takeoffs
     8.22_moving_tries_placed_source_with_completed_tree
-    8.23_moving_scans_grounding_entries_before_deepening
+    8.23_moving_scans_landing_entries_before_deepening
     8.24_moving_grounds_occupied_takeoff_before_typed_chains
-    8.25_moving_keeps_takeoff_bounds_through_grounding
+    8.25_moving_keeps_takeoff_bounds_through_landing
     8.26_moving_keeps_backward_bounds_when_retrying_old_heading
     8.27_moving_rejects_out_of_bounds_driver_placement
-    8.28_moving_relocated_driver_tries_other_grounding
+    8.28_moving_relocated_driver_tries_other_landing
     8.29_moving_retries_held_input_after_refused_preemption
     8.30_moving_places_driver_on_sink_crossbar
     8.31_moving_tries_next_driver_position_after_retrace_failure
     8.32_moving_remote_trunk_leaves_work_for_driver_move
     8.33_moving_finishes_nested_inputs_after_parent_retry
     8.34_moving_bounds_remote_nested_input_probe
-    8.35_moving_trunks_share_scan_work_with_grounding
-    8.36_moving_trunks_reserve_grounding_for_later_takeoffs
+    8.35_moving_trunks_share_scan_work_with_landing
+    8.36_moving_trunks_reserve_landing_for_later_takeoffs
     8.37_moving_trunks_check_short_reverse_placement
     8.38_moving_keeps_other_bit_tile_registrations
     8.39_moving_held_route_retries_seven_tile_overshoot
-    8.40_moving_trunks_bounds_local_grounding
+    8.40_moving_trunks_bounds_local_landing
     8.41_moving_keeps_enclosing_trunk_sink
     8.42_moving_grounds_from_placed_driver_without_jump
-    8.43_moving_shares_wide_work_across_grounding_entries
+    8.43_moving_shares_wide_work_across_landing_entries
     8.44_moving_limits_nearby_takeoff_attempts
     8.45_moving_grounds_in_another_sink_lane
     8.46_moving_checks_short_wide_takeoff_first
@@ -238,23 +238,23 @@ set(routing_engine_cases
     8.51_moving_checks_direct_takeoff_for_nearby_input
     8.52_moving_revalidates_direct_driver_placement_route
     8.53_moving_checks_three_jump_return_for_held_fanout
-    8.54_moving_checks_direct_occupied_grounding_takeoff
+    8.54_moving_checks_direct_occupied_landing_takeoff
     8.55_moving_keeps_narrow_work_for_repacked_sink
-    8.56_moving_checks_short_occupied_grounding_placements
+    8.56_moving_checks_short_occupied_landing_placements
     8.57_moving_retries_takeoff_after_sink_repack_fails
     8.58_moving_checks_three_jump_return_for_held_trunk
-    8.59_held_fanout_checks_later_grounding_ingress
+    8.59_held_fanout_checks_later_landing_ingress
     8.60_moving_trunks_checks_short_backward_takeoff
     8.61_moving_input_checks_free_wider_takeoff
-    8.62_placed_trunk_checks_occupied_grounding
+    8.62_placed_trunk_checks_occupied_landing
     8.63_moving_input_checks_free_takeoff_after_forward_failure
-    8.64_moving_tries_free_sink_lane_before_occupied_grounding
+    8.64_moving_tries_free_sink_lane_before_occupied_landing
     8.65_moving_trunks_reconnects_held_input_in_wider_corridor
     8.66_moving_recognizes_rejected_typed_takeoff
     8.67_moving_input_checks_long_direct_takeoff
     8.68_moving_bounds_fixed_driver_route_refinement
     8.69_moving_bounds_wider_trunk_retry
-    8.70_moving_checks_wider_occupied_grounding_at_placed_driver
+    8.70_moving_checks_wider_occupied_landing_at_placed_driver
     8.71_moving_joins_short_placed_takeoff_arrivals
     8.72_moving_retries_suffix_outside_driver_corridor
     8.73_moving_checks_wider_first_arrival_for_placed_trunk
@@ -264,18 +264,18 @@ set(routing_engine_cases
     8.77_moving_relocates_driver_in_seven_tile_corridor
     8.78_moving_checks_shallow_driver_placements_at_each_depth
     8.79_moving_reuses_declined_takeoff_previews
-    8.80_moving_reconnects_held_fanout_through_paired_grounding
-    8.81_moving_checks_paired_grounding_for_held_input_trunk
+    8.80_moving_reconnects_held_fanout_through_paired_landing
+    8.81_moving_checks_paired_landing_for_held_input_trunk
     8.82_moving_checks_wider_remote_trunk_after_forward_trace
-    8.83_moving_checks_wider_paired_grounding_for_held_input
+    8.83_moving_checks_wider_paired_landing_for_held_input
     8.84_moving_reconnects_held_fanout_through_transit_joint
     8.85_recursive_moving_performance
     8.86_moving_retraces_captured_displaced_fanout
     8.87_moving_replays_fixed_driver_retrace
     8.88_moving_replays_recursive_relocation
-    8.89_moving_replays_blocked_sibling_grounding
+    8.89_moving_replays_blocked_sibling_landing
     8.90_moving_proves_captured_shared_takeoff_replacements
-    8.91_moving_retraces_short_occupied_grounding
+    8.91_moving_retraces_short_occupied_landing
     8.92_very_high_fanout_driver_moving_reroute_must_be_successful
     8.93_moving_retraces_two_occupied_endpoints
     8.94_moving_skips_exhausted_occupied_placements
@@ -283,23 +283,23 @@ set(routing_engine_cases
     8.96_moving_finishes_stencil_held_input
     8.97_moving_replays_fixed_driver_budget
     8.99_moving_preserves_checked_feedback_source
-    8.101_moving_limits_input_grounding_replacements
+    8.101_moving_limits_input_landing_replacements
     8.102_moving_retries_driver_with_retained_input
-    8.103_moving_prefers_nearby_free_input_groundings
+    8.103_moving_prefers_nearby_free_input_landings
     8.104_moving_prioritizes_nearby_fanout_inputs
     8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints
     8.106_moving_preserves_enclosing_driver_inputs
     8.107_moving_reconnects_feedback_in_enclosing_move
-    8.108_moving_preserves_high_fanout_sink_at_occupied_grounding
+    8.108_moving_preserves_high_fanout_sink_at_occupied_landing
     8.109_moving_checks_held_driver_inputs_first
-    8.110_moving_preserves_single_routed_output_at_occupied_grounding
-    8.111_moving_checks_constrained_input_groundings_first
+    8.110_moving_preserves_single_routed_output_at_occupied_landing
+    8.111_moving_checks_constrained_input_landings_first
     8.112_moving_preserves_fanout_input_order
     8.113_moving_reconnects_held_outputs_before_displacing_drivers
     8.114_moving_preserves_packed_input_driver
     8.115_moving_preserves_high_fanout_input_driver
     8.116_moving_retains_driver_of_held_input
-    8.117_moving_tries_another_grounding_after_takeoff_refusal
+    8.117_moving_tries_another_landing_after_takeoff_refusal
     8.118_moving_checks_dedicated_input_source
     8.119_moving_reopens_admitted_driver_lane
     8.120_moving_preserves_completed_output_to_held_sink
@@ -307,11 +307,11 @@ set(routing_engine_cases
     8.122_moving_centers_sink_search_toward_held_driver
     8.123_moving_prefers_driver_near_held_input
     8.124_moving_keeps_feedback_driver_tree
-    8.125_moving_stops_exhausted_grounding_scan
+    8.125_moving_stops_exhausted_landing_scan
     8.126_moving_tries_free_driver_input_before_transit_replacement
     8.127_moving_bounds_free_scan_at_held_sink
     8.128_moving_stops_after_both_retraces_exhaust
-    8.129_moving_reopens_released_sink_grounding
+    8.129_moving_reopens_released_sink_landing
     8.130_moving_keeps_nested_takeoff_work
     8.131_moving_rechecks_driver_input_blockers
     8.132_moving_revalidates_free_driver_path
@@ -322,12 +322,12 @@ set(routing_engine_cases
     8.137_moving_preserves_inputs_of_local_trunk_driver
     8.138_moving_preserves_single_input_for_nearby_trunk
     8.139_moving_routes_remote_held_input
-    8.140_moving_traces_from_driver_after_grounding_refusal
+    8.140_moving_traces_from_driver_after_landing_refusal
     8.141_moving_preserves_eight_branches_before_retrying_sink
     8.142_moving_keeps_reached_driver_for_distant_input
     8.143_moving_preserves_driver_inputs_behind_adapter
     8.144_moving_rebuilds_seventy_outputs_from_central_sink
-    8.145_moving_preserves_input_grounding_on_retrace
+    8.145_moving_preserves_input_landing_on_retrace
     8.146_moving_reconnects_shared_input_after_changing_driver_site
     8.147_moving_changes_site_before_displacing_high_fanout_sink
     8.148_moving_finishes_only_site_before_displacing_downstream_tree
@@ -346,7 +346,7 @@ set(routing_engine_cases
     8.161_moving_preserves_larger_nearby_input_group
     8.162_moving_restarts_forward_trunk_placement
     8.163_moving_extends_shared_branch_with_child_moves
-    8.164_moving_traces_forward_after_grounding_refusal
+    8.164_moving_traces_forward_after_landing_refusal
     8.165_moving_keeps_driver_near_its_inputs
     8.166_moving_traces_to_sink_with_fewer_inputs
     8.167_moving_restarts_forward_feedback_placement
@@ -354,7 +354,7 @@ set(routing_engine_cases
     8.169_moving_relocates_single_input_sink_on_shared_tile
     8.170_moving_preserves_distant_input_of_nearby_driver
     8.171_moving_bounds_driver_sites_by_its_input_sources
-    8.172_moving_checks_packed_driver_grounding_before_relocation
+    8.172_moving_checks_packed_driver_landing_before_relocation
     8.173_moving_bounds_fanout_retries_while_holding_neighbors
     8.174_moving_preserves_branches_when_closing_feedback
     8.175_moving_preserves_connected_input_of_displaced_sink
@@ -369,10 +369,10 @@ set(routing_engine_cases
     11.1_clock_repair_batches_released_branches
     12.1_incremental_placement_draws_deep_inputs
 )
-target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
+target_sources(landing_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)
-    target_sources(grounding_preemption PRIVATE ${case}.cpp)
-    add_test(NAME ${case} COMMAND grounding_preemption routing_engine ${case})
+    target_sources(landing_preemption PRIVATE ${case}.cpp)
+    add_test(NAME ${case} COMMAND landing_preemption routing_engine ${case})
     set_tests_properties(${case} PROPERTIES
         LABELS "routing_engines;regression"
         TIMEOUT 30
@@ -382,9 +382,9 @@ endforeach()
 # This case waits out two connection deadlines as well as the placement checks.
 set_tests_properties(7.13_moving_preserves_deadline_cancellation PROPERTIES TIMEOUT 45)
 set_tests_properties(8.88_moving_replays_recursive_relocation PROPERTIES TIMEOUT 90)
-set_tests_properties(8.89_moving_replays_blocked_sibling_grounding PROPERTIES TIMEOUT 90)
+set_tests_properties(8.89_moving_replays_blocked_sibling_landing PROPERTIES TIMEOUT 90)
 set_tests_properties(8.90_moving_proves_captured_shared_takeoff_replacements PROPERTIES TIMEOUT 90)
-set_tests_properties(8.91_moving_retraces_short_occupied_grounding PROPERTIES TIMEOUT 90)
+set_tests_properties(8.91_moving_retraces_short_occupied_landing PROPERTIES TIMEOUT 90)
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
@@ -396,7 +396,7 @@ set_tests_properties(8.176_moving_ranks_branches_for_unrouted_feedback PROPERTIE
 set_tests_properties(8.175_moving_preserves_connected_input_of_displaced_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.174_moving_preserves_branches_when_closing_feedback PROPERTIES TIMEOUT 90)
 set_tests_properties(8.173_moving_bounds_fanout_retries_while_holding_neighbors PROPERTIES TIMEOUT 90)
-set_tests_properties(8.172_moving_checks_packed_driver_grounding_before_relocation PROPERTIES TIMEOUT 90)
+set_tests_properties(8.172_moving_checks_packed_driver_landing_before_relocation PROPERTIES TIMEOUT 90)
 set_tests_properties(8.171_moving_bounds_driver_sites_by_its_input_sources PROPERTIES TIMEOUT 90)
 set_tests_properties(8.170_moving_preserves_distant_input_of_nearby_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.169_moving_relocates_single_input_sink_on_shared_tile PROPERTIES TIMEOUT 90)
@@ -404,7 +404,7 @@ set_tests_properties(8.168_moving_reconnects_blocked_feedback_input PROPERTIES T
 set_tests_properties(8.167_moving_restarts_forward_feedback_placement PROPERTIES TIMEOUT 90)
 set_tests_properties(8.166_moving_traces_to_sink_with_fewer_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.165_moving_keeps_driver_near_its_inputs PROPERTIES TIMEOUT 90)
-set_tests_properties(8.164_moving_traces_forward_after_grounding_refusal PROPERTIES TIMEOUT 90)
+set_tests_properties(8.164_moving_traces_forward_after_landing_refusal PROPERTIES TIMEOUT 90)
 set_tests_properties(8.163_moving_extends_shared_branch_with_child_moves PROPERTIES TIMEOUT 90)
 set_tests_properties(8.162_moving_restarts_forward_trunk_placement PROPERTIES TIMEOUT 90)
 set_tests_properties(8.161_moving_preserves_larger_nearby_input_group PROPERTIES TIMEOUT 90)
@@ -422,21 +422,21 @@ set_tests_properties(8.146_moving_reconnects_shared_input_after_changing_driver_
 set_tests_properties(8.144_moving_rebuilds_seventy_outputs_from_central_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.141_moving_preserves_eight_branches_before_retrying_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.99_moving_preserves_checked_feedback_source PROPERTIES TIMEOUT 90)
-set_tests_properties(8.101_moving_limits_input_grounding_replacements PROPERTIES TIMEOUT 90)
+set_tests_properties(8.101_moving_limits_input_landing_replacements PROPERTIES TIMEOUT 90)
 set_tests_properties(8.102_moving_retries_driver_with_retained_input PROPERTIES TIMEOUT 90)
-set_tests_properties(8.103_moving_prefers_nearby_free_input_groundings PROPERTIES TIMEOUT 90)
+set_tests_properties(8.103_moving_prefers_nearby_free_input_landings PROPERTIES TIMEOUT 90)
 set_tests_properties(8.104_moving_prioritizes_nearby_fanout_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints PROPERTIES TIMEOUT 90)
-set_tests_properties(8.108_moving_preserves_high_fanout_sink_at_occupied_grounding PROPERTIES TIMEOUT 90)
-set_tests_properties(8.110_moving_preserves_single_routed_output_at_occupied_grounding PROPERTIES TIMEOUT 90)
-set_tests_properties(8.111_moving_checks_constrained_input_groundings_first PROPERTIES TIMEOUT 90)
+set_tests_properties(8.108_moving_preserves_high_fanout_sink_at_occupied_landing PROPERTIES TIMEOUT 90)
+set_tests_properties(8.110_moving_preserves_single_routed_output_at_occupied_landing PROPERTIES TIMEOUT 90)
+set_tests_properties(8.111_moving_checks_constrained_input_landings_first PROPERTIES TIMEOUT 90)
 set_tests_properties(8.112_moving_preserves_fanout_input_order PROPERTIES TIMEOUT 90)
 set_tests_properties(8.113_moving_reconnects_held_outputs_before_displacing_drivers PROPERTIES TIMEOUT 90)
 set_tests_properties(8.114_moving_preserves_packed_input_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.115_moving_preserves_high_fanout_input_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.116_moving_retains_driver_of_held_input PROPERTIES TIMEOUT 90)
-set_tests_properties(8.117_moving_tries_another_grounding_after_takeoff_refusal PROPERTIES TIMEOUT 90)
-set_tests_properties(8.125_moving_stops_exhausted_grounding_scan PROPERTIES TIMEOUT 90)
+set_tests_properties(8.117_moving_tries_another_landing_after_takeoff_refusal PROPERTIES TIMEOUT 90)
+set_tests_properties(8.125_moving_stops_exhausted_landing_scan PROPERTIES TIMEOUT 90)
 set_tests_properties(8.128_moving_stops_after_both_retraces_exhaust PROPERTIES TIMEOUT 90)
 set_tests_properties(8.137_moving_preserves_inputs_of_local_trunk_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.135_moving_retries_distant_trunk_input PROPERTIES TIMEOUT 90)

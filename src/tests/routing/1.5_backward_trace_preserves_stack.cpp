@@ -13,7 +13,7 @@ void case15()
     auto task = connection(mesh, driver, sink);
     for (int x = 9; x < sink.x; ++x)
         mesh.jump({x, 0}, {x + 1, 0}, corridor_dst,
-                  x + 1 == sink.x ? landing_node : corridor_dst);
+                  x + 1 == sink.x ? anchor_node : corridor_dst);
     const auto expected = mesh.line({driver, sink});
     mesh.finalize();
 

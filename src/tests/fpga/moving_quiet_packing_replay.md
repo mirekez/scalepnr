@@ -6,7 +6,7 @@ Run with CTest using the exact test name above.
 - Start from a retained, source-connected trunk.
 - Reach a Tile that has no packing resources.
 - Cross one physical jump to a Tile with both packing slots occupied.
-- Give that arrival a physical exit with a foreign-owned landing DST.
+- Give that arrival a physical exit with a foreign-owned anchor DST.
 - Exhaust the normal placement attempt.
 - Keep that owner's route and packing leases live.
 - Preserve any persistent SRC deadends learned by normal routing.
@@ -14,10 +14,10 @@ Run with CTest using the exact test name above.
 - Report the reason the root provides no placement positions.
 - Record the rejected positions and the live packing owners.
 - Render one image for the root and two for the rejected positions.
-- List the occupied landing DST in the decisions even though it was skipped.
+- List the occupied anchor DST in the decisions even though it was skipped.
 - Include the exact route binding that leases the occupied DST.
 - Count two Tile frames across the replayed trace.
-- The blocked landing must not introduce an additional frame.
+- The blocked anchor must not introduce an additional frame.
 - Preserve the source tree inventory for both the prefix and unfinished task.
 - Keep the original sink placement and its unfinished binding.
 - Leave no diagnostic scope or route lease behind.

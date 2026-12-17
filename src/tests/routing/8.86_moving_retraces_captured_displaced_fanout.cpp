@@ -117,7 +117,7 @@ Capture loadFabric(Mesh &mesh)
                          wire.from_node_type >> wire.from_node >> wire.to_node_type >> wire.to_node >>
                          wire.route_jump), "invalid captured sibling fragment");
             wire.type = static_cast<Wire::Type>(type);
-            wire.owns_landing = wire.jump >= 0;
+            wire.owns_anchor = wire.jump >= 0;
             capture.sibling_prefix.push_back(std::move(wire));
         }
         else if (shape)

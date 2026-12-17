@@ -6,7 +6,7 @@ Provide a free route at the original sink and a reachable replacement site.
 ## Fixture
 
 - Install the full path of the requesting net before making a transit cut.
-- Keep its protected Grounding in the next CB after the contested landing.
+- Keep its protected Landing in the next CB after the contested anchor.
 - Use two sibling branches on one driver and one independent transit owner.
 - Use the fixture's independent free feasibility control.
 - Register each route's real physical owners.
@@ -27,5 +27,5 @@ Provide a free route at the original sink and a reachable replacement site.
 
 ## History
 
-Separated the contested transit CB from the protected Grounding endpoint.
+Separated the contested transit CB from the protected Landing endpoint.
 The two entry points now verify their distinct placement policies.

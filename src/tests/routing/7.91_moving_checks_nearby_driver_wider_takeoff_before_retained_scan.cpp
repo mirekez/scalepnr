@@ -18,7 +18,7 @@ void case791()
     const auto retained = mesh.task(*request.net, *request.from, sibling);
     const auto trunk = mesh.line({driver, sibling_at});
     const auto expected = mesh.line({driver, {16, 10}, {17, 11}, {17, 17}, {11, 13}, sink});
-    // Supply independent Grounding entries that can exhaust the component check.
+    // Supply independent Landing entries that can exhaust the component check.
     for (int relay = 0; relay < 4; ++relay)
     {
         const Coord remote{11 + relay % 2, 11 + relay / 2};

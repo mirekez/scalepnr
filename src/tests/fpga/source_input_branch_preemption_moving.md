@@ -12,7 +12,7 @@ The retained tree reaches the shared Tile at (5,1).
 The transit binding occupies the outgoing SRC3537 toward (3,0).
 The movable cell can use the continuation of this hop to reach its mapped CE LOCAL.
 The transit owner can leave the same live arrival through SRC1504.
-That bypass lands at DST1505 in (5,2), with a free Grounding to LOCAL87.
+That bypass lands at DST1505 in (5,2), with a free Landing to LOCAL87.
 
 ## Execution
 

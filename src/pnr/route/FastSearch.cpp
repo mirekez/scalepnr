@@ -666,8 +666,8 @@ bool RouteOvershoot::rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to,
     // Called for the active allowance and the optional wider retry.
     if (!outside(tiles))
         return false;
-    if (wider_landing_seen && !*wider_landing_seen && !outside(held_route_overshoot_tiles))
-        *wider_landing_seen = true;
+    if (wider_anchor_seen && !*wider_anchor_seen && !outside(held_route_overshoot_tiles))
+        *wider_anchor_seen = true;
     return true;
 }
 // Keep resolved JUMPs within the root and hop bounds, plus the held endpoints when joining.
@@ -826,7 +826,7 @@ public:
     using Banks = std::array<__uint128_t *, 2>;
 
     // Get stable mask storage for the Tile's two banks.
-    // Called by fastSearch(), visitTypedGroundingPath() and markJointDstDeadend().
+    // Called by fastSearch(), visitTypedLandingPath() and markJointDstDeadend().
     Banks banks(Tile &tile)
     {
         auto &type = *tile.cb_type;
@@ -841,7 +841,7 @@ public:
     }
 
     // Visit an exact typed node once along a path or across a whole predecessor component.
-    // Called by fastSearch(), visitTypedGroundingPath() and markJointDstDeadend().
+    // Called by fastSearch(), visitTypedLandingPath() and markJointDstDeadend().
     template<bool ClearOnReturn = true, typename Visit>
     bool visit(const BackwardTerminalNode &node, const Banks &masks, Visit &&then)
     {
@@ -921,10 +921,10 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
         deadends.setBit(joint);
 }
 // Mark a reverse JOINT deadend after checking its remaining predecessor component.
-// Called by visitTypedGroundingPath(), TraceRouteBackward::next(), reverse RouteEndpoints and traceMovingConnection().
+// Called by visitTypedLandingPath(), TraceRouteBackward::next(), reverse RouteEndpoints and traceMovingConnection().
 
-static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
-                                    const TypedGroundingPath &path, RouteSearchBudget &budget,
+static bool visitTypedLandingPath(const TypedLandingSearch &search,
+                                    const TypedLandingPath &path, RouteSearchBudget &budget,
                                     RouteSearchBudget::ProbeTimer &timer,
                                     bool &reached_dst, TypedSearchNodes &active,
                                     const TypedSearchNodes::Banks &banks)
@@ -975,7 +975,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                 const auto remaining = bounds.find({previous.tile, previous.type, previous.node});
                 if (remaining != bounds.end() && remaining->second == std::numeric_limits<size_t>::max())
                     return false;
-                // Leave one fragment for Takeoff after reaching a Grounding DST.
+                // Leave one fragment for Takeoff after reaching a Landing DST.
                 if (path.size >= search.depth->fragments ||
                     (remaining != bounds.end() &&
                      remaining->second >= search.depth->fragments - path.size))
@@ -985,7 +985,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                     return false;
                 }
             }
-            return visitTypedGroundingPath(search, {previous, &path}, budget, timer,
+            return visitTypedLandingPath(search, {previous, &path}, budget, timer,
                                           found_dst, active, next_banks);
         });
     };
@@ -1002,7 +1002,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
             return false;
         return follow({current.tile, kind, id});
     };
-    // Check live Grounding for a marked JOINT when a free physical DST reaches it.
+    // Check live Landing for a marked JOINT when a free physical DST reaches it.
     // Called for each typed predecessor of the current node.
     const auto &pruned_deadends = physical_joints ? no_deadends : joint_deadends;
     if (search.forward ? CrossbarTraversal::visitSuccessors(crossbar, current.type, current.node, visit)
@@ -1042,17 +1042,17 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     search.exhausted(path);
     return false;
 }
-// Follow typed Grounding arcs with live leases and the caller's reverse dead-end policy.
-// Called by fastSearch() and recursively by visitTypedGroundingPath().
+// Follow typed Landing arcs with live leases and the caller's reverse dead-end policy.
+// Called by fastSearch() and recursively by visitTypedLandingPath().
 
-bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
+bool fastSearch(const TypedLandingSearch &search, const TypedLandingPath &path)
 {
     RouteSearchBudget budget{search.forward ? "fastSearchLocalForward" : "fastSearchLocalBackward"};
     RouteSearchBudget::enterSearch(&budget);
     bool reached_dst = false;
     RouteSearchBudget::ProbeTimer timer;
     TypedSearchNodes active;
-    const auto with_prefix = [&](const auto &self, const TypedGroundingPath &prefix,
+    const auto with_prefix = [&](const auto &self, const TypedLandingPath &prefix,
                                  absl::FunctionRef<bool()> next) -> bool
     {
         const auto with_node = [&]
@@ -1066,7 +1066,7 @@ bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     {
         return active.visit(path.node, banks, [&]
         {
-            return visitTypedGroundingPath(search, path, budget, timer, reached_dst, active, banks);
+            return visitTypedLandingPath(search, path, budget, timer, reached_dst, active, banks);
         });
     };
     const bool joined = path.parent ? with_prefix(with_prefix, *path.parent, start) : start();
@@ -1076,7 +1076,7 @@ bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     return !expired && joined;
 }
 // Start a typed search at a mapped LOCAL with the caller's endpoint depth and search timer.
-// Called by fastSearch(), RouteEndpoints::visitLocalEndpoint(), RouteEndpoints::TerminalSearch::run() and visitTypedGroundingEntries().
+// Called by fastSearch(), RouteEndpoints::visitLocalEndpoint(), RouteEndpoints::TerminalSearch::run() and visitTypedLandingEntries().
 
 // Enumerate direct and bridged departures, with an optional already-owned exact SRC.
 // Called by fastSearch(), visitReverseRoute() and RouteRepair's GAP searches.
@@ -1359,7 +1359,7 @@ bool isRoutableOutputLocal(const fpga::Tile &tile, int local)
 }
 
 // Visit every directed predecessor inside the Crossbar, stopping on acceptance.
-// Called by typed Grounding, reverse RouteEndpoints, Moving reachability and input support checks.
+// Called by typed Landing, reverse RouteEndpoints, Moving reachability and input support checks.
 // Each ordered predecessor carries a distinct typed node and has its own lease.
 bool CrossbarTraversal::predecessors(
     const CBType &cb, CBNodeNameType kind, int id,

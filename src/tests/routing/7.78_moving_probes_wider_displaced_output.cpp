@@ -29,21 +29,21 @@ static void checkDisplacedTakeoffIsTriedOnce()
     auto &source_tile = mesh.tile(driver);
     source_tile.tile_type->pin_map.output_nodes[source_tile.getNodeNum("LUT6", "O", 3)].setBit(alternate_local);
     source_tile.cb_type->local_output_nodes.setBit(alternate_local);
-    constexpr Coord wide_landing{1, 7};
-    mesh.jump(driver, wide_landing, alternate_local, landing_node, 1, true);
-    mesh.arc(wide_landing, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 190);
+    constexpr Coord wide_anchor{1, 7};
+    mesh.jump(driver, wide_anchor, alternate_local, anchor_node, 1, true);
+    mesh.arc(wide_anchor, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, 190);
 
-    // Give Grounding free alternatives that cannot reach either driver LOCAL.
-    constexpr int decoy_landing_base = 70, lane_base = 100, lanes = 15;
+    // Give Landing free alternatives that cannot reach either driver LOCAL.
+    constexpr int decoy_anchor_base = 70, lane_base = 100, lanes = 15;
     mesh.arc(sink, CB_NODE_JOINT, 61, CB_NODE_JOINT, 62);
     mesh.arc(sink, CB_NODE_JOINT, 62, CB_NODE_JOINT, 63);
     mesh.arc(sink, CB_NODE_JOINT, 63, CB_NODE_LOCAL, input_local);
     for (int row = 1; row <= 5; ++row)
     {
         const Coord approach{7, row};
-        const int landing = decoy_landing_base + row;
-        const auto exit = mesh.jump(approach, sink, lane_base, landing, 1);
-        mesh.arc(sink, CB_NODE_DST, landing, CB_NODE_JOINT, 61);
+        const int anchor = decoy_anchor_base + row;
+        const auto exit = mesh.jump(approach, sink, lane_base, anchor, 1);
+        mesh.arc(sink, CB_NODE_DST, anchor, CB_NODE_JOINT, 61);
         for (int lane = 0; lane < lanes; ++lane)
         {
             mesh.arc(approach, CB_NODE_DST, lane_base + lane, CB_NODE_SRC, exit.jump);
@@ -60,7 +60,7 @@ static void checkDisplacedTakeoffIsTriedOnce()
 
     for (int joint = 300; joint < 2500; ++joint)
     {
-        mesh.arc(sink, CB_NODE_DST, decoy_landing_base + 1, CB_NODE_JOINT, joint);
+        mesh.arc(sink, CB_NODE_DST, decoy_anchor_base + 1, CB_NODE_JOINT, joint);
         mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
     }
     mesh.finalize();

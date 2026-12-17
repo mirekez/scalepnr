@@ -17,7 +17,7 @@ Captured deadline-region free completion.
 - Require one complete driver-to-sink route.
 - Its endpoint identities must match the original request.
 - Audit all occupied nodes against registered route owners.
-- Requester teardown must preserve the foreign landing lease.
+- Requester teardown must preserve the foreign anchor lease.
 - Remove the foreign fixture route only after that check.
 
 History:

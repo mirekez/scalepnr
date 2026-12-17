@@ -161,7 +161,7 @@ inline bool fanoutMayReuseExactLocal(bool maps_to_target,
 }
 
 // Requeue an atomically removed source tree as one Generic seed followed by Fanout siblings, preserving this ordering across all nets from the source port.
-// Called by enqueueInvalidatedSourceTreeTasks(), with calls in grounding_preemption.cpp.
+// Called by enqueueInvalidatedSourceTreeTasks(), with calls in landing_preemption.cpp.
 // Each displaced task must be classified and enqueued with its endpoint identity intact.
 template <typename Task, typename Enqueue>
 size_t enqueuePreemptedSourceTasks(std::vector<Task> &source_tasks,

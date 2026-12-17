@@ -15,7 +15,7 @@ void case872()
     auto request = connection(mesh, driver, sink);
     const auto expected = mesh.line({driver, arrival, inside, merge, sink});
     constexpr int outside_input = 40, outside_merge = 41;
-    mesh.jump(arrival, outside, landing_node, outside_input);
+    mesh.jump(arrival, outside, anchor_node, outside_input);
     mesh.jump(outside, merge, outside_input, outside_merge);
     mesh.arc(merge, CB_NODE_DST, outside_merge, CB_NODE_SRC, expected[4].jump);
     mesh.finalize();

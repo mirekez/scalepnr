@@ -42,7 +42,7 @@ void checkOpenPlacement()
     const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     require(complete, reason);
     require(work(Engine::moving_destination) - before <= pnr::route_detail::full_search_states_per_hop + 40,
-            "the placement scan spent more than one landing's allowance before trying the usable Takeoff");
+            "the placement scan spent more than one anchor's allowance before trying the usable Takeoff");
     require(driver.coord == source && sink.coord == selected && router.routeTaskIsComplete(task),
             "the placement scan missed the sink reached by the later Takeoff");
     const auto scan = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
@@ -56,7 +56,7 @@ void checkOpenPlacement()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Try a later Takeoff after the first open-placement landing enters an unplaceable corridor.
+// Try a later Takeoff after the first open-placement anchor enters an unplaceable corridor.
 // Called by case750() before the fixed sink control.
 // Two distinct lanes at each hop exercise many routes across the same sequence of Tiles.
 
@@ -95,9 +95,9 @@ void checkFixedPlacement()
     const bool complete = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(complete, reason);
-    constexpr auto landing_allowance = pnr::route_detail::full_search_states_per_hop;
-    require(expanded <= landing_allowance + landing_allowance / 4,
-            "fixed sink retrace exhausted the allowance before trying another landing");
+    constexpr auto anchor_allowance = pnr::route_detail::full_search_states_per_hop;
+    require(expanded <= anchor_allowance + anchor_allowance / 4,
+            "fixed sink retrace exhausted the allowance before trying another anchor");
     require(driver.coord == source && sink.coord == selected && router.routeTaskIsComplete(task),
             "fixed sink retrace missed the selected placement");
     expectPath(mesh.route(task), expected);
@@ -107,7 +107,7 @@ void checkFixedPlacement()
 // Called by case750() after the open placement control.
 // Each decoy Tile has four distinct physical lanes before an unrelated LOCAL.
 
-void checkExhaustedLandingDoesNotDeepen()
+void checkExhaustedAnchorDoesNotDeepen()
 {
     using namespace fpga;
     Mesh mesh;
@@ -142,15 +142,15 @@ void checkExhaustedLandingDoesNotDeepen()
     require(complete, reason);
     constexpr auto allowance = pnr::route_detail::full_search_states_per_hop;
     require(expanded >= allowance && expanded < 2 * allowance,
-            "the spent Takeoff landing reopened at a deeper pass before the second output LOCAL");
+            "the spent Takeoff anchor reopened at a deeper pass before the second output LOCAL");
     require(driver.coord == source && sink.coord == selected && router.routeTaskIsComplete(task),
             "the second output LOCAL did not reach the packable sink");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Advance to a second output LOCAL after the first one's only landing spends its allowance.
+// Advance to a second output LOCAL after the first one's only anchor spends its allowance.
 // Called by case750() after the fixed sink retrace control.
-// Six distinct JUMP lanes reach the first depth boundary before spending the landing's allowance.
+// Six distinct JUMP lanes reach the first depth boundary before spending the anchor's allowance.
 
 } // namespace
 
@@ -158,9 +158,9 @@ void case750()
 {
     checkOpenPlacement();
     checkFixedPlacement();
-    checkExhaustedLandingDoesNotDeepen();
+    checkExhaustedAnchorDoesNotDeepen();
 }
-// Bound the work spent on a first landing during open placement and fixed sink routing.
+// Bound the work spent on a first anchor during open placement and fixed sink routing.
 // Called by runRoutingEngineRegression() for 7.50_moving_placement_tries_later_takeoff.
 
 } // namespace routing_engines

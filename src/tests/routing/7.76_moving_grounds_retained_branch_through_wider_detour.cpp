@@ -23,10 +23,10 @@ void checkWiderRetainedReturn(Coord sink, std::initializer_list<Coord> suffix)
     Coord from = anchor;
     for (const Coord to : suffix)
     {
-        expected.push_back(mesh.jump(from, to, landing_node));
+        expected.push_back(mesh.jump(from, to, anchor_node));
         from = to;
     }
-    mesh.ground(expected, sink, landing_node);
+    mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
     mesh.store(trunk_task, trunk);
 
@@ -35,14 +35,14 @@ void checkWiderRetainedReturn(Coord sink, std::initializer_list<Coord> suffix)
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     require(traceMovingConnection(router, request, true,
                     MovingForwardProbe::before_endpoint_relocation),
-            "the wider Grounding pass missed the free retained branch");
+            "the wider Landing pass missed the free retained branch");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(trunk_task), trunk);
     require(router.route_stats.preempt_success == 0,
             "the free retained branch displaced an existing owner");
     mesh.audit();
 }
-// Connect a retained branch through the only free wider Grounding path.
+// Connect a retained branch through the only free wider Landing path.
 // Called by case776() for five- and six-JUMP returns from a nearby branch.
 // Each consecutive pair of Crossbars needs its own physical JUMP.
 

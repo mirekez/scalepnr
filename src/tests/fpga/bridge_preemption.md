@@ -18,7 +18,7 @@ Checks
 - Keep a shared JOINT busy while its independent owner remains.
 - Verify the cut preview includes the DST in the removed Tile.
 - Keep the preceding Tile's Takeoff and its outgoing SRC.
-- Record the landing as unrouted when the corresponding DST is freed.
+- Record the anchor as unrouted when the corresponding DST is freed.
 - Lease the replacement's terminal pin along with its CB LOCAL.
 - Confirm the old transit SRC and its owner disappear after the cut.
 - Confirm the replacement does not restore the removed tail.

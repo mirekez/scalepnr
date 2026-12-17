@@ -1,4 +1,4 @@
-# Incremental packing of a constant-fed enable behind existing Grounding
+# Incremental packing of a constant-fed enable behind existing Landing
 
 `incremental_constant_packing.cpp` reproduces example 1's run-4 constant
 routing failure. All routing node names are abstract; none are imported
@@ -13,7 +13,7 @@ alternatives and fourteen-occupied/two-free split are preserved.
 ## Existing route and new input
 
 An earlier run has packed a fixed, completed LUT and installed a complete,
-registered Grounding route on a preserved ordinary net:
+registered Landing route on a preserved ordinary net:
 
 ```
 arrival_244 -> junction_63 -> junction_48 -> input_105
@@ -38,12 +38,12 @@ it with an ordinary signal would incorrectly test the previous fix instead.
 `enable_40` is free, but its only LOCAL/JOINT predecessor is occupied
 `junction_63`. The test checks that topology explicitly. All sixteen ordinary
 DST paths also require the same JOINT; the two free arrivals cannot bypass it.
-The old owner is verified as Grounding, not preemptible transit.
+The old owner is verified as Landing, not preemptible transit.
 
 ## Tests and controls
 
 - `fpga.incremental_constant_snapshot` validates the fixture, resolved jumps,
-  production Takeoff/Grounding topology, occupancy split, ownership, and audits.
+  production Takeoff/Landing topology, occupancy split, ownership, and audits.
 - A free-path control routes the old LUT through its alternate arrival. With
   the contested JOINT free, both strict and relaxed previews and exact packing
   must accept the same register. This control has three free original arrivals
@@ -68,7 +68,7 @@ return position 0 instead of rejecting the blocked constant path, so
 `fpga.incremental_constant_packing` fails with:
 
 ```
-incremental packing accepted constant-fed CE behind a foreign Grounding JOINT
+incremental packing accepted constant-fed CE behind a foreign Landing JOINT
 ```
 
 The test is neither disabled nor marked `WILL_FAIL`.
@@ -94,4 +94,4 @@ requested polarity through an available path.
 This checks current path availability; it does not add path leases during
 previews or reserve optional constant branches. Existing endpoint reservation
 behavior is unchanged. The existing general packing and incremental
-ordinary-Grounding regressions still pass.
+ordinary-Landing regressions still pass.

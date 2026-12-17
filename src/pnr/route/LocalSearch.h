@@ -21,7 +21,7 @@ struct LocalEndpointNode
 };
 
 // Find a path from an existing LOCAL, JOINT or DST to an input through free LOCALs and JOINTs.
-// Called by appendLocalGrounding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
+// Called by appendLocalLanding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
 std::vector<LocalEndpointNode> localSearch(
     const fpga::Tile &tile, fpga::CBNodeNameType root_type, const NodeMask &roots,
     const NodeMask &pins, absl::FunctionRef<bool(const LocalEndpointNode &)> available,
@@ -80,10 +80,10 @@ bool isRoutableOutputLocal(const fpga::Tile &tile, int local);
 // Called by RouteEndpoints::TerminalSearch::tried_compact_path(), RouteEndpoints::visitBackwardTerminals(),
 // RouteDesign::failRouting(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // reverseFastSearchToAnchor(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
-// groundFromSiblingLanding(), groundingPreemptionPath(), printMovingTerminalAlternatives(),
-// routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkGrounding(), with calls in
+// groundFromSiblingAnchor(), landingPreemptionPath(), printMovingTerminalAlternatives(),
+// routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkLanding(), with calls in
 // backwards_resolve.cpp, cb_sharing_test.cpp, docking_test.cpp, incremental_constant_packing.cpp,
-// incremental_grounding_packing.cpp and source_input_frontier.cpp.
+// incremental_landing_packing.cpp and source_input_frontier.cpp.
 const std::vector<fpga::CBType::TerminalEntry> &
 localSearchEntries(fpga::CBType &type, int local);
 
@@ -93,7 +93,7 @@ std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst);
 
 // Check both JOINTs against the mask of unavailable resources.
 // Called by RouteDesign::sinkMoving(), canUseLocalInput(), reverseFastSearchToAnchor(),
-// groundFromSiblingLanding(), leaseLocalOutput() and targetPinsMayHaveUnreservedEntry(), with calls in
+// groundFromSiblingAnchor(), leaseLocalOutput() and targetPinsMayHaveUnreservedEntry(), with calls in
 // packing_test.cpp.
 inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
                                               const NodeMask &reserved)
@@ -105,7 +105,7 @@ inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
 // Called by RouteEndpoints::visitBackwardTerminals(), RouteDesign::sinkMoving(),
 // dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
 // logBackwardJoinState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.
+// traceMovingConnection() and visitTrunkLanding(), with calls in 7.1_moving_destination_find_place.cpp.
 bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
                       LocalPath path, bool reuse_dst = false);
 
@@ -131,6 +131,6 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
 
 // Test whether an intermediate LOCAL has a directed arc to the input.
 // Called by targetPinsMayHaveUnreservedEntry() and reverseFastSearchToAnchor().
-bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin);
+bool hasLocalLandingPredecessor(const fpga::CBType &type, int pin);
 
 } // namespace pnr

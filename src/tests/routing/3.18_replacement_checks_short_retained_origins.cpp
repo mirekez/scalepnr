@@ -27,7 +27,7 @@ void checkRetainedReplacement(bool short_bypass)
                    mesh.jump(prefix, earlier, prefix_dst, earlier_dst),
                    mesh.jump(earlier, cut, earlier_dst, cut_dst),
                    mesh.jump(cut, request_arrival, cut_dst),
-                   mesh.jump(request_arrival, owner_sink, landing_node, finish)};
+                   mesh.jump(request_arrival, owner_sink, anchor_node, finish)};
     mesh.ground(original, owner_sink, finish);
     Route bypass{original[0], original[1], original[2]};
     if (short_bypass)
@@ -35,17 +35,17 @@ void checkRetainedReplacement(bool short_bypass)
         bypass.push_back(mesh.jump(earlier, owner_sink, earlier_dst, finish));
         mesh.jump(cut, {8, 4}, cut_dst);
         for (int x = 8; x > 3; --x)
-            mesh.jump({x, 4}, {x - 1, 4}, landing_node);
+            mesh.jump({x, 4}, {x - 1, 4}, anchor_node);
         for (int lane = 0; lane < lanes; ++lane)
         {
-            mesh.jump({3, 4}, {3, 5}, landing_node, first_lane_dst + lane, lane);
+            mesh.jump({3, 4}, {3, 5}, anchor_node, first_lane_dst + lane, lane);
             for (int y = 5; y < 9; ++y)
                 for (int arrival = 0; arrival < lanes; ++arrival)
                     mesh.jump({3, y}, {3, y + 1}, first_lane_dst + arrival,
                               first_lane_dst + lane, lane);
             mesh.jump({3, 9}, {2, 8}, first_lane_dst + lane);
         }
-        mesh.jump({2, 8}, owner_sink, landing_node, finish);
+        mesh.jump({2, 8}, owner_sink, anchor_node, finish);
     }
     else
     {
@@ -59,8 +59,8 @@ void checkRetainedReplacement(bool short_bypass)
             Coord{5, 4}, Coord{4, 4}, Coord{3, 4}, Coord{3, 5}, Coord{3, 6},
             Coord{3, 7}, Coord{3, 8}, Coord{3, 9}, owner_sink};
         for (size_t i = 1; i < detour.size(); ++i)
-            bypass.push_back(mesh.jump(detour[i - 1], detour[i], i == 1 ? cut_dst : landing_node,
-                                       i + 1 == detour.size() ? finish : landing_node));
+            bypass.push_back(mesh.jump(detour[i - 1], detour[i], i == 1 ? cut_dst : anchor_node,
+                                       i + 1 == detour.size() ? finish : anchor_node));
     }
     mesh.ground(bypass, owner_sink, finish);
     mesh.store(victim, original);

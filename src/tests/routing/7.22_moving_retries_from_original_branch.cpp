@@ -27,16 +27,16 @@ void case722()
     const auto other_input = mesh.task(control_net, input_driver, sink, "I1");
 
     const auto trunk_route = mesh.line({source, fork, trunk_sink});
-    const auto rejected_jump = mesh.jump(fork, rejected, landing_node, landing_node, 1);
-    Route rejected_grounding{rejected_jump};
-    mesh.ground(rejected_grounding, rejected, landing_node);
-    const auto detour_jump = mesh.jump(rejected, detour, landing_node, landing_node, 1);
-    Route detour_grounding{detour_jump};
-    mesh.ground(detour_grounding, detour, landing_node);
+    const auto rejected_jump = mesh.jump(fork, rejected, anchor_node, anchor_node, 1);
+    Route rejected_landing{rejected_jump};
+    mesh.ground(rejected_landing, rejected, anchor_node);
+    const auto detour_jump = mesh.jump(rejected, detour, anchor_node, anchor_node, 1);
+    Route detour_landing{detour_jump};
+    mesh.ground(detour_landing, detour, anchor_node);
 
-    const auto direct_jump = mesh.jump(fork, selected, landing_node, landing_node, 2);
+    const auto direct_jump = mesh.jump(fork, selected, anchor_node, anchor_node, 2);
     Route expected_trigger{trunk_route[0], trunk_route[1], direct_jump};
-    mesh.ground(expected_trigger, selected, landing_node);
+    mesh.ground(expected_trigger, selected, anchor_node);
     Route expected_input{mesh.pin(control, output_local, true),
                          mesh.jump(control, selected, output_local, 48, 1, true)};
     mesh.ground(expected_input, selected, 48, secondary_local);
@@ -51,17 +51,17 @@ void case722()
     router.moving_stage = true;
     std::string reason;
     require(router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason), reason);
-    require(sink.coord == selected, "rejected Grounding became the next branch point");
+    require(sink.coord == selected, "rejected Landing became the next branch point");
     expectPath(mesh.route(trigger), expected_trigger);
     expectPath(mesh.route(other_input), expected_input);
     expectPath(mesh.route(trunk), trunk_route);
     require(!mesh.tile(fork).cb.src_busy.nodes.testBit(rejected_jump.jump) &&
-            !mesh.tile(rejected).cb.dst_busy.nodes.testBit(landing_node) &&
+            !mesh.tile(rejected).cb.dst_busy.nodes.testBit(anchor_node) &&
             !mesh.tile(rejected).isPinNodeLeased(input_local),
             "the rejected trigger left its private leases behind");
     mesh.audit();
 }
-// Try the original branch after a destination's published Grounding fails its other input.
+// Try the original branch after a destination's published Landing fails its other input.
 // Called by runRoutingEngineRegression() for 7.22_moving_retries_from_original_branch.
 
 } // namespace routing_engines

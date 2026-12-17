@@ -114,7 +114,7 @@ void destination_input_preemption_regression(int mode) {
     for(int lane=0;lane<lanes;++lane) {
       const int n=base+lane;
       // Preserve existing control/output jumps and do not recreate the
-      // removed direct terminal from the contested landing itself.
+      // removed direct terminal from the contested anchor itself.
       if(saturated && (n==1905 || !f.tile(good).cb_type->dst_by_src[n].empty()))continue;
       if(saturated)f.edge(good,layers.front(),1905,n,n);
       for(size_t k=0;k+1<layers.size();++k)f.edge(layers[k],layers[k+1],n,n,n);
@@ -210,7 +210,7 @@ void destination_input_preemption_regression(int mode) {
             "enclosing move did not retain the failed independent input");
     require(!complete(*other,sink),"disconnected input acquired a complete route");
     require(r.route_stats.preempt_success == 0 && complete(*victim,vs),
-            "Takeoff cut the transit owner without a path from its landing to the input LOCAL");
+            "Takeoff cut the transit owner without a path from its anchor to the input LOCAL");
     f.auditAll();return;
   }
   require(moved && sink->tile.peer==&f.tile(repeated?C{3,15}:good),"destination proof rejected a routable independent input: "+reason);
@@ -233,9 +233,9 @@ void destination_input_preemption_regression(int mode) {
                         wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
                             wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
                     return wire.from == old && wire.to == vb && src == 3004 &&
-                           fpga::routeLandingDst(wire) == 3003;
+                           fpga::routeAnchorDst(wire) == 3003;
                 }),
-            "the bypass did not preserve the transit Takeoff and exact Grounding");
+            "the bypass did not preserve the transit Takeoff and exact Landing");
   }
   require(tight->tile.peer==&f.tile(old) && reg->tile.peer==&f.tile(launch) &&
       sibling->tile.peer==&f.tile(branch) && out->tile.peer==&f.tile(load),"Moving changed a stationary endpoint");
@@ -243,4 +243,4 @@ void destination_input_preemption_regression(int mode) {
   f.auditAll();
 }
 // Check a complete transit replacement and report a disconnected input to an enclosing move.
-// Called by grounding_preemption's destination input preemption cases and their controls.
+// Called by landing_preemption's destination input preemption cases and their controls.

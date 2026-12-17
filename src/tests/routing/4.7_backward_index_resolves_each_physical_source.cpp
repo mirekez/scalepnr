@@ -51,11 +51,11 @@ void case47()
         {second_target.x, second_target.y, second_dst}, true);
     require(incoming && incoming->size() == 1 && incoming->front().tile == &second_departure &&
                 incoming->front().src == jump.jump,
-            "the shared backward index omitted the second physical landing");
-    const auto wrong_landing = pnr::resolveBackwardSources(index,
+            "the shared backward index omitted the second physical anchor");
+    const auto wrong_anchor = pnr::resolveBackwardSources(index,
         {second_target.x, second_target.y, first_dst}, true);
-    require(!wrong_landing || wrong_landing->empty(),
-            "the shared backward index copied an invalid first-subtype landing");
+    require(!wrong_anchor || wrong_anchor->empty(),
+            "the shared backward index copied an invalid first-subtype anchor");
 }
 // Check that loading removes same-Crossbar destinations and resolves the two external subtypes.
 // Called by runRoutingEngineRegression() for 4.7_backward_index_resolves_each_physical_source.

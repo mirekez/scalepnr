@@ -32,11 +32,11 @@ void case733()
     constexpr int other_arrival = 33;
     for (const auto anchor : {fork, second_fork, stable})
     {
-        mesh.jump(anchor, corridor.front(), landing_node);
-        mesh.jump(anchor, corridor.front(), landing_node, other_arrival, 1);
+        mesh.jump(anchor, corridor.front(), anchor_node);
+        mesh.jump(anchor, corridor.front(), anchor_node, other_arrival, 1);
     }
     for (size_t i = 1; i < corridor.size(); ++i)
-        for (int dst : {landing_node, other_arrival})
+        for (int dst : {anchor_node, other_arrival})
         {
             mesh.jump(corridor[i - 1], corridor[i], dst);
             mesh.jump(corridor[i - 1], corridor[i], dst, other_arrival, 1);

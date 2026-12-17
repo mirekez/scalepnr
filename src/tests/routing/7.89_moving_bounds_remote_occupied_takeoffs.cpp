@@ -40,8 +40,8 @@ void checkRemoteOccupiedTakeoffWork(bool reconnecting_moved_output)
         Route original{mesh.pin(owner_driver, output_local, true),
                        mesh.jump(owner_driver, driver, output_local, owner_entry, 7, true),
                        mesh.jump(driver, first_arrival, owner_entry, arrival, lane),
-                       mesh.jump(first_arrival, owner_sink, arrival, landing_node, 7)};
-        mesh.ground(original, owner_sink, landing_node);
+                       mesh.jump(first_arrival, owner_sink, arrival, anchor_node, 7)};
+        mesh.ground(original, owner_sink, anchor_node);
         mesh.store(task, original);
         incumbents.emplace_back(std::move(task), std::move(original));
         for (int continuation = 0; continuation < detour_lanes; ++continuation)

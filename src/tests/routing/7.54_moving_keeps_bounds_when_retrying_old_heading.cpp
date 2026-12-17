@@ -21,7 +21,7 @@ void case754()
 
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
-        if (tile.coord != sink || (dst != landing_node && dst != overshoot_arrival))
+        if (tile.coord != sink || (dst != anchor_node && dst != overshoot_arrival))
             return false;
         if (dst == overshoot_arrival)
             terminal = overshoot_terminal;

@@ -6,7 +6,7 @@ namespace routing_engines
 void case726()
 {
     Mesh mesh;
-    const Coord source{1, 4}, landing{3, 4}, relay{6, 4}, sink{8, 4}, completed_sink{1, 6};
+    const Coord source{1, 4}, anchor{3, 4}, relay{6, 4}, sink{8, 4}, completed_sink{1, 6};
     auto &driver = mesh.cell(source, "fixed_driver", {{"O", true}});
     auto &stable = mesh.cell(completed_sink, "stable_sink", {{"I0", false}});
     auto &target = mesh.cell(sink, "pending_sink", {{"I0", false}});
@@ -19,7 +19,7 @@ void case726()
     task.fanout = true;
 
     const auto retained = mesh.line({source, completed_sink}, output_local, input_local, 1);
-    const auto expected = mesh.line({source, landing, relay, sink});
+    const auto expected = mesh.line({source, anchor, relay, sink});
     mesh.store(seed, retained);
     const auto victim = occupyJump(mesh, expected[1]);
     mesh.finalize();

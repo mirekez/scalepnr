@@ -7,7 +7,7 @@ Fixture
 - Leave no physical path to the retained terminal.
 - Install numeric route fragments with registered ownership.
 - Keep the original Takeoff and the routed sink-side fragment.
-- Cut the departure Tile and the Tile at its landing.
+- Cut the departure Tile and the Tile at its anchor.
 - Use a foreign transit to occupy the removed route segment.
 - Preserve the original input LOCAL and bindings.
 
@@ -18,7 +18,7 @@ Checks
 - Run the production gap repair.
 - Require repair to reject the unavailable replacement.
 - Check that rejected repair leaves the retained fragments unchanged.
-- Keep the foreign Grounding unchanged.
+- Keep the foreign Landing unchanged.
 - Compare the foreign binding before and after each attempt.
 - Audit every live node lease and registration.
 - Keep connectivity independent of annotation strings.

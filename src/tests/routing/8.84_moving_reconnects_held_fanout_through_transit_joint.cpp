@@ -26,8 +26,8 @@ static void checkHeldFanoutTransitJoint(bool has_detour)
     driver.cb_type->local_output_nodes.setBit(other_output);
     driver.cb_type->local_output_nodes.setBit(partial_output);
     const Route partial{mesh.pin(source, partial_output, true),
-        mesh.jump(source, {5, 4}, partial_output, landing_node, 0, true),
-        mesh.jump({5, 4}, {8, 3}, landing_node)};
+        mesh.jump(source, {5, 4}, partial_output, anchor_node, 0, true),
+        mesh.jump({5, 4}, {8, 3}, anchor_node)};
 
     const auto owner = connection(mesh, owner_source, owner_sink);
     const auto owner_takeoff = mesh.jump(owner_source, departure, output_local, owner_arrival, 0, true);
@@ -35,27 +35,27 @@ static void checkHeldFanoutTransitJoint(bool has_detour)
     const auto contested = mesh.jump(sink, rejoin, sink_arrival, rejoin_arrival, 0, false, joint);
     const auto tail = mesh.jump(rejoin, owner_sink, rejoin_arrival);
     Route original{mesh.pin(owner_source, output_local, true), owner_takeoff, owner_ingress, contested, tail};
-    mesh.ground(original, owner_sink, landing_node);
+    mesh.ground(original, owner_sink, anchor_node);
     Route detour{original[0], owner_takeoff, owner_ingress};
     if (has_detour)
     {
         detour.push_back(mesh.jump(sink, {23, 7}, sink_arrival));
-        detour.push_back(mesh.jump({23, 7}, rejoin, landing_node, rejoin_arrival));
+        detour.push_back(mesh.jump({23, 7}, rejoin, anchor_node, rejoin_arrival));
         detour.push_back(tail);
-        mesh.ground(detour, owner_sink, landing_node);
+        mesh.ground(detour, owner_sink, anchor_node);
     }
 
     Route expected{mesh.pin(source, other_output, true),
-        mesh.jump(source, {7, 8}, other_output, landing_node, 0, true),
-        mesh.jump({7, 8}, {12, 7}, landing_node),
-        mesh.jump({12, 7}, {17, 6}, landing_node),
-        mesh.jump({17, 6}, departure, landing_node),
-        mesh.jump(departure, sink, landing_node, requester_arrival, 1)};
+        mesh.jump(source, {7, 8}, other_output, anchor_node, 0, true),
+        mesh.jump({7, 8}, {12, 7}, anchor_node),
+        mesh.jump({12, 7}, {17, 6}, anchor_node),
+        mesh.jump({17, 6}, departure, anchor_node),
+        mesh.jump(departure, sink, anchor_node, requester_arrival, 1)};
     mesh.ground(expected, sink, requester_arrival, input_local, joint);
     mesh.finalize();
     mesh.store(stable, sibling_path);
     mesh.store(request, partial);
-    mesh.tile({8, 3}).cb.dst_busy.nodes.setBit(landing_node);
+    mesh.tile({8, 3}).cb.dst_busy.nodes.setBit(anchor_node);
     mesh.store(owner, original);
 
     auto &router = mesh.router;
@@ -65,7 +65,7 @@ static void checkHeldFanoutTransitJoint(bool has_detour)
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, stable, false);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const bool complete = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
-    require(complete == has_detour, has_detour ? "the held Fanout missed its occupied Grounding JOINT"
+    require(complete == has_detour, has_detour ? "the held Fanout missed its occupied Landing JOINT"
                                              : "the held Fanout took a JOINT without a replacement");
     require(active.finish(complete) == complete, "the held Fanout left an incomplete replacement");
     require(request.from->coord == source && request.to->coord == sink, "a held endpoint was moved");
@@ -77,7 +77,7 @@ static void checkHeldFanoutTransitJoint(bool has_detour)
         expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Prove a held Fanout through a single Grounding JOINT while preserving the incumbent's tail.
+// Prove a held Fanout through a single Landing JOINT while preserving the incumbent's tail.
 // Called by case884() with connected and disconnected incumbent detours.
 
 void case884()

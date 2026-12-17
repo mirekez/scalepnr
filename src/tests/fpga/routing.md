@@ -14,7 +14,7 @@ A failed attempt must release only its own newly acquired leases.
 Unrelated occupied resources must remain unchanged.
 Repeated attempts must not inherit a rejected placement decision.
 An unrouted Tile releases all of its CB leases for the affected route.
-A preceding Tile retains its SRC and describes the now-unleased landing.
+A preceding Tile retains its SRC and describes the now-unleased anchor.
 
 Directional contract:
 Forward routing reads SRC deadends.

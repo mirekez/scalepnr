@@ -26,11 +26,11 @@ static void checkThreeJumpReturn(bool remote_branch)
                                      : mesh.line({driver, retained, sibling});
 
     Route branch{trunk[0], trunk[1],
-                 mesh.jump(retained, relay, landing_node, relay_arrival, 1),
+                 mesh.jump(retained, relay, anchor_node, relay_arrival, 1),
                  mesh.jump(relay, approach, bridge, last_approach, 2, true),
                  mesh.jump(approach, sink, last_approach)};
     mesh.arc(relay, CB_NODE_DST, relay_arrival, CB_NODE_LOCAL, bridge);
-    mesh.ground(branch, sink, landing_node);
+    mesh.ground(branch, sink, anchor_node);
     mesh.finalize();
     mesh.store(stable, trunk);
 
@@ -42,7 +42,7 @@ static void checkThreeJumpReturn(bool remote_branch)
             "the held input could not reconnect through its sibling");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
-        return event.contains("phase=nearby_retained_grounding") && event.contains("success=true");
+        return event.contains("phase=nearby_retained_landing") && event.contains("success=true");
     }), "the short retained probe missed a free three-JUMP return");
     expectPath(mesh.route(stable), trunk);
     expectPath(mesh.route(request), branch);

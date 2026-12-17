@@ -4,7 +4,7 @@ Check that Moving repairs a fixed sink's retained gap in place.
 
 Fixture
 
-- Install a routed Takeoff, transit chain, and Grounding.
+- Install a routed Takeoff, transit chain, and Landing.
 - Cut a transit Tile and retain the sink-side route fragment.
 - Run a Fanout attempt with an expired deadline before Moving starts.
 - Vary whether a foreign transit owns the required DST in the sink CB.
@@ -18,7 +18,7 @@ Checks
 - Try a free alternate before cutting a foreign transit.
 - Keep protected and preemption-disabled controls blocked.
 - Repair the victim through SRC20 and DST18 during the Moving call.
-- Preserve its original Takeoff and Grounding with no queued restart.
+- Preserve its original Takeoff and Landing with no queued restart.
 - Exercise direct wire routing and Moving batch dispatch.
 - On failure retain the source-connected prefix.
 - Reject any attempt to cut an occupied upstream SRC.

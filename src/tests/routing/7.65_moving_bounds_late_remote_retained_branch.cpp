@@ -26,14 +26,14 @@ void case765()
     const auto close_task = mesh.task(*request.net, *request.from, close);
     const auto close_path = mesh.line({source, nearby_sibling});
     const auto expected = mesh.line({source, new_sink});
-    mesh.jump({24, 4}, old_sink, output_local, landing_node, 5, true);
-    mesh.arc(old_sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.jump({24, 4}, old_sink, output_local, anchor_node, 5, true);
+    mesh.arc(old_sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
 
     constexpr Coord entrance{5, remote_sibling.y}, corridor_end{18, remote_sibling.y};
     for (int lane = 0; lane < 9; ++lane)
     {
         const int arrival = first_lane + lane;
-        mesh.jump(remote_sibling, entrance, landing_node, arrival, lane);
+        mesh.jump(remote_sibling, entrance, anchor_node, arrival, lane);
         mesh.jump(entrance, {6, remote_sibling.y}, arrival, track_a);
         mesh.jump(entrance, {6, remote_sibling.y}, arrival, track_b, 1);
     }

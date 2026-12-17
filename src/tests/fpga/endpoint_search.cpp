@@ -508,11 +508,11 @@ void endpoint_finds_one_random_free_path(unsigned seed) {
   pnr::BackwardResolveIndex backward_index =
       pnr::buildBackwardResolveIndex(fpga::Device::current(), target, 5);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5,
+      pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5,
                          false, {}, &backward_index);
   require(
       result.success,
-      "fastSearchToGroundingAnchor did not find the deliberately freed corridor for seed " +
+      "fastSearchToLandingAnchor did not find the deliberately freed corridor for seed " +
           std::to_string(seed) + " source=(" + std::to_string(source.x) + "," +
           std::to_string(source.y) + ")" + " target=(" +
           std::to_string(target.x) + "," + std::to_string(target.y) + ")" +
@@ -521,20 +521,20 @@ void endpoint_finds_one_random_free_path(unsigned seed) {
           " bpop=" + std::to_string(result.backward_pop_count) +
           " bpush=" + std::to_string(result.backward_push_count));
   require(result.fragments.size() >= 2,
-          "fastSearchToGroundingAnchor returned an incomplete route suffix");
+          "fastSearchToLandingAnchor returned an incomplete route suffix");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-          "fastSearchToGroundingAnchor did not finish at a tile pin");
+          "fastSearchToLandingAnchor did not finish at a tile pin");
   require(result.fragments.back().local == 20,
-          "fastSearchToGroundingAnchor finished at the wrong local input");
+          "fastSearchToLandingAnchor finished at the wrong local input");
 
   for (const fpga::Wire &fragment : result.fragments) {
     if (fragment.type != fpga::Wire::WIRE_CROSSBAR || fragment.jump < 0) {
       continue;
     }
     require(free_tiles.contains({fragment.from.x, fragment.from.y}),
-            "fastSearchToGroundingAnchor used a blocked source-side tile");
+            "fastSearchToLandingAnchor used a blocked source-side tile");
     require(free_tiles.contains({fragment.to.x, fragment.to.y}),
-            "fastSearchToGroundingAnchor used a blocked destination-side tile");
+            "fastSearchToLandingAnchor used a blocked destination-side tile");
   }
 }
 
@@ -565,14 +565,14 @@ void endpoint_extends_from_existing_anchor_dst() {
   // allocate the new outgoing src from that anchor instead of rejecting it.
   source_tile->cb.dst_busy.nodes |= bit(0);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+      pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(result.success,
-          "fastSearchToGroundingAnchor rejected an already-leased anchor dst");
+          "fastSearchToLandingAnchor rejected an already-leased anchor dst");
   require(!result.fragments.empty(),
-          "fastSearchToGroundingAnchor returned no continuation fragments");
+          "fastSearchToLandingAnchor returned no continuation fragments");
   require(result.fragments.front().from.x == source.x &&
               result.fragments.front().from.y == source.y,
-          "fastSearchToGroundingAnchor did not start from the leased anchor tile");
+          "fastSearchToLandingAnchor did not start from the leased anchor tile");
 }
 
 void endpoint_reaches_direct_target_with_other_numeric_exit() {
@@ -604,7 +604,7 @@ void endpoint_reaches_direct_target_with_other_numeric_exit() {
   require(source && target, "priority search tiles are missing");
 
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*source, dst, "ENTRY", *target, bit(pin), 5, 5);
+      pnr::fastSearchToLandingAnchor(*source, dst, "ENTRY", *target, bit(pin), 5, 5);
   require(result.success, "search did not reach the adjacent target");
   require(!result.fragments.empty() && result.fragments.front().jump == west,
           "search did not select the direct target connection");
@@ -638,12 +638,12 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
   require(source_tile && target_tile,
           "leased-anchor search source or target tile missing");
   require(pnr::localSearchEntries(*target_tile->cb_type, pin).size() == 8,
-          "leased-anchor fixture did not create eight Grounding entries");
+          "leased-anchor fixture did not create eight Landing entries");
 
   // Reproduce a continued route: its final destination node is already
-  // leased by the same route before backward grounding starts.
+  // leased by the same route before backward landing starts.
   source_tile->cb.dst_busy.nodes |= bit(dst);
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
       *source_tile, dst, "ANCHOR_DST", *target_tile, bit(pin), 5, 5, true);
 
   require(
@@ -664,13 +664,13 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
           "expansion");
   require(result.fragments.size() == 3 && result.fragments.front().from == source &&
               result.fragments.front().to == target && result.fragments.front().jump == east &&
-              fpga::routeLandingDst(result.fragments.front()) == dst &&
+              fpga::routeAnchorDst(result.fragments.front()) == dst &&
               result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN && result.fragments.back().local == pin,
           "leased-anchor backward search returned the wrong JUMP or mapped input LOCAL");
 
   bool traced_meeting_path = false;
   for (const pnr::BackwardJoinAttempt &attempt : result.backward_attempts) {
-    require(attempt.target_dst == dst, "backward trace examined the wrong landing DST");
+    require(attempt.target_dst == dst, "backward trace examined the wrong anchor DST");
     if (attempt.result == "meet" && attempt.target_dst == dst &&
         attempt.fragments.size() == 3) {
       traced_meeting_path = true;
@@ -683,7 +683,7 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
               target_tile->cb.dst_busy.nodes == NodeMask{} && !target_tile->isPinNodeLeased(pin),
           "leased-anchor search changed the live leases");
 }
-// Join the leased DST anchor through its exact incoming landing while screening seven disconnected entries.
+// Join the leased DST anchor through its exact incoming anchor while screening seven disconnected entries.
 // Called by the endpoint_search aggregate.
 
 void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
@@ -767,7 +767,7 @@ void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
   // entry is the only valid path and needs two physical hops.
   source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*source_tile, anchor_dst, "ANCHOR", *target_tile,
+      pnr::fastSearchToLandingAnchor(*source_tile, anchor_dst, "ANCHOR", *target_tile,
                          bit(pin), 5, 5, false, {}, &backward_index);
   require(result.success,
           "a late terminal entry was starved by earlier backward candidates"
@@ -796,7 +796,7 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
   target_cb.type_id = 1;
   constexpr int anchor_dst = 0;
   constexpr int anchor_src = 301;
-  constexpr int landing_src = 300;
+  constexpr int middle_src = 300;
   constexpr int first_predecessor = 100;
   constexpr int useful_predecessor = 106;
   constexpr int terminal_count = 13;
@@ -804,7 +804,7 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
 
   route_cb.rememberNodeName(fpga::CB_NODE_DST, anchor_dst, "ANCHOR");
   route_cb.rememberNodeName(fpga::CB_NODE_SRC, anchor_src, "ANCHOR_SRC");
-  route_cb.rememberNodeName(fpga::CB_NODE_SRC, landing_src, "LANDING_SRC");
+  route_cb.rememberNodeName(fpga::CB_NODE_SRC, middle_src, "MIDDLE_SRC");
   route_cb.dst_src[anchor_dst].nodes |= bit(anchor_src);
   rememberConn(route_cb, fpga::CB_NODE_DST, anchor_dst, fpga::CB_NODE_SRC,
                anchor_src);
@@ -812,9 +812,9 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
     int predecessor = first_predecessor + index;
     route_cb.rememberNodeName(fpga::CB_NODE_DST, predecessor,
                               "PREDECESSOR_" + std::to_string(index));
-    route_cb.dst_src[predecessor].nodes |= bit(landing_src);
+    route_cb.dst_src[predecessor].nodes |= bit(middle_src);
     rememberConn(route_cb, fpga::CB_NODE_DST, predecessor, fpga::CB_NODE_SRC,
-                 landing_src);
+                 middle_src);
   }
   route_cb.rebuildOutgoingSrcs();
 
@@ -841,7 +841,7 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
   backward_index.center = target;
   backward_index.radius = 5;
   backward_index.sources[{target.x, target.y, 0}].push_back(
-      {middle_tile, landing_src, landing_src});
+      {middle_tile, middle_src, middle_src});
   backward_index.sources[{middle.x, middle.y, useful_predecessor}].push_back(
       {source_tile, anchor_src, anchor_src});
 
@@ -850,7 +850,7 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
   // predecessor was discarded after three dead predecessors consumed its
   // rigid quota. Dead seeds must release their reserved beam capacity.
   source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
       *source_tile, anchor_dst, "ANCHOR", *target_tile, bit(pin), 5, 5, false,
       {}, &backward_index);
   require(result.success,
@@ -861,15 +861,15 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
           "dead-seed beam recovery returned an unexpected route length");
   require(result.fragments.front().jump == anchor_src &&
               result.fragments[1].local == useful_predecessor &&
-              result.fragments[1].jump == landing_src,
+              result.fragments[1].jump == middle_src,
           "dead-seed beam recovery did not use the seventh predecessor");
 }
 // Verify a reachable predecessor after six dead choices and twelve disconnected terminal entries.
 // Called by the endpoint_search aggregate.
 
-// Check that bounded reverse Grounding obeys DST marks along its route.
+// Check that bounded reverse Landing obeys DST marks along its route.
 // Used by the RouteEndpoints aggregate and bounded deadend regression.
-void endpoint_square_grounding_reuses_src_deadends() {
+void endpoint_square_landing_reuses_src_deadends() {
   fpga::CBType cb = makeDockingCrossbar();
   resetGrid(13, 13, cb);
   fpga::Coord source{4, 4};
@@ -885,22 +885,22 @@ void endpoint_square_grounding_reuses_src_deadends() {
 
   for (int attempt = 0; attempt < 2; ++attempt) {
     pnr::ReverseJoinResult bounded =
-        pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+        pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
     require(bounded.success && bounded.backward_push_count > 0 &&
                 bounded.fragments.back().type == fpga::Wire::WIRE_TILE_PIN &&
                 source_tile->cb.src_deadend.nodes != NodeMask{} &&
                 source_tile->cb.src_busy.nodes == NodeMask{} &&
                 target_tile->cb.local_busy.nodes == NodeMask{},
-            "square Grounding failed to reuse a marked free SRC or changed live leases");
+            "square Landing failed to reuse a marked free SRC or changed live leases");
   }
-  const auto io = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20));
+  const auto io = pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20));
   require(io.success && io.forward_push_count == 0 &&
               io.backward_push_count > 0,
           "I/O RouteEndpoints must filter marked forward exits and use reverse DST search");
   for (fpga::Tile &tile : fpga::Device::current().tile_grid)
     tile.cb.src_deadend.nodes = {};
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+      pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(result.success, "unmarked free RouteEndpoints control did not route");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
           "unmarked RouteEndpoints control did not finish at a tile pin");
@@ -910,24 +910,24 @@ void endpoint_square_grounding_reuses_src_deadends() {
   const int east = encodedJump(1, 0);
   corridor.front()->cb.dst_busy.nodes.setBit(0);
   corridor[1]->cb.src_deadend.nodes.setBit(east);
-  const auto too_shallow = pnr::fastSearchToGroundingAnchor(
+  const auto too_shallow = pnr::fastSearchToLandingAnchor(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), 2, 5);
-  require(!too_shallow.success, "Grounding exceeded its two-JUMP limit on a four-JUMP corridor");
+  require(!too_shallow.success, "Landing exceeded its two-JUMP limit on a four-JUMP corridor");
   constexpr int corridor_depth = 4;
-  const auto reverse = pnr::fastSearchToGroundingAnchor(
+  const auto reverse = pnr::fastSearchToLandingAnchor(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), corridor_depth, 5);
   require(reverse.success && reverse.backward_push_count >= 3 &&
               reverse.forward_push_count == 0 &&
               corridor[1]->cb.src_deadend.nodes.testBit(east),
-          "reverse Grounding rejected a free SRC carrying a forward deadend mark");
+          "reverse Landing rejected a free SRC carrying a forward deadend mark");
 
   corridor[2]->cb.dst_deadend.nodes.setBit(0);
-  const auto blocked = pnr::fastSearchToGroundingAnchor(
+  const auto blocked = pnr::fastSearchToLandingAnchor(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), corridor_depth, 5);
   require(!blocked.success && corridor[2]->cb.dst_deadend.nodes.testBit(0),
-          "reverse Grounding ignored or changed the marked transit DST");
+          "reverse Landing ignored or changed the marked transit DST");
 }
-// Check shared hop depth and direction-specific deadends during reverse Grounding.
+// Check shared hop depth and direction-specific deadends during reverse Landing.
 // Called by endpoint_search for the aggregate and bounded_deadend entry points.
 
 void endpoint_steps_out_from_non_enterable_target_dst() {
@@ -940,12 +940,12 @@ void endpoint_steps_out_from_non_enterable_target_dst() {
   // The forward route has already reached the destination tile, but on a dst
   // rail that cannot reach the required local pin. RouteEndpoints must step out.
   target_tile->cb.dst_busy.nodes |= bit(1);
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*target_tile, 1, "BLOCKED_DST",
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*target_tile, 1, "BLOCKED_DST",
                                                  *target_tile, bit(20), 5, 5);
   require(result.success,
-          "fastSearchToGroundingAnchor could not step out from a non-enterable target dst");
+          "fastSearchToLandingAnchor could not step out from a non-enterable target dst");
   require(result.fragments.size() >= 4,
-          "fastSearchToGroundingAnchor returned too few fragments for step-out search");
+          "fastSearchToLandingAnchor returned too few fragments for step-out search");
   require(result.fragments.front().type == fpga::Wire::WIRE_CROSSBAR,
           "step-out search did not start with a crossbar step");
   require(result.fragments.front().from.x == target.x &&
@@ -961,7 +961,7 @@ void endpoint_steps_out_from_non_enterable_target_dst() {
 }
 
 
-// Exercise I/O Grounding at eight and nine Tiles from the sink.
+// Exercise I/O Landing at eight and nine Tiles from the sink.
 // Called by the RouteEndpoints aggregate regression.
 
 void endpoint_backward_uses_resolved_target_dst_namespace() {
@@ -989,9 +989,9 @@ void endpoint_backward_uses_resolved_target_dst_namespace() {
        bit(7)) == NodeMask{},
       "namespace search setup accidentally made previous-tile dst 7 valid");
 
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "ANCHOR_DST",
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*source_tile, 0, "ANCHOR_DST",
                                                  *target_tile, bit(20), 5, 5);
-  require(result.success, "fastSearchToGroundingAnchor failed when previous dst and target "
+  require(result.success, "fastSearchToLandingAnchor failed when previous dst and target "
                           "dst used different numeric namespaces");
   require(result.backward_push_count == 0,
           "namespace search queued a node after target dst 7 met previous "
@@ -1007,7 +1007,7 @@ void endpoint_backward_uses_resolved_target_dst_namespace() {
   require(result.fragments[1].local == 7 && result.fragments.back().local == 20,
           "namespace search did not enter the resolved target dst/local");
 }
-// Verify reverse Grounding joins two Crossbar types with different DST numbers.
+// Verify reverse Landing joins two Crossbar types with different DST numbers.
 // Called by the endpoint_search aggregate.
 
 void endpoint_reports_only_the_reachable_blocked_terminal() {
@@ -1033,7 +1033,7 @@ void endpoint_reports_only_the_reachable_blocked_terminal() {
   // Both terminal rails are occupied, but dst_by_src physically reaches only
   // dst 7. RouteEndpoints must report dst 7 rather than an arbitrary busy entry.
   target_tile->cb.dst_busy.nodes |= bit(reachable_dst) | bit(unreachable_dst);
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "ANCHOR_DST",
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*source_tile, 0, "ANCHOR_DST",
                                                  *target_tile, bit(pin), 5, 5);
   require(!result.success,
           "blocked-terminal search unexpectedly leased an occupied entry");
@@ -1097,7 +1097,7 @@ void endpoint_builds_random_multi_hop_backward_routes(unsigned seed) {
           "random backward source or target tile missing");
   int source_dst = source_tile->cb_type->type_id == 0 ? first_dst : second_dst;
 
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*source_tile, source_dst, "",
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*source_tile, source_dst, "",
                                                  *target_tile, bit(20), 5, 5);
   require(result.success,
           "random multi-hop backward search failed for seed " +
@@ -1159,7 +1159,7 @@ void endpoint_exhausts_backward_positions_without_negative_cache() {
   // can depart, but the backward search exhausts the in-window cyclic grid.
   source_tile->cb.src_busy.nodes = source_tile->cb_type->dst_src[0].nodes &
                                   ~bit(encodedJump(-1, 0));
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
       *source_tile, 0, "D0", *target_tile, bit(20), max_depth, radius);
   require(!result.success,
           "memoized search unexpectedly reached the anchor in the search window");
@@ -1171,7 +1171,7 @@ void endpoint_exhausts_backward_positions_without_negative_cache() {
           "search retained a duplicate negative cache instead of only cycle checks");
   // Traced search materializes rejected edges for diagnostics. The numeric
   // fast path must preserve its search and rejection accounting exactly.
-  auto traced = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile,
+  auto traced = pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile,
                                   bit(20), max_depth, radius, true);
   require(traced.success == result.success &&
               traced.backward_pop_count == result.backward_pop_count &&
@@ -1181,7 +1181,7 @@ void endpoint_exhausts_backward_positions_without_negative_cache() {
               traced.backward_seen_reject_count == result.backward_seen_reject_count,
           "numeric early rejection changed the fully materialized search");
 
-  // Standalone grounding indexes the complete topology once, so incoming
+  // Standalone landing indexes the complete topology once, so incoming
   // long wires are present even when their source is outside the window.
   int one_device_scan_limit = 0;
   for (int y = 0; y < fpga::Device::current().size_height; ++y) {
@@ -1211,11 +1211,11 @@ void endpoint_reports_busy_bridge_at_committed_forward_anchor() {
 
   // A continued route already owns the anchor destination, while another
   // transit route owns its only exit. RouteEndpoints must still resolve that exit's
-  // numeric landing and expose it as the exact separator to the free target.
+  // numeric anchor and expose it as the exact separator to the free target.
   source->cb.dst_busy.nodes |= bit(0);
   source->cb.src_busy.nodes |= bit(east);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
+      pnr::fastSearchToLandingAnchor(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
   require(!result.success,
           "search crossed an occupied source at its committed anchor");
   auto blocker = std::find_if(
@@ -1223,8 +1223,8 @@ void endpoint_reports_busy_bridge_at_committed_forward_anchor() {
       [&](const pnr::BlockedTakeoff &candidate) {
         return candidate.valid && candidate.tile.x == 0 &&
                candidate.tile.y == 0 && candidate.dst == 0 &&
-               candidate.src == east && candidate.landing_tile.x == 1 &&
-               candidate.landing_tile.y == 0 && candidate.landing_dst == 0;
+               candidate.src == east && candidate.anchor_tile.x == 1 &&
+               candidate.anchor_tile.y == 0 && candidate.anchor_dst == 0;
       });
   require(blocker != result.blocked_bridges.end(),
           "search discarded the occupied bridge at its forward anchor");
@@ -1283,11 +1283,11 @@ void endpoint_finds_blocked_bridge_after_full_backward_beam() {
       {source, east, east});
 
   // The forward anchor's only edge is occupied. Backward search must inspect
-  // all numeric incoming sources and retain the bridge landing even when no
+  // all numeric incoming sources and retain the bridge anchor even when no
   // additional backward queue slot remains.
   source->cb.dst_busy.nodes |= bit(0);
   source->cb.src_busy.nodes |= bit(east);
-  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
+  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
       *source, 0, "ANCHOR", *target, bit(20), 5, 5, true, {},
       &backward_index, false, true);
   require(!result.success,
@@ -1298,9 +1298,9 @@ void endpoint_finds_blocked_bridge_after_full_backward_beam() {
         return candidate.valid && candidate.tile.x == source_coord.x &&
                candidate.tile.y == source_coord.y && candidate.dst == 0 &&
                candidate.src == east &&
-               candidate.landing_tile.x == middle_coord.x &&
-               candidate.landing_tile.y == middle_coord.y &&
-               candidate.landing_dst == 0;
+               candidate.anchor_tile.x == middle_coord.x &&
+               candidate.anchor_tile.y == middle_coord.y &&
+               candidate.anchor_dst == 0;
       });
   require(blocker != result.blocked_bridges.end(),
           "backward beam truncation hid the occupied frontier bridge");
@@ -1311,9 +1311,9 @@ void endpoint_finds_blocked_bridge_after_full_backward_beam() {
               blocker->backward_suffix.back().type == fpga::Wire::WIRE_TILE_PIN &&
               blocker->backward_suffix.back().local == 20 &&
               source->cb.src_busy.nodes.testBit(east) && source->cb.dst_busy.nodes.testBit(0),
-          "reverse Grounding did not prove the occupied bridge through its exact sink pin");
+          "reverse Landing did not prove the occupied bridge through its exact sink pin");
 }
-// Verify a late occupied SRC yields a complete reverse Grounding proof with leases intact.
+// Verify a late occupied SRC yields a complete reverse Landing proof with leases intact.
 // Called by the endpoint_search aggregate.
 
 void endpoint_preserves_and_checks_both_terminal_joints() {
@@ -1330,7 +1330,7 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
   // A successful terminal route must retain both intermediate nodes so the
   // committed route leases and exports the complete physical connection.
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
+      pnr::fastSearchToLandingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
   require(result.success, "two-joint terminal route was not found");
   require(result.fragments.size() >= 2,
           "two-joint terminal route omitted its endpoint fragments");
@@ -1348,13 +1348,13 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
     tile = fpga::Device::current().getTile(0, 0);
     require(tile, "occupied two-joint search tile missing");
     tile->cb.joint_busy.nodes |= bit(occupied_joint);
-    result = pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
+    result = pnr::fastSearchToLandingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
     require(!result.success,
             "two-joint terminal route ignored an occupied intermediate node");
     require(result.blocked_terminal_reachable && result.blocked_pin == pin &&
                 result.blocked_joint == second_joint && result.blocked_joint2 == first_joint &&
                 tile->cb.joint_busy.nodes == bit(occupied_joint),
-            "two-joint Grounding did not retain the exact blocked terminal and its live lease");
+            "two-joint Landing did not retain the exact blocked terminal and its live lease");
     // Source-moving reverse proofs must agree: a free DST and final joint
     // do not make an entry free when its other required joint is occupied.
     const auto reverse = pnr::routeBackwardToInput(
@@ -1377,7 +1377,7 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
       resetGrid(1, 1, cb);
       tile = fpga::Device::current().getTile(0, 0);
       require(tile, "reserved two-joint search tile missing");
-      result = pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5,
+      result = pnr::fastSearchToLandingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5,
           false, reserved_joint < 0 ? NodeMask{} : bit(reserved_joint),
           nullptr, false, allow_preemption);
       const bool blocked = reserved_joint == first_joint || reserved_joint == second_joint;
@@ -1388,7 +1388,7 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
     }
   }
 }
-// Verify either occupied or reserved JOINT blocks two-JOINT Grounding without changing leases.
+// Verify either occupied or reserved JOINT blocks two-JOINT Landing without changing leases.
 // Called by the endpoint_search aggregate.
 
 void backward_input_avoids_proposed_output(bool input_can_alternate) {
@@ -1799,7 +1799,7 @@ void moving_source_reverse_search_depth_is_ten_hops() {
   cb.rebuildOutgoingSrcs();
   resetGrid(12, 1, cb);
   auto *source = fpga::Device::current().getTile(0, 0);
-  const pnr::RouteLandingOffsets anchors{{{source, 0}, 1}};
+  const pnr::RouteAnchorOffsets anchors{{{source, 0}, 1}};
   auto source_probe = [&](fpga::Tile &tile, int src,
                           pnr::BackwardTakeoffChoice &choice) {
     choice.counts_toward_probe_limit = false;
@@ -2239,7 +2239,7 @@ void backward_route_stops_at_first_legal_takeoff() {
               (source->cb.src_busy.nodes & bit(east)) != NodeMask{},
           "ownership-aware replacement changed live state or stayed blocked");
 
-  // Check: reverse routing first docks to the exact live landing of a partial
+  // Check: reverse routing first docks to the exact live anchor of a partial
   // trunk. It emits only a forked suffix and leaves the prefix lease intact.
   resetGrid(4, 1, cb);
   fpga::Tile *anchor_tile = fpga::Device::current().getTile(1, 0);
@@ -2263,18 +2263,18 @@ void backward_route_stops_at_first_legal_takeoff() {
               target->cb.dst_busy.nodes == NodeMask{},
           "speculative partial-trunk completion changed live leases");
 
-  // Check: one reverse traversal skips an unreachable newest landing and
+  // Check: one reverse traversal skips an unreachable newest anchor and
   // docks to the next retained prefix node without probing placement.
   fpga::Tile *dead_tail = fpga::Device::current().getTile(2, 0);
   require(dead_tail, "multi-anchor dead-tail tile is missing");
-  pnr::RouteLandingOffsets anchors{
+  pnr::RouteAnchorOffsets anchors{
       {{dead_tail, 99}, 7}, {{anchor_tile, 0}, 5}};
   anchored = pnr::routeBackwardToAnchors(*target, bit(pin), anchors, 8, 4);
   require(anchored.success && anchored.completed_from_anchor &&
               anchored.anchor_id == 5 && anchored.source_tile == anchor_tile &&
               anchored.anchor_candidates == 1,
           "reverse routing did not fall back from a dead tail to its live "
-          "prefix landing through the indexed numeric anchor");
+          "prefix anchor through the indexed numeric anchor");
 }
 
 void backward_route_seeds_only_physical_terminal_arrivals() {
@@ -2377,7 +2377,7 @@ void backward_anchor_search_does_not_starve_free_terminal_entries() {
   auto *anchor = fpga::Device::current().getTile(10, 0);
   auto *target = fpga::Device::current().getTile(11, 0);
   anchor->cb.dst_busy.nodes.setBit(0);
-  pnr::RouteLandingOffsets anchors{{{anchor, 0}, 7}};
+  pnr::RouteAnchorOffsets anchors{{{anchor, 0}, 7}};
 
   // Both target entries are free. Entry 1 leads down a long lane that cannot
   // join the anchor; entry 0 joins it in one hop. DFS used to exhaust lane 1
@@ -2420,7 +2420,7 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
   // The old input has no sibling. Its driver takeoff stays occupied, so only
   // its own surviving fabric prefix can supply the new input suffix.
   anchor_tile->cb.dst_busy.nodes.setBit(0);
-  pnr::RouteLandingOffsets anchors;
+  pnr::RouteAnchorOffsets anchors;
   size_t prefix = fpga::retainedRoutePrefixSize(old_route, false, true);
   for (size_t i = 0; i < prefix; ++i) {
     const auto &wire = old_route[i];
@@ -2438,7 +2438,7 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
                                         reject_second_takeoff, nullptr, {},
                                         nullptr, &anchors);
   // Check: a complete suffix is found without allocating a second takeoff or
-  // changing the retained landing and the candidate's live resource masks.
+  // changing the retained anchor and the candidate's live resource masks.
   require(proof.success && proof.completed_from_anchor && proof.anchor_id == 2 &&
               proof.fragments.front().from == anchor_tile->coord &&
               proof.fragments.back().local == pin &&
@@ -2456,7 +2456,7 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
   auto *anchor = fpga::Device::current().getTile(0, 0);
   auto *target = fpga::Device::current().getTile(width - 1, 0);
   anchor->cb.dst_busy.nodes.setBit(0);
-  pnr::RouteLandingOffsets anchors{{{anchor, 0}, 1}};
+  pnr::RouteAnchorOffsets anchors{{{anchor, 0}, 1}};
   // Reproduce the previous cutoff: the only path is valid, but its retained
   // anchor is beyond expansion 4096. A bounded miss is not exhausted topology.
   auto bounded = pnr::routeBackwardToAnchors(*target, bit(pin), anchors,
@@ -2505,8 +2505,8 @@ void moving_input_proof_keeps_its_incomplete_owned_prefix() {
   anchor->cb.dst_busy.nodes.setBit(0);
 
   // Reproduce source-moving input validation: this input's takeoff and
-  // landing are leased, but the route never reached its old destination.
-  pnr::RouteLandingOffsets anchors;
+  // anchor are leased, but the route never reached its old destination.
+  pnr::RouteAnchorOffsets anchors;
   if (pnr::movingInputMayReuseRoute(true, false, false, true)) {
     const size_t keep = fpga::retainedRoutePrefixSize(partial, false, true);
     require(keep == partial.size(), "Moving truncated an unfinished input prefix");
@@ -2521,7 +2521,7 @@ void moving_input_proof_keeps_its_incomplete_owned_prefix() {
         return false;
       }, nullptr, {}, nullptr, &anchors);
 
-  // The production eligibility rule must expose the owned partial landing;
+  // The production eligibility rule must expose the owned partial anchor;
   // otherwise backward search needlessly requests a second occupied takeoff.
   require(proof.success && proof.completed_from_anchor && proof.anchor_id == 2 &&
               takeoff_probes == 0 && proof.fragments.front().from == anchor->coord &&
@@ -2577,10 +2577,10 @@ void moving_source_backward_endpoint_preserves_partial_prefix() {
   require(anchor_tile && target_tile,
           "Moving Trunks backward-search grid is incomplete");
 
-  // Emulate the useful landing owned by an incomplete Generic trunk. Moving
+  // Emulate the useful anchor owned by an incomplete Generic trunk. Moving
   // Sources must dock its destination-side search here without releasing it.
   anchor_tile->cb.dst_busy.nodes |= bit(dst);
-  pnr::RouteLandingOffsets anchors{
+  pnr::RouteAnchorOffsets anchors{
       {{anchor_tile, dst}, 3}};
   pnr::BackwardTakeoffRoute suffix = pnr::routeBackwardToAnchors(
       *target_tile, bit(pin), anchors, 8, 5);
@@ -2726,13 +2726,13 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
   const int enter_src = encodedJump(1, 0, 0);
   const int exit_src = encodedJump(1, 0, 1);
   const int terminal_dst = relay_hops + 2;
-  constexpr int self_landing = 40;
+  constexpr int self_anchor = 40;
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, 20, "sink_q");
   for (int dst = 0; dst <= terminal_dst; ++dst)
     cb.rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
   cb.rememberNodeName(fpga::CB_NODE_SRC, enter_src, "launch_q");
   cb.rememberNodeName(fpga::CB_NODE_SRC, exit_src, "launch_r");
-  cb.rememberNodeName(fpga::CB_NODE_DST, self_landing, "arrival_40");
+  cb.rememberNodeName(fpga::CB_NODE_DST, self_anchor, "arrival_40");
   cb.dst_src[0].nodes = bit(enter_src);
   rememberJumpTarget(cb, enter_src, 1, {1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, enter_src);
@@ -2741,15 +2741,15 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "relay_" + std::to_string(i));
     cb.rememberNodeName(fpga::CB_NODE_DST, i + 2, "relay_" + std::to_string(i));
     cb.dst_src[i + 1].nodes = bit(src);
-    rememberJumpTarget(cb, src, self_landing, {0, 0});
+    rememberJumpTarget(cb, src, self_anchor, {0, 0});
     rememberJumpTarget(cb, src, i + 2, {1, 0});
     rememberConn(cb, fpga::CB_NODE_DST, i + 1, fpga::CB_NODE_SRC, src);
   }
   cb.dst_src[relay_hops + 1].nodes = bit(exit_src);
   rememberJumpTarget(cb, exit_src, terminal_dst, {1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, relay_hops + 1, fpga::CB_NODE_SRC, exit_src);
-  cb.dst_local[self_landing].nodes = bit(20);
-  rememberConn(cb, fpga::CB_NODE_DST, self_landing, fpga::CB_NODE_LOCAL, 20);
+  cb.dst_local[self_anchor].nodes = bit(20);
+  rememberConn(cb, fpga::CB_NODE_DST, self_anchor, fpga::CB_NODE_LOCAL, 20);
   cb.rememberNodeName(fpga::CB_NODE_JOINT, 11, "joint_q");
   cb.rememberNodeName(fpga::CB_NODE_JOINT, 12, "joint_r");
   cb.dst_joint[terminal_dst].nodes = bit(11);
@@ -2765,19 +2765,19 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
   auto &middle = *device.getTile(1, 0);
   auto &next = *device.getTile(2, 0);
   auto &target = *device.getTile(relay_hops + 2, 0);
-  auto landings = device.resolveJumpTargets(middle, 16);
-  require(landings.size() == 1 && landings.front().tile == &next &&
-              landings.front().dst_node == 2,
-          "forward lookup resolved a same-Tile landing or lost the inter-Tile alternative");
+  auto anchors = device.resolveJumpTargets(middle, 16);
+  require(anchors.size() == 1 && anchors.front().tile == &next &&
+              anchors.front().dst_node == 2,
+          "forward lookup resolved a same-Tile anchor or lost the inter-Tile alternative");
   auto index = pnr::buildBackwardResolveIndex(device, target.coord, 5);
-  auto self_sources = pnr::resolveBackwardSources(index, {1, 0, self_landing});
+  auto self_sources = pnr::resolveBackwardSources(index, {1, 0, self_anchor});
   require(!self_sources || self_sources->empty(),
-          "reverse lookup indexed the same-Tile landing");
+          "reverse lookup indexed the same-Tile anchor");
   auto incoming = pnr::resolveBackwardSources(index, {2, 0, 2});
   require(incoming && incoming->size() == 1 && incoming->front().tile == &middle &&
               incoming->front().src == 16,
           "reverse index lost the inter-Tile relay");
-  auto forward = pnr::fastSearchToGroundingAnchor(start, 0, "arrival_0", target, bit(20), 12, 5);
+  auto forward = pnr::fastSearchToLandingAnchor(start, 0, "arrival_0", target, bit(20), 12, 5);
   require(forward.success && forward.fragments.size() == size_t(relay_hops + 4),
           "forward RouteEndpoints lost the inter-Tile relay");
   auto reverse = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
@@ -2799,7 +2799,7 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
             "speculative continuity search changed occupancy");
   }
 }
-// Reject different-ID SRC-to-DST self-landings and trace the legal inter-Tile relay.
+// Reject different-ID SRC-to-DST self-anchors and trace the legal inter-Tile relay.
 // Called by the RouteEndpoints regression executable for one and two relay hops.
 
 
@@ -2813,7 +2813,7 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
 // accidental LOCAL/DST aliasing and a two-JOINT Takeoff variant.
 // RouteEndpoints must find the two-hop attachment in a dense matrix without
 // flooding the reverse component. Count expansions, not elapsed time.
-void grounding_dense_source_local(int rotation, int width) {
+void landing_dense_source_local(int rotation, int width) {
   auto rotate = [&](fpga::Coord delta) {
     for (int i = 0; i < rotation; ++i) delta = {-delta.y, delta.x};
     return delta;
@@ -2848,13 +2848,13 @@ void grounding_dense_source_local(int rotation, int width) {
   source.cb.dst_busy.nodes = bit(output); // LOCAL and DST namespaces must not alias.
   source.cb.local_busy.nodes = bit(output); // A sibling already uses this output.
   source.cb.src_deadend.nodes = bit(0);
-  const auto marked = pnr::fastSearchToGroundingAnchor(source, output, "launch", target, bit(input),
+  const auto marked = pnr::fastSearchToLandingAnchor(source, output, "launch", target, bit(input),
       -1, 5, false, {}, nullptr, true);
   require(marked.success && marked.forward_push_count == 0 &&
               source.cb.src_deadend.nodes.testBit(0),
-          "Grounding failed reverse completion or forward-filtered SRC handling");
+          "Landing failed reverse completion or forward-filtered SRC handling");
   source.cb.src_deadend.nodes = {};
-  auto result = pnr::fastSearchToGroundingAnchor(source, output, "launch", target, bit(input),
+  auto result = pnr::fastSearchToLandingAnchor(source, output, "launch", target, bit(input),
       -1, 5, false, {}, nullptr, true);
   require(result.success && result.fragments.size() == 4 &&
               result.fragments.front().pos == 0 &&
@@ -2975,7 +2975,7 @@ void endpoint_checks_late_join_after_all_predecessors()
                   !target->isPinNodeLeased(pin),
               "late-join probing mutated live leases");
     };
-    const auto result = pnr::fastSearchToGroundingAnchor(*source, reached_dst, "REACHED_937",
+    const auto result = pnr::fastSearchToLandingAnchor(*source, reached_dst, "REACHED_937",
         *target, bit(pin), 4, 5, true);
     require(result.success && result.fragments.size() == 4 &&
                 result.fragments[0].local == reached_dst &&
@@ -3012,7 +3012,7 @@ void endpoint_preserves_interned_edge_names() {
   cb.rebuildOutgoingSrcs();
   auto tiles = resetGrid(3, 1, cb);
   for (bool traced : {false, true}) {
-    auto result = pnr::fastSearchToGroundingAnchor(*tiles.front(), 0, incoming,
+    auto result = pnr::fastSearchToLandingAnchor(*tiles.front(), 0, incoming,
                                     *tiles.back(), bit(20), 5, 5, traced);
     require(result.success, "named corridor search failed");
     size_t hops = 0;
@@ -3035,15 +3035,15 @@ int main(int argc, char **argv) {
       return EXIT_SUCCESS;
     }
     if (argc == 2 && std::string(argv[1]) == "bounded_deadend") {
-      endpoint_square_grounding_reuses_src_deadends();
-      grounding_dense_source_local(0, 32);
+      endpoint_square_landing_reuses_src_deadends();
+      landing_dense_source_local(0, 32);
       return EXIT_SUCCESS;
     }
     endpoint_duplicate_checks_only_recent_entries();
     endpoint_preserves_interned_edge_names();
     for (int rotation = 0; rotation < 4; ++rotation)
       for (int width : {32, 64, 96})
-        grounding_dense_source_local(rotation, width);
+        landing_dense_source_local(rotation, width);
     endpoint_checks_late_join_after_all_predecessors();
     endpoint_rejects_same_tile_jump(1);
     endpoint_rejects_same_tile_jump(2);
@@ -3062,7 +3062,7 @@ int main(int argc, char **argv) {
     endpoint_backward_meets_an_existing_anchor_dst();
     endpoint_late_terminal_entry_meets_anchor_after_width_limit();
     endpoint_reuses_beam_slots_from_dead_terminal_seeds();
-    endpoint_square_grounding_reuses_src_deadends();
+    endpoint_square_landing_reuses_src_deadends();
     endpoint_steps_out_from_non_enterable_target_dst();
     endpoint_backward_uses_resolved_target_dst_namespace();
     endpoint_reports_only_the_reachable_blocked_terminal();

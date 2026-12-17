@@ -35,8 +35,8 @@ static void addReplacementDeadEnds(Mesh &mesh, fpga::Coord retained_origin,
                 mesh.jump({x, 5}, {x - 1, 5}, lane_dst + previous, lane_dst + lane, lane);
         mesh.jump({6, 5}, outside, lane_dst + lane);
     }
-    mesh.jump(outside, return_tile, landing_node);
-    mesh.jump(return_tile, incumbent_sink, landing_node, bypass_dst);
+    mesh.jump(outside, return_tile, anchor_node);
+    mesh.jump(return_tile, incumbent_sink, anchor_node, bypass_dst);
     mesh.arc(incumbent_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
 
     const auto isolated_jump = mesh.jump(isolated_approach, incumbent_sink, output_local,
@@ -63,11 +63,11 @@ void case512()
     auto incumbent = connection(mesh, incumbent_driver, incumbent_sink);
     mesh.line({original_driver, contested_arrival, sink});
     Route original{mesh.pin(incumbent_driver, output_local, true),
-                   mesh.jump(incumbent_driver, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, original_driver, landing_node, retained_dst),
+                   mesh.jump(incumbent_driver, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, original_driver, anchor_node, retained_dst),
                    mesh.jump(original_driver, contested_arrival, retained_dst),
-                   mesh.jump(contested_arrival, incumbent_sink, landing_node)};
-    mesh.ground(original, incumbent_sink, landing_node);
+                   mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
+    mesh.ground(original, incumbent_sink, anchor_node);
 
     addReplacementDeadEnds(mesh, original_driver, retained_dst, incumbent_sink);
     mesh.finalize();

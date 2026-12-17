@@ -12,7 +12,7 @@ The sink is a mapped input LOCAL, not merely a reached Tile.
 Forward expansion reads SRC deadends.
 Backward expansion reads DST deadends.
 A deadend in the other direction must not reject a connection.
-A direct destination landing does not require another jump.
+A direct destination anchor does not require another jump.
 That exception must preserve the existing deadend bit.
 
 Only TraceRouteForward may add SRC deadends.
@@ -22,8 +22,8 @@ One remaining free directional exit prevents a new mark.
 Lease restoration must retain learned deadend bits.
 
 The first run succeeds despite preset SRC marks along the whole corridor.
-The second run rejects a DST-marked jump whose landing is still transit.
-The third run accepts the same DST mark when landing at the chosen source.
+The second run rejects a DST-marked jump whose anchor is still transit.
+The third run accepts the same DST mark when anchor at the chosen source.
 Transit controls must still reject marked directional jumps.
 
 History: added for the directional-deadend and preemption separation change.

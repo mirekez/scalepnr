@@ -6,7 +6,7 @@ namespace routing_engines
 namespace
 {
 
-void checkOccupiedTakeoffAfterGrounding(bool replacement_spent, bool nested_trunk_move = false)
+void checkOccupiedTakeoffAfterLanding(bool replacement_spent, bool nested_trunk_move = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -75,9 +75,9 @@ void checkOccupiedTakeoffAfterGrounding(bool replacement_spent, bool nested_trun
 
 void case792()
 {
-    checkOccupiedTakeoffAfterGrounding(true);
-    checkOccupiedTakeoffAfterGrounding(true, true);
-    checkOccupiedTakeoffAfterGrounding(false);
+    checkOccupiedTakeoffAfterLanding(true);
+    checkOccupiedTakeoffAfterLanding(true, true);
+    checkOccupiedTakeoffAfterLanding(false);
 }
 // Check that a spent transit allowance leaves enough work for free destination placement.
 // Called by runRoutingEngineRegression() for 7.92_moving_skips_occupied_takeoff_without_replacement_work.

@@ -71,7 +71,7 @@ class AuditTest(unittest.TestCase):
                'complete_victims=1 preemptions=2',
                'routeDesign pass: 8, stage_pass=3, stage=Fanouts routing',
                'routeDesign pass state: stage=Fanouts routing, '
-               'by_kind(takeoff=0/0,bridge=1/1,grounding=0/0)'])
+               'by_kind(takeoff=0/0,bridge=1/1,landing=0/0)'])
         result = summarize(events, expected)
         self.assertEqual(result['worsened'], 1)
         self.assertEqual(result['task_neutral'], 1)
@@ -111,7 +111,7 @@ class AuditTest(unittest.TestCase):
         lines = [line.replace('stage=Fanouts', 'stage=Moving') for line in cut(1, 'A', 'B')]
         lines += ['routeDesign pass: 70, stage_pass=1, stage=Moving destinations',
                   'routeDesign pass state: stage=Moving destinations, '
-                  'by_kind(takeoff=0/2,bridge=1/0,grounding=0/0)']
+                  'by_kind(takeoff=0/2,bridge=1/0,landing=0/0)']
         events, expected = read_events(lines)
         self.assertEqual(expected[0]['stage'], 'Moving')
         result = summarize(events, expected)

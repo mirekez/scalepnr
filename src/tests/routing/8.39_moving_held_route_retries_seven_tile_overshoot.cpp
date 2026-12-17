@@ -76,7 +76,7 @@ void checkFreeDetourBeforeOccupiedTakeoff()
 // Finish a held connection through the free seven-Tile detour before disturbing an incumbent.
 // Called by case839() with a replaceable owner on the ordinary Takeoff.
 
-void checkHeldTakeoffBeforeDeepGrounding(bool detour_after_takeoff, bool movable_sink)
+void checkHeldTakeoffBeforeDeepLanding(bool detour_after_takeoff, bool movable_sink)
 {
     Mesh mesh(24, 19);
     constexpr Coord driver{16, 2}, sink{16, 12};
@@ -89,7 +89,7 @@ void checkHeldTakeoffBeforeDeepGrounding(bool detour_after_takeoff, bool movable
         : mesh.line({driver, {9, 5}, {9, 8}, sink});
 
     for (int lane = 0; lane < lanes; ++lane)
-        mesh.jump({16, 13}, sink, decoy_base + lane, landing_node, lane);
+        mesh.jump({16, 13}, sink, decoy_base + lane, anchor_node, lane);
     for (int y = 14; y <= 17; ++y)
         for (int from = 0; from < lanes; ++from)
             for (int to = 0; to < lanes; ++to)
@@ -107,17 +107,17 @@ void checkHeldTakeoffBeforeDeepGrounding(bool detour_after_takeoff, bool movable
     const auto expanded = work(Engine::moving_trunk) - backward_before;
     require(complete, std::format("held Takeoff failed after {} backward states: {}", expanded, reason));
     require(expanded <= pnr::route_detail::full_search_states_per_hop + 20,
-            std::format("held Takeoff waited for {} backward states in disconnected Grounding", expanded));
+            std::format("held Takeoff waited for {} backward states in disconnected Landing", expanded));
     expectPath(mesh.route(task), detour);
     require(task.from->coord == driver && task.to->coord == sink && router.pending_route_todo.empty(),
             "the held Takeoff moved an endpoint or deferred the connection");
     mesh.audit();
 }
-// Give a seven-Tile route a turn before disconnected Grounding spends the scan allowance.
+// Give a seven-Tile route a turn before disconnected Landing spends the scan allowance.
 // Called by case839() with overshoot at Takeoff or a later JUMP, including a movable sink.
 // Each unrelated lane creates a separate backward continuation inside the ordinary bounds.
 
-void checkOccupiedGroundingDetour()
+void checkOccupiedLandingDetour()
 {
     using namespace fpga;
     Mesh mesh;
@@ -134,7 +134,7 @@ void checkOccupiedGroundingDetour()
 
     auto &owner = mesh.cell(owner_driver, "owner", {{"O", true}});
     auto &load = mesh.cell(owner_load, "owner_load", {{"I0", false}});
-    auto incumbent = mesh.task(mesh.net(owner, "O", load, "I0", "occupied_grounding"), owner, load);
+    auto incumbent = mesh.task(mesh.net(owner, "O", load, "I0", "occupied_landing"), owner, load);
     Route existing{mesh.pin(owner_driver, output_local, true),
                    mesh.jump(owner_driver, sink, output_local, owner_arrival, 7, true),
                    mesh.jump(sink, owner_load, owner_arrival, owner_input, 7, false, joint)};
@@ -151,17 +151,17 @@ void checkOccupiedGroundingDetour()
     std::string reason;
     const bool connected = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr,
                                                          nullptr, nullptr, /*fixed_endpoints=*/true);
-    require(connected, "occupied Grounding missed the fixed seven-Tile detour: " + reason);
+    require(connected, "occupied Landing missed the fixed seven-Tile detour: " + reason);
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(incumbent), bypass);
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
-            "the occupied Grounding did not keep the incumbent's Takeoff and complete its bypass");
+            "the occupied Landing did not keep the incumbent's Takeoff and complete its bypass");
     mesh.audit();
 }
-// Reach occupied Grounding through a seven-Tile detour and prove its owner's bypass.
+// Reach occupied Landing through a seven-Tile detour and prove its owner's bypass.
 // Called by case839() after the corresponding free detour checks.
 
-void checkOccupiedGroundingJumpDetour()
+void checkOccupiedLandingJumpDetour()
 {
     Mesh mesh;
     constexpr Coord driver{8, 1}, sink{8, 8};
@@ -177,14 +177,14 @@ void checkOccupiedGroundingJumpDetour()
     std::string reason;
     const bool connected = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr,
                                                          nullptr, /*fixed_endpoints=*/true);
-    require(connected, "occupied Grounding missed the paired SRC and DST at seven Tiles: " + reason);
+    require(connected, "occupied Landing missed the paired SRC and DST at seven Tiles: " + reason);
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(incumbent.task), incumbent.bypass);
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "taking the transit JUMP left its incumbent unfinished");
     mesh.audit();
 }
-// Claim both ends of a transit JUMP on a seven-Tile Grounding and reconnect its owner.
+// Claim both ends of a transit JUMP on a seven-Tile Landing and reconnect its owner.
 // Called by case839() after the occupied JOINT fixture.
 
 } // namespace
@@ -195,11 +195,11 @@ void case839()
     checkRouteOvershoot(7, true);
     checkRouteOvershoot(8, false);
     checkFreeDetourBeforeOccupiedTakeoff();
-    checkHeldTakeoffBeforeDeepGrounding(/*detour_after_takeoff=*/false, /*movable_sink=*/false);
-    checkHeldTakeoffBeforeDeepGrounding(/*detour_after_takeoff=*/true, /*movable_sink=*/false);
-    checkHeldTakeoffBeforeDeepGrounding(/*detour_after_takeoff=*/true, /*movable_sink=*/true);
-    checkOccupiedGroundingDetour();
-    checkOccupiedGroundingJumpDetour();
+    checkHeldTakeoffBeforeDeepLanding(/*detour_after_takeoff=*/false, /*movable_sink=*/false);
+    checkHeldTakeoffBeforeDeepLanding(/*detour_after_takeoff=*/true, /*movable_sink=*/false);
+    checkHeldTakeoffBeforeDeepLanding(/*detour_after_takeoff=*/true, /*movable_sink=*/true);
+    checkOccupiedLandingDetour();
+    checkOccupiedLandingJumpDetour();
     checkRouteOvershoot(5, true, false);
     checkRouteOvershoot(7, true, false);
     checkRouteOvershoot(7, true, true, true);

@@ -65,12 +65,12 @@ struct Fixture {
         state.src_busy.nodes = mask(occupied_sources);
     }
 
-    // Give one fixture SRC a landing at its encoded displacement.
+    // Give one fixture SRC a anchor at its encoded displacement.
     // Used by the LOCAL and DST setup in Fixture.
     void addExit(int src)
     {
         cb.rememberNodeName(fpga::CB_NODE_SRC, src, std::format("exit_{}", src));
-        cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("landing_{}", src));
+        cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("anchor_{}", src));
         cb.dst_by_src[src].push_back({fpga::jumpDeltaFromIndex(src),
                                       cb.type_id, uint16_t(src), {}, false});
     }

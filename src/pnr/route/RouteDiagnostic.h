@@ -195,7 +195,7 @@ struct RouteDiagnostic
     // Called by TraceRouteForward::next().
     void state(size_t cursor, long long parent, fpga::Tile &tile,
                fpga::CBNodeNameType type, int node);
-    // Record the search state at which Grounding succeeded.
+    // Record the search state at which Landing succeeded.
     // Called by TraceRouteForward::finishApproach(), TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     void grounded(size_t cursor, bool local);
     // Log the number of available SRC choices for the current state.
@@ -824,7 +824,7 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 // ForwardJoinSearch::visitBlockedJumps(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver(),
 // TraceRouteBackward::next(), TraceRouteForward::next(),
 // reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
-// and visitTypedGroundingEntries(), ReplacementDistances::measure() and proveReplacementSuffix().
+// and visitTypedLandingEntries(), ReplacementDistances::measure() and proveReplacementSuffix().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {
     route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(

@@ -16,7 +16,7 @@ Recursive GAP label ceiling.
 - A second positive control grounds through two JOINTs.
 - It must also succeed without allocating another inter-Tile label.
 - The distant failure exhausts its single label allowance.
-- Missing nearby Grounding starts no search.
+- Missing nearby Landing starts no search.
 - Positive paths must contain two physical jumps.
 - Check bounded edge work independently of elapsed time.
 - Audit every occupied node against its actual owner.

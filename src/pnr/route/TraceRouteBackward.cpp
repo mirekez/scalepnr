@@ -42,7 +42,7 @@ void logBackwardDeadend(const fpga::Tile &tile, int dst)
                      tile.coord.x, tile.coord.y, dst);
 }
 
-bool hasExternalGrounding(const RouteEndpoints &endpoints, fpga::Tile &sink, const NodeMask &pins,
+bool hasExternalLanding(const RouteEndpoints &endpoints, fpga::Tile &sink, const NodeMask &pins,
                           const NodeMask &reserved_joints, const BackwardResolveIndex &index)
 {
     using namespace fpga;
@@ -82,7 +82,7 @@ bool hasExternalGrounding(const RouteEndpoints &endpoints, fpga::Tile &sink, con
     // Called by the input pin visitor and recursively for same-Crossbar predecessors.
     return pins.for_each_set_bit([&](int pin) { return follow(follow, CB_NODE_LOCAL, pin); });
 }
-// Detect when fixed Grounding can leave the sink Crossbar through resolved LOCAL links.
+// Detect when fixed Landing can leave the sink Crossbar through resolved LOCAL links.
 // Called by TraceRouteBackward::run() when choosing the scope of STEP depth ordering.
 
 bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile &driver,
@@ -134,7 +134,7 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
     {
         if (!source.tile)
             return false;
-        // Grounding can already have released the final SRC in this lease view.
+        // Landing can already have released the final SRC in this lease view.
         // The Takeoff being proved can release an occupied SRC only on the driver.
         if (source.tile->cb.src_busy.nodes.testBit(source.src) &&
             (free_only || source.tile != &driver))
@@ -480,7 +480,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             route.insert(route.end(), ingress.suffix.begin(), ingress.suffix.end());
             return (*accept_route)(route);
         };
-    // Compare the complete candidate, including its Grounding and Takeoff.
+    // Compare the complete candidate, including its Landing and Takeoff.
     // Called by fastSearchToTakeoffAnchor() at its exact reverse DST.
     for (const auto &driver : fixed_driver_tiles)
     {
@@ -647,10 +647,10 @@ static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord
     };
     const bool rejected = crosses(from.x, to.x, sink.x, overshoot.tiles) ||
                           crosses(from.y, to.y, sink.y, overshoot.tiles);
-    if (rejected && overshoot.wider_landing_seen && !*overshoot.wider_landing_seen &&
+    if (rejected && overshoot.wider_anchor_seen && !*overshoot.wider_anchor_seen &&
         !crosses(from.x, to.x, sink.x, held_route_overshoot_tiles) &&
         !crosses(from.y, to.y, sink.y, held_route_overshoot_tiles))
-        *overshoot.wider_landing_seen = true;
+        *overshoot.wider_anchor_seen = true;
     return rejected;
 }
 // Recognize a forward JUMP that crosses the fixed input and goes too far on the other side.
@@ -658,7 +658,7 @@ static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord
 
 static int preferredRetainedPredecessor(
     fpga::Tile &tile, const NodeMask &direct_arrivals, const NodeMask &free_arrivals,
-    const RouteLandingOffsets &retained, fpga::Coord source_hint, fpga::Coord sink,
+    const RouteAnchorOffsets &retained, fpga::Coord source_hint, fpga::Coord sink,
     int overshoot_tiles, BackwardResolveIndex &index, absl::FunctionRef<bool()> stopped,
     const BackwardTakeoffStateView *path_states)
 {
@@ -703,7 +703,7 @@ static int preferredRetainedPredecessor(
     return preferred;
 }
 // Pick a direct retained DST or order a free approach using live occupancy and active path marks.
-// Called by TraceRouteBackward::next() for remote retained Grounding with hops left.
+// Called by TraceRouteBackward::next() for remote retained Landing with hops left.
 // A DST can have multiple resolved incoming JUMPs whose locations and leases vary independently.
 
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
@@ -875,7 +875,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                probe_timer.expired(root_budget);
     };
     const fpga::Coord destination = fixed_driver_position.value_or(source_hint);
-    // A typed Grounding ingress can start away from the held sink Crossbar.
+    // A typed Landing ingress can start away from the held sink Crossbar.
     const fpga::Coord route_origin = overshoot.held_sink.value_or(ingress.tile->coord);
     RouteOvershoot transit_overshoot = overshoot;
     transit_overshoot.held_sink.reset();
@@ -922,11 +922,11 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 // Called for the active corridor and an eligible retry in next().
                 if (!reaches_origin(predecessor_bounds, overshoot.tiles))
                 {
-                    if (overshoot.wider_landing_seen && !*overshoot.wider_landing_seen &&
+                    if (overshoot.wider_anchor_seen && !*overshoot.wider_anchor_seen &&
                         !state.src_busy.nodes.testBit(source->src))
                     {
                         auto wider_bounds = *retained_bounds;
-                        *overshoot.wider_landing_seen = reaches_origin(wider_bounds, held_route_overshoot_tiles);
+                        *overshoot.wider_anchor_seen = reaches_origin(wider_bounds, held_route_overshoot_tiles);
                     }
                     if (decisions)
                         *decisions << "RETAINED_BACKWARD_OVERSHOOT tile=(" << tile.coord.x << ','
@@ -1128,7 +1128,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 if (retained_anchors && decisions)
                     *decisions << "RETAINED_BACKWARD_PREDECESSOR dst=" << dst
                                << " busy=" << occupied_dst << " retained=" << retained_dst << '\n';
-                // Both landing checks may invoke the Moving packing callback.
+                // Both anchor checks may invoke the Moving packing callback.
                 if (occupied_dst && !retained_dst && !docking->blocked_driver_probe)
                 {
                     const RouteSearchBudget::Pause pause{probe_parent_budget};
@@ -1139,7 +1139,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     !nearFixedDriver(tile))
                 {
                     const RouteSearchBudget::Pause pause{probe_parent_budget};
-                    if (!docking->canPlaceAtReverseLanding(tile, dst, index))
+                    if (!docking->canPlaceAtReverseAnchor(tile, dst, index))
                     {
                         ++result.failure_cache_hits;
                         return false;
@@ -1355,15 +1355,15 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     bool cutoff = false;
     const auto destination = trace.fixed_driver_position.value_or(source_hint);
     const size_t step = fastSearchStep(ingress.tile->coord, destination);
-    const size_t grounding_fragments = ingress.suffix.empty() ? 0 : ingress.suffix.size() - 1;
-    if (route_depth && grounding_fragments >= route_depth->fragments)
+    const size_t landing_fragments = ingress.suffix.empty() ? 0 : ingress.suffix.size() - 1;
+    if (route_depth && landing_fragments >= route_depth->fragments)
     {
         route_depth->cutoff = true;
         return false;
     }
     const size_t jump_limit = std::min(10 * step, hop_limit);
     const size_t depth_limit = route_depth
-        ? std::min(jump_limit, route_depth->fragments - grounding_fragments) : jump_limit;
+        ? std::min(jump_limit, route_depth->fragments - landing_fragments) : jump_limit;
     const auto &device = fpga::Device::current();
     const bool scan_placements = trace.engine == RouteSearchEngine::moving_trunk &&
         trace.docking->placement_allowed && !trace.retained_anchors &&
@@ -1403,8 +1403,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                           scan_placements ? &all_placements : nullptr, nearby_takeoff_limit,
                           path_states, false, nullptr, distance_bound, ingress.trace_leases);
     };
-    // Start a bounded pass from the same Grounding ingress with the same root timer.
-    // Called by IngressVisitor::operator() for shallow passes and deeper Grounding and placement traces.
+    // Start a bounded pass from the same Landing ingress with the same root timer.
+    // Called by IngressVisitor::operator() for shallow passes and deeper Landing and placement traces.
     constexpr size_t near_placement_hops = 4;
     const bool nearby_driver = step <= route_detail::initial_moving_placement_hops;
     const bool remote_retained = trace.retained_anchors &&
@@ -1446,7 +1446,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
             {
                 return stopped || short_work_left == 0 || RouteSearchBudget::expired(&budget);
             };
-            // Stop reopening the Grounding ingress when the same attempt has no work left.
+            // Stop reopening the Landing ingress when the same attempt has no work left.
             // Called by iterativeFastSearch() between relocation depths.
             // A movable driver has no fixed target distance. Start at one JUMP and keep the old heading.
             joined = iterativeFastSearch(ingress.tile->coord, ingress.tile->coord, short_hops,
@@ -1510,12 +1510,12 @@ bool TraceRouteBackward::IngressVisitor::operator()(
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.
-// Called by traceBackwardToTakeoff() and the placed Grounding and Takeoff proofs in traceMovingConnection().
+// Called by traceBackwardToTakeoff() and the placed Landing and Takeoff proofs in traceMovingConnection().
 BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              fpga::Coord source_hint,
                                              BackwardResolveIndex &index,
                                              std::ostream *decisions,
-                                             const BackwardTerminalIngress *grounding,
+                                             const BackwardTerminalIngress *landing,
                                              const NodeMask &reserved_terminal_joints,
                                              size_t *takeoff_work_left, size_t hop_limit,
                                              size_t nearby_takeoff_limit, bool prefer_shallow_placement)
@@ -1527,8 +1527,8 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         !docking->hasDriver() && !docking->blocked_driver_probe && fixed_driver_tiles.empty()))
         return result;
     RouteEndpoints::prepareBackwardTrace(index);
-    const bool search_by_length = fixed_driver_position && !grounding && !retained_anchors &&
-        hasExternalGrounding(*docking, target, pins, reserved_terminal_joints, index);
+    const bool search_by_length = fixed_driver_position && !landing && !retained_anchors &&
+        hasExternalLanding(*docking, target, pins, reserved_terminal_joints, index);
     const auto *caller_accept = accept_route;
     auto *caller_work = moving_work_left;
     const size_t initial_work = caller_work ? std::min(*caller_work, max_expansions) : max_expansions;
@@ -1598,7 +1598,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         const auto work = step_ingress_work.find({&tile, dst});
         return work == step_ingress_work.end() || work->second != 0;
     };
-    // Bypass a repeated external Grounding path before leasing it if this STEP spent the DST's allowance.
+    // Bypass a repeated external Landing path before leasing it if this STEP spent the DST's allowance.
     // Called by RouteEndpoints::TerminalSearch::enter().
     BackwardRouteDepth depth{.fragments = step, .budget = &depth_budget,
                             .ingress_has_work = ingress_has_work,
@@ -1612,7 +1612,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         }
         return !caller_accept || (*caller_accept)(route);
     };
-    // Check the complete Takeoff, transit and Grounding length at the current STEP.
+    // Check the complete Takeoff, transit and Landing length at the current STEP.
     // Called when the physical trace or its forward Takeoff join has a complete route.
     const on_return restore_search([&]
     {
@@ -1629,17 +1629,17 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         accept_route = &accept_at_depth;
         RouteSearchBudget::enterSearch(&depth_budget);
     }
-    size_t grounding_expansions = moving_work_left
+    size_t landing_expansions = moving_work_left
         ? std::min(max_expansions, *moving_work_left) : max_expansions;
-    size_t grounding_limit = grounding_expansions;
-    const auto charge_grounding = [&]
+    size_t landing_limit = landing_expansions;
+    const auto charge_landing = [&]
     {
-        const size_t used = grounding_limit - grounding_expansions;
+        const size_t used = landing_limit - landing_expansions;
         result.expansions_used += used;
         if (moving_work_left)
             *moving_work_left -= used;
     };
-    // Account for typed Grounding work within the same Moving scan as physical JUMPs.
+    // Account for typed Landing work within the same Moving scan as physical JUMPs.
     // Called before entering a physical ingress and at the end of run().
     // A retained candidate can publish routes while the reverse search keeps its path marks private.
     BackwardTakeoffStateView candidate_path_states;
@@ -1650,7 +1650,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     bool ingress_limit_reached = false;
     const auto visit = [&](const BackwardTerminalIngress &ingress)
     {
-        charge_grounding();
+        charge_landing();
         size_t *ingress_work = nullptr;
         if (search_by_length && ingress.tile != &target)
             ingress_work = &step_ingress_work.try_emplace({ingress.tile, ingress.dst},
@@ -1658,54 +1658,54 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         const bool joined = visit_ingress(ingress, ingress_work);
         ingress_limit_reached |= result.expansion_limit_reached;
         if (moving_work_left)
-            grounding_expansions = std::min(grounding_expansions, *moving_work_left);
-        grounding_limit = grounding_expansions;
+            landing_expansions = std::min(landing_expansions, *moving_work_left);
+        landing_limit = landing_expansions;
         return joined;
     };
     // Charge each ingress and remember whether any reverse JUMP search had unfinished work.
     // Called by run() and passed to visitLeasedIngress() and visitBackwardTerminals().
-    if (grounding && retained_anchors)
+    if (landing && retained_anchors)
     {
         // Keep incumbent leases in place and mark the rest of this compact ingress on the active path.
         HopLeases leases;
-        for (const auto &node : grounding->nodes)
+        for (const auto &node : landing->nodes)
         {
             auto &state = path_states ? path_states->try_emplace(node.tile, node.tile->cb).first->second : node.tile->cb;
             leases.lease(RouteEndpoints::terminalMask(state, node.type), node.node);
         }
-        visit(*grounding);
+        visit(*landing);
     }
-    else if (grounding)
-        docking->visitLeasedIngress(*grounding, target, visit);
+    else if (landing)
+        docking->visitLeasedIngress(*landing, target, visit);
     else
     {
-        auto grounding_bounds = overshoot;
-        grounding_bounds.held_sink.reset();
+        auto landing_bounds = overshoot;
+        landing_bounds.held_sink.reset();
         do
         {
-            const size_t before = grounding_expansions;
+            const size_t before = landing_expansions;
             depth.cutoff = false;
             step_ingress_work.clear();
             if (decisions && search_by_length)
                 *decisions << "BACKWARD_ROUTE_STEP fragments=" << depth.fragments << '\n';
             docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
-                                           result, stopped, grounding_expansions,
+                                           result, stopped, landing_expansions,
                                            reserved_terminal_joints, visit,
-                                           overshoot.bound_local_grounding ? &grounding_bounds : nullptr,
+                                           overshoot.bound_local_landing ? &landing_bounds : nullptr,
                                            fixed_driver_position, search_by_length ? &depth : nullptr);
             if (!search_by_length)
                 break;
-            charge_grounding();
-            grounding_limit = grounding_expansions = std::min(max_expansions, depth_work);
+            charge_landing();
+            landing_limit = landing_expansions = std::min(max_expansions, depth_work);
             if (result.success || stopped || !depth.cutoff || !depth_work ||
                 docking->searchStopped() || RouteSearchBudget::expired(&depth_budget) || before == 0)
                 break;
             depth.first_pass = false;
             depth.fragments += step;
         }
-        while (grounding_expansions != 0);
+        while (landing_expansions != 0);
     }
-    charge_grounding();
+    charge_landing();
     if (!result.success)
         result.expansion_limit_reached |= ingress_limit_reached ||
             (moving_work_left && *moving_work_left == 0);
@@ -1727,7 +1727,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     RouteSearchEngine engine, BackwardBlockedTakeoffProbe blocked_driver_probe,
     std::span<const FixedDriverTakeoff> fixed_driver_tiles,
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
-    const BackwardTerminalIngress *grounding,
+    const BackwardTerminalIngress *landing,
     const NodeMask &reserved_terminal_joints,
     size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left,
     std::optional<fpga::Coord> fixed_driver_position, RouteOvershoot overshoot,
@@ -1755,7 +1755,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.moving_work_left = moving_work_left;
     trace.engine = engine;
     trace.max_expansions = max_expansions;
-    return trace.run(target, pins, source_hint, index, decisions, grounding,
+    return trace.run(target, pins, source_hint, index, decisions, landing,
                      reserved_terminal_joints, takeoff_work_left, hop_limit,
                      nearby_takeoff_limit, prefer_shallow_placement);
 }

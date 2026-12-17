@@ -169,7 +169,7 @@ static void checkDestinationOutputIsland(int mode) {
   }
   rtl::Net* victim=nullptr;
   if(preempt) {
-    // The bridge needs Grounding preemption. Compare bypasses that reach
+    // The bridge needs Landing preemption. Compare bypasses that reach
     // the mapped input through the original DST and through an alternate DST.
     const C va{62,16},vb{65,18};slots(f,va,va,0);slots(f,vb,vb,0);
     output(va,"LUT5",3,201);input(vb,"LUT5","I0",3,202);
@@ -226,17 +226,17 @@ static void checkDestinationOutputIsland(int mode) {
     require(router.pending_route_todo.empty(),
         "the repaired output was queued again");
     if (move_load)
-      require(!f.tile(load_cb).isPinNodeLeased(87), "Moving retained the old Grounding lease");
+      require(!f.tile(load_cb).isPinNodeLeased(87), "Moving retained the old Landing lease");
   } else {
     const auto &binding = signal->routes.at(0);
     require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
             !f.tile(load_cb).isPinNodeLeased(87),
-        "closed output island retained a route or its Grounding");
+        "closed output island retained a route or its Landing");
     require(!f.tile(cb).isPinNodeLeased(89) &&
             std::ranges::any_of(trigger->routes, [&](auto &branch) {
               const auto *route = fpga::routeBindingStorage(branch);
               return branch.to == sibling && route && fpga::isRouteComplete(*route);
-            }), "exhausted parent retries must release the trigger's Grounding and keep its trunk");
+            }), "exhausted parent retries must release the trigger's Landing and keep its trunk");
     require(!moved && router.route_stage_failed &&
             failure.starts_with("routing failed: recursive output") &&
             failure.contains(output_task.net_name) && failure.contains("no candidate"),
@@ -257,7 +257,7 @@ static void checkDestinationOutputIsland(int mode) {
                   wire.type == W::WIRE_ROUTE_EDGE &&
                       wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
               return wire.from == load_cb && src == 3912 &&
-                     fpga::routeLandingDst(wire) == bypass_dst;
+                     fpga::routeAnchorDst(wire) == bypass_dst;
             }) && f.tile({65,18}).isPinNodeLeased(202),
         "preemption did not reconnect the transit owner's mapped input through its bypass");
     require(router.routeTaskIsComplete(task) && router.routeTaskIsComplete(output_task),
@@ -270,8 +270,8 @@ static void checkDestinationOutputIsland(int mode) {
       "the affected output did not select the expected sink placement");
   f.auditAll();
 }
-// Check output rerouting and sink Moving after the selected Grounding.
-// Called by the three destination_output_island cases in grounding_preemption().
+// Check output rerouting and sink Moving after the selected Landing.
+// Called by the three destination_output_island cases in landing_preemption().
 void destination_output_island_regression(int mode) {
   checkDestinationOutputIsland(mode);
   if (mode == 0)

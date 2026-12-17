@@ -338,12 +338,12 @@ void checkFanoutDeadlineBeforeDispatch()
     const auto left_task = mesh.task(net, driver, first);
     const auto right_task = mesh.task(net, driver, second);
     const Route trunk = mesh.line({source, fork, existing});
-    mesh.jump(fork, left, landing_node);
-    mesh.jump(fork, right, landing_node);
+    mesh.jump(fork, left, anchor_node);
+    mesh.jump(fork, right, anchor_node);
     Route terminal;
-    mesh.ground(terminal, left, landing_node);
+    mesh.ground(terminal, left, anchor_node);
     terminal.clear();
-    mesh.ground(terminal, right, landing_node);
+    mesh.ground(terminal, right, anchor_node);
 
     auto &other = mesh.cell({0, 1}, "other_driver", {{"O", true}});
     auto &other_sink = mesh.cell({1, 1}, "other_sink", {{"I0", false}});

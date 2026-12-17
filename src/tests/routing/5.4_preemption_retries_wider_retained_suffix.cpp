@@ -21,7 +21,7 @@ void addEarlierPrefixAlternatives(Mesh &mesh, Coord driver)
 }
 // Add free, unrelated JUMP paths reachable only from the earlier driver LOCAL.
 // Called by checkReplacementOvershoot() for the retained-origin priority case.
-// Each Tile and lane needs its own typed JUMP arc and physical landing.
+// Each Tile and lane needs its own typed JUMP arc and physical anchor.
 
 void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = false,
                                bool earlier_prefix_paths = false)
@@ -37,9 +37,9 @@ void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = 
     requester.from->outline.fixed = requester.to->outline.fixed = true;
     Route original{mesh.pin(driver, output_local, true),
                    mesh.jump(driver, anchor, output_local, entry, 0, true),
-                   mesh.jump(anchor, old_relay, entry, landing_node, 0, false, contested_joint),
-                   mesh.jump(old_relay, driver, landing_node)};
-    mesh.ground(original, driver, landing_node);
+                   mesh.jump(anchor, old_relay, entry, anchor_node, 0, false, contested_joint),
+                   mesh.jump(old_relay, driver, anchor_node)};
+    mesh.ground(original, driver, anchor_node);
     Route bypass{original[0], original[1], mesh.jump(anchor, outside, entry, bypass_dst),
                  mesh.jump(outside, outside_turn, bypass_dst, bypass_dst),
                  mesh.jump(outside_turn, driver, bypass_dst, bypass_dst)};
@@ -92,17 +92,17 @@ void checkSameCrossbarReplacementOvershoot(int overshoot, bool expected)
     const Coord turn{sink.x - overshoot, sink.y};
     constexpr int owner_dst = 70, request_dst = 71, return_dst = 72, prior_return = 73, occupied_joint = 61;
     auto request = connection(mesh, request_source, sink);
-    auto &owner = mesh.cell(owner_source, "local_grounding_owner", {{"O", true}});
+    auto &owner = mesh.cell(owner_source, "local_landing_owner", {{"O", true}});
     auto &load = mesh.cell(sink, "owner_sink", {{"I1", false}});
-    auto &net = mesh.net(owner, "O", load, "I1", "occupied_grounding");
+    auto &net = mesh.net(owner, "O", load, "I1", "occupied_landing");
     const auto incumbent = mesh.task(net, owner, load, "I1");
     Route original{mesh.pin(owner_source, output_local, true),
         mesh.jump(owner_source, sink, output_local, owner_dst, 0, true),
-        mesh.jump(sink, prior_turn, owner_dst), mesh.jump(prior_turn, sink, landing_node, prior_return)};
+        mesh.jump(sink, prior_turn, owner_dst), mesh.jump(prior_turn, sink, anchor_node, prior_return)};
     mesh.ground(original, sink, prior_return, secondary_local, occupied_joint);
 
     Route bypass{original[0], original[1], original[2], original[3], mesh.jump(sink, turn, prior_return),
-        mesh.jump(turn, sink, landing_node, return_dst)};
+        mesh.jump(turn, sink, anchor_node, return_dst)};
     mesh.ground(bypass, sink, return_dst, secondary_local, 62);
     Route requested{mesh.pin(request_source, output_local, true),
         mesh.jump(request_source, sink, output_local, request_dst, 0, true)};
@@ -122,10 +122,10 @@ void checkSameCrossbarReplacementOvershoot(int overshoot, bool expected)
         expectPath(mesh.route(request), requested);
     expectPath(mesh.route(incumbent), complete ? bypass : original);
     require(router.route_stats.preempt_success == (expected ? 1 : 0),
-            "the held request must prove the Grounding owner's return before taking the JOINT");
+            "the held request must prove the Landing owner's return before taking the JOINT");
     mesh.audit();
 }
-// Check a Grounding JOINT owner whose retained DST and sink LOCAL share a Crossbar.
+// Check a Landing JOINT owner whose retained DST and sink LOCAL share a Crossbar.
 // Called by case54() at the allowed overshoot and beyond it.
 
 } // namespace

@@ -10,14 +10,14 @@
 namespace routing_engines
 {
 
-static void checkRejectedReplacement(bool same_placement, bool original_grounding = false,
+static void checkRejectedReplacement(bool same_placement, bool original_landing = false,
                                      std::optional<int> placement_limit = std::nullopt)
 {
     using namespace fpga;
     Mesh mesh;
     const Coord old{1, 4}, first{3, 4}, sink{8, 4};
     const Coord second = same_placement ? first : Coord{3, 6};
-    const Coord first_landing{5, 4}, second_landing{5, 6};
+    const Coord first_anchor{5, 4}, second_anchor{5, 6};
     auto &driver = mesh.cell(old, "driver", {{"O", true}}, true);
     auto &load = mesh.cell(sink, "receiver", {{"I0", false}});
     load.outline.fixed = true;
@@ -26,18 +26,18 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
         mesh.packable(second);
     auto &net = mesh.net(driver, "O", load, "I0", "needs_takeoff");
     auto task = mesh.task(net, driver, load);
-    const auto rejected = mesh.line({first, first_landing, sink});
-    constexpr int replacement_grounding = 84;
+    const auto rejected = mesh.line({first, first_anchor, sink});
+    constexpr int replacement_landing = 84;
     Route expected;
-    if (original_grounding)
+    if (original_landing)
     {
         expected = {mesh.pin(second, output_local, true),
-                    mesh.jump(second, second_landing, output_local, landing_node, 1, true),
-                    mesh.jump(second_landing, sink, landing_node, replacement_grounding, 1)};
-        mesh.ground(expected, sink, replacement_grounding);
+                    mesh.jump(second, second_anchor, output_local, anchor_node, 1, true),
+                    mesh.jump(second_anchor, sink, anchor_node, replacement_landing, 1)};
+        mesh.ground(expected, sink, replacement_landing);
     }
     else
-        expected = mesh.line({second, second_landing, sink}, output_local, input_local, 1);
+        expected = mesh.line({second, second_anchor, sink}, output_local, input_local, 1);
 
     auto &first_driver = mesh.cell({1, 2}, "first_transit_driver", {{"O", true}});
     auto &first_sink = mesh.cell({7, 2}, "first_transit_sink", {{"I0", false}});
@@ -45,8 +45,8 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
     const auto first_task = mesh.task(first_net, first_driver, first_sink);
     Route first_path{mesh.pin(first_driver.coord, output_local, true),
                      mesh.jump(first_driver.coord, first, output_local, 70, 7, true),
-                     mesh.jump(first, first_landing, 70, rejected[1].dst, 0),
-                     mesh.jump(first_landing, first_sink.coord, rejected[1].dst, 71, 7)};
+                     mesh.jump(first, first_anchor, 70, rejected[1].dst, 0),
+                     mesh.jump(first_anchor, first_sink.coord, rejected[1].dst, 71, 7)};
     mesh.ground(first_path, first_sink.coord, 71);
 
     auto &second_driver = mesh.cell({1, 8}, "second_transit_driver", {{"O", true}});
@@ -54,17 +54,17 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
     auto &second_net = mesh.net(second_driver, "O", second_sink, "I0", "replaceable_transit");
     const auto second_task = mesh.task(second_net, second_driver, second_sink);
     Route second_path{mesh.pin(second_driver.coord, output_local, true)};
-    if (original_grounding)
+    if (original_landing)
     {
-        second_path.push_back(mesh.jump(second_driver.coord, second_landing, output_local, 72, 7, true));
-        second_path.push_back(mesh.jump(second_landing, sink, 72, replacement_grounding, 1));
-        second_path.push_back(mesh.jump(sink, second_sink.coord, replacement_grounding, 73, 7));
+        second_path.push_back(mesh.jump(second_driver.coord, second_anchor, output_local, 72, 7, true));
+        second_path.push_back(mesh.jump(second_anchor, sink, 72, replacement_landing, 1));
+        second_path.push_back(mesh.jump(sink, second_sink.coord, replacement_landing, 73, 7));
     }
     else
     {
         second_path.push_back(mesh.jump(second_driver.coord, second, output_local, 72, 7, true));
-        second_path.push_back(mesh.jump(second, second_landing, 72, expected[1].dst, 1));
-        second_path.push_back(mesh.jump(second_landing, second_sink.coord, expected[1].dst, 73, 7));
+        second_path.push_back(mesh.jump(second, second_anchor, 72, expected[1].dst, 1));
+        second_path.push_back(mesh.jump(second_anchor, second_sink.coord, expected[1].dst, 73, 7));
     }
     mesh.ground(second_path, second_sink.coord, 73);
     Route replacement{second_path[0], second_path[1],
@@ -75,14 +75,14 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
     std::optional<Task> sibling;
     Route original_route;
     Route original_sibling, moved_sibling;
-    if (original_grounding)
+    if (original_landing)
     {
         constexpr Coord owner_driver{7, 3}, owner_sink{8, 7};
         constexpr int occupied_dst = 82, owner_sink_dst = 83;
-        auto &grounding_driver = mesh.cell(owner_driver, "grounding_driver", {{"O", true}});
-        auto &grounding_sink = mesh.cell(owner_sink, "grounding_sink", {{"I0", false}});
-        auto &grounding_net = mesh.net(grounding_driver, "O", grounding_sink, "I0", "grounding_owner");
-        original_owner = mesh.task(grounding_net, grounding_driver, grounding_sink);
+        auto &landing_driver = mesh.cell(owner_driver, "landing_driver", {{"O", true}});
+        auto &landing_sink = mesh.cell(owner_sink, "landing_sink", {{"I0", false}});
+        auto &landing_net = mesh.net(landing_driver, "O", landing_sink, "I0", "landing_owner");
+        original_owner = mesh.task(landing_net, landing_driver, landing_sink);
         original_route = {mesh.pin(owner_driver, output_local, true),
                           mesh.jump(owner_driver, sink, output_local, occupied_dst, 2, true),
                           mesh.jump(sink, owner_sink, occupied_dst, owner_sink_dst, 2)};
@@ -137,7 +137,7 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
             "Moving Trunks did not continue to the available driver placement");
     if (same_placement)
         require(driver.pos == 3, "a replacement refusal displaced a driver that had another path in the same slot");
-    else if (!original_grounding)
+    else if (!original_landing)
     {
         constexpr std::string_view count = "scan_work_left=";
         std::vector<size_t> remaining;
@@ -163,7 +163,7 @@ static void checkRejectedReplacement(bool same_placement, bool original_groundin
         const auto rejected_in_place = std::ranges::count_if(router.failure_decisions, [](const auto &decision)
         {
             return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
-                decision.contains("resource=(1,4)/3") && decision.contains("occupied_grounding=true");
+                decision.contains("resource=(1,4)/3") && decision.contains("occupied_landing=true");
         });
         // Count the refusals at the original driver slot across the whole move.
         // Called by count_if() to inspect the recorded replacement decisions.

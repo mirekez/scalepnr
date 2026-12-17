@@ -11,7 +11,7 @@ void case831()
     constexpr int first_pos = 3, second_pos = 11;
     constexpr int first_input = 90, second_input = 91, second_output = 11;
     constexpr int shared_joint = 61, sink_joint = 62, driver_joint = 63;
-    constexpr int first_landing = 70, second_landing = 71;
+    constexpr int first_anchor = 70, second_anchor = 71;
 
     auto &driver = mesh.cell(original, "driver", {{"I0", false}, {"O", true}}, true);
     auto &input_driver = mesh.cell(upstream, "input_driver", {{"O", true}});
@@ -34,15 +34,15 @@ void case831()
     auto &input_net = mesh.net(input_driver, "O", driver, "I0", "driver_input");
     auto input_task = mesh.task(input_net, input_driver, driver);
 
-    mesh.jump(upstream, sink_tile, output_local, first_landing, 0, true);
-    mesh.arc(sink_tile, CB_NODE_DST, first_landing, CB_NODE_JOINT, shared_joint);
+    mesh.jump(upstream, sink_tile, output_local, first_anchor, 0, true);
+    mesh.arc(sink_tile, CB_NODE_DST, first_anchor, CB_NODE_JOINT, shared_joint);
     mesh.arc(sink_tile, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, first_input);
     mesh.arc(sink_tile, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, shared_joint);
     mesh.arc(sink_tile, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, input_local);
     mesh.arc(sink_tile, CB_NODE_DST, background_dst, CB_NODE_LOCAL, input_local);
 
-    Route expected_input{mesh.jump(upstream, sink_tile, output_local, second_landing, 1, true)};
-    mesh.ground(expected_input, sink_tile, second_landing, second_input, driver_joint);
+    Route expected_input{mesh.jump(upstream, sink_tile, output_local, second_anchor, 1, true)};
+    mesh.ground(expected_input, sink_tile, second_anchor, second_input, driver_joint);
     mesh.arc(sink_tile, CB_NODE_LOCAL, second_output, CB_NODE_JOINT, sink_joint);
     mesh.arc(sink_tile, CB_NODE_JOINT, sink_joint, CB_NODE_LOCAL, input_local);
     mesh.finalize();

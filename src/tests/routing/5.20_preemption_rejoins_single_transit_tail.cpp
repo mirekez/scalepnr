@@ -6,7 +6,7 @@ namespace routing_engines
 
 enum class TransitReturnContext { moving_trunks, nested_trunk, held_destination_joint };
 
-static void checkTransitReturn(bool has_return, bool typed_grounding,
+static void checkTransitReturn(bool has_return, bool typed_landing,
                                TransitReturnContext context = TransitReturnContext::moving_trunks,
                                bool no_departure = false)
 {
@@ -22,15 +22,15 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     const auto incumbent = connection(mesh, source, sink);
     auto prefix_jump = mesh.jump(source, departure, output_local, departure_dst, 0, true);
     // The compact departure owns this DST in the original route.
-    prefix_jump.owns_landing = false;
+    prefix_jump.owns_anchor = false;
     const Route prefix{mesh.pin(source, output_local, true), prefix_jump};
     const auto paired_jump = mesh.jump(departure, contested, departure_dst, contested_dst,
                                        0, false, cuts_joint ? joint : -1);
     const auto old_return = mesh.jump(contested, rejoin, contested_dst, rejoin_dst);
     Route tail;
     for (int y = rejoin.y; y < sink.y; ++y)
-        tail.push_back(mesh.jump({rejoin.x, y}, {rejoin.x, y + 1}, y == rejoin.y ? rejoin_dst : landing_node));
-    mesh.ground(tail, sink, landing_node);
+        tail.push_back(mesh.jump({rejoin.x, y}, {rejoin.x, y + 1}, y == rejoin.y ? rejoin_dst : anchor_node));
+    mesh.ground(tail, sink, anchor_node);
     auto original = prefix;
     original.insert(original.end(), {paired_jump, old_return});
     original.insert(original.end(), tail.begin(), tail.end());
@@ -41,21 +41,21 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     if (no_departure)
         for (int joint = 300; joint < 600; ++joint)
             mesh.arc(contested, CB_NODE_JOINT, joint, CB_NODE_SRC, old_return.jump);
-    bypass.push_back(mesh.jump({5, 12}, {5, 14}, landing_node));
+    bypass.push_back(mesh.jump({5, 12}, {5, 14}, anchor_node));
     const Coord far_turn{5, cuts_joint ? 19 : 21};
-    bypass.push_back(mesh.jump({5, 14}, far_turn, landing_node));
-    bypass.push_back(mesh.jump(far_turn, {5, 20}, landing_node));
-    bypass.push_back(mesh.jump({5, 20}, {5, 18}, landing_node));
+    bypass.push_back(mesh.jump({5, 14}, far_turn, anchor_node));
+    bypass.push_back(mesh.jump(far_turn, {5, 20}, anchor_node));
+    bypass.push_back(mesh.jump({5, 20}, {5, 18}, anchor_node));
     if (cuts_joint)
     {
         if (has_return)
-            bypass.push_back(mesh.jump({5, 18}, contested, landing_node, contested_dst));
+            bypass.push_back(mesh.jump({5, 18}, contested, anchor_node, contested_dst));
         bypass.push_back(old_return);
     }
     else
     {
         constexpr int bypass_dst = 76;
-        bypass.push_back(mesh.jump({5, 18}, contested, landing_node, bypass_dst));
+        bypass.push_back(mesh.jump({5, 18}, contested, anchor_node, bypass_dst));
         if (has_return)
             mesh.arc(contested, CB_NODE_DST, bypass_dst, CB_NODE_SRC, old_return.jump);
         auto final_jump = old_return;
@@ -72,7 +72,7 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     Route requested{mesh.pin(requester, output_local, true), entry, approach};
     if (cuts_joint)
         mesh.ground(requested, departure, requester_dst, input_local, joint);
-    else if (typed_grounding)
+    else if (typed_landing)
     {
         Wire edge;
         edge.type = Wire::WIRE_ROUTE_EDGE;
@@ -115,25 +115,25 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
                                     {contested, CB_NODE_DST, paired_jump.dst}};
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     auto &target = mesh.tile(requested_input);
-    const pnr::GroundingTerminalPath grounding{cuts_joint ? requester_dst : contested_dst,
+    const pnr::LandingTerminalPath landing{cuts_joint ? requester_dst : contested_dst,
                                                cuts_joint ? joint : -1, -1};
     NodeMask arrivals;
-    arrivals.setBit(grounding.dst);
+    arrivals.setBit(landing.dst);
     const auto ground = [&](std::vector<RouteCutNode> *preview)
     {
-        return router.preemptGroundingTerminal(target, input_local, arrivals, {}, request,
-            grounding, preview, true, requested, cuts_joint ? nullptr : &cuts.front()).dst == grounding.dst;
+        return router.preemptLandingTerminal(target, input_local, arrivals, {}, request,
+            landing, preview, true, requested, cuts_joint ? nullptr : &cuts.front()).dst == landing.dst;
     };
-    // Validate the requested Grounding and any paired incoming SRC.
+    // Validate the requested Landing and any paired incoming SRC.
     // Called for the read-only cut preview and the synchronous replacement.
     auto released = previewNetRouteCut(*incumbent.net, 0, cuts);
-    if (typed_grounding)
-        require(ground(&released), "Grounding did not preview the requested cut");
+    if (typed_landing)
+        require(ground(&released), "Landing did not preview the requested cut");
     const RouteReplacementBudget budget(240);
     const auto before = work(Engine::preemption_replacement);
     const bool replaced = pnr::commitPreparedRouteWithPreemption(requested, released, [&]
     {
-        return typed_grounding ? ground(nullptr) : router.replacePreemptedRoutes(request, cuts, requested);
+        return typed_landing ? ground(nullptr) : router.replacePreemptedRoutes(request, cuts, requested);
     });
     require(replaced == has_return, has_return ? "single transit did not rejoin its retained tail"
                                              : "unproved return displaced a completed route");
@@ -159,7 +159,7 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     mesh.audit();
     active.finish(replaced);
 }
-// Validate paired JUMP and Grounding JOINT cuts while preserving the incumbent's origin and downstream DSTs.
+// Validate paired JUMP and Landing JOINT cuts while preserving the incumbent's origin and downstream DSTs.
 // Called by case520() for trunk and destination moves and a blocked departure.
 
 void case520()

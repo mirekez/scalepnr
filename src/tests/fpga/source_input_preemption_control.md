@@ -8,7 +8,7 @@ Basic routes the same input without moving its destination.
 ## Fixture
 
 An independent transit owns the destination terminal DST.
-The fixed control uses a free SRC landing at that same DST to isolate Grounding.
+The fixed control uses a free SRC anchor at that same DST to isolate Landing.
 The requester and transit owner have independent registered bindings.
 The test uses the production routing and Moving entry points.
 
@@ -27,4 +27,4 @@ Stopping after the first failed trace can miss a legal input fallback.
 ## History
 
 The original fixture reproduced competition for the control input.
-GAP Repair now reuses the surviving prefix after Grounding claims the cut DST.
+GAP Repair now reuses the surviving prefix after Landing claims the cut DST.

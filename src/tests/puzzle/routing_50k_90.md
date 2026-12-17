@@ -28,6 +28,6 @@ three-jump path from (18,51)/DST4087 to the input LOCAL in (16,46).
 
 ## History
 
-On 2026-11-26 generated IDs adopted the Crossbar parser's encoding. On 2026-11-28 the fixture gained stage-specific failure reporting and Grounding gained the two-relay join.
+On 2026-11-26 generated IDs adopted the Crossbar parser's encoding. On 2026-11-28 the fixture gained stage-specific failure reporting and Landing gained the two-relay join.
 On 2026-12-07 the fixture stopped recycling Moving Trunks work into Basic.
 On 2026-12-08 the fixture adopted synchronous Basic and Fanout dispatch.

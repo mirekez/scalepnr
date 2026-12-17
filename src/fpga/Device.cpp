@@ -542,17 +542,17 @@ uint16_t cbBaseTypeId(const CBType* cb_type)
     return cb_type->base_type_id != CB_INVALID_TYPE_ID ? cb_type->base_type_id : cb_type->type_id;
 }
 
-bool removeIntraCrossbarJumpLandings(CBType& type)
+bool removeIntraCrossbarJumpAnchors(CBType& type)
 {
-    const auto is_local_landing = [](const CBType::ResolvedJump& entry) {
+    const auto is_local_anchor = [](const CBType::ResolvedJump& entry) {
         return entry.delta == Coord{0, 0};
     };
     if (!std::ranges::any_of(type.dst_by_src.values, [&](const auto& row) {
-            return std::ranges::any_of(row.second, is_local_landing);
+            return std::ranges::any_of(row.second, is_local_anchor);
         })) return false;
 
     auto& jumps = type.dst_by_src.values.write();
-    for (auto& [src, entries] : jumps) std::erase_if(entries, is_local_landing);
+    for (auto& [src, entries] : jumps) std::erase_if(entries, is_local_anchor);
     std::erase_if(jumps, [](const auto& row) { return row.second.empty(); });
     type.rebuildOutgoingSrcs();
     return true;
@@ -1222,8 +1222,8 @@ TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int sr
             src_node, jump.node, next_tile->coord.x, next_tile->coord.y);
     return TileJumpTarget{next_tile, jump.node, src_node, std::move(dst_wire)};
 }
-// Resolve one inter-Tile jump landing using the destination CB's validity mask.
-// Called by Device's scalar, directional and exact target lookups and its landing cursor.
+// Resolve one inter-Tile jump anchor using the destination CB's validity mask.
+// Called by Device's scalar, directional and exact target lookups and its anchor cursor.
 
 TileJumpTarget mappedJumpTarget(const Device& device, const Tile& from, int src_node,
                                 const std::vector<CBType::ResolvedJump>& entries,
@@ -2302,7 +2302,7 @@ void Device::applyTileConnSubtypes()
         std::array<bool, CB_MAX_NODES> overridden_src{};
         bool changed = false;
 
-        // Tileconn subtyping owns every jump landing. Clear geometry-seeded
+        // Tileconn subtyping owns every jump anchor. Clear geometry-seeded
         // entries even when this coordinate has no database edge for the SRC.
         for (uint16_t src_node : active_srcs_by_base[base_id]) {
             if (!std::as_const(candidate).dst_by_src[src_node].empty()) {
@@ -2314,7 +2314,7 @@ void Device::applyTileConnSubtypes()
         }
 
         // These are identities inside this CB, not geometric jumps or extra
-        // inter-CB taps. Restore them after removing geometry-seeded landings.
+        // inter-CB taps. Restore them after removing geometry-seeded anchors.
         // Actual outgoing tileconn mappings, if any, are added independently.
         if (candidate.materializeIntraCbContinuations() != NodeMask{}) {
             changed = true;
@@ -2943,7 +2943,7 @@ std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device,
             while (device.nextJumpTarget(source, src, cursor, target)) {
                 collect.append(*target.tile);
                 if (!routing_tile) continue;
-                // Use exact Tile coordinates in both directions, including resource-side landings.
+                // Use exact Tile coordinates in both directions, including resource-side anchors.
                 const Coord at = target.tile->coord;
                 const Coord backward = source.coord - at;
                 auto& span = device.maximum_jump_span;
@@ -3273,10 +3273,10 @@ void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
     }
 
     // JOINT conversion needs the unfiltered pairs. Remove the remaining
-    // intra-Crossbar landings before publishing the graph to routing.
+    // intra-Crossbar anchors before publishing the graph to routing.
     CBType::SharedDataPool shared_data;
     for (CBType& type : cb_types)
-        if (removeIntraCrossbarJumpLandings(type)) type.shareCommonData(shared_data);
+        if (removeIntraCrossbarJumpAnchors(type)) type.shareCommonData(shared_data);
 
     for (Tile& tile : tile_grid) {
         tile.packing_input_limit = packingInputCapacity(countBits(tile.incoming_dst_nodes));
@@ -3694,7 +3694,7 @@ void Device::loadCBFromSpec(const std::string& spec_name, TechMap& map,
         // starts, preserving generic jump subtype ownership in the meantime.
         for (const auto& [name, spec] : cbs) {
             (void)spec;
-            if (auto* type = exactCBTypeFor(cb_types, name)) removeIntraCrossbarJumpLandings(*type);
+            if (auto* type = exactCBTypeFor(cb_types, name)) removeIntraCrossbarJumpAnchors(*type);
             deferred_cb_types.insert(name);
         }
         deferred_cb_types_pending = true;
@@ -4089,7 +4089,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
 
     return false;
 }
-// Stream distinct physical landings in loaded order and preserve the first wire annotation.
+// Stream distinct physical anchors in loaded order and preserve the first wire annotation.
 // Called by forward and backward routing, RouteEndpoints, Repair, Device::rebuildIncomingDstMasks() and Device::resolveJumpTargets().
 // Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 
@@ -4102,7 +4102,7 @@ std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src
         targets.push_back(std::move(target));
     return targets;
 }
-// Collect the same distinct landings used by streaming search.
+// Collect the same distinct anchors used by streaming search.
 // Called by route construction, lease validation, Clock routing, Repair, Tcl wire queries and routing tests.
 // Each destination has its own resolved Tile, numeric DST and wire annotation.
 
@@ -4157,7 +4157,7 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     if (exact.empty()) {
         return {};
     }
-    // A selected source with one loaded mapping has one mandatory landing;
+    // A selected source with one loaded mapping has one mandatory anchor;
     // avoid retaining a string-bearing cache entry for every target angle.
     if (exact.size() == 1) {
         const CBType::ResolvedJump& entry = exact.front();

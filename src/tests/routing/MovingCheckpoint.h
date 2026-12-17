@@ -105,8 +105,8 @@ struct MovingCheckpoint
         w.shared = row[14].asBool();
         w.owns_dst = row[15].asBool();
         w.owns_from = row[16].asBool();
-        w.owns_landing = row[17].asBool();
-        w.landing_unrouted = row[18].asBool();
+        w.owns_anchor = row[17].asBool();
+        w.anchor_unrouted = row[18].asBool();
         if (w.type == Wire::WIRE_TILE_PIN)
             w.setEndpoint({coord(row[19]), row[20].asInt(), row[21].asInt(), row[22].asString(), row[23].asString()});
         return w;

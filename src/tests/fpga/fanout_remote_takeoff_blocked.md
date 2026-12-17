@@ -8,7 +8,7 @@ Reject the captured remote bypass when its second hop is also foreign transit.
 - The original cut is disconnected from the source-side GAP boundary.
 - A possible driver restart would use a resolved intermediate LOCAL.
 - Install a real foreign owner on the second physical SRC of that route.
-- The second jump is outside Grounding and does not belong to the driver.
+- The second jump is outside Landing and does not belong to the driver.
 
 ## Checks
 

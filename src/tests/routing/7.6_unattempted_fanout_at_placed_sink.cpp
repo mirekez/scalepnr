@@ -19,10 +19,10 @@ static void routeQueuedFanout()
     auto task = mesh.task(net, *trunk.from, load);
     task.fanout = true;
     mesh.packable(nearby);
-    Route branch_path{mesh.jump(branch, nearby, landing_node)};
-    mesh.ground(branch_path, nearby, landing_node);
-    Route placed_path{mesh.jump(nearby, placed, landing_node)};
-    mesh.ground(placed_path, placed, landing_node);
+    Route branch_path{mesh.jump(branch, nearby, anchor_node)};
+    mesh.ground(branch_path, nearby, anchor_node);
+    Route placed_path{mesh.jump(nearby, placed, anchor_node)};
+    mesh.ground(placed_path, placed, anchor_node);
     mesh.finalize();
 
     auto &router = mesh.router;

@@ -7,7 +7,7 @@ void case817()
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord source{0, 3}, landing{4, 3}, approach{6, 4}, sink{8, 4};
+    const Coord source{0, 3}, anchor{4, 3}, approach{6, 4}, sink{8, 4};
     auto &input = mesh.cell(source, "edge_input", {{"O", true}}, false, "IBUF", 0);
     auto &load = mesh.cell(sink, "receiver", {{"I0", false}}, true);
     input.outline.fixed = load.outline.fixed = true;
@@ -18,7 +18,7 @@ void case817()
     edge.tile_type->pin_map.output_nodes[0].setBit(output_local);
     auto &net = mesh.net(input, "O", load, "I0", "edge_trunk");
     auto task = mesh.task(net, input, load);
-    const Route expected = mesh.line({source, landing, approach, sink});
+    const Route expected = mesh.line({source, anchor, approach, sink});
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -27,7 +27,7 @@ void case817()
     const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
     require(work(Engine::moving_trunk) > before && router.routeTaskIsComplete(task),
-            "Moving Trunks did not prove the fixed input's Takeoff from Grounding");
+            "Moving Trunks did not prove the fixed input's Takeoff from Landing");
     require(input.coord == source && load.coord == sink && input.pos == 0,
             "the backward wire search changed a fixed placement");
     expectPath(mesh.route(task), expected);

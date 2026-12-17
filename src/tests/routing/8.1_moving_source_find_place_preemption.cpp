@@ -36,7 +36,7 @@ void addMuxClusterSlots(Mesh &mesh, Coord at)
 }
 
 // Route a mux at a new placement or replace its unfinished branch in place.
-// Used by case81() to check driver placement after Grounding.
+// Used by case81() to check driver placement after Landing.
 void checkDriverPlacement(bool retain_placement)
 {
     Mesh m;
@@ -88,13 +88,13 @@ void checkDriverPlacement(bool retain_placement)
     if (retain_placement)
     {
         prefix = {m.pin(old, output_local, true),
-                  m.jump(old, retained_tip, output_local, landing_node, 2, true)};
+                  m.jump(old, retained_tip, output_local, anchor_node, 2, true)};
         auto &sibling_load = m.cell(sibling_sink, "sibling", {{"I0", false}});
         m.net(driver, "O", sibling_load, "I0", "source_move");
         sibling = m.task(net, driver, sibling_load);
         sibling_route = {m.pin(old, output_local, true),
-                         m.jump(old, sibling_sink, output_local, landing_node, 3, true)};
-        m.ground(sibling_route, sibling_sink, landing_node);
+                         m.jump(old, sibling_sink, output_local, anchor_node, 3, true)};
+        m.ground(sibling_route, sibling_sink, anchor_node);
     }
 
     m.finalize();
@@ -126,7 +126,7 @@ void checkDriverPlacement(bool retain_placement)
             "Moving Trunks omitted the typed driver LOCAL chain");
     if (retain_placement)
     {
-        require(!m.tile(retained_tip).cb.dst_busy.nodes.testBit(landing_node),
+        require(!m.tile(retained_tip).cb.dst_busy.nodes.testBit(anchor_node),
                 "replacing the trunk left the discarded DST leased");
 
         require(m.router.routeTaskIsComplete(sibling),
@@ -179,7 +179,7 @@ void checkAlternateDriverLane()
     mesh.audit();
 }
 
-void checkDriverLaneWithSharedGrounding()
+void checkDriverLaneWithSharedLanding()
 {
     using namespace fpga;
     Mesh mesh;
@@ -206,8 +206,8 @@ void checkDriverLaneWithSharedGrounding()
     const auto d_task = mesh.task(d_net, data_driver, source, "D");
 
     constexpr int ce_local = 60, d_local = 61, blocked_d_local = 62, new_ce_local = 66;
-    constexpr int joint = 16, ce_dst = landing_node + 2, d_dst = landing_node + 3;
-    constexpr int new_ce_dst = landing_node + 4;
+    constexpr int joint = 16, ce_dst = anchor_node + 2, d_dst = anchor_node + 3;
+    constexpr int new_ce_dst = anchor_node + 4;
     auto &pins = site.tile_type->pin_map;
     pins.output_nodes[site.getNodeNum("FDRE", "Q", 0)].setBit(93);
     for (int position : {4, 8})
@@ -246,7 +246,7 @@ void checkDriverLaneWithSharedGrounding()
     branches.endpoints_by_tile[&site].push_back(
         {&source, ce_net.routes[original].route_index, ce_route.size() - 1});
     require(pnr::attachSharedDestinationLocalFanout(peer_ce, branches, {&site}),
-            "fixture could not attach the stationary register to shared Grounding");
+            "fixture could not attach the stationary register to shared Landing");
     mesh.audit();
 
     std::string reason;
@@ -255,7 +255,7 @@ void checkDriverLaneWithSharedGrounding()
     require(source.coord == driver && source.pos == 8,
             "Moving selected a register lane whose data LOCAL needs a protected shared JOINT");
     require(mesh.router.routeTaskIsComplete(peer_ce),
-            "Moving discarded the stationary register's shared Grounding");
+            "Moving discarded the stationary register's shared Landing");
     expectPath(mesh.route(peer_ce), ce_route);
     expectPath(mesh.route(old_ce), new_ce_route);
     expectPath(mesh.route(task), proposed);
@@ -332,9 +332,9 @@ void checkConstTakeoff(bool alternate)
     task.to->outline.fixed = true;
     constexpr int root = 100, contested = 101, bypass = 102, load_pos = 11;
     Route proposed{mesh.pin(driver, output_local, true),
-                   mesh.jump(driver, relay, output_local, landing_node, 0, true, contested),
-                   mesh.jump(relay, sink, landing_node)};
-    mesh.ground(proposed, sink, landing_node);
+                   mesh.jump(driver, relay, output_local, anchor_node, 0, true, contested),
+                   mesh.jump(relay, sink, anchor_node)};
+    mesh.ground(proposed, sink, anchor_node);
     mesh.arc(driver, CB_NODE_LOCAL, root, CB_NODE_JOINT, contested);
     mesh.arc(driver, CB_NODE_JOINT, contested, CB_NODE_JOINT, bypass);
     mesh.arc(driver, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
@@ -519,7 +519,7 @@ void checkShallowFixedDriverHeadings()
 // Called by case81() after the control for shortening a placement detour.
 // Independent approach DSTs and four physical lanes create the earlier search work.
 
-void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
+void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_landing)
 {
     Mesh mesh;
     const Coord old{0, 4}, selected{8, 3}, relay{0, 3}, fork{1, 3}, sink{2, 2};
@@ -529,19 +529,19 @@ void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
     auto task = connection(mesh, old, sink);
     mesh.packable(selected);
     const auto expected = mesh.line({selected, relay, fork, sink});
-    const auto owner = occupied_grounding ? std::optional{occupyJump(mesh, expected[3])} : std::nullopt;
+    const auto owner = occupied_landing ? std::optional{occupyJump(mesh, expected[3])} : std::nullopt;
     constexpr int cycle_lanes = 4;
-    constexpr int wrong_arrival = landing_node + cycle_lanes;
-    mesh.jump(cycle.front(), fork, landing_node, wrong_arrival);
+    constexpr int wrong_arrival = anchor_node + cycle_lanes;
+    mesh.jump(cycle.front(), fork, anchor_node, wrong_arrival);
     mesh.jump(fork, sink, wrong_arrival);
     for (size_t i = 0; i < cycle.size(); ++i)
         for (int incoming = 0; incoming < cycle_lanes; ++incoming)
             for (int outgoing = 0; outgoing < cycle_lanes; ++outgoing)
-                mesh.jump(cycle[i], cycle[(i + 1) % cycle.size()], landing_node + incoming,
-                          landing_node + outgoing, outgoing);
+                mesh.jump(cycle[i], cycle[(i + 1) % cycle.size()], anchor_node + incoming,
+                          anchor_node + outgoing, outgoing);
     mesh.finalize();
 
-    mesh.router.route_preemption_enabled = occupied_grounding;
+    mesh.router.route_preemption_enabled = occupied_landing;
     const auto before = work(Engine::moving_trunk);
     std::string reason;
     const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
@@ -554,12 +554,12 @@ void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
     if (owner)
     {
         require(mesh.router.route_stats.preempt_success == 1,
-                "the occupied Grounding was not cut exactly once");
+                "the occupied Landing was not cut exactly once");
         expectPath(mesh.route(owner->task), owner->bypass);
     }
     mesh.audit();
 }
-// Keep the selected driver while finding the free or occupied Grounding on the original heading.
+// Keep the selected driver while finding the free or occupied Landing on the original heading.
 // Called by case81() to verify the exact route and synchronous transit replacement.
 // Each directed hop connects the individual lanes at two distinct Tiles.
 
@@ -574,7 +574,7 @@ void case81()
     checkFixedDriverSearchRetriesOriginalHeading(false);
     checkFixedDriverSearchRetriesOriginalHeading(true);
     checkAlternateDriverLane();
-    checkDriverLaneWithSharedGrounding();
+    checkDriverLaneWithSharedLanding();
     checkTransitTakeoff();
     checkRetryAfterTakeoffCut(false);
     checkRetryAfterTakeoffCut(true);

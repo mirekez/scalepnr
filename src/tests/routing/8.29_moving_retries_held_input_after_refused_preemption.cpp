@@ -20,17 +20,17 @@ void case829()
     driver.outline.fixed = true;
     auto &signal = mesh.net(driver, "O", load, "I0", "held_input");
     auto task = mesh.task(signal, driver, load);
-    const auto takeoff = mesh.jump(source, arrival, output_local, landing_node, 0, true);
-    Route refused{takeoff, mesh.jump(arrival, sink, landing_node, first_dst)};
+    const auto takeoff = mesh.jump(source, arrival, output_local, anchor_node, 0, true);
+    Route refused{takeoff, mesh.jump(arrival, sink, anchor_node, first_dst)};
     mesh.ground(refused, sink, first_dst, input_local, first_joint);
-    Route wanted{takeoff, mesh.jump(arrival, relay, landing_node),
-                 mesh.jump(relay, sink, landing_node, second_dst)};
+    Route wanted{takeoff, mesh.jump(arrival, relay, anchor_node),
+                 mesh.jump(relay, sink, anchor_node, second_dst)};
     mesh.ground(wanted, sink, second_dst, input_local, second_joint);
 
     const auto takeoff_owner = occupyJump(mesh, takeoff);
     auto &first_driver = mesh.cell(first_origin, "first_driver", {{"O", true}});
     auto &first_load = mesh.cell(sink, "first_load", {{"I1", false}});
-    auto &first_net = mesh.net(first_driver, "O", first_load, "I1", "first_grounding_owner");
+    auto &first_net = mesh.net(first_driver, "O", first_load, "I1", "first_landing_owner");
     const auto first = mesh.task(first_net, first_driver, first_load, "I1");
     Route first_route{mesh.pin(first_origin, output_local, true),
                       mesh.jump(first_origin, sink, output_local, first_owner_dst, 0, true)};
@@ -42,7 +42,7 @@ void case829()
     auto &second_driver = mesh.cell(second_origin, "second_driver", {{"O", true}});
     auto &second_load = mesh.cell(sink, "second_load", {{"I2", false}});
     mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I2", 3}].setBit(third_input);
-    auto &second_net = mesh.net(second_driver, "O", second_load, "I2", "second_grounding_owner");
+    auto &second_net = mesh.net(second_driver, "O", second_load, "I2", "second_landing_owner");
     const auto second = mesh.task(second_net, second_driver, second_load, "I2");
     Route second_route{mesh.pin(second_origin, output_local, true),
                        mesh.jump(second_origin, sink, output_local, second_owner_dst, 0, true)};
@@ -64,7 +64,7 @@ void case829()
     const auto combined_refusals = std::ranges::count_if(router.failure_decisions, [](const auto &entry)
     {
         return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
-               entry.contains("occupied_grounding=true occupied_takeoff=true");
+               entry.contains("occupied_landing=true occupied_takeoff=true");
     });
     // Check that the unsuccessful route needed both endpoint cuts.
     // Called by count_if() on each Moving decision.

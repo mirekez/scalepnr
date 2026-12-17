@@ -74,10 +74,10 @@ void checkSubtypeSharing()
             require(type.local_by_local.values.sharesStorageWith(base.local_by_local.values), "local transition containers were copied");
         }
         // Different target mappings cannot merge even though their other tables are shared.
-        require(!types[0].dst_by_src.values.sharesStorageWith(types[1].dst_by_src.values), "different landings merged");
+        require(!types[0].dst_by_src.values.sharesStorageWith(types[1].dst_by_src.values), "different anchors merged");
         auto equal = makeType(true, 0);
         equal.shareCommonData(pool);
-        require(equal.dst_by_src.values.sharesStorageWith(base.dst_by_src.values), "equal landings did not share");
+        require(equal.dst_by_src.values.sharesStorageWith(base.dst_by_src.values), "equal anchors did not share");
         require(equal.src_priority_deltas.sharesStorageWith(base.src_priority_deltas), "equal numeric priorities did not share");
     }
     // Destroying the temporary hash index cannot destroy any published table.
@@ -92,7 +92,7 @@ void checkSubtypeSharing()
     changed.conn_names[{fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, 0}][0].to = "OVERRIDE";
     require(pnr::RouteEndpoints::connName(original, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, 0)->to != std::string("OVERRIDE"), "annotation override corrupted another subtype");
     changed.dst_by_src[0][0].delta.x = 7;
-    require(std::as_const(types[1]).dst_by_src[0][0].delta.x == 1, "landing override corrupted another subtype");
+    require(std::as_const(types[1]).dst_by_src[0][0].delta.x == 1, "anchor override corrupted another subtype");
     changed.local_by_local[3][0].target_nodes = {};
     require(original.local_by_local[3][0].target_nodes != NodeMask{}, "local transition override corrupted another subtype");
     changed.node_names.clear();
@@ -168,7 +168,7 @@ void checkRebuildAndFullMaskEquality()
     copy = base;
     copy.dst_by_src[0][0].target_tile_coord = true;
     copy.shareCommonData(pool);
-    require(!copy.dst_by_src.values.sharesStorageWith(base.dst_by_src.values), "landing coordinate mode was ignored");
+    require(!copy.dst_by_src.values.sharesStorageWith(base.dst_by_src.values), "anchor coordinate mode was ignored");
     copy = base;
     copy.local_by_local[3][0].target_node_type = fpga::CB_NODE_DST;
     copy.shareCommonData(pool);
@@ -196,7 +196,7 @@ void checkRoutingReadsStayShared()
     // Routing queries must neither detach tables nor insert missing empty rows.
     require(copy.local_src.values.sharesStorageWith(base.local_src.values), "takeoff read detached its table");
     require(copy.dst_src.values.sharesStorageWith(base.dst_src.values), "transit read detached its table");
-    require(copy.dst_local.values.sharesStorageWith(base.dst_local.values), "grounding read detached its table");
+    require(copy.dst_local.values.sharesStorageWith(base.dst_local.values), "landing read detached its table");
     require(copy.dst_joint.values.sharesStorageWith(base.dst_joint.values), "joint read detached its table");
     require(copy.dsts_reaching_local.values.sharesStorageWith(base.dsts_reaching_local.values), "terminal read detached its table");
     require(copy.local_src.values.size() == 16 && copy.dst_src.values.size() == 16, "routing inserted missing mask rows");

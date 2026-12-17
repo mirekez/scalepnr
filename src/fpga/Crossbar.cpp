@@ -525,7 +525,7 @@ void CBType::ResolvedJumpTable::insert(std::vector<ResolvedJump>& entries, Resol
 // Called by Crossbar loading and Device forward and reverse topology population.
 // Each existing mapping has its own coordinates and endpoint order to preserve.
 
-// Compare dedicated landings when SharedMap::Pool::share checks
+// Compare dedicated anchors when SharedMap::Pool::share checks
 // local_by_local equality from CBType::shareCommonData.
 bool CBType::ResolvedLocal::operator==(const ResolvedLocal& other) const
 {
@@ -836,9 +836,9 @@ std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() cons
     std::erase_if(pairs, [&](const auto& pair) { return shared_dsts.testBit(pair.second); });
     return {pairs.begin(), pairs.end()};
 }
-// Find SRC/DST pairs whose only outgoing landing is their same-wire continuation.
+// Find SRC/DST pairs whose only outgoing anchor is their same-wire continuation.
 // Called by Device::rebuildIncomingDstMasks().
-// Wire-name matches and each SRC's resolved landing entries must be compared before selecting the numeric pair.
+// Wire-name matches and each SRC's resolved anchor entries must be compared before selecting the numeric pair.
 
 void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_t>> pairs)
 {
@@ -1504,7 +1504,7 @@ std::optional<CBNodeNameKey> CBType::parseNode(std::string name, TechMap& map,
                             int dir = atoi(expr[1][0][0].c_str());
                             Coord delta = directionDelta(dir, length);
                             // A wire alias shifts one endpoint by a row. Shift
-                            // the departure and landing in opposite senses.
+                            // the departure and anchor in opposite senses.
                             if (name.find("_SD") != std::string::npos ||
                                 name.find("_SA") != std::string::npos) {
                                 delta.y += source_name ? -1 : 1;

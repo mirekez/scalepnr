@@ -35,15 +35,15 @@ static void checkDisplacedOutput(bool retained_trunk)
     int rejected_exit = -1;
     if (retained_trunk)
     {
-        const auto rejected_jump = mesh.jump(fork, rejected, landing_node, landing_node, 1);
-        Route rejected_grounding{rejected_jump};
-        mesh.ground(rejected_grounding, rejected, landing_node);
+        const auto rejected_jump = mesh.jump(fork, rejected, anchor_node, anchor_node, 1);
+        Route rejected_landing{rejected_jump};
+        mesh.ground(rejected_landing, rejected, anchor_node);
         rejected_exit = rejected_jump.jump;
     }
-    const auto isolated_jump = mesh.jump(rejected, island, output_local, landing_node, 0, true);
+    const auto isolated_jump = mesh.jump(rejected, island, output_local, anchor_node, 0, true);
     Route expected_trigger{trunk_route[0], trunk_route[1],
-                           mesh.jump(fork, selected, landing_node, landing_node, 2)};
-    mesh.ground(expected_trigger, selected, landing_node);
+                           mesh.jump(fork, selected, anchor_node, anchor_node, 2)};
+    mesh.ground(expected_trigger, selected, anchor_node);
     const auto expected_output = mesh.line({selected, load});
     const auto old_output = mesh.line({old_sink, load});
     mesh.finalize();

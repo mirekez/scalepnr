@@ -26,7 +26,7 @@ void source_shared_terminal_regression() {
 
   // Install a genuine branch of the existing input tree, not an orphan busy bit.
   std::vector<fpga::Wire> route(f.source->wires[0].begin(),f.source->wires[0].begin()+2);
-  for(auto& w:route){w.shared=true;w.owns_landing=false;w.owns_dst=false;}
+  for(auto& w:route){w.shared=true;w.owns_anchor=false;w.owns_dst=false;}
   auto fork=f.edge({6,1},{1,0},710,950,700);fork.pos=2;fork.owns_dst=false;
   route.push_back(fork);route.push_back(f.terminal({1,0},700,63));
   route.push_back(f.pin({1,0},63,false));

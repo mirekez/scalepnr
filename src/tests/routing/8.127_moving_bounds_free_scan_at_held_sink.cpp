@@ -17,9 +17,9 @@ void case8127()
     for (int x = 6; x < target.x; ++x)
         for (int lane = 0; lane < lanes; ++lane)
             for (int input = 0; input < lanes; ++input)
-                mesh.jump({x, 4}, {x + 1, 4}, landing_node + input, landing_node + lane, lane);
+                mesh.jump({x, 4}, {x + 1, 4}, anchor_node + input, anchor_node + lane, lane);
     for (int lane = 0; lane < lanes; ++lane)
-        mesh.arc(target, CB_NODE_DST, landing_node + lane, CB_NODE_LOCAL, input_local);
+        mesh.arc(target, CB_NODE_DST, anchor_node + lane, CB_NODE_LOCAL, input_local);
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -36,12 +36,12 @@ void case8127()
     require(!connected && !failure.published_move && !router.routeStageSearchCancelled(),
             "Moving must reject the unreachable input within its deadlines");
     require(expanded > full_search_states_per_hop && expanded <= moving_trace_budget,
-            "unexpected work across the free Groundings: " + std::to_string(expanded));
+            "unexpected work across the free Landings: " + std::to_string(expanded));
     require(driver.coord == source && sink.coord == target, "an endpoint moved without a route");
     router.moving_input_cells.erase(&sink);
     mesh.audit();
 }
-// Exercise the total free placement allowance across several Groundings at one held sink.
+// Exercise the total free placement allowance across several Landings at one held sink.
 // Called by runRoutingEngineRegression() for 8.127_moving_bounds_free_scan_at_held_sink.
 // Each layer needs actual JUMPs and switch connections to exercise the backward trace.
 } // namespace routing_engines

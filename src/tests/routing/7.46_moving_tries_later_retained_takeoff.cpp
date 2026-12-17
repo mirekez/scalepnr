@@ -20,12 +20,12 @@ void case746()
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto trunk_task = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, fork, sibling});
-    Route expected{trunk[0], trunk[1], mesh.jump(fork, first_relay, landing_node),
-                   mesh.jump(first_relay, second_relay, landing_node),
-                   mesh.jump(second_relay, third_relay, landing_node),
-                   mesh.jump(third_relay, last_relay, landing_node),
-                   mesh.jump(last_relay, sink, landing_node)};
-    mesh.ground(expected, sink, landing_node);
+    Route expected{trunk[0], trunk[1], mesh.jump(fork, first_relay, anchor_node),
+                   mesh.jump(first_relay, second_relay, anchor_node),
+                   mesh.jump(second_relay, third_relay, anchor_node),
+                   mesh.jump(third_relay, last_relay, anchor_node),
+                   mesh.jump(last_relay, sink, anchor_node)};
+    mesh.ground(expected, sink, anchor_node);
 
     constexpr std::array corridor{
         Coord{5, 3}, Coord{6, 3}, Coord{7, 3}, Coord{8, 3}, Coord{9, 3},
@@ -33,7 +33,7 @@ void case746()
         Coord{15, 3}, Coord{16, 3}, Coord{17, 3}, Coord{18, 3}, Coord{19, 3},
         Coord{20, 3}, Coord{21, 3}, Coord{22, 3}, Coord{23, 3}, Coord{24, 3},
     };
-    mesh.jump(fork, corridor.front(), landing_node, decoy_a);
+    mesh.jump(fork, corridor.front(), anchor_node, decoy_a);
     for (size_t i = 1; i < corridor.size(); ++i)
         for (int entry : {decoy_a, decoy_b})
         {

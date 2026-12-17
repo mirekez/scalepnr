@@ -126,11 +126,11 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
     trace.moving_work_left = &remaining;
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
     auto &target = mesh.tile(sink);
-    const auto grounding = pnr::RouteEndpoints::compactIngress(target, input_local, {terminal_dst, -1, -1});
+    const auto landing = pnr::RouteEndpoints::compactIngress(target, input_local, {terminal_dst, -1, -1});
     auto route = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
         return trace.run(target, NodeMask{0, 1} << input_local, old_driver, index, nullptr,
-                               &grounding, {}, nullptr, 2);
+                               &landing, {}, nullptr, 2);
     });
     require(route.success, "two-JUMP placement exhausted " + std::to_string(route.expansions_used) + " states");
     require(route.expansions_used == 3 && remaining == 29,
@@ -140,7 +140,7 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
     mesh.audit();
 }
 // Keep the two-JUMP pass available for a later Takeoff after an early decoy.
-// Called by case837() to reproduce the occupied Grounding placement scan.
+// Called by case837() to reproduce the occupied Landing placement scan.
 // The decoy needs distinct DST-to-SRC arcs so they can exhaust the same budget independently.
 
 } // namespace

@@ -14,7 +14,7 @@ The closed control omits that departure and keeps the same occupied exit.
 - The route through the released exit reaches the requester's sink first.
 - Repair from DST600 through SRC305 and SRC405 to the owner's retained DST700.
 - Keep DST500 with the completed requester and release the old transit SRCs.
-- With no detour, release the owner Takeoff, transit, and Grounding leases.
+- With no detour, release the owner Takeoff, transit, and Landing leases.
 - Queue one fresh attempt in Moving. If it fails, end the stage with the requester still routed.
 - A protected owner prevents a cut. No case leaves a pending victim repair.
 - The final audit checks physical leases against registered ownership.

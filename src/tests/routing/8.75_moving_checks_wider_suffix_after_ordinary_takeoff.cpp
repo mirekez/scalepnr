@@ -29,9 +29,9 @@ void case875()
     require(work(Engine::moving_destination) == forward_before,
             "a Forward trace started before the wider suffix was checked");
     require(work(Engine::backward_join) - short_before <= full_search_states_per_hop,
-            "the short placed check exceeded its Grounding allowance");
+            "the short placed check exceeded its Landing allowance");
     require(work(Engine::moving_trunk) - wider_before <= full_search_states_per_hop / 2,
-            "the wider suffix exceeded its share of the Grounding allowance");
+            "the wider suffix exceeded its share of the Landing allowance");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_wider_arrivals") && event.contains("success=true");

@@ -27,7 +27,7 @@ void case758()
     for (int lane = 0; lane < 8; ++lane)
     {
         const int arrival = first_lane + lane;
-        mesh.jump(first_branch, entrance, landing_node, arrival, lane);
+        mesh.jump(first_branch, entrance, anchor_node, arrival, lane);
         mesh.jump(entrance, {8, 8}, arrival, track_a);
         mesh.jump(entrance, {8, 8}, arrival, track_b, 1);
     }

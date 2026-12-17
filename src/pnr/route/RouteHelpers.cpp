@@ -22,9 +22,9 @@ using namespace fpga;
 // Select the occupancy mask for the requested Crossbar node namespace.
 // Called by RouteCongestionTrace::blocked(), RouteCongestionTrace::sameSnapshot(),
 // RouteCongestionTrace::~RouteCongestionTrace(), RouteDesign::failRouting(),
-// RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), attachSharedDestinationLocalFanout(), auditTileCongestionImpl(),
-// dumpBackwardTerminalReport(), dumpNetRouteHistory(), groundingTerminalCuts(), printMovingCandidateState(),
+// dumpBackwardTerminalReport(), dumpNetRouteHistory(), landingTerminalCuts(), printMovingCandidateState(),
 // printMovingTerminalAlternatives(), traceHistoryOwnerLookup() and watchedLease(), with calls in
 // moving_test.cpp, partial_preemption.cpp and route_region_replay.cpp.
 NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
@@ -100,18 +100,18 @@ rtl::Inst *pnr::route_detail::movingSourcePlacementOwner(rtl::Inst *driver)
 namespace pnr
 {
 
-bool appendLocalGrounding(Tile &tile, int start, int pin,
+bool appendLocalLanding(Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
     if (pin < 0 || pin >= CB_MAX_NODES)
         return false;
-    return appendLocalGrounding(tile, CB_NODE_LOCAL, start, NodeMask{0, 1} << pin,
+    return appendLocalLanding(tile, CB_NODE_LOCAL, start, NodeMask{0, 1} << pin,
                                 reserved_joints, path);
 }
 // Materialize an ordinary LOCAL-to-LOCAL path inside one Crossbar.
 // Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
 
-bool appendLocalGrounding(Tile &tile, CBNodeNameType kind, int start,
+bool appendLocalLanding(Tile &tile, CBNodeNameType kind, int start,
                           const NodeMask &pins, const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
     if (start < 0 || start >= CB_MAX_NODES)
@@ -965,7 +965,7 @@ bool supportsOutputLocalNodes(const Tile &tile, NodeMask nodes)
 // Resolve the physical routing Tile and return its incoming DST mask.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
 // routeTileHasIncomingForLocalNodes(), traceFixedConnection(), traceMovingConnection() and
-// visitTrunkGrounding().
+// visitTrunkLanding().
 NodeMask incomingDstMaskForRouteTile(Tile &tile)
 {
     fpga::Device &device = fpga::Device::current();
@@ -1026,24 +1026,24 @@ bool bindingToTile(const rtl::NetRouteBinding &binding, const Tile &tile)
                binding.to->tile->coord, binding.to->tile->cb_coord, tile.coord);
 }
 
-// Check whether the binding's final Grounding protects an endpoint on this Tile.
-// Called by RouteDesign::preemptGroundingTerminal() and preemptTakeoff().
+// Check whether the binding's final Landing protects an endpoint on this Tile.
+// Called by RouteDesign::preemptLandingTerminal() and preemptTakeoff().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const Tile &tile)
 {
     std::vector<Wire> *route = fpga::routeBindingStorage(binding);
-    return pnr::groundingOwnerProtectsEndpoint(
+    return pnr::landingOwnerProtectsEndpoint(
         bindingToTile(binding, tile), route && routeIsComplete(*route));
 }
 
 // A resource Tile and its mapped routing CB identify the same destination.
 // Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::next().
-bool isDestinationRouteTile(const fpga::Tile &landing, fpga::Coord destination)
+bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination)
 {
-    if (landing.coord == destination)
+    if (anchor.coord == destination)
         return true;
     const auto *resource =
         fpga::Device::current().getTile(destination.x, destination.y);
-    return resource && resource->cb_coord == landing.coord;
+    return resource && resource->cb_coord == anchor.coord;
 }
 
 // Map a signed coordinate delta to a routing direction index.
@@ -1190,7 +1190,7 @@ bool numericRouteEdgeExists(const Wire &wire)
 // Route fragments and retained boundaries.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::logRouteTaskDecision(),
 // RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
-// RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff(),
+// RouteDesign::preemptLandingTerminal(), RouteDesign::preemptTakeoff(),
 // RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeDistributedLocalTask(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
 // RouteDesign::routeTaskIsComplete(), RouteDesign::routeTaskOrFail(),
@@ -1340,7 +1340,7 @@ bool samePhysicalPath(std::span<const Wire> left, std::span<const Wire> right)
     return left.empty() && right.empty();
 }
 
-// Query surviving geometry once per Tile, preserving shared and landing leases.
+// Query surviving geometry once per Tile, preserving shared and anchor leases.
 // Called by afterTileVisit() and firstTileFragment().
 //
 // A Tile visit consists of its own routing fragments and any endpoint pin.
@@ -1412,7 +1412,7 @@ bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
         const Wire &fragment = *it;
         if (fragment.type == Wire::WIRE_ROUTE_EDGE)
         {
-            const int dst = fpga::routeLandingDst(fragment);
+            const int dst = fpga::routeAnchorDst(fragment);
             if (dst < 0)
                 continue;
             tile = fpga::Device::current().getTile(fragment.to.x, fragment.to.y);
@@ -1569,7 +1569,7 @@ std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
 }
 
 // Reuse the stored annotation of an ingress DST while building RouteEndpoints hops.
-// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
+// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedLandingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst)
 {
     if (const auto *name = tile.cb_type->internedNodeName(fpga::CB_NODE_DST, dst))

@@ -15,11 +15,11 @@ void case850()
     auto owner = connection(mesh, owner_source, owner_sink);
     const auto requested = mesh.line({cut_tile, requester_arrival, requester_sink});
     Route original{mesh.pin(owner_source, output_local, true),
-                   mesh.jump(owner_source, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, cut_tile, landing_node, entry),
+                   mesh.jump(owner_source, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, cut_tile, anchor_node, entry),
                    mesh.jump(cut_tile, requester_arrival, entry),
-                   mesh.jump(requester_arrival, owner_sink, landing_node)};
-    mesh.ground(original, owner_sink, landing_node);
+                   mesh.jump(requester_arrival, owner_sink, anchor_node)};
+    mesh.ground(original, owner_sink, anchor_node);
     for (int lane = 0; lane < lanes; ++lane)
     {
         mesh.jump(cut_tile, {11, 5}, entry, lane_dst + lane, lane);
@@ -28,8 +28,8 @@ void case850()
                 mesh.jump({x, 5}, {x - 1, 5}, lane_dst + previous, lane_dst + lane, lane);
         mesh.jump({6, 5}, detour_end, lane_dst + lane);
     }
-    mesh.jump(detour_end, reentry, landing_node);
-    mesh.jump(reentry, owner_sink, landing_node, reentry_dst);
+    mesh.jump(detour_end, reentry, anchor_node);
+    mesh.jump(reentry, owner_sink, anchor_node, reentry_dst);
     mesh.arc(owner_sink, CB_NODE_DST, reentry_dst, CB_NODE_LOCAL, input_local);
     constexpr Coord dead_approach{9, 7};
     constexpr int dead_arrival = 65;
@@ -49,7 +49,7 @@ void case850()
     const auto bypass = mesh.jump(alternate_hop.from, alternate_hop.to,
                                   alternate_hop.local, bypass_dst, 9);
     const auto bypass_exit = mesh.jump(alternate_arrival, alternate_sink, bypass_dst,
-                                       landing_node, alternate_lane);
+                                       anchor_node, alternate_lane);
     mesh.finalize();
     mesh.store(owner, original);
     mesh.store(alternate_owner, alternate_path);

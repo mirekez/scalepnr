@@ -6,7 +6,7 @@ Report the starting DST of a GAP when the Fanouts stage deadline has expired.
 
 - Start from the retained route in the GAP budget fixture.
 - The recorded cut begins at (16,8)/DST19.
-- An independent Takeoff owns the cut SRC and original landing.
+- An independent Takeoff owns the cut SRC and original anchor.
 - Keep the original suffix and mapped sink LOCAL in the input route.
 - Set the Fanouts deadline before invoking managed Repair.
 

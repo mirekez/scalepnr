@@ -39,7 +39,7 @@ struct Jump
 constexpr int output_local = 10;
 constexpr int input_local = 20;
 constexpr int secondary_local = 21;
-constexpr int landing_node = 32;
+constexpr int anchor_node = 32;
 constexpr int background_output = 200;
 constexpr int background_input = 201;
 constexpr int background_dst = 202;
@@ -68,7 +68,7 @@ struct Mesh
               std::string_view in = "I0", std::string_view out = "O");
     void arc(Coord at, fpga::CBNodeNameType from_type, int from,
              fpga::CBNodeNameType to_type, int to);
-    Wire jump(Coord from, Coord to, int input, int dst = landing_node,
+    Wire jump(Coord from, Coord to, int input, int dst = anchor_node,
               int lane = 0, bool takeoff = false, int joint = -1);
     void ground(Route &route, Coord at, int dst, int local = input_local,
                 int joint = -1);
@@ -97,7 +97,7 @@ std::uint64_t work(Engine engine);
 Task connection(Mesh &mesh, Coord source, Coord sink);
 
 // Install a real transit owner through the contested jump and a free bypass.
-// Used by the Takeoff, Grounding and blocking Repair fixtures.
+// Used by the Takeoff, Landing and blocking Repair fixtures.
 struct Transit
 {
     Task task;
@@ -106,7 +106,7 @@ struct Transit
     size_t binding;
 };
 
-Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only = false);
+Transit occupyJump(Mesh &mesh, const Wire &jump, bool anchor_only = false);
 
 // Verify an exhausted cut's queued trunk and complete it through its stage dispatcher.
 

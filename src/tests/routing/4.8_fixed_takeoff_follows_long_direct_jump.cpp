@@ -21,7 +21,7 @@ void case48()
             {}, nullptr, nullptr, 2000, [](Tile &) { return false; }, Engine::moving_trunk,
             {}, fixed, {}, nullptr, {}, nullptr, {}, nullptr, source);
     };
-    // Trace Grounding toward the mapped driver with no placement candidates.
+    // Trace Landing toward the mapped driver with no placement candidates.
     // Called by case48() for the valid output LOCAL and an unrelated output LOCAL.
     require(!search(output_local + 1).success, "an unrelated output LOCAL completed the fixed Takeoff");
     auto routed = search(output_local);

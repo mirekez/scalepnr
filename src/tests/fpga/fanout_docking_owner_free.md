@@ -8,7 +8,7 @@ This is the free control for a saturated branch Takeoff.
 ## Fixture
 
 - Give the driver a completed trunk through (7,7)/DST3079.
-- Keep SRC162 and its landing (7,1)/DST162 free.
+- Keep SRC162 and its anchor (7,1)/DST162 free.
 - Provide a second departure with no useful continuation.
 - Connect the useful approach to the new sink's mapped LOCAL.
 - Keep the existing trunk and endpoint positions fixed.

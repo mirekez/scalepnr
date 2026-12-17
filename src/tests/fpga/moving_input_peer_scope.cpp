@@ -130,7 +130,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
                           live.joint == old.joint && live.joint2 == old.joint2 &&
                           live.pos == old.pos && live.shared == old.shared &&
                           live.owns_dst == old.owns_dst &&
-                          live.owns_landing == old.owns_landing;
+                          live.owns_anchor == old.owns_anchor;
                     }),
             "failed input repair changed a completed peer fragment");
     require(router.preemption_protected_source_keys.empty(),
@@ -147,9 +147,9 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
             "a route lost its mapped Takeoff after preemption");
     routing_engines::expectPath(a_route, expected_a);
     routing_engines::expectPath(b_route, expected_b);
-    const auto grounding = fpga::findNetOwnersByNode(f.tile({1, 0}), fpga::CB_NODE_DST, 90);
+    const auto landing = fpga::findNetOwnersByNode(f.tile({1, 0}), fpga::CB_NODE_DST, 90);
     const auto bypass = fpga::findNetOwnersByNode(f.tile({3, 0}), fpga::CB_NODE_SRC, 106);
-    require(grounding.size() == 1 && grounding.front().net == net_b &&
+    require(landing.size() == 1 && landing.front().net == net_b &&
                 bypass.size() == 1 && bypass.front().net == net_a &&
                 !f.tile({3, 0}).cb.src_busy.nodes.testBit(102),
             "foreign Repair did not release the old transit or preserve exclusive ownership");

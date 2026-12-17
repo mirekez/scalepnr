@@ -17,15 +17,15 @@ static void checkReplacementGuideBounds(bool nested_moving, bool expensive_nearb
     auto owner = connection(mesh, driver, owner_sink);
     const auto requested = mesh.line({cut, contested_arrival, requester_sink});
     Route original{mesh.pin(driver, output_local, true),
-                   mesh.jump(driver, retained, output_local, landing_node, 0, true),
-                   mesh.jump(retained, cut, landing_node, entry),
+                   mesh.jump(driver, retained, output_local, anchor_node, 0, true),
+                   mesh.jump(retained, cut, anchor_node, entry),
                    mesh.jump(cut, contested_arrival, entry),
-                   mesh.jump(contested_arrival, owner_sink, landing_node)};
-    mesh.ground(original, owner_sink, landing_node);
+                   mesh.jump(contested_arrival, owner_sink, anchor_node)};
+    mesh.ground(original, owner_sink, anchor_node);
     Route bypass(original.begin(), original.begin() + 3);
     bypass.push_back(mesh.jump(cut, {1, 4}, entry));
-    bypass.push_back(mesh.jump({1, 4}, {1, 5}, landing_node));
-    bypass.push_back(mesh.jump({1, 5}, owner_sink, landing_node, bypass_arrival));
+    bypass.push_back(mesh.jump({1, 4}, {1, 5}, anchor_node));
+    bypass.push_back(mesh.jump({1, 5}, owner_sink, anchor_node, bypass_arrival));
     mesh.ground(bypass, owner_sink, bypass_arrival);
 
     const auto unrelated = mesh.jump(unrelated_tile, owner_sink, output_local, unrelated_arrival, 0, true);
@@ -84,22 +84,22 @@ static void checkDisconnectedReplacementGuide(bool farther_origin_connected)
         const Coord dead_end{origin.x, 0};
         const Coord relay{origin.x, 1};
         mesh.jump(origin, relay, retained_dst);
-        mesh.jump(relay, dead_end, landing_node);
+        mesh.jump(relay, dead_end, anchor_node);
     }
     Route alternate;
     if (farther_origin_connected)
     {
         constexpr Coord outside{2, 3}, inside{4, 3};
         alternate.assign(prefix.begin(), prefix.begin() + 2);
-        alternate.push_back(mesh.jump(early, outside, retained_dst, landing_node, 2));
-        alternate.push_back(mesh.jump(outside, inside, landing_node));
-        alternate.push_back(mesh.jump(inside, sink, landing_node, terminal));
+        alternate.push_back(mesh.jump(early, outside, retained_dst, anchor_node, 2));
+        alternate.push_back(mesh.jump(outside, inside, anchor_node));
+        alternate.push_back(mesh.jump(inside, sink, anchor_node, terminal));
         mesh.ground(alternate, sink, terminal);
     }
     Route requested{mesh.pin(sink, output_local, true),
                     mesh.jump(sink, contested, output_local, contested_dst, 0, true),
                     mesh.jump(contested, requester_sink, contested_dst)};
-    mesh.ground(requested, requester_sink, landing_node);
+    mesh.ground(requested, requester_sink, anchor_node);
     mesh.finalize();
     mesh.store(incumbent, original);
 

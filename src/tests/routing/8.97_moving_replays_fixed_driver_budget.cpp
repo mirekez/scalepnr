@@ -62,7 +62,7 @@ void case897()
     constexpr int sink_local = 102;
     require(pins.testBit(sink_local) && sink.input_local_reservations.contains(sink_local) &&
                 !sink.cb.local_busy.nodes.testBit(sink_local) && !sink.isPinNodeLeased(sink_local),
-            "the I2 LOCAL must start reserved for packing and free for Grounding");
+            "the I2 LOCAL must start reserved for packing and free for Landing");
     require(search["takeoffs"].size() == 1, "the capture must contain a single fixed Takeoff");
     const auto &driver_row = search["takeoffs"][0];
     require(numeric::coord(driver_row) == source && numeric::mask(driver_row[2]).testBit(157),
@@ -87,7 +87,7 @@ void case897()
     const auto fixed_site = [&](Tile &tile) { return &tile == takeoffs.front().tile; };
     require(!search.isMember("held_sink"), "the captured pass must use its ordinary corridor");
     const pnr::RouteOvershoot overshoot{.tiles = search["overshoot"].asInt(),
-        .bound_local_grounding = search["bound_grounding"].asBool()};
+        .bound_local_landing = search["bound_landing"].asBool()};
     const size_t connection_work = search["work"].asUInt64();
     const size_t root_limit = search["expand"].asUInt64();
     require(connection_work > root_limit, "the capture must have work left beyond this fixed search");

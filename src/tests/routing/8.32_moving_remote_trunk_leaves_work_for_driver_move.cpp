@@ -16,7 +16,7 @@ void checkRemoteTrunkBeforeDriverMove(bool recursive_input)
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(30, 10);
-    constexpr Coord old_driver{4, 4}, first_landing{5, 4};
+    constexpr Coord old_driver{4, 4}, first_anchor{5, 4};
     constexpr Coord corridor_end{18, 4}, new_driver{24, 4}, sink{24, 5};
     constexpr int first_lane = 80, track_a = 90, track_b = 91;
     auto &driver = mesh.cell(old_driver, "moving_driver", {{"O", true}}, true);
@@ -31,11 +31,11 @@ void checkRemoteTrunkBeforeDriverMove(bool recursive_input)
     for (int lane = 0; lane < 9; ++lane)
     {
         const int arrival = first_lane + lane;
-        const auto jump = mesh.jump(old_driver, first_landing, output_local, arrival, lane, true);
+        const auto jump = mesh.jump(old_driver, first_anchor, output_local, arrival, lane, true);
         if (lane == 0)
             prefix.push_back(jump);
-        mesh.jump(first_landing, {6, 4}, arrival, track_a);
-        mesh.jump(first_landing, {6, 4}, arrival, track_b, 1);
+        mesh.jump(first_anchor, {6, 4}, arrival, track_a);
+        mesh.jump(first_anchor, {6, 4}, arrival, track_b, 1);
     }
 
     for (int x = 6; x < corridor_end.x; ++x)
@@ -54,13 +54,13 @@ void checkRemoteTrunkBeforeDriverMove(bool recursive_input)
     if (recursive_input)
     {
         constexpr Coord trigger_driver{23, 5};
-        constexpr int trigger_landing = 70;
+        constexpr int trigger_anchor = 70;
         auto &trigger = mesh.cell(trigger_driver, "trigger_driver", {{"O", true}});
         auto &trigger_net = mesh.net(trigger, "O", load, "I1", "trigger");
         const auto parent = mesh.task(trigger_net, trigger, load, "I1");
         Route parent_path{mesh.pin(trigger_driver, output_local, true),
-                          mesh.jump(trigger_driver, sink, output_local, trigger_landing, 0, true)};
-        mesh.ground(parent_path, sink, trigger_landing, secondary_local);
+                          mesh.jump(trigger_driver, sink, output_local, trigger_anchor, 0, true)};
+        mesh.ground(parent_path, sink, trigger_anchor, secondary_local);
         mesh.finalize();
         mesh.store(task, std::move(prefix));
         mesh.store(parent, parent_path);

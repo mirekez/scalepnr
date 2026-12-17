@@ -8,7 +8,7 @@ namespace routing_engines
 namespace
 {
 
-// Check that bounded Grounding proves the full path before the occupied Takeoff is cut.
+// Check that bounded Landing proves the full path before the occupied Takeoff is cut.
 // Used by case33() for the in-range route.
 void checkBoundedEndpointProof()
 {
@@ -19,7 +19,7 @@ void checkBoundedEndpointProof()
     const auto victim = occupyJump(m, proposed[1]);
     m.finalize();
     auto index = m.router.backwardResolveIndex(sink, 5);
-    const auto proof = pnr::fastSearchToGroundingAnchor(
+    const auto proof = pnr::fastSearchToLandingAnchor(
         m.tile(source), output_local, {}, m.tile(sink), NodeMask{0, 1} << input_local,
         -1, 5, false, {}, &index, true, true);
     require(!proof.success && !proof.blocked_bridges.empty(),
@@ -67,21 +67,21 @@ static void checkShortReplacementBeforeDeepDetour(bool extended_bypass, bool rem
     using namespace fpga;
     Mesh mesh;
     const int row = remote_predecessors ? 1 : 4;
-    const Coord source{7, row}, landing{8, row}, sink{9, row};
+    const Coord source{7, row}, anchor{8, row}, sink{9, row};
     const Coord incumbent_source{8, remote_predecessors ? 0 : 8};
     const Coord incumbent_sink{0, remote_predecessors ? 1 : 0};
     constexpr Coord bypass_tile{7, 0};
     constexpr int source_dst = 71, incumbent_dst = 73;
     auto task = connection(mesh, source, sink);
-    const auto requester = mesh.line({source, landing, {8, 2}, sink});
+    const auto requester = mesh.line({source, anchor, {8, 2}, sink});
     auto &driver = mesh.cell(incumbent_source, "alternate_driver", {{"O", true}});
     auto &load = mesh.cell(incumbent_sink, "alternate_sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", load, "I0", "alternate_owner");
     auto victim = mesh.task(net, driver, load);
     Route original{mesh.pin(incumbent_source, output_local, true),
                    mesh.jump(incumbent_source, source, output_local, source_dst, 1, true),
-                   mesh.jump(source, landing, source_dst),
-                   mesh.jump(landing, incumbent_sink, landing_node, incumbent_dst)};
+                   mesh.jump(source, anchor, source_dst),
+                   mesh.jump(anchor, incumbent_sink, anchor_node, incumbent_dst)};
     mesh.ground(original, incumbent_sink, incumbent_dst);
     Route bypass{original[0], original[1], mesh.jump(source, bypass_tile, source_dst, 75)};
     Coord before_sink = bypass_tile;
@@ -183,16 +183,16 @@ void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
     auto &net = mesh.net(owner, "O", load, "I1", "other_connection");
     const auto victim = mesh.task(net, owner, load, "I1");
     Route original{mesh.pin(owner_at, output_local, true),
-                   mesh.jump(owner_at, prefix, output_local, landing_node, 0, true),
-                   mesh.jump(prefix, sink, landing_node, owner_dst)};
+                   mesh.jump(owner_at, prefix, output_local, anchor_node, 0, true),
+                   mesh.jump(prefix, sink, anchor_node, owner_dst)};
     mesh.ground(original, sink, owner_dst, secondary_local, joint);
 
     Route replacement;
     if (has_bypass)
     {
         replacement = {original[0], original[1],
-                       mesh.jump(prefix, bypass_at, landing_node),
-                       mesh.jump(bypass_at, sink, landing_node, bypass_dst)};
+                       mesh.jump(prefix, bypass_at, anchor_node),
+                       mesh.jump(bypass_at, sink, anchor_node, bypass_dst)};
         mesh.ground(replacement, sink, bypass_dst, secondary_local);
     }
     mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(background_input);
@@ -205,14 +205,14 @@ void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
     std::string reason;
     const bool complete = router.routeWithDriverMoving(request, nullptr, &reason,
         nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
-    require(complete == has_bypass, "unexpected same-Crossbar Grounding proof result: " + reason);
+    require(complete == has_bypass, "unexpected same-Crossbar Landing proof result: " + reason);
     if (complete)
         expectPath(mesh.route(request), requested);
     expectPath(mesh.route(victim), has_bypass ? replacement : original);
     require(router.pending_route_todo.empty(), "the other input was queued for routing");
     mesh.audit();
 }
-// Share a Crossbar between unrelated input pins only after proving the owner's alternate Grounding.
+// Share a Crossbar between unrelated input pins only after proving the owner's alternate Landing.
 // Called by case33() with and without a path to the owner's existing pin.
 
 static void checkReplacementReusesEarlierPrefixForSharedPin()
@@ -236,12 +236,12 @@ static void checkReplacementReusesEarlierPrefixForSharedPin()
     const auto first = mesh.task(net, driver, first_load, "I1");
     auto second = mesh.task(net, driver, second_load, "I1");
     Route original{mesh.pin(owner_source, output_local, true),
-                   mesh.jump(owner_source, branch, output_local, landing_node, 0, true),
-                   mesh.jump(branch, relay, landing_node, relay_dst),
+                   mesh.jump(owner_source, branch, output_local, anchor_node, 0, true),
+                   mesh.jump(branch, relay, anchor_node, relay_dst),
                    mesh.jump(relay, sink, relay_dst, owner_dst)};
     mesh.ground(original, sink, owner_dst, secondary_local, joint);
     Route replacement{original[0], original[1],
-                      mesh.jump(branch, bypass, landing_node, bypass_dst, 1),
+                      mesh.jump(branch, bypass, anchor_node, bypass_dst, 1),
                       mesh.jump(bypass, sink, bypass_dst, bypass_dst)};
     mesh.ground(replacement, sink, bypass_dst, secondary_local);
     mesh.finalize();
@@ -271,9 +271,9 @@ static void checkReplacementReusesEarlierPrefixForSharedPin()
 // Reconnect two logical inputs through their one physical pin after a replacement backs up.
 // Called by case33() to exercise an alternate departure before the last retained arrival.
 
-// Check that an occupied Takeoff outside Grounding range ends the fast trace at that start.
+// Check that an occupied Takeoff outside Landing range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.
-void checkExhaustionOutsideGroundingWindow()
+void checkExhaustionOutsideLandingWindow()
 {
     Mesh m;
     const Coord source{1, 4}, sink{9, 4};
@@ -291,7 +291,7 @@ void checkExhaustionOutsideGroundingWindow()
     expectPath(m.route(owner.task), owner.original);
     require(fpga::unrouteNetRoute(*owner.task.net, owner.binding), "cannot free the control Takeoff");
     require(fixedTrace(m, task, source, output_local, path, false, true),
-            "the proposed path could not reach Grounding with a free Takeoff");
+            "the proposed path could not reach Landing with a free Takeoff");
     expectPath(path, proposed);
     fpga::releaseRouteLeases(path);
     m.audit();
@@ -299,7 +299,7 @@ void checkExhaustionOutsideGroundingWindow()
 
 } // namespace
 
-// Verify the Grounding proof requirement for occupied endpoints across the range boundary.
+// Verify the Landing proof requirement for occupied endpoints across the range boundary.
 // Used by runRoutingEngineRegression() for 3.3_endpoint_preemption_proof.
 void case33()
 {
@@ -312,7 +312,7 @@ void case33()
     checkReplacementWithBothSinksOnOneCrossbar(true);
     checkReplacementWithBothSinksOnOneCrossbar(false);
     checkReplacementReusesEarlierPrefixForSharedPin();
-    checkExhaustionOutsideGroundingWindow();
+    checkExhaustionOutsideLandingWindow();
 }
 
 } // namespace routing_engines

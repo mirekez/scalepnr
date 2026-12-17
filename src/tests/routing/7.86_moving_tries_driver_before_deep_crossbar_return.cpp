@@ -32,7 +32,7 @@ void case786()
             for (int in = 1; in < lanes; ++in)
                 mesh.arc(corridor[step - 1], CB_NODE_DST, lane_dst + in, CB_NODE_SRC, jump.jump);
         }
-    const auto decoy = mesh.jump(corridor.back(), sink, lane_dst, landing_node);
+    const auto decoy = mesh.jump(corridor.back(), sink, lane_dst, anchor_node);
     for (int in = 1; in < lanes; ++in)
         mesh.arc(corridor.back(), CB_NODE_DST, lane_dst + in, CB_NODE_SRC, decoy.jump);
     mesh.finalize();
@@ -45,7 +45,7 @@ void case786()
             "the free route from the placed driver was missed");
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
-        return event.contains("phase=retained_crossbar_grounding");
+        return event.contains("phase=retained_crossbar_landing");
     }), "the deep return to the retained DST ran before the free driver proof");
     expectPath(mesh.route(request), alternative);
     expectPath(mesh.route(stable), trunk);

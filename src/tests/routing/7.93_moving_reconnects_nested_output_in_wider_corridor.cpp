@@ -38,13 +38,13 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
         incumbent = connection(mesh, incumbent_driver, incumbent_sink);
         incumbent_route = {mesh.pin(incumbent_driver, output_local, true),
             mesh.jump(incumbent_driver, driver, output_local, incumbent_entry, 0, true),
-            mesh.jump(driver, first_arrival, incumbent_entry, landing_node, expected[1].jump & 15),
-            mesh.jump(first_arrival, incumbent_sink, landing_node, incumbent_exit)};
+            mesh.jump(driver, first_arrival, incumbent_entry, anchor_node, expected[1].jump & 15),
+            mesh.jump(first_arrival, incumbent_sink, anchor_node, incumbent_exit)};
         mesh.ground(incumbent_route, incumbent_sink, incumbent_exit);
         if (takeoff == RemoteTakeoff::replaceable)
         {
             bypass_route = {incumbent_route[0], incumbent_route[1],
-                mesh.jump(driver, bypass, incumbent_entry), mesh.jump(bypass, incumbent_sink, landing_node, incumbent_exit)};
+                mesh.jump(driver, bypass, incumbent_entry), mesh.jump(bypass, incumbent_sink, anchor_node, incumbent_exit)};
             mesh.ground(bypass_route, incumbent_sink, incumbent_exit);
         }
     }
@@ -66,8 +66,8 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
     {
         require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
         {
-            return event.contains("phase=source_exit reason=disconnected_grounding");
-        }), "the fixture did not exhaust the narrow Grounding component");
+            return event.contains("phase=source_exit reason=disconnected_landing");
+        }), "the fixture did not exhaust the narrow Landing component");
         require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
         {
             return event.contains("phase=source_wider_held_route") && event.contains("success=true");
