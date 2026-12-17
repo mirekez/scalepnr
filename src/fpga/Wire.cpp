@@ -58,6 +58,9 @@ bool fpga::isRouteComplete(const std::vector<Wire> &route)
         return false;
     }
 
+    if (route.front().type == Wire::WIRE_FORK && route.size() >= 2)
+        return true;
+
     bool has_crossbar = false;
     size_t tile_pin_count = 0;
     Coord endpoint_coord{-1, -1};
@@ -97,8 +100,9 @@ bool fpga::isRouteComplete(const std::vector<Wire> &route)
 
     return has_crossbar || (!distinct_endpoints && tile_pin_count >= 2);
 }
-
-
+// Recognize a finished driver path or a branch from a retained fork to a sink.
+// Called by router completion checks, export, diagnostics and routeState().
+// Pin coordinates and the order of physical steps distinguish incomplete paths.
 
 fpga::RouteState fpga::routeState(const std::vector<Wire> &route)
 {

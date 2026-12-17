@@ -83,7 +83,7 @@ void checkBranchSelection(BranchSelection selection)
     require(sink.coord == selected, "Moving did not choose the proposed Fanout sink");
     const auto &result = m.route(request);
     expectPath(result, proposed);
-    require(result[1].shared, "Moving did not reuse the selected source-connected prefix");
+    require(result.front().type == fpga::Wire::WIRE_FORK, "Moving did not reuse the selected source-connected prefix");
     expectPath(m.route(trunk), trunk_path);
     expectPath(m.route(old_fanout), old_branch);
     if (extra_seed)
@@ -103,6 +103,9 @@ void checkBranchSelection(BranchSelection selection)
             "Moving changed an unrelated route or deferred the Takeoff repair");
     m.audit();
 }
+
+// Check that each selected branch uses an actual fork and follows the expected path.
+// Called by case70() with indexed, additional and occupied branches.
 
 // Give each branch a fresh trace budget and keep the explicit caller limit available.
 // Used by case70() for fixed-endpoint Moving Fanout fallback.

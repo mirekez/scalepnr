@@ -69,7 +69,13 @@ void checkSingleAnchorExit(bool retained_branch)
     require(sink.coord == selected, "Moving did not use the one-hop placement");
     expectPath(mesh.route(request), expected);
     if (retained_branch)
+    {
+        const auto &fork = mesh.route(request).front();
+        require(fork.type == fpga::Wire::WIRE_FORK && fork.to == anchor &&
+                fork.to_node_type == fpga::CB_NODE_DST && fork.to_node == anchor_node,
+                "Moving must branch at the existing arrival");
         expectPath(mesh.route(trunk), trunk_path);
+    }
     mesh.audit();
 }
 // Offer a one-hop Landing after an angle-preferred disconnected corridor.

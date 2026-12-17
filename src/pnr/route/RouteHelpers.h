@@ -333,18 +333,9 @@ size_t endWithoutTilePins(const std::vector<fpga::Wire> &route);
 // Called by RouteDesign::routeDesign(), dumpContinuationOptionsLog(), dumpTaskLastHopOptions() and extendPartialRoute().
 bool partialRouteEndpoint(const std::vector<fpga::Wire> &route, fpga::Tile *&tile,
                           int &local, std::string &dst_wire);
-// Check whether the binding's stored route begins on a shared prefix.
-// No in-tree callers.
-bool routeHasSharedPrefix(rtl::NetRouteBinding &binding);
-// Test whether the leading fragment of this route is shared.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and hasRetainedFanoutPrefix().
-bool routeStartsWithSharedPrefix(const std::vector<fpga::Wire> *route);
-// Detect the transition from a shared trunk to private branch fragments.
-// No in-tree callers.
-// The first private fragment after the shared prefix identifies a branch suffix.
-bool routeHasSharedBranchSuffix(const std::vector<fpga::Wire> *route);
-// Test whether a route includes any shared fragments.
-// Called by RouteDesign::checkSharedRoutePrefixOwners().
+// Recognize a fork reference or an expanded branch in an older capture.
+bool routeStartsAtFork(const std::vector<fpga::Wire> *route);
+
 bool routeHasSharedFragments(const std::vector<fpga::Wire> *route);
 
 // Diagnostic names and counts.

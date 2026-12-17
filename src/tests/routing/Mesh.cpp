@@ -1,3 +1,5 @@
+#include "RouteFork.h"
+#include "RouteSource.h"
 #include "ElapsedClock.h"
 #include "Mesh.h"
 #include "MovingLimits.h"
@@ -522,6 +524,55 @@ void Mesh::audit()
 
 }
 
+Route traceToDriver(const Route &branch)
+{
+    std::unordered_set<const Route *> seen;
+    const auto trace = [&](auto &&self, const Route &path, size_t end) -> Route
+    {
+        require(seen.insert(&path).second, "cycle in the fanout tree");
+        if (path.empty() || path.front().type != Wire::WIRE_FORK)
+            return {path.begin(), path.begin() + end};
+        const auto &fork = path.front();
+        auto *at = fpga::Device::current().getTile(fork.to.x, fork.to.y);
+        require(at != nullptr, "invalid fork Tile");
+        const rtl::NetRouteBinding *child = nullptr;
+        for (auto &ref : at->routedNets)
+            if (ref.peer)
+                for (auto &binding : ref.peer->routes)
+                    if (fpga::routeBindingStorage(binding) == &path)
+                        child = &binding;
+        require(child != nullptr, "missing registration at fork");
+        for (auto &ref : at->routedNets)
+        {
+            if (!ref.peer)
+                continue;
+            for (auto &binding : ref.peer->routes)
+            {
+                const auto *owner = fpga::routeBindingStorage(binding);
+                if (!owner || owner == &path || !rtl::sameRouteSource(
+                        child->from, child->from_port, binding.from, binding.from_port))
+                    continue;
+                for (size_t i = 0; i < owner->size(); ++i)
+                {
+                    if ((*owner)[i].type == Wire::WIRE_TILE_PIN || !fpga::forkMatches(fork, (*owner)[i]))
+                        continue;
+                    auto full = self(self, *owner, i + 1);
+                    full.insert(full.end(), path.begin() + 1, path.begin() + end);
+                    return full;
+                }
+            }
+        }
+        throw std::runtime_error("missing parent at fork");
+    };
+    // Follow registered ownership to the driver and reject cycles and foreign sources.
+    // Called by traceToDriver() recursively once for each parent branch.
+    // Each parent contributes an ordered sequence of physical steps.
+    return trace(trace, branch, branch.size());
+}
+// Expand one path only for independent comparison with the expected physical route.
+// Called by expectPath(), checkFanouts(), checkMovedFanoutTree() and case898().
+// The parent at each fork must be resolved through its own Tile registrations.
+
 // Compare physical hops and the mapped terminal LOCAL with the proposed route.
 // Used by all numbered regressions to verify their path.
 void expectPath(const Route &route, const Route &expected)
@@ -530,7 +581,7 @@ void expectPath(const Route &route, const Route &expected)
                 route.back().from == expected.back().from &&
                 route.back().local == expected.back().local,
             "route did not end at the proposed input LOCAL");
-    const auto actual = jumps(route);
+    const auto actual = route.front().type == Wire::WIRE_FORK ? jumps(traceToDriver(route)) : jumps(route);
     const auto proposed = jumps(expected);
     if (actual == proposed)
         return;
@@ -545,6 +596,9 @@ void expectPath(const Route &route, const Route &expected)
 
     require(false, detail.str());
 }
+// Compare the entire connected path, including any steps stored on an earlier branch.
+// Called by the numbered routing regressions.
+// A failure report lists ordered JUMPs on both paths.
 
 
 

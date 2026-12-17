@@ -3114,13 +3114,14 @@ void moving_destination_commits_forward_landing(
             require(
                 sink.tile.peer == &mesh.tile(anchor) && sink.pos == 4 &&
                     sink.wires.size() == 2 &&
-                    sink.wires[0].size() == 1 && sink.wires[0].front().shared &&
-                    sink.wires[0].front().from == fpga::Coord{0,0} &&
-                    sink.wires[0].front().dst == 7 && sink.wires[1].empty() &&
+                    sink.wires[0].size() == 1 && sink.wires[0].front().type == fpga::Wire::WIRE_FORK &&
+                    sink.wires[0].front().from == fpga::Coord{1,0} &&
+                    sink.wires[0].front().to_node_type == fpga::CB_NODE_DST &&
+                    sink.wires[0].front().to_node == 7 && sink.wires[1].empty() &&
                     mesh.tile(anchor).cb.dst_busy.nodes == bit(82) &&
                     mesh.tile(anchor).cb.joint_busy.nodes == NodeMask{} &&
                     mesh.tile(anchor).pin_state.leased_nodes == NodeMask{},
-                "failed Reset input did not leave the placement, shared prefix and protected lease intact");
+                "failed Reset input did not leave the placement, fork and protected lease intact");
             require(
                 net.routes.size() == 2 && reset.routes.size() == 1 &&
                     std::count_if(net.routes.begin(), net.routes.end(),
@@ -3285,6 +3286,9 @@ void moving_destination_commits_forward_landing(
     }
 
 }
+// Check that a blocked Reset leaves the trigger at the leased sibling DST.
+// Called by the Moving destination and Landing regressions.
+
 
 void moving_placement_observer_work() {
     struct TraceSetting {
@@ -3696,9 +3700,10 @@ void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
                     "failed branch move changed leases");
     } else {
         require(sink.tile.peer == &mesh.tile(5) && fpga::isRouteComplete(sink.wires[0]) &&
-                    sink.wires[0].size() == 6 && sink.wires[0][2].shared &&
-                    sink.wires[0][3].from.x == 4 && sink.wires[0][3].local == 47 &&
-                    sink.wires[0][3].pos == 2 && !sink.wires[0][3].owns_dst,
+                    sink.wires[0].size() == 4 && sink.wires[0][0].type == fpga::Wire::WIRE_FORK &&
+                    sink.wires[0][0].to_node_type == fpga::CB_NODE_DST && sink.wires[0][0].to_node == 47 &&
+                    sink.wires[0][1].from.x == 4 && sink.wires[0][1].local == 47 &&
+                    sink.wires[0][1].pos == 2 && !sink.wires[0][1].owns_dst,
                 "suffix did not branch from the routed sibling at (4,0)/47");
     }
     auto audit = [&]() {
@@ -3725,6 +3730,9 @@ void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
                     mesh.tile(x).cb.local_busy.nodes == NodeMask{} && mesh.tile(x).cb.joint_busy.nodes == NodeMask{} &&
                     mesh.tile(x).pin_state.leased_nodes == NodeMask{}, "branch move leaked leases");
 }
+// Verify a moved sink records only the departure DST and its own route.
+// Called by the Moving regression suite.
+
 
 
 
@@ -4140,27 +4148,24 @@ void moving_one_fanout_releases_only_its_suffix()
     require(fpga::invalidateMovedSinkRoute(net, moved_binding),
         "Moving could not invalidate the selected fanout sink");
 
-    // Check: the moved route retains its shared trunk and private fabric path,
-    // stopping at the anchor immediately before the old local terminal.
+    // The anchor is the last shared DST. The whole private fanout must be free.
     const std::vector<fpga::Wire>& moved_route = owners[moved_binding]->wires[0];
-    require(moved_route.size() == trunk.size() + 1,
-        "Moving removed a reusable private fabric prefix or retained its terminal");
+    require(moved_route.size() == trunk.size(),
+        "Moving failed to stop at the last shared JUMP");
     for (size_t index = 0; index < trunk.size(); ++index) {
         require(moved_route[index].shared
                 && sameFragment(moved_route[index], sibling_snapshots[moved_branch][index]),
             "Moving changed the selected fanout's shared prefix");
     }
-    require(!moved_route.back().shared && !moved_route.back().owns_anchor &&
-            moved_route.back().anchor_unrouted,
-        "Moving did not retain the private departure into the released CB");
-
-    // The preceding CB remains leased and the old destination CB is free.
-    require(isSet(branch_tile->cb.src_busy.nodes, moved_src)
+    require(!moved_route.back().anchor_unrouted &&
+                isSet(branch_tile->cb.dst_busy.nodes, 202),
+        "Moving detached the live fork DST");
+    require(!isSet(branch_tile->cb.src_busy.nodes, moved_src)
             && !isSet(moved_tile->cb.src_busy.nodes, moved_arrival_src)
             && !isSet(moved_tile->cb.dst_busy.nodes, moved_arrival_dst)
             && !isSet(moved_tile->cb.local_busy.nodes, moved_local)
             && !isSet(moved_tile->pin_state.leased_nodes, moved_local),
-        "Moving did not preserve the departure and release the old CB");
+        "Moving left the old fanout leased");
 
     // Check: the owning trunk and all other fanout vectors and leases remain intact.
     require(isSet(fpga::Device::current().getTile(0, 1)->cb.src_busy.nodes, 100)
@@ -4207,6 +4212,8 @@ void moving_one_fanout_releases_only_its_suffix()
             "Moving changed a protected sibling while forgetting one replica");
     }
 }
+// Verify that Moving releases one private fanout and retains the shared anchor.
+// Called by the aggregate Moving regression.
 
 // Keep a complete departure CB while truncating a partial source route.
 // Used by the aggregate Moving regression.

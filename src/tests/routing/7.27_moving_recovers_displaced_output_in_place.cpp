@@ -83,7 +83,8 @@ static void checkNearbyOutputSeedsTree()
     require(router.rerouteMovedOutputs(outputs, &reason, failure), reason);
     expectPath(mesh.route(nearby_task), nearby_path);
     expectPath(mesh.route(request), distant_path);
-    require(mesh.route(request).front().shared && !mesh.route(nearby_task).front().shared,
+    require(mesh.route(request).front().type == fpga::Wire::WIRE_FORK &&
+            mesh.route(nearby_task).front().type != fpga::Wire::WIRE_FORK,
             "the distant output established the trunk before the nearby output");
     require(!failure.task && router.pending_route_todo.empty(),
             "moving outputs did not finish in the active call");

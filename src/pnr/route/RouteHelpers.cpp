@@ -1244,11 +1244,14 @@ bool routeHasFabricFragments(const std::vector<Wire> *route)
     return route && std::any_of(route->begin(), route->end(),
                                 [](const Wire &wire)
                                 {
-                                    return wire.type == Wire::WIRE_CROSSBAR ||
+                                    return wire.type == Wire::WIRE_FORK || wire.type == Wire::WIRE_CROSSBAR ||
                                            wire.type == Wire::WIRE_ROUTE_EDGE;
                                 });
 }
 
+// Recognize both physical steps and a branch attached directly to a leased endpoint.
+// Called by bindingHasRoutedSourceExit(), fanout routing and Moving.
+// Scanning distinguishes a route from pin records without a fabric connection.
 bool samePhysicalFragment(const Wire &left, const Wire &right)
 {
     if (left.type != right.type || !sameCoord(left.from, right.from) ||
@@ -1346,8 +1349,12 @@ bool samePhysicalPath(std::span<const Wire> left, std::span<const Wire> right)
 // A Tile visit consists of its own routing fragments and any endpoint pin.
 bool beginsTileVisit(const Wire &previous, const Wire &current)
 {
-    return previous.from != current.from || previous.to != current.from;
+    return previous.type == Wire::WIRE_FORK ||
+           previous.from != current.from || previous.to != current.from;
 }
+
+// Keep the non-owning branch reference separate from the first physical Tile visit.
+// Called by afterTileVisit() and firstTileFragment().
 
 // Find the first fragment of the Tile visit containing the specified index.
 // Called by eraseRouteSuffix(), firstCutTileFragment() and retainedRoutePrefixSize().
@@ -1410,6 +1417,14 @@ bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
     for (auto it = route.rbegin(); it != route.rend(); ++it)
     {
         const Wire &fragment = *it;
+        if (fragment.type == Wire::WIRE_FORK)
+        {
+            if (fragment.to_node_type != CB_NODE_DST)
+                return false;
+            tile = fpga::Device::current().getTile(fragment.to.x, fragment.to.y);
+            local = fragment.to_node;
+            return tile && local >= 0;
+        }
         if (fragment.type == Wire::WIRE_ROUTE_EDGE)
         {
             const int dst = fpga::routeAnchorDst(fragment);
@@ -1464,42 +1479,16 @@ bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
     return false;
 }
 
-// Check whether the binding's stored route begins on a shared prefix.
-// No in-tree callers.
-bool routeHasSharedPrefix(rtl::NetRouteBinding &binding)
+// Continue a physical arrival or a retained branch reference.
+// Called by extendPartialRoute() and Moving when tracing a detached sink.
+
+bool routeStartsAtFork(const std::vector<Wire> *route)
 {
-    std::vector<Wire> *route = fpga::routeBindingStorage(binding);
-    return route && !route->empty() && route->front().shared;
+    return route && !route->empty() &&
+           (route->front().type == Wire::WIRE_FORK || route->front().shared);
 }
-
-// Test whether the leading fragment of this route is shared.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and hasRetainedFanoutPrefix().
-bool routeStartsWithSharedPrefix(const std::vector<Wire> *route)
-{
-    return route && !route->empty() && route->front().shared;
-}
-
-// Detect the transition from a shared trunk to private branch fragments.
-// No in-tree callers.
-// The first private fragment after the shared prefix identifies a branch suffix.
-bool routeHasSharedBranchSuffix(const std::vector<Wire> *route)
-{
-    if (!routeStartsWithSharedPrefix(route))
-    {
-        return false;
-    }
-
-    for (const Wire &fragment : *route)
-    {
-        if (!fragment.shared)
-        {
-            return true;
-        }
-
-    }
-
-    return false;
-}
+// Recognize a branch reference and the expanded format in older captures.
+// Called by sinkMoving(), routeFanoutConnection() and hasRetainedFanoutPrefix().
 
 // Test whether a route includes any shared fragments.
 // Called by RouteDesign::checkSharedRoutePrefixOwners().

@@ -1,4 +1,4 @@
-#include "Mesh.h"
+#include "ReplacementWork.h"
 #include "RouteReplacementBudget.h"
 
 namespace routing_engines
@@ -9,8 +9,8 @@ void checkPlacedReplacementBudget(bool moving_trunk)
     using namespace fpga;
     Mesh mesh(16, 10);
     constexpr Coord driver{3, 3}, retained{7, 3}, cut{12, 4}, requester_arrival{13, 4};
-    constexpr Coord requester_sink{13, 6}, owner_sink{12, 8}, outside{4, 5}, return_tile{5, 6};
-    constexpr int entry = 70, lane_dst = 80, lanes = 8, bypass_dst = 75;
+    constexpr Coord requester_sink{13, 6}, owner_sink{12, 8};
+    constexpr int entry = 70;
     auto requester = connection(mesh, cut, requester_sink);
     requester.fanout = true;
     auto owner = connection(mesh, driver, owner_sink);
@@ -21,23 +21,7 @@ void checkPlacedReplacementBudget(bool moving_trunk)
                    mesh.jump(cut, requester_arrival, entry),
                    mesh.jump(requester_arrival, owner_sink, anchor_node)};
     mesh.ground(original, owner_sink, anchor_node);
-    for (int to = 0; to < lanes; ++to)
-    {
-        mesh.jump(cut, {11, 5}, entry, lane_dst + to, to);
-        for (int x = 11; x > 6; --x)
-            for (int from = 0; from < lanes; ++from)
-                mesh.jump({x, 5}, {x - 1, 5}, lane_dst + from, lane_dst + to, to);
-        mesh.jump({6, 5}, outside, lane_dst + to);
-    }
-    mesh.jump(outside, return_tile, anchor_node);
-    mesh.jump(return_tile, owner_sink, anchor_node, bypass_dst);
-    mesh.arc(owner_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
-    constexpr Coord dead_approach{9, 7};
-    constexpr int dead_arrival = 65;
-    const auto unrelated = mesh.jump(dead_approach, owner_sink, output_local, dead_arrival, 0, true);
-    mesh.arc(owner_sink, CB_NODE_DST, dead_arrival, CB_NODE_LOCAL, input_local);
-    for (int joint = 100; joint < 2500; ++joint)
-        mesh.arc(dead_approach, CB_NODE_JOINT, joint, CB_NODE_SRC, unrelated.jump);
+    addReplacementWork(mesh, cut, entry, owner_sink);
     mesh.finalize();
     mesh.store(owner, original);
 

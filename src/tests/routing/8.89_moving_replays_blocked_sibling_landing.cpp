@@ -69,6 +69,9 @@ void case889()
                 move.to->makeName(FULL_NAME_LIMIT).ends_with("$29525") &&
                 move.from->coord == original_site && move.from->pos == 135,
             "checkpoint must precede the captured 29509 relocation");
+    // Keep the two incumbents that can otherwise be displaced to route from the original site.
+    checkpoint.protectArrivalDrivers({53, 90}, {3075, 3861});
+
     auto &cell = *move.from;
     bool reproduced_candidate = false;
     bool tried_stranded_inputs = false;
@@ -133,8 +136,11 @@ void case889()
     pnr::RouteDesign::MovingConnectionFailure failure;
     const bool completed = router.routeWithDriverMoving(move, nullptr, &reason, nullptr, nullptr, nullptr, &failure);
     require(completed, "the captured move did not complete: " + reason);
-    require(reproduced_candidate && !tried_stranded_inputs,
-            "Moving began routing at the candidate without compatible free Landing");
+    require(!tried_stranded_inputs,
+            "Moving began routing inputs at (52,88)/7 without compatible free Landing");
+    require(reproduced_candidate,
+            std::format("Moving skipped the expected placement check at (52,88)/7 and finished at ({},{})/{}",
+                        cell.coord.x, cell.coord.y, cell.pos));
     require(cell.coord == observed_site && cell.pos == observed_pos && i0_completed,
             "I0 did not complete at the accepted placement");
     require(reserved_before_i0, "I5 had no provisional DST and pin at I0 entry");

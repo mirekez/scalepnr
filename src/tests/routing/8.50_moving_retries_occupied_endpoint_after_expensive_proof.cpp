@@ -1,4 +1,4 @@
-#include "Mesh.h"
+#include "ReplacementWork.h"
 
 namespace routing_engines
 {
@@ -9,8 +9,7 @@ void case850()
     Mesh mesh(16, 10);
     constexpr Coord owner_source{3, 3}, retained{7, 3}, cut_tile{12, 4};
     constexpr Coord requester_arrival{13, 4}, requester_sink{13, 6}, owner_sink{12, 8};
-    constexpr Coord detour_end{4, 5}, reentry{5, 6};
-    constexpr int entry = 70, lane_dst = 80, lanes = 8, reentry_dst = 75;
+    constexpr int entry = 70;
     auto requester = connection(mesh, cut_tile, requester_sink);
     auto owner = connection(mesh, owner_source, owner_sink);
     const auto requested = mesh.line({cut_tile, requester_arrival, requester_sink});
@@ -20,24 +19,7 @@ void case850()
                    mesh.jump(cut_tile, requester_arrival, entry),
                    mesh.jump(requester_arrival, owner_sink, anchor_node)};
     mesh.ground(original, owner_sink, anchor_node);
-    for (int lane = 0; lane < lanes; ++lane)
-    {
-        mesh.jump(cut_tile, {11, 5}, entry, lane_dst + lane, lane);
-        for (int x = 11; x > 6; --x)
-            for (int previous = 0; previous < lanes; ++previous)
-                mesh.jump({x, 5}, {x - 1, 5}, lane_dst + previous, lane_dst + lane, lane);
-        mesh.jump({6, 5}, detour_end, lane_dst + lane);
-    }
-    mesh.jump(detour_end, reentry, anchor_node);
-    mesh.jump(reentry, owner_sink, anchor_node, reentry_dst);
-    mesh.arc(owner_sink, CB_NODE_DST, reentry_dst, CB_NODE_LOCAL, input_local);
-    constexpr Coord dead_approach{9, 7};
-    constexpr int dead_arrival = 65;
-    const auto dead_end = mesh.jump(dead_approach, owner_sink, output_local, dead_arrival, 0, true);
-    mesh.arc(owner_sink, CB_NODE_DST, dead_arrival, CB_NODE_LOCAL, input_local);
-    for (int joint = 100; joint < 2500; ++joint)
-        mesh.arc(dead_approach, CB_NODE_JOINT, joint, CB_NODE_SRC, dead_end.jump);
-
+    addReplacementWork(mesh, cut_tile, entry, owner_sink);
     constexpr Coord alternate_arrival{12, 5}, alternate_sink{11, 7};
     constexpr int alternate_lane = 4, bypass_dst = 71;
     auto alternate_owner = connection(mesh, {10, 2}, alternate_sink);

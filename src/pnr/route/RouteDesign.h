@@ -43,6 +43,7 @@ struct Tech;
 
 namespace pnr
 {
+struct MovedSourceTrunks;
 
 namespace route_detail
 {
@@ -828,13 +829,14 @@ struct RouteDesign
                              std::vector<RouteTask> &tasks,
                              bool fanout = false,
                              bool include_empty_bindings = true,
-                             bool repair_cuts = false);
+                             bool repair_cuts = false, const MovedSourceTrunks *trunks = nullptr);
     // Release the driver's bindings across logical aliases for synchronous reconnection.
     // Called by unrouteSourceTree().
     size_t unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
                                  const std::string &from_port,
                                  std::vector<RouteTask> &tasks, bool fanout,
-                                 bool include_empty_bindings, bool repair_cuts);
+                                 bool include_empty_bindings, bool repair_cuts,
+                                 const MovedSourceTrunks &trunks);
     // Route an input by moving its sink and reconnecting affected inputs and outputs.
     bool moveSinkAndReconnect(const RouteTask &task,
                               std::vector<RouteTask> *moved_tasks = nullptr,

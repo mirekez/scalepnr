@@ -50,9 +50,10 @@ void checkInterTileAnchor(bool relocate, bool bridged)
     require(complete, "Moving missed the retained inter-Tile anchor: " + reason);
     require(sink.coord == selected, "Moving selected a different destination placement");
     const auto &completed = mesh.route(pending);
-    require(completed.size() == expected.size() &&
-                completed[2].from == transit && completed[2].to == branch,
-            "the Fanout omitted the inter-Tile jump from its shared prefix");
+    require(completed.size() + 2 == expected.size() &&
+                completed.front().type == Wire::WIRE_FORK && completed.front().to == branch &&
+                completed.front().to_node_type == CB_NODE_DST && completed.front().to_node == branch_anchor,
+            "the Fanout must reference the retained inter-Tile arrival");
     expectPath(completed, expected);
     expectPath(mesh.route(stable), trunk);
     mesh.audit();

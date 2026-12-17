@@ -1,3 +1,4 @@
+#include "RouteFork.h"
 #include "ElapsedClock.h"
 #include "RouteFanouts.h"
 #include "RouteDesign.h"
@@ -568,7 +569,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // private child, and must try its remaining alternatives before rotation.
     if (task.fanout && existing_route && !existing_route->empty() &&
         !routeIsComplete(*existing_route) &&
-        routeStartsWithSharedPrefix(existing_route) &&
+        existing_route->front().shared &&
         routeUnsharedCrossbarFragments(existing_route) == 0 &&
         task.search.levels.empty())
     {
@@ -614,7 +615,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // owned trunk prefix even if extending it fails. Rotation and backsteps
     // below are for a branch that borrows its prefix from the source tree.
     const bool protect_trunk = inFanoutRoutingStage() && existing_route &&
-                               !routeStartsWithSharedPrefix(existing_route);
+                               !routeStartsAtFork(existing_route);
 
     // Incremental calls yield after a private hop is removed. Completion-only
     // callers must resume the parent here, not report that yield as failure.
@@ -1582,33 +1583,10 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             return false;
         }
 
-        if (branch.prefix_size != 0)
-        {
-            std::vector<Wire> full_route;
-            full_route.reserve(branch.prefix_size + wire.size());
-            full_route.insert(
-                full_route.end(), prefix_route->begin(),
-                prefix_route->begin() +
-                    static_cast<std::ptrdiff_t>(branch.prefix_size));
-            for (Wire &prefix_fragment : full_route)
-            {
-                prefix_fragment.shared = true;
-            }
-
-            full_route.insert(full_route.end(),
-                              std::make_move_iterator(wire.begin()),
-                              std::make_move_iterator(wire.end()));
-            wire = std::move(full_route);
-        }
-
-        if (!branch.start_from_dst)
-        {
-            // Legacy trunks may omit their explicit source pin. Materialize it
-            // for the new binding, but keep the existing driver's lease shared.
+        if (branch.start_from_dst)
+            wire.insert(wire.begin(), fpga::forkAfter((*prefix_route)[branch.prefix_size - 1]));
+        else
             prependSourceEndpoint(wire, *task.from, task.from_port);
-            if (!wire.empty() && wire.front().type == Wire::WIRE_TILE_PIN)
-                wire.front().shared = true;
-        }
 
         rtl::NetRouteBinding *route_binding =
             findNetRouteBinding(*task.net, *task.from, *task.to, task.from_port,
@@ -1680,6 +1658,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
         return true;
     };
+    // Install only the departure node and the new steps to this sink.
+    // Called by routeFanoutConnection() after tracing a new branch.
 
     // Share the first Landing pass and keep work for branches that reach their limit.
     int fanout_attempt_budget = fanout_attempt_limit;
@@ -1956,7 +1936,7 @@ void RouteDesign::resetPassPreemptionState()
 // Called by RouteDesign::ActiveRouteRequest::finish().
 bool pnr::hasRetainedFanoutPrefix(const std::vector<Wire> *route)
 {
-    return routeStartsWithSharedPrefix(route);
+    return routeStartsAtFork(route);
 }
 
 namespace pnr
@@ -2183,18 +2163,17 @@ bool attachSharedDestinationLocalFanout(
                 continue;
             }
 
-            std::vector<Wire> shared_route(
-                base.begin(),
-                base.begin() + static_cast<std::ptrdiff_t>(shared_end));
-            if (!routeHasFabricFragments(&shared_route))
+            if (shared_end && base[shared_end - 1].type == Wire::WIRE_CROSSBAR &&
+                base[shared_end - 1].jump < 0 && base[shared_end - 1].joint < 0)
             {
+                terminal_extension = base[--shared_end];
+                terminal_extension->shared = false;
+                terminal_extension->owns_dst = false;
+                terminal_extension->pos = ROUTE_POS_FORK;
+            }
+            if (!shared_end)
                 continue;
-            }
-
-            for (Wire &shared_fragment : shared_route)
-            {
-                shared_fragment.shared = true;
-            }
+            std::vector<Wire> branch{fpga::forkAfter(base[shared_end - 1])};
 
             if (!reuse_exact_local && typed_extension.empty())
             {
@@ -2208,12 +2187,10 @@ bool attachSharedDestinationLocalFanout(
                 // release them.
                 if (new_terminal_joint >= 0)
                     to_route_tile->cb.joint_busy.nodes.setBit(new_terminal_joint);
-                if (!terminal_extension)
-                    shared_route.back().owns_dst = false;
             }
 
             if (terminal_extension)
-                shared_route.push_back(std::move(*terminal_extension));
+                branch.push_back(std::move(*terminal_extension));
             Wire pin;
             pin.from = to_route_tile->coord;
             pin.to = to_route_tile->coord;
@@ -2222,18 +2199,18 @@ bool attachSharedDestinationLocalFanout(
             fillTilePinEndpoint(pin, *task.to, task.to_port,
                                    fpga::TILE_PIN_INPUT);
             if (typed_extension.empty())
-                shared_route.push_back(std::move(pin));
+                branch.push_back(std::move(pin));
             else
             {
                 // Only the new suffix needs leases. Leave the sibling intact on failure.
                 typed_extension.push_back(std::move(pin));
                 if (!commitPreparedRoute(typed_extension))
                     continue;
-                shared_route.insert(shared_route.end(),
+                branch.insert(branch.end(),
                                     std::make_move_iterator(typed_extension.begin()),
                                     std::make_move_iterator(typed_extension.end()));
             }
-            task.to->wires.emplace_back(std::move(shared_route));
+            task.to->wires.emplace_back(std::move(branch));
             size_t binding_index = fpga::attachNetRoute(
                 *task.net, *task.to, task.to->wires.size() - 1, task.from,
                 task.to, task.from_port, task.to_port, task.net_name);
@@ -2252,7 +2229,7 @@ bool attachSharedDestinationLocalFanout(
     return false;
 }
 
-// Complete a matching Fanout through its placed driver's existing Landing.
+// Keep only the new terminal steps after the exact fork on the existing output tree.
 // Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
 
 // Borrow an exact Landing path already owned by the same physical source.

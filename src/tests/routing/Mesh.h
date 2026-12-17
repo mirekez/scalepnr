@@ -84,6 +84,7 @@ struct Mesh
 // Require exact physical jumps in route order, ignoring compact/typed storage differences.
 // Used by the numbered regressions for both committed and returned paths.
 void expectPath(const Route &route, const Route &expected);
+Route traceToDriver(const Route &route);
 
 // Check the retained physical route and oriented boundaries after a failed Repair.
 // Used by the GAP regressions that deliberately exhaust their search.

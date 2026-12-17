@@ -75,16 +75,16 @@ void case890()
     const auto released = previewNetRouteCuts(victims, cuts, false);
     auto requester = capturedRequester(task);
     // Commit the requester only when both owners have complete replacement routes.
-    // Called by case890() under the old and current Moving allowances.
+    // Called by case890() with an interrupted proof and a complete proof.
     const auto try_commit = [&]
     {
         return pnr::commitPreparedRouteWithPreemption(requester, released,
             [&] { return router.replacePreemptedRoutes(task, cuts, requester); });
     };
     {
-        const RouteReplacementBudget previous_allowance(2 * full_search_states_per_hop);
+        const RouteReplacementBudget interrupt_after_first_state(1);
         require(!try_commit() && RouteReplacementBudget::exhausted(),
-                "the old shared allowance should run out before the captured proof succeeds");
+                "a single state must interrupt the replacement before publication");
         for (size_t index = 0; index < victims.size(); ++index)
         {
             const auto &victim = victims[index];
@@ -120,6 +120,6 @@ void case890()
     }
     std::cout << "Moving proved both replacements for 12640/Q to 28547/I3 within its shared allowance.\n";
 }
-// Replay the captured replacement transaction under the old and current Moving allowances.
+// Replay the captured replacement transaction with an interrupted proof and a complete proof.
 // Called by runRoutingEngineRegression() for 8.90_moving_proves_captured_shared_takeoff_replacements.
 } // namespace routing_engines

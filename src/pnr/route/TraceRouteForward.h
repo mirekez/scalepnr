@@ -134,6 +134,8 @@ struct TraceRouteForward
     int join_dst = -1;
     BackwardResolveIndex *join_incoming = nullptr;
     const TakeoffPathAccept *accept_join = nullptr;
+    // Optional check after the first JUMP of a suffix from an occupied Takeoff.
+    const TakeoffPathAccept *accept_first_jump = nullptr;
     NodeMask root_exclusions;
     NodeMask root_tried;
     std::vector<fpga::Wire> *partial_prefix = nullptr;

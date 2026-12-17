@@ -435,6 +435,21 @@ struct MovingCheckpoint
                      : std::string{};
     }
 
+    void protectArrivalDrivers(Coord at, std::initializer_list<int> arrivals)
+    {
+        auto &crossbar = *device.getTile(at.x, at.y);
+        for (int dst : arrivals)
+        {
+            const auto owners = findNetOwnersByNode(crossbar, CB_NODE_DST, dst);
+            require(owners.size() == 1, std::format("expected one owner of ({},{})/DST_{}", at.x, at.y, dst));
+            const auto &binding = owners.front().net->routes[owners.front().binding_index];
+            tech.route.preemption_protected_source_keys.insert(pnr::sourceRouteKey(binding.from, binding.from_port));
+        }
+    }
+    // Preserve the captured drivers whose displacement would bypass the placement under test.
+    // Called by case889() and case894() before starting the Moving timers.
+    // Each arrival needs its own route binding to identify the protected driver and output port.
+
     // Restore the device and design from streamed records in dependency order.
     // Called by case888() and case889() before starting the captured Moving call.
     void load(const std::filesystem::path &path)

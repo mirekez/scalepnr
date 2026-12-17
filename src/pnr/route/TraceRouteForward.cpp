@@ -857,6 +857,13 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                 landing->remaining = &anchor_work->landing_left;
             const auto advance = [&](const TracePathLeases *active_leases)
             {
+                if (root && accept_first_jump && !(*accept_first_jump)(fragments))
+                {
+                    // A different internal path to this exit can leave the displaced route more options.
+                    if (retry_bridge && path)
+                        *retry_bridge = true;
+                    return false;
+                }
                 return next(start, aim, destination, queued, reentries, *target.tile, target.dst_node,
                             fpga::CB_NODE_DST, cursor, depth + 1,
                             target.tile == &tile ? same_tile_depth + 1 : 1,
@@ -866,8 +873,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                             first_jump_work && first_jump_work->share_arrival_work,
                             retry_bridge ? &retry_target : nullptr, active_leases);
             };
-            // Enter the next Tile and keep its speculative route under the same lease chain.
-            // Called for direct and bridged physical jumps.
+            // Check an occupied Takeoff continuation before testing any placements beyond it.
+            // Called for direct and bridged JUMPs by follow_bridge() and withTransitLeases().
             const auto follow_bridge = [&](const auto &self, const CrossbarPath *bridge,
                                            const TracePathLeases *parent_leases) -> bool
             {

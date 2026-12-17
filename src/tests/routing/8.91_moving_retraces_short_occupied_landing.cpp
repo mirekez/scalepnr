@@ -11,7 +11,7 @@ namespace routing_engines
 {
 namespace
 {
-struct ObservedFixedRetrace {};
+struct EndRetraceObservation {};
 }
 
 void case891()
@@ -37,20 +37,36 @@ void case891()
             "expected 29375/O to drive 29372/I1");
     require(crossbar.cb.dst_busy.nodes.testBit(21) || crossbar.cb.joint_busy.nodes.testBit(35),
             "expected an occupied Landing at (57,85)");
+    // The old site can use DST_244 and a remote placement can use DST_2305.
+    // The snapshot already occupies the second departure. Reserve the first as well.
+    auto &first_exit = checkpoint.device.getTile(57, 86)->cb.src_busy.nodes;
+    auto &second_exit = checkpoint.device.getTile(66, 85)->cb.src_busy.nodes;
+    require(!first_exit.testBit(241) && second_exit.testBit(2305),
+            "expected a free departure to DST_244 and an occupied departure to DST_2305");
+    first_exit.setBit(241);
+
     std::uint64_t trunk_work_at_entry = 0;
     std::uint64_t trunk_work = 0;
     bool observed = false;
+    bool completed_without_retrace = false;
     bool short_route = false;
+    bool occupied = false;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
-        if (observed && entering)
-            throw ObservedFixedRetrace{};
-        if (operation != "driverMoving" || task.from_port != "O" || task.to_port != "I1" ||
+        // Exit callbacks run in a destructor. Stop on entry to the next task instead.
+        if (entering && (observed || completed_without_retrace))
+            throw EndRetraceObservation{};
+        if (task.from_port != "O" || task.to_port != "I1" ||
             !task.net_name.ends_with("$29372.A[1]") ||
             !task.to->makeName(FULL_NAME_LIMIT).ends_with("$29372"))
             return;
+        if (operation == "routeNetTask" && !entering && !observed)
+            completed_without_retrace = router.routeTaskIsComplete(task);
+        if (operation != "driverMoving")
+            return;
         if (entering)
         {
+            occupied = crossbar.cb.dst_busy.nodes.testBit(21) || crossbar.cb.joint_busy.nodes.testBit(35);
             trunk_work_at_entry = work(Engine::moving_trunk);
             return;
         }
@@ -76,11 +92,14 @@ void case891()
         pnr::RouteDesign::MovingConnectionFailure parent;
         router.routeWithDriverMoving(trigger, nullptr, nullptr, nullptr, nullptr, nullptr, &parent);
     }
-    catch (const ObservedFixedRetrace &)
+    catch (const EndRetraceObservation &)
     {
     }
 
-    require(observed && short_route, "Moving did not commit the short retrace through (57,85)/DST_21");
+    require(!completed_without_retrace, "29372/I1 finished without exercising the fixed driver retrace");
+    require(observed, "Moving did not finish the fixed driver retrace for 29372/I1");
+    require(occupied, "Landing through (57,85)/DST_21 and JOINT_35 had no incumbent");
+    require(short_route, "Moving did not commit the short retrace through (57,85)/DST_21");
     require(trunk_work <= 30000,
             "the short fixed retrace used " + std::to_string(trunk_work) + " trunk search states");
     std::cout << "29375/O reached 29372/I1 through the short occupied Landing. "

@@ -501,10 +501,15 @@ std::string wireTypeForDump(const Wire &wire)
         return "tile_pin";
     case Wire::WIRE_ROUTE_EDGE:
         return "route_edge";
+    case Wire::WIRE_FORK:
+        return "fork";
     }
 
     return "unknown";
 }
+
+// Distinguish a fork reference from the physical steps in a dump.
+// Called by Moving and route state and failure diagnostics.
 
 // Return the full name of a typed instance.
 // Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
@@ -1090,7 +1095,7 @@ void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
                       : std::string{},
             fragment.pos, fragment.shared, fragment.from_wire_name,
             fragment.src_wire_name, fragment.dst_wire_name);
-        if (fragment.type == Wire::WIRE_ROUTE_EDGE)
+        if (fragment.type == Wire::WIRE_ROUTE_EDGE || fragment.type == Wire::WIRE_FORK)
             PNR_LOG1("ROUT",
                      "routeDesign unfinished[{}] graph fragment[{}]: "
                      "from_node={}:{}, to_node={}:{}",
@@ -1136,6 +1141,9 @@ void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
     }
 
 }
+// Include the numeric attachment node when reporting a branch.
+// Called by RouteDesign::failRouting() for a failed connection.
+
 
 // Log candidate continuations at a retained route frontier.
 // Called by dumpBasicUnfinishedDiagnosticsLog().

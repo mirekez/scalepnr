@@ -1,3 +1,4 @@
+#include "MovedSourceTrunks.h"
 #include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "RouteDesign.h"
@@ -3457,7 +3458,7 @@ bool extendPartialRoute(
                                         ? search->levels.back().tried_sources
                                         : NodeMask{};
     bool reuse_arrival = !route.back().anchor_unrouted;
-    if (!reuse_arrival && route.back().shared && current_source &&
+    if (!reuse_arrival && (route.back().type == Wire::WIRE_FORK || route.back().shared) && current_source &&
         from_tile->cb.dst_busy.nodes.testBit(from_pos))
     {
         // Popping a private Tile detaches this branch's arrival. The trunk
@@ -3579,6 +3580,9 @@ bool extendPartialRoute(
         search->levels.back().tried_sources |= all_targets_tried;
     return false;
 }
+// Resume from a live branch DST without leasing the parent's arrival a second time.
+// Called by routeFanoutConnection() and routeNetTaskImpl().
+
 
 // Collect the instance hierarchy for inspecting attached routes.
 // Called by collectInstsWithRoutes().
@@ -4687,8 +4691,10 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
     {
         PNR_ASSERT(displaced || canCutRoutes(), "source retargeting outside its requesting connection");
         std::vector<RouteTask> affected_routes;
+        // A new passthrough changes the physical output. Its old LOCAL cannot prove the new Takeoff.
+        const MovedSourceTrunks retargeted;
         unrouteSourceTree(*original_net, original_from, original_from_port,
-                          affected_routes, false, false, !displaced);
+                          affected_routes, false, false, !displaced, &retargeted);
 
         const std::string original_source_key =
             sourceRouteKey(original_from, original_from_port);
@@ -4811,6 +4817,8 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
 
     return changed || identity_changed;
 }
+// Retarget changed passthrough endpoints and their dependent connections together.
+// Called by Moving, routeNetTaskImpl() and routeTaskBatch() during endpoint preparation.
 
 // Route one task whose source is a database-declared local capability.
 // Called by RouteDesign::routeConstantTasksImmediately() and RouteDesign::routeNetTaskImpl(), with calls in
@@ -6228,7 +6236,7 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                                       const std::string &from_port,
                                       std::vector<RouteTask> &tasks,
                                       bool fanout, bool include_empty_bindings,
-                                      bool repair_cuts)
+                                      bool repair_cuts, const MovedSourceTrunks *trunks)
 {
     if (!from || from_port.empty())
     {
@@ -6245,16 +6253,28 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                 routeTaskIsComplete(outer->request))
                 return 0;
 
+    MovedSourceTrunks local;
+    if (!trunks)
+    {
+        if (!local.prepare(*this, {&seed_net}, {from}, true, from_port))
+            return 0;
+        local.install();
+        trunks = &local;
+    }
     return unrouteSourceTreeImpl(seed_net, from, from_port, tasks, fanout,
-                                include_empty_bindings, repair_cuts);
+                                include_empty_bindings, repair_cuts, *trunks);
 }
+// Keep driver-to-fork replacements intact when releasing the remaining independent connections.
+// Called by driverMoving(), sinkMoving(), moveTrunkSink() and prepareRouteTaskEndpoints().
+// Each enclosing request can own a different physical driver.
 
 // Release the driver's bindings across logical aliases for synchronous reconnection.
 // Called by unrouteSourceTree().
 size_t RouteDesign::unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
                                          const std::string &from_port,
                                          std::vector<RouteTask> &tasks, bool fanout,
-                                         bool include_empty_bindings, bool repair_cuts)
+                                         bool include_empty_bindings, bool repair_cuts,
+                                         const MovedSourceTrunks &trunks)
 {
     indexSourceRoute(&seed_net, from, from_port);
     auto indexed = source_route_nets.find(sourceRouteKey(from, from_port));
@@ -6286,10 +6306,8 @@ size_t RouteDesign::unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
             rtl::NetRouteBinding &binding = net->routes[route_index];
             bool source_matches = samePhysicalSource(
                 binding.from, binding.from_port, from, from_port);
-            if (!source_matches)
-            {
+            if (!source_matches || trunks.retained.contains({net, route_index}))
                 continue;
-            }
 
             if (!binding.from || !binding.to || binding.route_name.empty())
             {
@@ -6390,9 +6408,11 @@ size_t RouteDesign::unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
                             std::make_move_iterator(net_tasks.end()));
     }
 
-    // Release the complete indexed source tree in one operation. No branch from
-    // this physical source remains to own a shared prefix.
-    bool route_state_changed = fpga::unrouteSourceRouteTree(source_routes);
+    // A local load or an independent trunk has no common inter-Tile fork.
+    // Release only those branches, without clearing any node of a reconnected tree.
+    bool route_state_changed = false;
+    for (const auto &ref : source_routes)
+        route_state_changed |= fpga::unrouteNetRoute(*ref.net, ref.binding_index);
     if (route_state_changed && repair_cuts && canCutRoutes())
         for (const auto &cut : source_routes)
             rememberCutRoute(*cut.net, cut.binding_index);
@@ -6406,7 +6426,8 @@ size_t RouteDesign::unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
         });
     return unrouted;
 }
-
+// Return only displaced endpoints to the current move and preserve every proved subtree.
+// Called by unrouteSourceTree().
 
 // Decide whether this task should emit deadline or net-filtered diagnostics.
 // Called by RouteDesign::logRouteTaskDecision(), RouteDesign::sinkMoving(),

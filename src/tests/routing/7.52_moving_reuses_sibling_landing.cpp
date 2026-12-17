@@ -56,7 +56,9 @@ static void checkSiblingLanding(bool same_driver)
         expected.back() = mesh.pin(sink_tile, secondary_local, false);
         const auto &route = mesh.route(request);
         expectPath(route, expected);
-        require(route[2].shared && !route[2].owns_dst && !route.back().shared,
+        require(route.size() == 2 && route.front().type == Wire::WIRE_FORK &&
+                route.front().to_node_type == CB_NODE_JOINT && route.front().to_node == second_joint &&
+                !route.front().owns_dst && !route.back().shared,
                 "the new branch must share the existing JOINTs and own its separate LOCAL");
     }
     expectPath(mesh.route(seed), original);

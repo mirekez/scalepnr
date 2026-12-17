@@ -185,6 +185,7 @@ set(routing_engine_cases
     7.109_moving_replaces_typed_landing_jump
     7.110_moving_preserves_checked_output_source
     7.111_moving_input_preserves_held_takeoff
+    7.110_moving_checks_occupied_takeoff_continuation
     7.112_moving_sink_restarts_placement_search
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
@@ -282,6 +283,7 @@ set(routing_engine_cases
     8.95_moving_joins_remote_wider_first_arrival
     8.96_moving_finishes_stencil_held_input
     8.97_moving_replays_fixed_driver_budget
+    8.98_moving_replays_shared_fanout_preemption
     8.99_moving_preserves_checked_feedback_source
     8.101_moving_limits_input_landing_replacements
     8.102_moving_retries_driver_with_retained_input
@@ -341,6 +343,7 @@ set(routing_engine_cases
     8.156_moving_keeps_first_branching_sink_in_place
     8.157_moving_retries_nearby_first_trunk_input
     8.158_moving_bounds_held_fanout_input_scan
+    8.100_moving_replays_rejected_input_preemptions
     8.159_moving_driver_restarts_placement_search
     8.160_moving_preserves_input_driver_feedback
     8.161_moving_preserves_larger_nearby_input_group
@@ -364,6 +367,7 @@ set(routing_engine_cases
     8.179_moving_preserves_driver_with_multiple_routed_inputs
     8.180_moving_restarts_near_the_original_output_loads
     8.181_moving_reconnects_driver_inputs_after_sink_retry
+    8.182_moving_preserves_the_first_fork
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -412,8 +416,8 @@ set_tests_properties(8.162_moving_restarts_forward_trunk_placement PROPERTIES TI
 set_tests_properties(8.161_moving_preserves_larger_nearby_input_group PROPERTIES TIMEOUT 90)
 set_tests_properties(8.160_moving_preserves_input_driver_feedback PROPERTIES TIMEOUT 90)
 set_tests_properties(8.157_moving_retries_nearby_first_trunk_input PROPERTIES TIMEOUT 90)
-set_tests_properties(8.156_moving_keeps_first_branching_sink_in_place PROPERTIES TIMEOUT 90)
 set_tests_properties(8.154_moving_bounds_input_checks_at_each_sink_position PROPERTIES TIMEOUT 90)
+set_tests_properties(8.156_moving_keeps_first_branching_sink_in_place PROPERTIES TIMEOUT 90)
 set_tests_properties(8.153_moving_reconnects_distant_input_after_routing_siblings PROPERTIES TIMEOUT 90)
 set_tests_properties(8.152_moving_preserves_nearby_output_on_distant_input PROPERTIES TIMEOUT 90)
 set_tests_properties(8.151_moving_prioritizes_large_tree_with_remote_input PROPERTIES TIMEOUT 90)
@@ -423,6 +427,7 @@ set_tests_properties(8.147_moving_changes_site_before_displacing_high_fanout_sin
 set_tests_properties(8.146_moving_reconnects_shared_input_after_changing_driver_site PROPERTIES TIMEOUT 90)
 set_tests_properties(8.144_moving_rebuilds_seventy_outputs_from_central_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.141_moving_preserves_eight_branches_before_retrying_sink PROPERTIES TIMEOUT 90)
+set_tests_properties(8.98_moving_replays_shared_fanout_preemption PROPERTIES TIMEOUT 90)
 set_tests_properties(8.99_moving_preserves_checked_feedback_source PROPERTIES TIMEOUT 90)
 set_tests_properties(8.101_moving_limits_input_landing_replacements PROPERTIES TIMEOUT 90)
 set_tests_properties(8.102_moving_retries_driver_with_retained_input PROPERTIES TIMEOUT 90)
@@ -446,6 +451,7 @@ set_tests_properties(8.134_moving_finishes_displaced_fanout_at_held_sink PROPERT
 set_tests_properties(8.133_moving_finishes_last_driver_placement PROPERTIES TIMEOUT 90)
 set_tests_properties(8.132_moving_revalidates_free_driver_path PROPERTIES TIMEOUT 90)
 set_tests_properties(8.131_moving_rechecks_driver_input_blockers PROPERTIES TIMEOUT 90)
+set_tests_properties(8.100_moving_replays_rejected_input_preemptions PROPERTIES TIMEOUT 90)
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
 set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY

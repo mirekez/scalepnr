@@ -1,37 +1,9 @@
-#include "Mesh.h"
+#include "ReplacementWork.h"
 
 namespace routing_engines
 {
 namespace
 {
-void addReplacementDeadEnds(Mesh &mesh, fpga::Coord retained_origin,
-                            int retained_dst, fpga::Coord incumbent_sink)
-{
-    using namespace fpga;
-    constexpr Coord outside{4, 5}, return_tile{5, 6}, isolated_approach{9, 7};
-    constexpr int lanes = 8, lane_dst = 80, bypass_dst = 75, isolated_arrival = 65;
-    for (int lane = 0; lane < lanes; ++lane)
-    {
-        mesh.jump(retained_origin, {11, 5}, retained_dst, lane_dst + lane, lane);
-        for (int x = 11; x > 6; --x)
-            for (int previous = 0; previous < lanes; ++previous)
-                mesh.jump({x, 5}, {x - 1, 5}, lane_dst + previous, lane_dst + lane, lane);
-        mesh.jump({6, 5}, outside, lane_dst + lane);
-    }
-    mesh.jump(outside, return_tile, anchor_node);
-    mesh.jump(return_tile, incumbent_sink, anchor_node, bypass_dst);
-    mesh.arc(incumbent_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
-
-    const auto isolated_jump = mesh.jump(isolated_approach, incumbent_sink, output_local,
-                                         isolated_arrival, 0, true);
-    mesh.arc(incumbent_sink, CB_NODE_DST, isolated_arrival, CB_NODE_LOCAL, input_local);
-    for (int joint = 100; joint < 2500; ++joint)
-        mesh.arc(isolated_approach, CB_NODE_JOINT, joint, CB_NODE_SRC, isolated_jump.jump);
-}
-// Add an out-of-bounds return and an isolated input approach to a replacement graph.
-// Called by checkRetainedFanoutReplacementLimit() and checkSourceOnlyFanoutReplacementLimit().
-// The loops insert individual typed arcs at distinct Tiles and JOINTs.
-
 void checkRetainedFanoutReplacementLimit()
 {
     using namespace fpga;
@@ -61,7 +33,7 @@ void checkRetainedFanoutReplacementLimit()
                    mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
     mesh.ground(original, incumbent_sink, anchor_node);
 
-    addReplacementDeadEnds(mesh, sink, retained_dst, incumbent_sink);
+    addReplacementWork(mesh, sink, retained_dst, incumbent_sink);
     mesh.finalize();
     mesh.store(sibling, tree);
     mesh.store(incumbent, original);
@@ -107,7 +79,7 @@ void checkSourceOnlyFanoutReplacementLimit()
                    mesh.jump(contested_arrival, incumbent_sink, anchor_node)};
     mesh.ground(original, incumbent_sink, anchor_node);
 
-    addReplacementDeadEnds(mesh, original_driver, retained_dst, incumbent_sink);
+    addReplacementWork(mesh, original_driver, retained_dst, incumbent_sink);
     mesh.finalize();
     mesh.store(incumbent, original);
 

@@ -368,10 +368,22 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 2.4.4. Validate and install the trunk
 
-        Select the placement attempt before routing its other inputs. Retire routes
-        whose endpoints change: moving a physical driver invalidates its source
-        trees; moving an input invalidates its private suffix, preserving shared
-        trunks and surviving branches. After moving the cluster, revalidate a
+        Select the placement attempt before routing its other inputs. When a
+        driver moves, keep every branch beyond the first fork of each shared
+        trunk. The last JUMP before that fork identifies the exact Tile and DST
+        where the replacement trunk must connect. Try a backward search from
+        that anchor to the new driver. Other trunks on the same output can
+        connect to a branch already reached by the new driver.
+        Prove all replacements before publishing any of them. If a proof
+        fails, reject the attempted placement and keep the old tree intact.
+
+        When a sink moves, release its private path back to the last fork
+        used by another surviving sink. Transfer ownership before releasing
+        a branch that owned the shared JUMP. Start the forward search at
+        the retained anchor before considering earlier branches or the driver.
+        A standalone trunk may retain its own prefix up to the old sink Tile.
+
+        After moving the cluster, revalidate a
         free one-JUMP route against the published endpoint mappings and leases,
         including typed Landing within the sink Crossbar.
 
@@ -620,6 +632,14 @@ starts. Basic is called Generic routing in the implementation.
         If the proof runs out of states, the leases stay with
         their owners and Fanouts can try other branches or call Moving destinations
         for the active connection.
+
+        Occupied Takeoff during sink placement. When one route would be
+        displaced, check whether it can still connect after the first JUMP beyond
+        the Takeoff. The check includes the intermediate LOCALs and JOINTs.
+        A failed proof can rule out that continuation before trying sink slots.
+        Reaching the 4,000-state preview limit leaves the continuation eligible.
+        The selected placement still requires a proof with the complete path.
+        The router keeps the incumbent connected until that proof succeeds.
 
 
 # 3. Routing engines. They can use each other. Dont break numbers here! Dont make chapters too long!
@@ -879,15 +899,13 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.5. Deeper sibling replacements
 
-        After the one- and two-JUMP attempts, a bounded backward walk measures the
-        minimum remaining JUMPs under the projected leases. The forward trace skips
-        continuations that cannot fit its current depth. Earlier retained branch
-        points use the same distance table while the projected leases stay the same.
+        The replacement trace estimates the minimum remaining JUMPs from the
+        current Tile and each proposed arrival. It skips continuations that
+        cannot fit the depth of this pass. The estimate uses the device's
+        maximum JUMP spans without walking backward from the sink.
         A surviving sibling can retry within seven Tiles of overshoot when its
         five-Tile proof encounters an otherwise eligible JUMP. The retry shares
-        the replacement proof's timer. A widened proof traces JUMPs directly when
-        building a new reverse guide could spend its entire remaining allowance.
-        Siblings that contain the same physical
+        the replacement proof's timer. Siblings that contain the same physical
         prefix share the completed search depths for that prefix at each width.
 
 ### 3.4.6. Publishing replacements and retaining owners
@@ -1424,51 +1442,43 @@ starts. Basic is called Generic routing in the implementation.
         free preceding JUMPs. Validate the entire suffix against the sink corridor
         and prove the incumbent replacement before committing the paired cut.
 
-#### 3.5.7.1. Reverse reachability from the owner’s input
+#### 3.5.7.1. Estimating the remaining JUMPs
 
             For a retained arrival in the owner's input Crossbar, try exact local
-            Landing first, then check reverse reachability if Landing fails. For other
-            arrivals, try short replacements before checking reverse reachability. Count
-            the minimum JUMPs backward from the fixed input and respect its packed JOINT
-            reservations. Reverse Transit also respects packed JOINT and LOCAL
-            reservations on intermediate Tiles.
+            Landing first. The forward replacement search checks the proposed leases,
+            packed JOINT and LOCAL reservations, overshoot and Tile visits as it proceeds.
 
-#### 3.5.7.2. Limit the reverse walk to candidate Tiles
+            `ReplacementDistances::estimate_minimum()` computes a lower bound in constant
+            time. On each axis, divide the remaining Tile distance by the largest
+            physical JUMP span and round up. Take the larger of the two counts because
+            one JUMP may advance on both axes. A zero span prevents travel along that
+            axis. Without verified routing Tile spans, any different Tile is at least
+            one JUMP away. Each proof computes two reciprocal scales once. The recursive
+            check uses integer multiplication and rounding, with no division, routing
+            states or lookup tables.
 
-            Walk only the Tiles that could belong
-            to a forward path from one of the retained origins within the existing
-            overshoot limit. A leased
-            predecessor records a distance for a retained origin on that node and stops
-            the reverse walk there. The forward proof still checks its exact origin,
-            leases, and path before publishing a replacement.
+            Skip the current node if its estimate exceeds the remaining depth. A
+            proposed JUMP uses one unit of depth, so its arrival must have an estimate
+            strictly below the current depth. A branch excluded by depth can still
+            participate in a deeper STEP pass. When a proposed arrival leaves exactly
+            one JUMP to another Tile, the device's existing neighbor list can rule out
+            that final JUMP. An unavailable index leaves the candidate eligible.
 
-#### 3.5.7.3. Reverse measurement allowance
+            Within one origin's forward search, remember the depth already explored
+            from a DST under the same leases and overshoot. Discard a failed result
+            if it depended on an active Tile visit, a complete path check, or an
+            interruption. A deeper search can revisit a DST that reached a depth limit.
 
-            Reverse measurement uses at most half the remaining replacement work.
-            An incomplete guide provides lower bounds while the forward proof uses the
-            remaining states to check complete routes.
+### 3.5.8. Retained origins and replacement depths
 
-### 3.5.8. Retained origins and reverse guide bounds
-
-        Check short routes from the displaced path's retained prefix and from
-        surviving branches of the same output before searching deeper from either.
-        Resume each retained origin at its first unsearched depth when the bounds
-        and projected leases are unchanged.
-
-#### 3.5.8.1. Reusing reverse disconnection results
-
-            A complete reverse guide rules out any disconnected origin inside its
-            measured rectangle before the replacement search copies that route prefix.
-            If the walk exhausted all predecessors without reaching a corridor boundary,
-            reuse that disconnection result for earlier origins. A predecessor outside the
-            corridor keeps those origins eligible for their own search.
-            For a wider retry, build the reverse guide inside the widened bounds of
-            the origin being tested and use it before tracing further JUMPs.
+        Try retained origins, previously proved replacements and surviving sibling
+        branches with limits of two, four and eight JUMPs before the full STEP
+        search. Resume each origin at its first unsearched depth when the bounds
+        and projected leases are unchanged. All passes share the replacement
+        budget and deadline.
 
 ### 3.5.9. Arrival pruning and exact local repair
 
-        When the physical JUMP spans are known, skip each replacement arrival
-        that cannot cover the remaining distance within the current hop limit.
         The final retained DST can be on the sink Crossbar while an earlier
         retained DST still needs the wider corridor.
         When a single complete route owns the cut Landing JOINT, a retained DST on
@@ -1484,8 +1494,7 @@ starts. Basic is called Generic routing in the implementation.
         A victim with a different input can also branch from the proved replacement
         when its retained route shares the earlier prefix from the same driver.
         Before searching those branches, try up to two JUMPs from the victim's own
-        retained route. This pass skips reverse measurement and resumes at the next
-        unsearched depth if a longer search is needed.
+        retained route. Resume at the next unsearched depth if a longer search is needed.
 
 ### 3.5.11. Publishing replacements and held endpoints
 
@@ -2365,6 +2374,20 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.10.7. Shared fanout branch selection
 
+        A driver path stores its physical steps once. A branch starts with
+        WIRE_FORK and stores only the steps from that node to its own input pin.
+        The fork identifies a Tile, node type and node number on the same physical
+        output. It has no lease. A branch can itself own later forks.
+        The owning path supplies all steps before the fork, including the JUMP
+        that reaches it. A sink attached directly there needs only the reference
+        and its pin.
+
+        When an owning sink moves, the child that branches furthest along its path
+        takes over the trunk. Earlier children still refer to the same nodes.
+        Moving a driver replaces each independent trunk once, up to the first
+        fork. Existing child vectors stay in place. Older captures with copied
+        prefixes are converted when the replacement is committed.
+
         For a shared fanout, the router checks that the existing branch point belongs
         to the same driver. It asks `localSearch()` for the remaining path and commits
         only the new arcs and input pin. If a lease fails, the sibling keeps its route.
@@ -2521,7 +2544,7 @@ for future searches.
 ## 11.3. Unrouting and movement
 
     **Unrouting:** remove whole CB visits of the selected route or private branch. An adjacent Tile keeps its complete CB path. Its jump can describe the next anchor without leasing the unrouted Tile's node. Surviving wires keep their leases and persistent deadends stay marked.
-    Moving a driver invalidates its output trees; moving a sink invalidates its private input suffixes, not unrelated trunks or siblings.
+    Moving a driver replaces the common trunk up to its first fork. Moving a sink releases only its own branch or the terminal part of its sole trunk. A shared anchor stays leased by a surviving binding.
 
 # 12. Work and failure
 

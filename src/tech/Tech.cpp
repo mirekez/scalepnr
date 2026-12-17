@@ -512,6 +512,10 @@ Json::Value wireAnnotation(const fpga::Wire& wire)
             appendString(features, pin_info["output"]["fasm_feature"].asString());
         }
     }
+    else if (wire.type == fpga::Wire::WIRE_FORK) {
+        const auto *name = cbNodeName(from, static_cast<fpga::CBNodeNameType>(wire.to_node_type), wire.to_node);
+        nodes.append(namedNodeJson("route_node", cbTileName(from), name ? *name : "", wire.to_node));
+    }
     else if (wire.type == fpga::Wire::WIRE_ROUTE_EDGE) {
         const fpga::Tile* edge_from = device.getTile(wire.from.x, wire.from.y);
         const fpga::Tile* edge_to = device.getTile(wire.to.x, wire.to.y);
@@ -681,12 +685,14 @@ Json::Value wireAnnotation(const fpga::Wire& wire)
     out["fasm_features"] = features;
     return out;
 }
+// Name the departure node of a branch without generating a second physical connection.
+// Called by wireToJson() and routeBindingRootKey().
 
 Json::Value wireToJson(const fpga::Wire& wire, const std::string& route_name)
 {
     const fpga::WireEndpoint &endpoint = wire.endpoint();
     Json::Value value(Json::objectValue);
-    value["type"] = wire.type == fpga::Wire::WIRE_TILE_PIN ? "tile_pin"
+    value["type"] = wire.type == fpga::Wire::WIRE_FORK ? "fork" : wire.type == fpga::Wire::WIRE_TILE_PIN ? "tile_pin"
         : (wire.type == fpga::Wire::WIRE_ROUTE_EDGE ? "route_edge" : "crossbar");
     value["from"] = coordToJson(wire.from);
     value["to"] = coordToJson(wire.to);
@@ -716,6 +722,8 @@ Json::Value wireToJson(const fpga::Wire& wire, const std::string& route_name)
     value["annotation"] = wireAnnotation(wire);
     return value;
 }
+// Store the exact fork kind and number with its branch.
+// Called by appendRoutePathToTree() and physical route export.
 
 std::vector<fpga::Wire>* routeBindingRoute(const rtl::NetRouteBinding& binding)
 {
@@ -1033,7 +1041,7 @@ fpga::Wire wireFromJson(const Json::Value& value)
 {
     fpga::Wire wire;
     std::string type = value.get("type", "crossbar").asString();
-    wire.type = type == "tile_pin" ? fpga::Wire::WIRE_TILE_PIN
+    wire.type = type == "fork" ? fpga::Wire::WIRE_FORK : type == "tile_pin" ? fpga::Wire::WIRE_TILE_PIN
         : (type == "route_edge" ? fpga::Wire::WIRE_ROUTE_EDGE : fpga::Wire::WIRE_CROSSBAR);
     wire.from = coordFromJson(value["from"]);
     wire.to = coordFromJson(value["to"]);
@@ -1064,6 +1072,8 @@ fpga::Wire wireFromJson(const Json::Value& value)
     wire.owns_anchor = value.get("owns_anchor", false).asBool();
     return wire;
 }
+// Restore the original step type including non-owning fork references.
+// Called by Tech::readDesignState().
 
 void resetDeviceState(fpga::Device& device)
 {
@@ -1103,7 +1113,7 @@ void markJump(fpga::CBNodeState& state, int index)
 
 void restoreWireState(const fpga::Wire& wire)
 {
-    if (wire.shared) {
+    if (wire.shared || wire.type == fpga::Wire::WIRE_FORK) {
         return;
     }
     fpga::Device& device = fpga::Device::current();
@@ -1145,6 +1155,8 @@ void restoreWireState(const fpga::Wire& wire)
         markJump(to->cb.dst_busy, wire.dst >= 0 ? wire.dst : wire.jump);
     }
 }
+// Restore each physical lease once, skipping references to an existing node.
+// Called by Tech::readDesignState().
 
 }
 

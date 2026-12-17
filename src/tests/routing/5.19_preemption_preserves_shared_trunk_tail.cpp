@@ -1,3 +1,4 @@
+#include "RouteFork.h"
 #include "Mesh.h"
 #include "RouteReplacementBudget.h"
 
@@ -97,7 +98,14 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     original_second.insert(original_second.end(), second_tail.begin(), second_tail.end());
     require(pnr::commitPreparedRoute(second_tail), "cannot lease the second terminal branch");
     fillTilePinEndpoint(original_second.back(), second_sink, "I0", TILE_PIN_INPUT);
-    second_sink.wires.push_back(original_second);
+    if (use_requester_prefix)
+    {
+        Route branch_path{forkAfter(old_trunk.back())};
+        branch_path.insert(branch_path.end(), original_second.begin() + old_trunk.size(), original_second.end());
+        second_sink.wires.push_back(std::move(branch_path));
+    }
+    else
+        second_sink.wires.push_back(original_second);
     const size_t second_binding = attachNetRoute(shared, second_sink, 0, &driver, &second_sink,
                                                 "O", "I0", second.net_name);
     registerNetRouteTiles(shared, second_sink.wires[0], second_binding);
@@ -128,6 +136,8 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
         expected_second.insert(expected_second.end(), second_tail.begin(), second_tail.end());
         expectPath(mesh.route(first), expected_first);
         expectPath(mesh.route(second), expected_second);
+        require(mesh.route(second).front().type == Wire::WIRE_FORK,
+                "the second sink must reference the proved detour without copying it");
         mesh.store(request, requested);
     }
     else

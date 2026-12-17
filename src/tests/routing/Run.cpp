@@ -192,6 +192,7 @@ void case7108();
 void case7109();
 void case7110();
 void case7111();
+void case7110OccupiedTakeoff();
 void case7112();
 void case81();
 void case82();
@@ -289,6 +290,7 @@ void case894();
 void case895();
 void case896();
 void case897();
+void case898();
 void case899();
 void case8101();
 void case8102();
@@ -371,6 +373,8 @@ void case8178();
 void case8179();
 void case8180();
 void case8181();
+void case8182();
+void case8100();
 void case91();
 void case92();
 void case101();
@@ -577,6 +581,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.109_moving_replaces_typed_landing_jump", case7109},
         Test{"7.110_moving_preserves_checked_output_source", case7110},
         Test{"7.111_moving_input_preserves_held_takeoff", case7111},
+        Test{"7.110_moving_checks_occupied_takeoff_continuation", case7110OccupiedTakeoff},
         Test{"7.112_moving_sink_restarts_placement_search", case7112},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
@@ -674,6 +679,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.95_moving_joins_remote_wider_first_arrival", case895},
         Test{"8.96_moving_finishes_stencil_held_input", case896},
         Test{"8.97_moving_replays_fixed_driver_budget", case897},
+        Test{"8.98_moving_replays_shared_fanout_preemption", case898},
         Test{"8.99_moving_preserves_checked_feedback_source", case899},
         Test{"8.101_moving_limits_input_landing_replacements", case8101},
         Test{"8.102_moving_retries_driver_with_retained_input", case8102},
@@ -733,6 +739,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.156_moving_keeps_first_branching_sink_in_place", case8156},
         Test{"8.157_moving_retries_nearby_first_trunk_input", case8157},
         Test{"8.158_moving_bounds_held_fanout_input_scan", case8158},
+        Test{"8.100_moving_replays_rejected_input_preemptions", case8100},
         Test{"8.159_moving_driver_restarts_placement_search", case8159},
         Test{"8.160_moving_preserves_input_driver_feedback", case8160},
         Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
@@ -756,6 +763,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.179_moving_preserves_driver_with_multiple_routed_inputs", case8179},
         Test{"8.180_moving_restarts_near_the_original_output_loads", case8180},
         Test{"8.181_moving_reconnects_driver_inputs_after_sink_retry", case8181},
+        Test{"8.182_moving_preserves_the_first_fork", case8182},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

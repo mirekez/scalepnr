@@ -46,9 +46,8 @@ struct Wire
       WIRE_TILE_PIN,
       // One directed edge between numeric nodes in a loaded routing graph.
       WIRE_ROUTE_EDGE,
-      // No physical resources. Both sides remain leased, but the source and
-      // sink are disconnected until this DST-to-DST (or terminal DST-to-LOCAL)
-      // gap is repaired. A LOCAL endpoint stays owned while its arrival changes.
+      // A branch starts at this numeric node of the same output tree. No lease.
+      WIRE_FORK,
     } type = WIRE_CROSSBAR;
 
     // must have
@@ -73,7 +72,7 @@ struct Wire
     InternedString from_wire_name;
     InternedString src_wire_name;
     InternedString dst_wire_name;
-    // Shared fragments document a reused route-tree trunk for export/readback.
+    // Individual borrowed resources and legacy captures can carry this flag.
     bool shared = false;
     // Compact jumps use this for the departure Tile's DST. Typed edges use
     // it for their destination node. A jump may describe an unleased anchor.
