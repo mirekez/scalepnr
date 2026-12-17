@@ -5793,6 +5793,7 @@ struct DriverInputRefusal
 {
     PlacementLandingNodes busy;
     PlacementLandingNodes takeoff;
+    std::vector<BackwardTerminalNode> remote_busy;
     uint64_t revision = 0;
     bool skipped_transit = false;
 };
@@ -5811,6 +5812,41 @@ static bool placementInputsCanGround(
     auto *tile = Device::current().routeTile(resource);
     if (!tile || !tile->cb_type)
         return true;
+
+    // A packing candidate owns its refusal. Verify the recorded blockers
+    // before rebuilding input pin mappings and constant reservations.
+    constexpr std::array landing_node_types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
+    PlacementLandingNodes live;
+    for (const auto kind : landing_node_types)
+        live[kind] = fpga::congestionNodeMask(tile->cb, kind);
+    live[CB_NODE_LOCAL] |= tile->pin_state.leased_nodes;
+    for (const auto &released : releases)
+        if (released.tile == tile->coord)
+            live[released.type].clearBit(released.node);
+
+    // A different reverse path can release a temporary lease without publishing a route.
+    // Check both masks again even when the routing revision is unchanged.
+    // A failed free-only probe is inconclusive if the next pass allows transit cuts.
+    // A failed probe that already allowed cuts rules out both passes.
+    if (!selected_nodes || tile != &selected_crossbar)
+        refusal = nullptr;
+    if (refusal && *refusal && (skipped_transit || !(*refusal)->skipped_transit) &&
+        (*refusal)->revision == fpga::routeMutationRevision() &&
+        std::ranges::all_of((*refusal)->remote_busy, [](const BackwardTerminalNode &node)
+        {
+            return fpga::congestionNodeMask(node.tile->cb, node.type).testBit(node.node) ||
+                   (node.type == CB_NODE_LOCAL && node.tile->isPinNodeLeased(node.node));
+        }) &&
+        std::ranges::all_of(landing_node_types, [&](auto kind)
+        {
+            return ((*refusal)->busy[kind] & ~live[kind]) == NodeMask{} &&
+                   ((*refusal)->takeoff[kind] & ~(*selected_nodes)[kind]) == NodeMask{};
+        }))
+    {
+        if (skipped_transit)
+            *skipped_transit |= (*refusal)->skipped_transit;
+        return false;
+    }
 
     struct Input
     {
@@ -5893,30 +5929,6 @@ static bool placementInputsCanGround(
     if (inputs.empty())
         return true;
 
-    constexpr std::array landing_node_types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
-    PlacementLandingNodes live;
-    for (const auto kind : landing_node_types)
-        live[kind] = fpga::congestionNodeMask(tile->cb, kind);
-    live[CB_NODE_LOCAL] |= tile->pin_state.leased_nodes;
-    for (const auto &released : releases)
-        if (released.tile == tile->coord)
-            live[released.type].clearBit(released.node);
-
-    // A different reverse path can release a temporary lease without publishing a route.
-    // Check both masks again even when the routing revision is unchanged.
-    if (!skipped_transit || !selected_nodes || tile != &selected_crossbar)
-        refusal = nullptr;
-    if (refusal && *refusal && (*refusal)->revision == fpga::routeMutationRevision() &&
-        std::ranges::all_of(landing_node_types, [&](auto kind)
-        {
-            return ((*refusal)->busy[kind] & ~live[kind]) == NodeMask{} &&
-                   ((*refusal)->takeoff[kind] & ~(*selected_nodes)[kind]) == NodeMask{};
-        }))
-    {
-        *skipped_transit |= (*refusal)->skipped_transit;
-        return false;
-    }
-
     // Moving Trunks can exhaust the check on flexible pins before reaching a constrained pin.
     // For Fanouts keep the signal order used by MovingInputLandings::allocate() so a
     // placement does not depend on checking the same inputs in a different order.
@@ -5951,16 +5963,32 @@ static bool placementInputsCanGround(
     const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
     size_t input_work = moving_trace_budget;
     size_t &work_left = placement_work ? *placement_work : input_work;
+    // Owner identity and transit eligibility stay fixed during one packing preview.
+    // Sibling reservations vary on each recursive path and are checked separately.
+    struct InputAvailability
+    {
+        PlacementLandingNodes checked, usable;
+        NodeMask transit_cuts;
+    };
+    std::vector<InputAvailability> availability(inputs.size());
     DriverInputRefusal rejected;
     bool interrupted = false;
     bool independent_check_interrupted = false;
+    RouteSearchBudget::ProbeTimer placement_timer;
     const auto stopped = [&]
     {
-        return independent_check_interrupted || !work_left || router.routeStageSearchCancelled();
+        return independent_check_interrupted || !work_left ||
+               (placement_timer.due() && router.routeStageSearchCancelled());
     };
+    // Check the remaining input work on every probe and poll the stage timer periodically.
+    // Called by ground_next(), try_paths() and fastSearch() for this packing candidate.
+    // Repeated signals can share a path. In that case a different choice
+    // can help a later pin even if it did not conflict with this one.
+    const bool distinct_signals = inputs.size() == signal_order.size();
+    PlacementLandingNodes conflicts;
     const auto ground_next = [&](const auto &self, size_t next, size_t end,
                                  const PlacementLandingNodes &other_signals,
-                                 const PlacementLandingNodes &same_signal) -> bool
+                                 const PlacementLandingNodes &same_signal, PlacementLandingNodes &blocked) -> bool
     {
         if (next == end)
             return true;
@@ -5973,24 +6001,29 @@ static bool placementInputsCanGround(
             return false;
         }
         const auto &input = inputs[next];
-        PlacementLandingNodes checked, usable;
-        NodeMask transit_cuts;
+        bool independent_failure = false;
+        auto &[checked, usable, transit_cuts] = availability[next];
         const auto available = [&](const BackwardTerminalNode &node)
         {
             const auto kind = node.type;
             const int id = node.node;
-            if (checked[kind].testBit(id))
-                return usable[kind].testBit(id);
-            checked[kind].setBit(id);
             if (refusal && (*selected_nodes)[kind].testBit(id))
                 rejected.takeoff[kind].setBit(id);
-            if (other_signals[kind].testBit(id) ||
-                (kind == CB_NODE_JOINT && input.reserved_joints.testBit(id)) ||
+            if (other_signals[kind].testBit(id))
+            {
+                blocked[kind].setBit(id);
+                return false;
+            }
+            if ((kind == CB_NODE_JOINT && input.reserved_joints.testBit(id)) ||
                 (kind == CB_NODE_LOCAL && tile->input_local_reservations.contains(id) &&
                  !fpga::inputLocalReservedByDriver(*tile, id, input.driver)))
                 return false;
-            const bool free = same_signal[kind].testBit(id) || !live[kind].testBit(id) ||
-                fpga::allNetOwnersMatch(*tile, kind, id,
+            if (same_signal[kind].testBit(id) || !live[kind].testBit(id))
+                return true;
+            if (checked[kind].testBit(id))
+                return usable[kind].testBit(id);
+            checked[kind].setBit(id);
+            const bool free = fpga::allNetOwnersMatch(*tile, kind, id,
                 [&](const fpga::NetRouteRef &owner)
                 {
                     if (input.constant)
@@ -6033,14 +6066,27 @@ static bool placementInputsCanGround(
             auto held = path;
             for (const auto kind : landing_node_types)
                 held[kind] |= same_signal[kind];
+            PlacementLandingNodes downstream;
             bool success;
             if (next + 1 < end && inputs[next + 1].driver == input.driver)
-                success = self(self, next + 1, end, other_signals, held);
+                success = self(self, next + 1, end, other_signals, held, downstream);
             else
             {
                 for (const auto kind : landing_node_types)
                     held[kind] |= other_signals[kind];
-                success = self(self, next + 1, end, held, {});
+                success = self(self, next + 1, end, held, {}, downstream);
+            }
+            if (!success && distinct_signals)
+            {
+                // If the failed suffix never needed a node held by this
+                // path, changing this path cannot make that suffix viable.
+                bool obstructed = false;
+                for (const auto kind : landing_node_types)
+                {
+                    obstructed |= (downstream[kind] & path[kind]) != NodeMask{};
+                    blocked[kind] |= downstream[kind] & ~path[kind];
+                }
+                independent_failure = !obstructed;
             }
             if (success && landings)
                 landings->push_back({input.task, tile, pin, path, path[CB_NODE_DST] & transit_cuts});
@@ -6048,6 +6094,7 @@ static bool placementInputsCanGround(
         };
         // Hold a path's resources while checking the remaining inputs.
         // Called by the compact and typed searches for each complete local path.
+        // Each node kind has its own masks for reservations and failed suffixes.
 
         const bool can_cut = landings && allocate_with_transit_cuts && !input.constant;
         const auto try_paths = [&](int pin, bool occupied)
@@ -6059,7 +6106,7 @@ static bool placementInputsCanGround(
             };
             // Distinguish a usable DST from one that requires a transit replacement.
             // Called by the compact and typed Landing paths in the current pass.
-            if (stopped() || !available({tile, CB_NODE_LOCAL, pin}))
+            if (independent_failure || stopped() || !available({tile, CB_NODE_LOCAL, pin}))
                 return false;
             if (!input.constant)
                 for (const auto &entry : localSearchEntries(type, pin))
@@ -6078,6 +6125,8 @@ static bool placementInputsCanGround(
                     path[CB_NODE_JOINT].setBit(entry.joint2);
                     if (accept(path, pin))
                         return true;
+                    if (independent_failure)
+                        return false;
                 }
 
             // A dedicated LOCAL link can be one edge of a disconnected chain.
@@ -6086,7 +6135,7 @@ static bool placementInputsCanGround(
             const auto output = input.driver->port_ref->makeName();
             const Coord from = driver.tile.peer ? driver.tile->coord : tile->coord;
             const Coord to = tile->coord;
-            constexpr Coord margin{held_route_overshoot_tiles, held_route_overshoot_tiles};
+            const Coord margin{held_route_overshoot_tiles, held_route_overshoot_tiles};
             const RoutePlacementBounds bounds{
                 Coord{std::min(from.x, to.x), std::min(from.y, to.y)} - margin,
                 Coord{std::max(from.x, to.x), std::max(from.y, to.y)} + margin};
@@ -6118,7 +6167,7 @@ static bool placementInputsCanGround(
                     if (part->node.tile == tile)
                         used[part->node.type].setBit(part->node.node);
                 assigned = accept(used, pin);
-                if (assigned)
+                if (assigned || independent_failure)
                     return SearchStep::done;
                 // Another local suffix can share this remote entry and leave
                 // different resources for the other inputs.
@@ -6142,15 +6191,18 @@ static bool placementInputsCanGround(
                 if (!fpga::congestionNodeMask(remote.cb, node.type).testBit(node.node) &&
                     (node.type != CB_NODE_LOCAL || !remote.isPinNodeLeased(node.node)))
                     return true;
-                // An off-Tile lease can change independently of this Crossbar.
-                refusal = nullptr;
-                return fpga::allNetOwnersMatch(remote, node.type, node.node, [&](const fpga::NetRouteRef &owner)
+                // A dedicated link can end at a temporarily leased node on another Tile.
+                // Recheck that blocker on the next approach to this packing position.
+                const bool shared = fpga::allNetOwnersMatch(remote, node.type, node.node, [&](const fpga::NetRouteRef &owner)
                 {
                     const auto &binding = owner.net->routes[owner.binding_index];
                     return rtl::sameRouteSource(binding.from, binding.from_port, &driver, output);
                 });
+                if (!shared && refusal)
+                    rejected.remote_busy.push_back(node);
+                return shared;
             };
-            // Check dedicated links and exclude failures that depend on remote leases from reuse.
+            // Check dedicated links and remember the off-Tile nodes that blocked this assignment.
             // Called by fastSearch() before visiting a predecessor inside or outside the candidate Crossbar.
             const TypedLandingSearch search{
                 .target = tile->coord,
@@ -6184,7 +6236,7 @@ static bool placementInputsCanGround(
             // An input of the trigger's signal may reuse the exact Landing once it is selected.
             if (inputs[next].driver == trigger_driver)
                 continue;
-            if (!ground_next(ground_next, next, next + 1, {}, {}) && !stopped())
+            if (!ground_next(ground_next, next, next + 1, {}, {}, conflicts) && !stopped())
             {
                 if (trigger && routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", trigger->net_name))
                     std::cout << "INDEPENDENT_LANDING_REJECT site=(" << resource.coord.x << ','
@@ -6202,11 +6254,11 @@ static bool placementInputsCanGround(
     const bool applies = tile == &selected_crossbar;
     const bool same = inputs.front().driver == trigger_driver;
     const bool success = ground_next(ground_next, 0, inputs.size(),
-        applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
+        applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty, conflicts);
     if (refusal && !success && !interrupted && !stopped())
     {
         rejected.revision = fpga::routeMutationRevision();
-        rejected.skipped_transit = *skipped_transit;
+        rejected.skipped_transit = skipped_transit && *skipped_transit;
         *refusal = std::make_unique<DriverInputRefusal>(std::move(rejected));
     }
     return success;
@@ -8215,6 +8267,7 @@ bool RouteDesign::sinkMoving(
         auto move_progress_time = scalepnr::ElapsedClock::now();
         size_t packing_previews = 0;
         RouteDiagnostic::DeadendReplay replay_deadends;
+        const bool profile_placement = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", route_task.net_name);
         std::function<bool(bool, size_t)> scan_move_candidate = [&](bool fixed_sink, size_t hop_limit)
         {
             std::unordered_map<const Tile *, bool> resource_fits;
@@ -8769,10 +8822,37 @@ bool RouteDesign::sinkMoving(
                         resource_fits.clear();
                         return finished;
                     };
-                const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = 0,
+                // Give each independent placement root its own Moving allowance.
+                // The generic forward trace default can spend a million states at one failed fork.
+                const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = moving_trace_budget,
                                      size_t first_anchor_work = full_search_states_per_hop)
                 {
                     const on_return clear_probe_snapshots([&] { probe_base_states = nullptr; });
+                    size_t running = starts.size(), previous_states = 0, previous_probes = 0;
+                    scalepnr::ElapsedClock::time_point started;
+                    const auto profile_start = [&](size_t index)
+                    {
+                        const auto now = scalepnr::ElapsedClock::now();
+                        const auto states = routeSearchCounts()[static_cast<size_t>(RouteSearchEngine::moving_destination)];
+                        if (running < starts.size())
+                        {
+                            const auto [tile, node, kind] = starts[running];
+                            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(now - started).count();
+                            std::cerr << std::format(
+                                "MOVING_PLACEMENT_ROOT net='{}' fixed={} aim=({},{}) start={}/{} tile=({},{}) "
+                                "kind={} node={} hops={} limit={} states={} probes={} elapsed_us={}\n",
+                                route_task.net_name, fixed_sink, trace_aim.x, trace_aim.y, running, starts.size(),
+                                tile->coord.x, tile->coord.y, int(kind), node, hops, expansion_limit,
+                                states - previous_states, move_candidates - previous_probes, us);
+                        }
+                        running = index;
+                        started = now;
+                        previous_states = states;
+                        previous_probes = move_candidates;
+                    };
+                    // Report each placement root including any nested reconnection attempts.
+                    // Called before a new root and when the current placement pass exits.
+                    const on_return finish_profile([&] { if (profile_placement) profile_start(starts.size()); });
                     return routeForwardToPlacement(
                         starts, docking, expansion_limit, decisions, placement_observer, trace_aim,
                         nullptr, replay_failed_candidates ? &replay_deadends : nullptr,
@@ -8783,7 +8863,11 @@ bool RouteDesign::sinkMoving(
                         }, RouteSearchEngine::moving_destination, hops, false, first_anchor_work,
                         [&](size_t index, size_t allowance)
                         {
-                            return index >= first && valid_start(starts, index) ? allowance : 0;
+                            if (index < first || !valid_start(starts, index))
+                                return size_t{0};
+                            if (profile_placement)
+                                profile_start(index);
+                            return allowance;
                         });
                 };
                 // Trace all starts with independent root and first-anchor allowances.
@@ -8859,11 +8943,18 @@ bool RouteDesign::sinkMoving(
                     nearby = std::move(bounded);
                 }
 
-                auto deeper = run(hop_limit, aim);
+                // A fixed sink can have many retained starting points. Size each
+                // deeper probe by the number of alternatives, keeping an independent
+                // counter and at least the initial placement allowance at every root.
+                const size_t alternatives = std::max<size_t>(1, starts.size() - first);
+                const size_t deep_limit = fixed_sink
+                    ? std::max<size_t>(initial_moving_placement_states, moving_trace_budget / alternatives)
+                    : moving_trace_budget;
+                auto deeper = run(hop_limit, aim, deep_limit);
                 // The original heading can reorder exits within the placed sink's bounds.
                 if (fixed_sink && !deeper.success && !deeper.cancelled && search_origin.first != aim)
                 {
-                    auto alternate = run(hop_limit, search_origin.first);
+                    auto alternate = run(hop_limit, search_origin.first, deep_limit);
                     count_work(alternate, deeper);
                     deeper = std::move(alternate);
                 }
@@ -9657,7 +9748,7 @@ bool RouteDesign::sinkMoving(
                 });
                 // Undo the input and placement if an output fails or its timer interrupts the proof.
                 // Called on leaving the output check in publish_move().
-                ready = output_trunks.prepare(*this, incident_route_nets, moving_endpoint_set);
+                ready = output_trunks.prepare(*this, incident_route_nets, moving_endpoint_set, true);
                 if (!ready)
                 {
                     set_fail("new sink position could not reach an existing output branch");
@@ -12642,7 +12733,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
             member.inst->pos = member.pos;
             member.inst->coord = selected->coord;
         }
-        if (!output_trunks.prepare(router, incidentRouteNets(endpoints, task.net), endpoints))
+        if (!output_trunks.prepare(router, incidentRouteNets(endpoints, task.net), endpoints, true))
             return false;
     }
     output_trunks.install();
@@ -14008,10 +14099,29 @@ bool RouteDesign::driverMoving(
                             bool skipped_transit = false;
                             const bool try_sink_first = can_move_sink && sink_move.members.empty() &&
                                 sink_move.forward == TrunkSinkMove::ForwardAttempt::available;
-                            if (!placementInputsCanGround(*this, *candidate_pos.tile, candidate_pos.placements,
-                                                          route_tile, &used, nullptr, {}, {}, nullptr, false,
-                                                          allow_input_cuts && !try_sink_first ? nullptr : &skipped_transit,
-                                                          &candidate_pos.refusal))
+                            const auto probe_start = profile_source ? scalepnr::ElapsedClock::now()
+                                : scalepnr::ElapsedClock::time_point{};
+                            size_t input_work = moving_trace_budget;
+                            const bool feasible = placementInputsCanGround(
+                                *this, *candidate_pos.tile, candidate_pos.placements, route_tile, &used,
+                                nullptr, {}, {}, nullptr, false,
+                                allow_input_cuts && !try_sink_first ? nullptr : &skipped_transit,
+                                &candidate_pos.refusal, &input_work);
+                            if (profile_source)
+                            {
+                                const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                    scalepnr::ElapsedClock::now() - probe_start).count();
+                                if (us >= 1000 || !input_work)
+                                    std::cerr << std::format(
+                                        "MOVING_INPUT_CHECK site=({},{})/{} src={} cuts={} feasible={} "
+                                        "states={} refusal={} crossbar=({},{}) remote={} elapsed_us={}\n",
+                                        candidate_pos.tile->coord.x, candidate_pos.tile->coord.y,
+                                        candidate_pos.source_pos, src, allow_input_cuts && !try_sink_first,
+                                        feasible, moving_trace_budget - input_work,
+                                        static_cast<bool>(candidate_pos.refusal), route_tile.coord.x, route_tile.coord.y,
+                                        candidate_pos.refusal ? candidate_pos.refusal->remote_busy.size() : 0, us);
+                            }
+                            if (!feasible)
                             {
                                 deferred_input_cuts |= try_sink_first && skipped_transit;
                                 skipped_input_cuts |= !try_sink_first && skipped_transit;

@@ -1,5 +1,6 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "RoutePreemption.h"
 
 #include <filesystem>
 #include <vector>
@@ -47,6 +48,14 @@ void case8156()
     {
         router.canonicalizeRouteTaskSource(output);
         require(router.routeTaskIsComplete(output), "lost a branch of 28065");
+        const auto *route = pnr::findBoundRoute(output.net, output.from, output.to,
+                                                output.from_port, output.to_port, output.net_name);
+        require(route, "missing output binding after Moving");
+        const auto path = traceToDriver(*route);
+        require(fpga::isRouteComplete(path), "an output fork lost its driver");
+        if (output.to->makeName(FULL_NAME_LIMIT).ends_with("$28063"))
+            require(fpga::routeUsesNode(path, *checkpoint.device.getTile(62, 84), fpga::CB_NODE_DST,
+                                        3843, false, false), "lost the retained branch to 28063");
     }
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost a branch of 28070");

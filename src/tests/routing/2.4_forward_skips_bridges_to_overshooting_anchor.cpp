@@ -4,8 +4,47 @@
 namespace routing_engines
 {
 
+static void checkProductionOvershoot(int distance, bool reachable)
+{
+    using namespace fpga;
+    Mesh mesh(20, 10);
+    const Coord driver{4, 4}, sink{5, 4};
+    auto task = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, {11, 4}, {5 + distance, 4}, {11, 5}, sink});
+    mesh.finalize();
+    pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
+    {
+        if (tile.coord != sink || dst != anchor_node)
+            return false;
+        terminal.assign(expected.end() - 2, expected.end());
+        return true;
+    }};
+    // Accept only the dedicated sink arrival at the end of the four JUMPs.
+    // Called from TraceRouteForward::next().
+    Tile *mapped[] = {&mesh.tile(sink)};
+    endpoint.terminal_tiles = mapped;
+    pnr::TraceRouteForward trace;
+    trace.docking = &endpoint;
+    trace.engine = Engine::moving_destination;
+    require(trace.overshoot.tiles == 12 && pnr::held_route_overshoot_tiles == 12,
+            "ordinary and held routes must have a twelve-Tile overshoot limit");
+    require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink) == reachable,
+            "incorrect overshoot decision at " + std::to_string(distance) + " Tiles");
+    if (reachable)
+    {
+        expectPath(trace.fragments, expected);
+        trace.fragments.insert(trace.fragments.begin(), expected.front());
+        mesh.store(task, std::move(trace.fragments));
+    }
+    mesh.audit();
+}
+// Exercise the production limit with the only available path just inside or outside it.
+// Called by case24() at twelve and thirteen Tiles past the target.
+
 void case24()
 {
+    checkProductionOvershoot(12, true);
+    checkProductionOvershoot(13, false);
     using namespace fpga;
     Mesh mesh(14, 10);
     const Coord source{4, 4}, sink{5, 4}, relay{4, 5}, beyond{11, 4};
@@ -35,6 +74,7 @@ void case24()
     pnr::TraceRouteForward trace;
     trace.docking = &endpoint;
     trace.engine = Engine::moving_destination;
+    trace.overshoot.tiles = 5;
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
             "the overshooting SRC hid the next Takeoff");
     require(trace.edge_checks == 3,

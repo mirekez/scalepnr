@@ -22,6 +22,7 @@
 #include "Wire.h"
 #include "on_return.h"
 
+#include <ranges>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/inlined_vector.h>
 #include <algorithm>
@@ -700,13 +701,14 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
     return last;
 }
 // Locate the last dependent fork and optionally collect aliases of the owner's input pin.
-// Called by preserveSurvivingSourcePrefix(), invalidateMovedSinkRoutes() and preservesBranchPoints().
+// Called by transferSurvivingPrefix(), invalidateMovedSinkRoutes() and preservesBranchPoints().
 // Branches register at their individual forks, which can be on different Tiles.
 
-void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &child)
+void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &child,
+                 const rtl::Net *batch = nullptr)
 {
     auto &path = *child.route;
-    const std::vector<Wire> before = path;
+    const std::vector<Wire> before = child.net == batch ? std::vector<Wire>{} : path;
     path.erase(path.begin());
     path.insert(path.begin(), owner.begin() + begin, owner.begin() + child.end);
     if (child.end < owner.size())
@@ -715,22 +717,20 @@ void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &ch
         path.insert(path.begin(), forkAfter(owner[begin - 1]));
     if (path.back().type == Wire::WIRE_TILE_PIN && path.back().shared)
         path.back().shared = false;
-    refreshNetRouteTiles(*child.net, {before});
+    if (child.net != batch)
+        refreshNetRouteTiles(*child.net, {before});
 }
 // Transfer the departing owner's steps to one child before the caller releases the old route.
-// Called by preserveSurvivingSourcePrefix() and invalidateMovedSinkRoutes().
+// Called by transferSurvivingPrefix() and invalidateMovedSinkRoutes().
 
 } // namespace
 
-// Transfer leases of removed wires to surviving bindings that still use them.
-// Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
-// eraseRouteSuffix(), groundFromSiblingAnchor(), installRetainedFork(), invalidateMovedSinkRoute(),
-// invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
-// unrouteNetRoutesFromNodes().
-void fpga::preserveSurvivingSourcePrefix(
+namespace fpga
+{
+static void transferSurvivingPrefix(
     rtl::Net &net, size_t removed_binding_index,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
-    size_t first_removed_fragment, size_t end_removed_fragment)
+    size_t first_removed_fragment, size_t end_removed_fragment, const rtl::Net *batch)
 {
     RouteHistoryScope history(&net, __func__);
     if (removed_binding_index >= net.routes.size())
@@ -751,7 +751,7 @@ void fpga::preserveSurvivingSourcePrefix(
 
     const auto child = lastSurvivingFork(net, removed_binding, excluded, removal_end);
     if (child.end > first_removed_fragment && child.end <= removal_end)
-        promoteFork(*removed, first_removed_fragment, child);
+        promoteFork(*removed, first_removed_fragment, child, batch);
 
     auto promote_from_net = [&](rtl::Net &candidate_net)
     {
@@ -863,6 +863,23 @@ void fpga::preserveSurvivingSourcePrefix(
 
     }
 
+}
+// Transfer a removed prefix to its surviving owner and defer registration for a batched net.
+// Called by preserveSurvivingSourcePrefix() and unrouteNetRouteTree().
+} // namespace fpga
+
+// Transfer leases of removed wires to surviving bindings that still use them.
+// Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
+// eraseRouteSuffix(), groundFromSiblingAnchor(), installRetainedFork(), invalidateMovedSinkRoute(),
+// invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
+// unrouteNetRoutesFromNodes().
+void fpga::preserveSurvivingSourcePrefix(
+    rtl::Net &net, size_t removed_binding_index,
+    const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
+    size_t first_removed_fragment, size_t end_removed_fragment)
+{
+    transferSurvivingPrefix(net, removed_binding_index, excluded, first_removed_fragment,
+                             end_removed_fragment, nullptr);
 }
 // Preserve the trunk on the deepest surviving child and support old expanded captures.
 // Called during unroute, preemption, fanout replacement and sink relocation.
@@ -3544,7 +3561,8 @@ bool fpga::unrouteNetRouteTree(rtl::Net &net,
     RouteHistoryScope history(&net, __func__);
     bool changed = false;
     std::vector<std::vector<Wire>> removed_routes;
-    for (size_t route_binding_index : route_binding_indices)
+    // Release newer children first so an older trunk usually transfers only once.
+    for (size_t route_binding_index : std::views::reverse(route_binding_indices))
     {
         if (route_binding_index >= net.routes.size())
         {
@@ -3560,8 +3578,9 @@ bool fpga::unrouteNetRouteTree(rtl::Net &net,
 
         // Transfer every retained shared prefix before removing its current
         // owner.
-        preserveSurvivingSourcePrefix(net, route_binding_index);
-        removed_routes.push_back(*route);
+        transferSurvivingPrefix(net, route_binding_index, nullptr, 0,
+                                std::numeric_limits<size_t>::max(), &net);
+        removed_routes.emplace_back(std::move(*route));
         route->clear();
         changed = true;
     }
@@ -3578,10 +3597,14 @@ bool fpga::unrouteNetRouteTree(rtl::Net &net,
         removed_refs.push_back(&removed);
     }
 
-    clearRouteLeases(removed_refs, true);
+    // Publish all promoted steps before testing which leases have no remaining owner.
     refreshNetRouteTiles(net, removed_routes);
+    clearRouteLeases(removed_refs, true);
     return true;
 }
+// Remove selected branches in one registration update while keeping surviving forks connected.
+// Called by RouteClocks::releaseDirtyRoutes() and the routing regressions.
+// Bindings store ordered paths and have distinct lease owners.
 
 // Release every binding in one complete physical source tree atomically.
 // Called by RouteDesign::routeDesign() and RouteDesign::unrouteSourceTree(), with calls in fanout_gap_replay.cpp and landing_preemption.cpp.
@@ -5895,12 +5918,30 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
                 if (start == 1 && route->front().type == Wire::WIRE_TILE_PIN)
                     start = 0;
             }
+            // Some captures omit the shared flag on a second copy of the
+            // same driver path. Only collapse a continuous prefix. A later
+            // intersection cannot establish where this branch departed.
+            bool prefix = route->front().type != Wire::WIRE_FORK;
             for (size_t j = start; j + 1 < route->size(); ++j)
             {
                 const auto &step = (*route)[j];
-                if (step.type != Wire::WIRE_TILE_PIN && !step.shared &&
-                    (step.type != Wire::WIRE_CROSSBAR || step.jump >= 0 || step.joint >= 0))
-                    owners.try_emplace(key(forkAfter(step)), paths.size(), j + 1);
+                if (step.type == Wire::WIRE_TILE_PIN || step.shared ||
+                    (step.type == Wire::WIRE_CROSSBAR && step.jump < 0 && step.joint < 0))
+                    continue;
+                auto [at, inserted] = owners.try_emplace(key(forkAfter(step)), paths.size(), j + 1);
+                if (!prefix)
+                    continue;
+                if (inserted || at->second.first == paths.size())
+                {
+                    prefix = false;
+                    continue;
+                }
+                const auto &owner = paths[at->second.first];
+                const auto &parent = owner.ref.net->routes[owner.ref.binding_index];
+                prefix = rtl::sameRouteSource(binding.from, binding.from_port, parent.from, parent.from_port) &&
+                         samePhysicalFragment(step, route_of(owner)[at->second.second - 1]);
+                if (prefix)
+                    start = j + 1;
             }
             paths.push_back({{net, i}, start});
         }
@@ -5957,8 +5998,75 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
     };
     std::map<const Trunk *, Start> joins;
     std::ranges::stable_sort(trunks, std::greater<>{}, [](const Trunk &trunk) { return trunk.branches.size(); });
-    for (auto &trunk : trunks)
+    // Each tree owns at least one binding. Keep pointers to already proved trunks stable
+    // if a blocked fork must be split into its outgoing branches.
+    trunks.reserve(paths.size());
+    const auto advance_anchor = [&](size_t index)
     {
+        auto &branches = trunks[index].branches;
+        auto &head = branches.front();
+        const auto &owner = route_of(head);
+        size_t next = head.keep_from;
+        while (next < owner.size() && routeAnchorDst(owner[next]) < 0)
+            ++next;
+        if (next < owner.size() && std::ranges::none_of(branches, [&](const Branch &branch)
+            { return branch.parent_end && !branch.parent && branch.parent_end <= next; }))
+        {
+            // This private JUMP feeds no earlier fork. Replace only its
+            // approach and keep the remaining branch at the next DST.
+            head.keep_from = next + 1;
+            return true;
+        }
+        if (branches.size() < 2)
+            return false;
+        std::vector<Trunk> parts;
+        std::vector<std::pair<size_t, size_t>> location(branches.size());
+        size_t released = 0;
+        for (size_t i = 0; i < branches.size(); ++i)
+        {
+            const auto &branch = branches[i];
+            if (!i || (!branch.parent && branch.parent_end == branches.front().keep_from))
+            {
+                // Keep the very next JUMP and everything it feeds. The original
+                // trunk sink can end in this Tile and have no more JUMPs.
+                const auto &path = route_of(branch);
+                size_t end = branch.keep_from;
+                while (end < path.size() && routeAnchorDst(path[end]) < 0)
+                    ++end;
+                if (end == path.size())
+                {
+                    if (i || ++released > 1)
+                        return false;
+                    location[i] = {paths.size(), 0};
+                    continue;
+                }
+                location[i] = {parts.size(), 0};
+                parts.emplace_back().branches.push_back({branch.ref, end + 1});
+                continue;
+            }
+            auto [tree, parent] = location[branch.parent];
+            if (tree >= parts.size())
+                return false;
+            auto &part = parts[tree].branches;
+            if (branch.parent_end < part[parent].keep_from)
+                return false;
+            location[i] = {tree, part.size()};
+            part.push_back(branch);
+            part.back().parent = parent;
+        }
+        if (parts.empty() || parts.size() + released < 2)
+            return false;
+        trunks[index] = std::move(parts.front());
+        for (size_t i = 1; i < parts.size(); ++i)
+            trunks.push_back(std::move(parts[i]));
+        return true;
+    };
+    // Preserve each downstream branch at its next anchor if the previous DST is unreachable.
+    // Called by prepare() before committing any route or changing any existing lease.
+    // Each binding has a distinct parent offset and a different first retained JUMP.
+    for (size_t index_in_plan = 0; index_in_plan < trunks.size();)
+    {
+        auto &trunk = trunks[index_in_plan];
         auto &first = trunk.branches.front();
         auto &binding = first.ref.net->routes[first.ref.binding_index];
         auto *source = binding.from;
@@ -5970,6 +6078,8 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         const ReplacementEndpoint last{fork.to, CB_NODE_DST, routeAnchorDst(fork)};
         const bool debug_trunk = routeDebugEnabled("SCALEPNR_TRACE_MOVED_OUTPUT") &&
             routeDebugMatches("SCALEPNR_TRACE_MOVED_OUTPUT", source->makeName(route_detail::FULL_NAME_LIMIT));
+        const bool trace_steps = debug_trunk && routeDebugMatches(
+            "SCALEPNR_DEBUG_ROUTE_NET", binding.route_name);
         if (debug_trunk)
             std::cerr << std::format("MOVING_OUTPUT source={}/{} site=({},{})/{} branches={} "
                 "old_fragments={} anchor=({},{})/DST_{} via=({},{})/SRC_{}\n",
@@ -6116,7 +6226,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
             if (backward && work && trunk.prefix.empty())
             {
                 auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
-                    [](Tile &, int, BackwardTakeoffChoice &) { return false; }, stop, nullptr, debug_trunk ? &std::cerr : nullptr,
+                    [](Tile &, int, BackwardTakeoffChoice &) { return false; }, stop, nullptr, trace_steps ? &std::cerr : nullptr,
                     work, [](Tile &) { return false; }, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
                     &ingress, {}, nullptr, {}, &work, source->coord);
                 if (result.success)
@@ -6140,6 +6250,8 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         if (debug_trunk)
             std::cerr << std::format("MOVING_OUTPUT_RESULT fragments={} states={}\n",
                                      trunk.prefix.size(), moving_trace_budget - work);
+        if (trunk.prefix.empty() && work && !stop() && advance_anchor(index_in_plan))
+            continue;
         if (trunk.prefix.empty() || stop() || trunk.prefix.back().to != last.tile ||
             routeAnchorDst(trunk.prefix.back()) != last.node)
             return false;
@@ -6170,6 +6282,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         addRouteNodes(reserved, trunk.prefix);
         for (const auto &branch : trunk.branches)
             retained.emplace(branch.ref.net, branch.ref.binding_index);
+        ++index_in_plan;
     }
     return true;
 }
@@ -6195,7 +6308,9 @@ void MovedSourceTrunks::install()
                 const Wire fork = forkAfter(old.back());
                 route.erase(route.begin(), route.begin() + branch.keep_from - 1);
                 route.front() = fork;
-                if (route[1].type == Wire::WIRE_CROSSBAR && route[1].jump < 0 && route[1].shared)
+                if (route[1].type == Wire::WIRE_ROUTE_EDGE)
+                    route[1].owns_from = false;
+                if (route[1].type == Wire::WIRE_CROSSBAR && fork.to_node_type == CB_NODE_DST)
                 {
                     route[1].shared = false;
                     route[1].owns_dst = false;

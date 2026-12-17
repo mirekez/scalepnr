@@ -382,6 +382,10 @@ starts. Basic is called Generic routing in the implementation.
         a branch that owned the shared JUMP. Start the forward search at
         the retained anchor before considering earlier branches or the driver.
         A standalone trunk may retain its own prefix up to the old sink Tile.
+        When the same binding resumes at an earlier DST, truncate only the
+        obsolete suffix, lease that DST and append the new path in place.
+        A WIRE_FORK points to a node owned by another binding. Replacing
+        the only owner with a fork would disconnect the path from its driver.
 
         After moving the cluster, revalidate a
         free one-JUMP route against the published endpoint mappings and leases,
@@ -651,6 +655,14 @@ starts. Basic is called Generic routing in the implementation.
     retry cannot admit any extra JUMPs. The five-Tile distance for switching
     search direction is unchanged.
 
+    Tests labeled Bounds::five_and_seven use five Tiles initially and seven
+    for held connections. Some synthetic meshes check that exact boundary.
+    Captures 8.87, 8.88, 8.89, 8.162 and 8.167 reproduce the search choices
+    made with the earlier limits. A different width can finish the trigger
+    without exercising its recursive move. Test 2.4 checks the production boundary with a route
+    that turns twelve Tiles past the sink and another that turns thirteen
+    Tiles past it. These settings leave all timers and state budgets intact.
+
 ## 3.1. Backward tracing (test family 1) - to fixed anchor or moving driver
 
     Start at the mapped sink LOCAL. Ground through available
@@ -903,8 +915,8 @@ starts. Basic is called Generic routing in the implementation.
         current Tile and each proposed arrival. It skips continuations that
         cannot fit the depth of this pass. The estimate uses the device's
         maximum JUMP spans without walking backward from the sink.
-        A surviving sibling can retry within seven Tiles of overshoot when its
-        five-Tile proof encounters an otherwise eligible JUMP. The retry shares
+        A wider retry applies only when the held limit exceeds the ordinary
+        limit and a rejected JUMP fits the wider bounds. The retry shares
         the replacement proof's timer. Siblings that contain the same physical
         prefix share the completed search depths for that prefix at each width.
 
@@ -912,6 +924,12 @@ starts. Basic is called Generic routing in the implementation.
 
         After every proof succeeds, publish complete replacements, transfer shared
         claims to surviving bindings and release claims with no owner.
+        When the replacement uses a sibling, that sibling can take over the
+        intact driver path to its fork. Reject a replacement that would remove
+        another surviving branch's departure node. A logical input sharing the
+        same physical input pin can follow its owner's replacement when the pin
+        stays fixed. Update that fork during publication and leave the pin lease
+        with the owner. Tests 3.3 and 3.17 check both ownership transfers.
 
 #### 3.4.6.1. Prove a replacement for occupied Landing
 
@@ -1482,7 +1500,7 @@ starts. Basic is called Generic routing in the implementation.
         The final retained DST can be on the sink Crossbar while an earlier
         retained DST still needs the wider corridor.
         When a single complete route owns the cut Landing JOINT, a retained DST on
-        its input Crossbar can retry within seven Tiles if its prefix already left
+        its input Crossbar can retry under wider bounds if its prefix already left
         and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
 
 ### 3.5.10. Sharing proved replacements
@@ -2385,8 +2403,35 @@ starts. Basic is called Generic routing in the implementation.
         When an owning sink moves, the child that branches furthest along its path
         takes over the trunk. Earlier children still refer to the same nodes.
         Moving a driver replaces each independent trunk once, up to the first
-        fork. Existing child vectors stay in place. Older captures with copied
-        prefixes are converted when the replacement is committed.
+        fork. Moving traces backward from its DST to the new driver. If that
+        DST cannot be reached, keep each outgoing branch at the next JUMP.
+        A private approach may advance to its next DST while it feeds no
+        earlier child. A trunk ending at the fork Tile has no further JUMP.
+        Reconnect that sink in the same move, leaving the other branches intact.
+        Prove the retained branches together before publishing the placement.
+        A later trunk may use a fork on an already proved path.
+
+        Older captures sometimes contain identical leading fragments with
+        no shared flag. Compare contiguous physical steps of the same driver
+        and convert copies to references only when committing the move.
+        Test 8.144 follows all seventy sink paths to the new driver. Test 8.151
+        checks a split at a blocked fork while keeping 68 downstream loads.
+
+        During an input packing check, the owners of busy nodes stay fixed.
+        Reuse those answers for one input while backtracking, checking each
+        sibling's selected path separately. A failed probe that skipped a
+        possible transit cut must be reconsidered when cuts become available.
+        A dedicated link may depend on a lease in another Tile. Record
+        each blocking remote node and verify its occupancy again alongside
+        the local masks and route revision. Only a completed check can rule
+        out a later placement in 8.131.
+
+        When every signal is distinct, each recursive call reports the
+        earlier input nodes that blocked its paths. If none belongs to the
+        last input chosen, changing its path cannot unblock the remaining
+        inputs. Return to the earlier input that holds a needed node.
+        Repeated signals can benefit from sharing, so they still try all
+        alternatives. All these masks belong to the current packing check.
 
         For a shared fanout, the router checks that the existing branch point belongs
         to the same driver. It asks `localSearch()` for the remaining path and commits
@@ -2641,6 +2686,23 @@ for future searches.
     candidate coordinates, anchor, cache result and search counters. These emit
     one pair per operation, not one record per expanded node. Candidate rejection
     records describe the failed input without enabling full tile-state tracing.
+
+    Moving writes a MOVING_PLACEMENT_ROOT record for each starting point
+    searched during open placement and the fixed retrace. It identifies
+    the Tile, node, target, state allowance and number of placement probes.
+    Elapsed microseconds and Moving destination states include nested work.
+    A deep search for a new site allows 32,768 states per starting point.
+    The fixed retrace gives each alternative 32,768 divided by the number
+    of starting points, with a minimum of 4,000 states. Unused states do
+    not carry over. Every start keeps its own timer and state counter.
+    MOVING_INPUT_CHECK records input checks taking at least one millisecond
+    or exhausting their allowance. It includes the slot, Takeoff, states
+    tested, elapsed microseconds and remote blockers retained for reuse.
+
+    SCALEPNR_TRACE_MOVED_OUTPUT selects a driver name and prints each
+    retained DST, branch count, placement, result and state count.
+    Set SCALEPNR_DEBUG_ROUTE_NET for the same connection to include the
+    individual backward search steps. Verbose logging adds time to the search.
 
 ## 13.3. Attribution and finished task timing
 

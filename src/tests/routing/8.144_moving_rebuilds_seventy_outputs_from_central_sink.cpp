@@ -50,10 +50,18 @@ void case8144()
         router.canonicalizeRouteTaskSource(task);
         const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port,
                                                task.to_port, task.net_name);
-        require(router.routeTaskIsComplete(task) && route && !route->empty() &&
-                route->front().endpoint().resource == task.from->coord && route->front().pos == task.from->pos &&
-                route->back().endpoint().resource == task.to->coord && route->back().pos == task.to->pos,
-                "lost or misplaced a rebuilt output route to " + task.to->makeName(FULL_NAME_LIMIT));
+        require(router.routeTaskIsComplete(task) && route && !route->empty(),
+                "missing output route to " + task.to->makeName(FULL_NAME_LIMIT));
+        const auto path = traceToDriver(*route);
+        require(path.front().endpoint().resource == task.from->coord && path.front().pos == task.from->pos &&
+                path.back().endpoint().resource == task.to->coord && path.back().pos == task.to->pos,
+                std::format("wrong route to {}. Expected ({},{})/{} to ({},{})/{} but found ({},{})/{} to ({},{})/{} "
+                            "with {} stored fragments and {} on the full path",
+                            task.to->makeName(FULL_NAME_LIMIT), task.from->coord.x, task.from->coord.y, task.from->pos,
+                            task.to->coord.x, task.to->coord.y, task.to->pos,
+                            path.front().endpoint().resource.x, path.front().endpoint().resource.y, path.front().pos,
+                            path.back().endpoint().resource.x, path.back().endpoint().resource.y, path.back().pos,
+                            route->size(), path.size()));
     }
 }
 // Rebuild every displaced output and keep the previously unreachable second load at its original site.

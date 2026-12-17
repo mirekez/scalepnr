@@ -40,8 +40,8 @@ void case111()
         require(mesh.router.routeFanoutTask(task), "could not install a branch of the protected clock");
     const size_t retained = branches.size() - 2;
     branches[retained].to->pnr_completed = branches.back().to->pnr_completed = true;
-    const Route first_frozen = mesh.route(branches[retained]);
-    const Route second_frozen = mesh.route(branches.back());
+    const Route first_frozen = traceToDriver(mesh.route(branches[retained]));
+    const Route second_frozen = traceToDriver(mesh.route(branches.back()));
     clock.route_protected = true;
 
     const auto before = fpga::routeMutationRevision();
@@ -56,4 +56,7 @@ void case111()
     require(revisions <= 3, "clock release repeated binding registration " + std::to_string(revisions) + " times");
 }
 
+// Compare complete clock paths before release and after a surviving branch takes over the trunk.
+// Called by runRoutingEngineRegression() for 11.1_clock_repair_batches_released_branches.
+// Every branch belongs to a separate clock sink and has its own completion state.
 } // namespace routing_engines

@@ -63,7 +63,7 @@ void case838()
     router.fanout_stage = true;
     require(router.routeFanoutTask(sibling_input), "could not install the sibling input Fanout");
     router.fanout_stage = false;
-    const Route sibling_path = mesh.route(sibling_input);
+    const Route sibling_path = traceToDriver(mesh.route(sibling_input));
     const auto revision_before_move = routeMutationRevision();
     std::string reason;
     const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
