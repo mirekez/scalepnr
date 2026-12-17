@@ -9022,17 +9022,24 @@ bool RouteDesign::sinkMoving(
                 suffix_docking.sink_probe_mode = RouteEndpoints::SinkProbeMode::nested;
                 TraceRouteForward suffix;
                 suffix.docking = &suffix_docking;
+                size_t preview_left = 2 * full_search_states_per_hop;
+                size_t preview_count = 0;
                 const TakeoffPathAccept check_continuation = [&](std::span<const Wire> continuation)
                 {
+                    if (!preview_left)
+                        return true;
                     std::vector<Wire> prefix{takeoff.jump};
                     prefix.insert(prefix.end(), continuation.begin(), continuation.end());
                     markGraphArrivals(prefix);
-                    const RouteReplacementBudget budget(2 * full_search_states_per_hop,
-                                                        RouteReplacementBudget::Limit::cap);
-                    return provePreemptionReplacements(*this, departure_cuts, prefix, false) ||
-                           RouteReplacementBudget::exhausted();
+                    const RouteReplacementBudget budget(preview_left, RouteReplacementBudget::Limit::cap);
+                    const auto &remaining = RouteReplacementBudget::workLeft(preview_left);
+                    const size_t before = remaining;
+                    ++preview_count;
+                    const bool proved = provePreemptionReplacements(*this, departure_cuts, prefix, false);
+                    preview_left -= before - remaining;
+                    return proved || RouteReplacementBudget::exhausted();
                 };
-                // Skip a continuation that already blocks the displaced route. A state limit is inconclusive.
+                // Share one speculative allowance across continuations. Every complete path still needs proof.
                 // Called by TraceRouteForward::next() before descending through the first suffix JUMP.
                 if (!fixed_sink && !departure_cuts.empty() &&
                     fpga::findNetRouteCutVictims(departure_cuts).size() == 1)
@@ -9044,6 +9051,11 @@ bool RouteDesign::sinkMoving(
                     2 * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS));
                 const bool found = suffix.run(&anchor, fpga::CB_NODE_DST, takeoff.jump.dst,
                                               aim, 1, false, 0, &takeoff.jump.from);
+                if (profile_placement && preview_count)
+                    std::cerr << std::format("MOVING_TAKEOFF_PREVIEW net='{}' from=({},{})/SRC_{} "
+                        "probes={} states={} suffix_states={} found={}\n", route_task.net_name,
+                        takeoff.jump.from.x, takeoff.jump.from.y, takeoff.jump.jump, preview_count,
+                        2 * full_search_states_per_hop - preview_left, suffix.expansions_used, found);
                 work_left -= suffix.expansions_used;
                 forward.expanded += suffix.expanded;
                 terminal = std::move(suffix.fragments);

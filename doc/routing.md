@@ -2895,6 +2895,13 @@ for future searches.
     can still inspect candidate placements. The reversed search can explore the fabric within its
     ordinary time, depth, state and visit limits.
 
+    When a movable sink needs an occupied Takeoff with one displaced route,
+    Moving checks whether the next JUMP already prevents a replacement.
+    All next JUMPs in this Takeoff trace share 4,000 preliminary search states.
+    After those states run out, Moving can still trace a path to a sink.
+    A complete candidate must prove every affected replacement before the
+    router can change the occupied routes.
+
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
         When fixed Takeoff fails after a JUMP, it skips other chains to the same

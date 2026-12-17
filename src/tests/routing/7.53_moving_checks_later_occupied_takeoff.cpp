@@ -179,6 +179,44 @@ void checkRepeatedReplacementProofs()
 // Called by case753() alongside the occupied Takeoff placement and preservation cases.
 // The mesh needs distinct JUMP lanes and candidate sites to repeat the failed replacement proof.
 
+void checkOccupiedTakeoffPreviews()
+{
+    Mesh mesh;
+    constexpr Coord source{0, 1}, old_sink{9, 2}, anchor{1, 1};
+    auto task = connection(mesh, source, old_sink);
+    task.from->outline.fixed = true;
+    const auto takeoff = mesh.jump(source, anchor, output_local, 90, 0, true);
+    const auto owner = occupyTakeoff(mesh, takeoff, {0, 0}, {2, 0}, 70, "incumbent", false);
+    mesh.packable({4, 1});
+    for (int lane = 0; lane < 14; ++lane)
+    {
+        mesh.jump(anchor, {2, 1}, 90, 90 + lane, lane);
+        mesh.arc({2, 1}, fpga::CB_NODE_DST, 90 + lane, fpga::CB_NODE_LOCAL, 180 + lane);
+        mesh.arc({0, 7}, fpga::CB_NODE_DST, 120 + lane, fpga::CB_NODE_LOCAL, 180 + lane);
+        mesh.jump(source, {0, 2}, 70, 120 + lane, lane);
+    }
+    for (int y = 2; y < 7; ++y)
+        for (int entry = 0; entry < 14; ++entry)
+            for (int lane = 0; lane < 14; ++lane)
+                mesh.jump({0, y}, {0, y + 1}, 120 + entry, 120 + lane, lane);
+    mesh.finalize();
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    const auto before = work(Engine::preemption_replacement);
+    std::string reason;
+    const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
+    const auto states = work(Engine::preemption_replacement) - before;
+    require(!moved && task.to->coord == old_sink && !router.routeTaskIsComplete(task),
+            "a speculative Takeoff changed the sink");
+    require(states > 0 && states <= 2 * pnr::route_detail::full_search_states_per_hop,
+            "Moving renewed the replacement preview allowance at each exit: " + std::to_string(states));
+    expectPath(mesh.route(owner.task), owner.original);
+    mesh.audit();
+}
+// Bound speculative replacement work before any complete sink path exists.
+// Called by case753() for an occupied Takeoff with fourteen possible onward JUMPs.
+// Distinct physical JUMPs and owner alternatives require individual mesh connections.
+
 } // namespace
 
 void checkOccupiedPlacementBounds()
@@ -225,6 +263,7 @@ void case753()
     checkPlacementAfterOccupiedTakeoff();
     checkUnreplaceableTakeoff();
     checkRepeatedReplacementProofs();
+    checkOccupiedTakeoffPreviews();
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;
