@@ -24,7 +24,9 @@ Bound failed destination relocation with a disconnected ordinary logic input.
 - Audit live ownership, registration and resource leases.
 - The matching open test supplies a real fabric completion.
 
-History:
+## History
+
+- Set the Moving destinations stage index so nested input searches use their production limits.
 
 - Updated the closed control to check the failed move and its live input binding.
 

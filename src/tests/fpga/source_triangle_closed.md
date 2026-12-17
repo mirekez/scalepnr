@@ -23,7 +23,9 @@ Bound failed source relocation with a disconnected ordinary logic input.
 - Audit live ownership, registration and resource leases.
 - The matching open test supplies a real fabric completion.
 
-History:
+## History
+
+- Set the Moving Trunks stage index so nested input searches use their production limits.
 
 - Added bounded backward recursion and aligned failure checks with blocking cuts. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
 

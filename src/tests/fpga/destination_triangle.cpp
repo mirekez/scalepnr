@@ -1,4 +1,5 @@
 #include "RoutePreemption.h"
+#include "RouteTaskTiming.h"
 #include "SourceInputFixture.h"
 
 #include <iomanip>
@@ -218,6 +219,10 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   auto& router=f.tech.route;
   router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
   router.moving_trunks_stage=source_moving;router.route_recursion_budget=200;
+  // The nested input scan selects its production allowance by stage index.
+  router.route_progress_stage = source_moving ? pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX
+                                             : pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+  router.route_progress_stage_name = source_moving ? "Moving Trunks" : "Moving destinations";
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   router.indexSourceRoute(signal,reg,"Q");
