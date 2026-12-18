@@ -59,6 +59,9 @@ namespace pnr::route_detail
 
 using rtl::routeSourceEndpoint;
 
+// Count candidate placements per pass independently of the route suffix depth.
+static constexpr size_t moving_placement_limit = 15;
+
 static fpga::Rect packingCrossbarExtent(fpga::Device &device)
 {
     fpga::Rect extent{{device.size_width, -1}, {device.size_height, -1}};
@@ -8266,7 +8269,7 @@ bool RouteDesign::sinkMoving(
         // Prove exact Landing, check the packed inputs together, and check connected outputs.
         // Called by place_move_cluster on each packed leaf.
 
-        size_t placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
+        size_t placements_left = moving_placement_limit;
         size_t rejected_placements = 0;
         const auto discard_trial = [&]
         {
@@ -11965,7 +11968,7 @@ bool RouteDesign::routeWithDriverMoving(
     if (!source_moved)
         source_moved = &driver_moved;
     *source_moved = false;
-    size_t placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
+    size_t placements_left = moving_placement_limit;
     bool stop_candidates = false;
     bool needs_child_moves = false;
     bool *held_neighbors = &needs_child_moves;
@@ -12342,7 +12345,7 @@ bool RouteDesign::routeWithDriverMoving(
         }
         sink_move.tried.clear();
         sink_move.forward = TrunkSinkMove::ForwardAttempt::disabled;
-        placements_left = static_cast<size_t>(std::max(1, route_suffix_depth_limit));
+        placements_left = moving_placement_limit;
         stop_candidates = false;
         last_placement_trace.clear();
         const bool already_published = std::exchange(input_failure.published_move, false);
@@ -12574,8 +12577,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
 {
     // The first entry is the original site. Each subsequent entry records
     // a published sink move even when the driver stayed in its original slot.
-    const size_t limit = static_cast<size_t>(std::max(1, router.route_suffix_depth_limit));
-    if (sink_move.tried.size() > limit)
+    if (sink_move.tried.size() > moving_placement_limit)
         return false;
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);

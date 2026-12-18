@@ -216,8 +216,10 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 2.4.2. Find a sink and trace back to the driver
 
-        Each pass allows up to `route_suffix_depth_limit` new sink placements
-        and the same number of driver placements, normally five of each.
+        Each pass allows up to 15 new sink placements and 15 new driver
+        placements. The `moving_placement_limit` counts distinct Tile and slot
+        pairs, so several placements can use the same CB. The route suffix
+        depth is independent of this limit.
         Count a sink move as soon as the new site is installed, even if
         the driver stays put and another connection fails. The original
         site and rejected packing previews consume no placements. When
@@ -513,9 +515,9 @@ starts. Basic is called Generic routing in the implementation.
             If recursive routing rejects the placement, release its trigger branch
             and return to the active backward frame. Successful nested moves remain
             committed. Reacquire the temporary suffix against live occupancy and
-            backtrack past any hop the nested work now occupies. Each reached new site
-            uses one attempt from the connection's placement allowance, capped by
-            the route recursion limit. Exhausting that allowance fails the task and
+            backtrack past any hop the nested work now occupies. Each installed driver
+            placement uses one attempt even if reconnecting another input fails.
+            Exhausting the placement allowance fails the task and
             retains the unfinished connection's identity.
 
 
@@ -665,8 +667,8 @@ starts. Basic is called Generic routing in the implementation.
 
 # 3. Routing engines. They can use each other. Dont break numbers here! Dont make chapters too long!
 
-    The ordinary and held-route overshoot limits are both 12 Tiles per axis.
-    A JUMP more than 12 Tiles beyond the start or target on either axis is
+    The ordinary and held-route overshoot limits are both 15 Tiles per axis.
+    A JUMP more than 15 Tiles beyond the start or target on either axis is
     rejected. The five- and seven-Tile overshoot limits described in older
     search examples were the previous settings. With equal limits, a wider
     retry cannot admit any extra JUMPs. The five-Tile distance for switching
@@ -677,7 +679,7 @@ starts. Basic is called Generic routing in the implementation.
     Captures 8.88, 8.89, 8.162 and 8.167 reproduce the search choices
     made with the earlier limits. A different width can finish the trigger
     without exercising its recursive move. Test 2.4 checks the production boundary with a route
-    that turns twelve Tiles past the sink and another that turns thirteen
+    that turns fifteen Tiles past the sink and another that turns sixteen
     Tiles past it. These settings leave all timers and state budgets intact.
 
     A fixed-driver search passes its overshoot limit to the Forward search
@@ -751,7 +753,7 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.1.6. Overshoot and bounded driver probes
 
-        Use the same 12-Tile overshoot limit for a held connection and for
+        Use the same 15-Tile overshoot limit for a held connection and for
         an ordinary connection. A free JUMP within that limit is eligible
         on the first pass, including the first JUMP from a placed driver.
 

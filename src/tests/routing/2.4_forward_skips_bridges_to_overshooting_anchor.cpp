@@ -7,10 +7,11 @@ namespace routing_engines
 static void checkProductionOvershoot(int distance, bool reachable)
 {
     using namespace fpga;
-    Mesh mesh(20, 10);
+    Mesh mesh(22, 10);
     const Coord driver{4, 4}, sink{5, 4};
     auto task = connection(mesh, driver, sink);
-    const auto expected = mesh.line({driver, {11, 4}, {5 + distance, 4}, {11, 5}, sink});
+    const auto expected = mesh.line({driver, {11, 4}, {16, 4}, {sink.x + distance, 4},
+                                     {16, 5}, {11, 5}, sink});
     mesh.finalize();
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
@@ -19,15 +20,15 @@ static void checkProductionOvershoot(int distance, bool reachable)
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
-    // Accept only the dedicated sink arrival at the end of the four JUMPs.
+    // Accept only the dedicated sink arrival at the end of the six JUMPs.
     // Called from TraceRouteForward::next().
     Tile *mapped[] = {&mesh.tile(sink)};
     endpoint.terminal_tiles = mapped;
     pnr::TraceRouteForward trace;
     trace.docking = &endpoint;
     trace.engine = Engine::moving_destination;
-    require(trace.overshoot.tiles == 12 && pnr::held_route_overshoot_tiles == 12,
-            "ordinary and held routes must have a twelve-Tile overshoot limit");
+    require(trace.overshoot.tiles == 15 && pnr::held_route_overshoot_tiles == 15,
+            "ordinary and held routes must have a fifteen-Tile overshoot limit");
     require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink) == reachable,
             "incorrect overshoot decision at " + std::to_string(distance) + " Tiles");
     if (reachable)
@@ -39,12 +40,12 @@ static void checkProductionOvershoot(int distance, bool reachable)
     mesh.audit();
 }
 // Exercise the production limit with the only available path just inside or outside it.
-// Called by case24() at twelve and thirteen Tiles past the target.
+// Called by case24() at fifteen and sixteen Tiles past the target.
 
 void case24()
 {
-    checkProductionOvershoot(12, true);
-    checkProductionOvershoot(13, false);
+    checkProductionOvershoot(15, true);
+    checkProductionOvershoot(16, false);
     using namespace fpga;
     Mesh mesh(14, 10);
     const Coord source{4, 4}, sink{5, 4}, relay{4, 5}, beyond{11, 4};

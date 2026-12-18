@@ -374,7 +374,7 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 
 // The router uses the same limit for both passes. Small synthetic fabrics
 // can select distinct limits to exercise a rejected JUMP and a wider retry.
-inline constexpr int default_route_overshoot_tiles = 12;
+inline constexpr int default_route_overshoot_tiles = 15;
 inline thread_local int route_overshoot_tiles = default_route_overshoot_tiles;
 inline thread_local int held_route_overshoot_tiles = default_route_overshoot_tiles;
 
