@@ -22,6 +22,22 @@ void checkPlacedReplacementBudget(bool moving_trunk)
                    mesh.jump(requester_arrival, owner_sink, anchor_node)};
     mesh.ground(original, owner_sink, anchor_node);
     addReplacementWork(mesh, cut, entry, owner_sink);
+    Route replacement;
+    if (moving_trunk)
+    {
+        // Nine JUMPs keep this earlier branch out of the short passes through the dense corridor.
+        replacement = {original[0], original[1],
+                       mesh.jump(retained, {7, 4}, anchor_node),
+                       mesh.jump({7, 4}, {8, 4}, anchor_node),
+                       mesh.jump({8, 4}, {8, 6}, anchor_node),
+                       mesh.jump({8, 6}, {8, 7}, anchor_node),
+                       mesh.jump({8, 7}, {9, 7}, anchor_node),
+                       mesh.jump({9, 7}, {10, 7}, anchor_node),
+                       mesh.jump({10, 7}, {10, 8}, anchor_node),
+                       mesh.jump({10, 8}, {11, 8}, anchor_node),
+                       mesh.jump({11, 8}, owner_sink, anchor_node)};
+        mesh.ground(replacement, owner_sink, anchor_node);
+    }
     mesh.finalize();
     mesh.store(owner, original);
 
@@ -40,35 +56,44 @@ void checkPlacedReplacementBudget(bool moving_trunk)
                                                  &released, false, false, requested, {}, &cuts),
                 "the occupied Takeoff did not reach the replacement proof");
         const auto before = work(Engine::preemption_replacement);
-        require(!pnr::provePreemptionReplacements(router, cuts, requested, false),
-                "the preview accepted a Takeoff without a free replacement");
+        require(pnr::provePreemptionReplacements(router, cuts, requested, false),
+                "the preview missed the replacement from the earlier branch");
         const auto expanded = work(Engine::preemption_replacement) - before;
-        require(expanded == allowance,
-                "the preview without an enclosing allowance used " + std::to_string(expanded) + " states");
+        require(expanded > allowance, "the preview used only " + std::to_string(expanded) + " states");
         expectPath(mesh.route(owner), original);
     }
-    const pnr::route_detail::RouteReplacementBudget budget(allowance);
-    const auto refuse = [&]
+    const auto takeoff = [&]
     {
-        require(!pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
-                                                  nullptr, false, false, requested),
-                "the cut was accepted without a free replacement for its owner");
+        return pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
+                                                nullptr, false, false, requested);
     };
-    const auto before = work(Engine::preemption_replacement);
-    refuse();
-    const auto expanded = work(Engine::preemption_replacement) - before;
-    require(expanded == allowance,
-            "the refused occupied replacement used " + std::to_string(expanded) + " states");
-    refuse();
-    require(work(Engine::preemption_replacement) - before == allowance,
-            "a second proof started after the placed search spent its work allowance");
-    require(!scope.finish(false), "the refused Takeoff reported a completed connection");
-    require(!router.route_stage_failed && router.route_stats.preempt_success == 0 &&
-            router.pending_route_todo.empty(), "the exhausted cut changed the stage or published work");
-    expectPath(mesh.route(owner), original);
+    // Try the same occupied JUMP with and without a caller-supplied replacement budget.
+    // Called by checkPlacedReplacementBudget().
+    {
+        const pnr::route_detail::RouteReplacementBudget budget(allowance);
+        const auto before = work(Engine::preemption_replacement);
+        require(!takeoff(), "the cut exceeded the caller's replacement allowance");
+        const auto expanded = work(Engine::preemption_replacement) - before;
+        require(expanded == allowance,
+                "the refused occupied replacement used " + std::to_string(expanded) + " states");
+        require(!takeoff() && work(Engine::preemption_replacement) - before == allowance,
+                "a second proof started after the placed search spent its work allowance");
+        require(!router.route_stage_failed && router.route_stats.preempt_success == 0 &&
+                router.pending_route_todo.empty(), "the exhausted cut changed the stage or published work");
+        expectPath(mesh.route(owner), original);
+    }
+    if (moving_trunk)
+    {
+        const auto before = work(Engine::preemption_replacement);
+        require(takeoff(), "the fixed Takeoff lost the replacement proved during placement");
+        require(work(Engine::preemption_replacement) - before > allowance,
+                "the fixed Takeoff did not exercise the former stage limit");
+        expectPath(mesh.route(owner), replacement);
+    }
+    require(!scope.finish(false), "the Takeoff alone reported a completed connection");
     mesh.audit();
 }
-// Check the Moving Trunks preview allowance and the shared placed-search allowance in both stages.
+// Verify that replacement proofs use the caller's budget and can finish without a stage cap.
 // Called by case56() and case848().
 
 void case56()

@@ -904,12 +904,16 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.2. Moving replacement allowances
 
-        Moving Trunks gives a complete endpoint candidate up to 32,768 replacement
-        states when the proof has to reconnect multiple bindings. Those bindings
-        share the allowance. A single-binding proof has up to 4,000 states.
-        For a single binding, use the smaller of 4,000 states and the remaining
-        states of the enclosing move. Charge the move only for consumed states.
-        Trying other branches of the same driver uses the same candidate limit.
+        `replacePreemptionVictims()` shares any replacement budget supplied by
+        the caller across all displaced routes and starting points. Without
+        one, it adds no stage-specific state limit. The proof deadline and
+        individual search limits still apply. A fixed Takeoff can therefore
+        repeat a successful placement proof that took more than 4,000 states.
+
+        `replacePreemptedRoutes()` explicitly allows up to 4,000 states for a
+        single binding. For multiple bindings in Moving Trunks it inherits the
+        enclosing allowance or provides 32,768 states when none is active.
+        Charge the enclosing move only for consumed states.
         A refused candidate leaves its owners in place and the next candidate
         keeps the enclosing connection deadline.
 

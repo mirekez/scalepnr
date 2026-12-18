@@ -5331,22 +5331,14 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
 // Keep the retained origin leased and prove a detour to the exact tail, using ordinary depth for a single route.
 // Called by replacePreemptionVictims() for paired JUMPs and transit Landing JOINTs during Moving.
 
-static bool replacePreemptionVictims(RouteDesign &router,
+static bool replacePreemptionVictims(
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
     bool diagnose = false, bool publish_replacements = true, bool preserve_transit_tail = false)
 {
     const auto deadline = scalepnr::ElapsedClock::now() + std::chrono::seconds(1);
-    const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
-        router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
-    size_t candidate_work = std::numeric_limits<size_t>::max();
-    if (ordinary_fanouts || router.moving_trunks_stage)
-    {
-        const bool shared_trunk = router.moving_trunks_stage && victims.size() > 1;
-        candidate_work = shared_trunk ? route_detail::moving_trace_budget
-                                     : 2 * route_detail::full_search_states_per_hop;
-    }
-    size_t &work_left = route_detail::RouteReplacementBudget::workLeft(candidate_work);
+    size_t unlimited_work = std::numeric_limits<size_t>::max();
+    size_t &work_left = route_detail::RouteReplacementBudget::workLeft(unlimited_work);
     if (work_left == 0)
         return false;
     const auto interrupted = [&]
@@ -5846,8 +5838,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
         publishVictimRoutes(proved);
     return true;
 }
-// Prove complete victim replacements using the enclosing allowance or the stage's default.
-// Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
+// Prove complete replacements, charging a shared state budget only when the caller supplies one.
+// Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
 
@@ -6402,11 +6394,11 @@ bool provePreemptionReplacements(RouteDesign &router,
     bool diagnose)
 {
     const auto victims = fpga::findNetRouteCutVictims(cuts);
-    return !victims.empty() && replacePreemptionVictims(router, victims, cuts, requester,
+    return !victims.empty() && replacePreemptionVictims(victims, cuts, requester,
         [&] { return router.routeStageSearchCancelled(); }, diagnose, false);
 }
 // Check the existing replacement search without changing the owners or route leases.
-// Called by RouteDesign::sinkMoving() before selecting a placement with an occupied Takeoff.
+// Called by RouteDesign::sinkMoving() and routing regressions 5.6, 8.48 and 7.88.
 
 bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester)
@@ -6432,7 +6424,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     const Budget replacement_budget(
         shared_moving_proof ? route_detail::moving_trace_budget : 2 * route_detail::full_search_states_per_hop,
         victims.size() == 1 ? Budget::Limit::cap : Budget::Limit::inherit);
-    if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
+    if (victims.empty() || !replacePreemptionVictims(victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
             /*preserve_transit_tail=*/moving_trunks_stage))
         return false;
@@ -6448,7 +6440,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     return true;
 }
 // Limit a single replacement independently while charging the enclosing move for every state used.
-// Called by commitHeldRouteReplacement(), driverMoving() and MovingInputLandings::allocate().
+// Called by commitHeldRouteReplacement(), driverMoving(), MovingInputLandings::allocate() and replacement regressions.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
 // Called by RouteDesign::preemptTakeoff() and continuedTakeoffRoot().
@@ -6828,7 +6820,7 @@ bool RouteDesign::preemptTakeoff(
     }
 
     const auto requester_route = requester.empty() ? std::span<const Wire>{&takeoff, 1} : requester;
-    if (!replacePreemptionVictims(*router, victims, cuts, requester_route,
+    if (!replacePreemptionVictims(victims, cuts, requester_route,
             [&] { return router->routeStageSearchCancelled(); }, debug_takeoff))
         return reject_takeoff("replacement_route_unproved");
     router->fanout_branch_indexes.clear();
@@ -6920,7 +6912,7 @@ bool RouteDesign::preemptTakeoff(
 }
 
 // Check an occupied Takeoff and keep its Const or transit owner connected before accepting it.
-// Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving() and driverMoving().
+// Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff regressions.
 
 // Visit physical first jumps in angle order.
 // Called by RouteDesign::sinkMoving(), RouteDesign::repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
@@ -7321,7 +7313,7 @@ LandingTerminalPath RouteDesign::preemptLandingTerminal(
                 (cuts_transit_joint && victims.size() == 1 &&
                  route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX &&
                  moving_input_cells.contains(movingPlacementTarget(task.to)));
-            if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
+            if (!replacePreemptionVictims(victims, cuts, requester_route,
                     [&] { return routeStageSearchCancelled(); }, debug_landing,
                     /*publish_replacements=*/true, preserve_transit_tail))
                 return false;
@@ -7380,8 +7372,7 @@ LandingTerminalPath RouteDesign::preemptLandingTerminal(
         });
 }
 // Validate each occupied Landing owner once and prove its complete replacement before preemption.
-// Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkLanding(), with calls in landing_preemption.cpp and partial_preemption.cpp.
+// Called by driverMoving(), traceFixedConnection(), traceMovingConnectionImpl(), visitTrunkLanding() and Landing regressions.
 
 } // namespace pnr
 #endif
