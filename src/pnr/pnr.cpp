@@ -5,6 +5,7 @@
 #include "Element.h"
 #include "Wire.h"
 #include "on_return.h"
+#include "route/RouteDiagnostic.h"
 
 #include <algorithm>
 #include <chrono>
@@ -242,13 +243,50 @@ bool Pnr::run(bool placement_only) {
     const bool old_preserve = tech_.route.preserve_routes;
     tech_.route.preserve_routes = true;
     on_return restore_mode([&] { tech_.route.preserve_routes = old_preserve; });
+    const auto search_start = routeSearchCounts();
+    // A fanout net can have a completed sink binding while other sinks are
+    // still deferred. Report distinct nets and completed bindings separately.
+    auto print_routed = [&] {
+        size_t nets = 0, bindings = 0;
+        for (const auto& module : tech_.design.modules) for (const auto& net : module.nets) {
+            const auto count = std::ranges::count_if(net.routes, [](const auto& binding) {
+                return complete(binding);
+            });
+            nets += count != 0;
+            bindings += count;
+        }
+        std::print(" nets_with_routes={} routed_bindings={}", nets, bindings);
+    };
+    auto print_search = [](const RouteSearchCounts& start, const RouteSearchCounts& end) {
+        RouteSearchCounts delta{};
+        for (size_t i = 0; i < delta.size(); ++i) delta[i] = end[i] - start[i];
+        std::print(" states_searched={}", std::accumulate(delta.begin(), delta.end(), std::uint64_t{0}));
+        for (size_t i = 0; i < delta.size(); ++i)
+            std::print(" {}={}", route_search_engine_names[i], delta[i]);
+    };
     size_t completed_cells = 0;
+    auto print_summary = [&](bool success, size_t completed_runs, const RouteSearchCounts& end) {
+        if (success) std::print("\nPNR_COMPLETE runs={} cells={}", completed_runs, completed_cells);
+        else std::print("\nPNR_INCOMPLETE runs={}/{} cells={}", completed_runs, runs.size(), completed_cells);
+        print_routed();
+        print_search(search_start, end);
+        std::println();
+        std::fflush(stdout);
+    };
     for (size_t number=0; number<runs.size(); ++number) {
         auto& run = runs[number];
+        const auto chunk_search_start = routeSearchCounts();
+        auto placed_in_chunk = [&] {
+            return std::ranges::count_if(run.cells, [](const auto* cell) { return cell->tile.peer != nullptr; });
+        };
         for (auto* cell : run.cells) cell->pnr_pending = false;
         std::print("\nPNR_RUN begin run={}/{} new_cells={} completed_cells={} pending_cells={} target={} oversized={} deficit={:.3f}",
             number+1, runs.size(), run.cells.size(), completed_cells,
             all.size()-completed_cells-run.cells.size(), run_cells, run.cells.size()>run_cells, run.deficit);
+        std::print(" placed_cells={}", placed_in_chunk());
+        print_routed();
+        print_search(search_start, chunk_search_start);
+        std::println();
         std::fflush(stdout);
         // Stage-local flat bunch view: retain real membership while preserving
         // Estimate's original tree and stable references outside this run.
@@ -365,14 +403,24 @@ bool Pnr::run(bool placement_only) {
             if (run_completed) run_completed(run);
             std::print("\nPNR_RUN complete run={}/{} cells={} cumulative={} placement_s={:.3f} routing_s={:.3f}",
                 number+1, runs.size(), run.cells.size(), completed_cells, run.placement_seconds, run.routing_seconds);
+            std::print(" placed_cells={}", placed_in_chunk());
+            print_routed();
+            print_search(chunk_search_start, routeSearchCounts());
+            std::println();
             std::fflush(stdout);
         } catch (const std::exception& error) {
             failure = error.what();
-            std::print("\nPNR_RUN failed run={}/{} completed_cells={} reason='{}'\n", number+1, runs.size(), completed_cells, failure);
+            const auto end = routeSearchCounts();
+            std::print("\nPNR_RUN failed run={}/{} completed_cells={} reason='{}' cells={} placed_cells={}",
+                number+1, runs.size(), completed_cells, failure, run.cells.size(), placed_in_chunk());
+            print_routed();
+            print_search(chunk_search_start, end);
+            std::println();
+            print_summary(false, number + (run.success ? 1 : 0), end);
             return false;
         }
     }
-    std::print("\nPNR_COMPLETE runs={} cells={}\n", runs.size(), completed_cells);
+    print_summary(true, runs.size(), routeSearchCounts());
     return true;
 }
 } // namespace pnr

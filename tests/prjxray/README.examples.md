@@ -48,7 +48,8 @@ python3 -m pip install --target tests/prjxray/.tools/bitstream-python \
 ```
 
 The runner adds this ignored tool directory and the vendored Project X-Ray/FASM
-sources to `PYTHONPATH`, and tests the converter's imports before synthesis.
+sources to `PYTHONPATH` for bitstream generation. It tests the converter's
+imports only after placement, routing, and route verification succeed.
 
 All three use the existing **xc7a100tfgg676-1** database. Constraints are generated
 from the synthesized ports and `db/package_pins.csv`: unique IOB33 pins,

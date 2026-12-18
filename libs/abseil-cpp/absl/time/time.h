@@ -49,7 +49,7 @@
 //   absl::Time takeoff = absl::FromCivil(cs, nyc);
 //
 //   absl::Duration flight_duration = absl::Hours(21) + absl::Minutes(35);
-//   absl::Time landing = takeoff + flight_duration;
+//   absl::Time anchor = takeoff + flight_duration;
 //
 //   absl::TimeZone syd;
 //   if (!absl::LoadTimeZone("Australia/Sydney", &syd)) {
@@ -57,7 +57,7 @@
 //   }
 //   std::string s = absl::FormatTime(
 //       "My flight will land in Sydney on %Y-%m-%d at %H:%M:%S",
-//       landing, syd);
+//       anchor, syd);
 
 #ifndef ABSL_TIME_TIME_H_
 #define ABSL_TIME_TIME_H_

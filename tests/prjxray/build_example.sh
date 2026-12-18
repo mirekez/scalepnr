@@ -78,30 +78,15 @@ run_stage() {
         return "$status"
     fi
 }
-export PYTHONPATH="$script_dir:$script_dir/.tools/bitstream-python:$script_dir/prjxray:$script_dir/prjxray/third_party/fasm${PYTHONPATH:+:$PYTHONPATH}"
 if [[ -z $synth_only ]]; then
     scalepnr_bin=$(executable "$scalepnr_bin")
     for required in "$script_dir/db/tilegrid.json" "$script_dir/db/tileconn.json" \
-        "$script_dir/db/package_pins.csv" \
-        "$script_dir/prjxray-db/artix7/xc7a100tfgg676-1/part.yaml" \
-        "$script_dir/prjxray/utils/fasm2frames.py"; do
+        "$script_dir/db/package_pins.csv"; do
         if [[ ! -s $required ]]; then
-            echo "Missing $required; prepare the Project X-Ray tools/database first." >&2
+            echo "Missing $required; prepare the Project X-Ray database first." >&2
             exit 2
         fi
     done
-    if [[ ! -x $script_dir/prjxray/build/tools/xc7frames2bit ]]; then
-        echo 'Missing prjxray/build/tools/xc7frames2bit' >&2
-        exit 2
-    fi
-    if ! cmp -s "$script_dir/db/package_pins.csv" \
-        "$script_dir/prjxray-db/artix7/xc7a100tfgg676-1/package_pins.csv" || \
-       ! cmp -s "$script_dir/db/tilegrid.json" \
-        "$script_dir/prjxray-db/artix7/xc7a100t/tilegrid.json"; then
-        echo 'db/ must describe xc7a100tfgg676-1, matching the bitstream target.' >&2
-        exit 2
-    fi
-    run_stage dependencies "$python_bin" "$script_dir/prjxray/utils/fasm2frames.py" --help
 fi
 cd "$example_dir"
 run_stage yosys_capabilities "$yosys_bin" -Q -T -p 'help bufnorm'
@@ -134,6 +119,29 @@ cd "$run_dir"
 run_stage scalepnr "$scalepnr_bin" "$script_dir/test.tcl"
 run_stage routing_check "$python_bin" "$script_dir/pnr_compare.py" \
     verify-scalepnr "$run_dir/scalepnr.log" --expect-clock
+# Bitstream tools are only needed once PnR and route verification pass.
+echo "PnR and route verification OK: $run_dir/design_state.db"
+stage=bitstream_preflight
+for required in "$script_dir/prjxray-db/artix7/xc7a100tfgg676-1/part.yaml" \
+    "$script_dir/prjxray/utils/fasm2frames.py"; do
+    if [[ ! -s $required ]]; then
+        echo "Missing $required; prepare the Project X-Ray bitstream tools/database first." >&2
+        exit 2
+    fi
+done
+export PYTHONPATH="$script_dir:$script_dir/.tools/bitstream-python:$script_dir/prjxray:$script_dir/prjxray/third_party/fasm${PYTHONPATH:+:$PYTHONPATH}"
+if [[ ! -x $script_dir/prjxray/build/tools/xc7frames2bit ]]; then
+    echo 'Missing prjxray/build/tools/xc7frames2bit' >&2
+    exit 2
+fi
+if ! cmp -s "$script_dir/db/package_pins.csv" \
+    "$script_dir/prjxray-db/artix7/xc7a100tfgg676-1/package_pins.csv" || \
+   ! cmp -s "$script_dir/db/tilegrid.json" \
+    "$script_dir/prjxray-db/artix7/xc7a100t/tilegrid.json"; then
+    echo 'db/ must describe xc7a100tfgg676-1, matching the bitstream target.' >&2
+    exit 2
+fi
+run_stage dependencies "$python_bin" "$script_dir/prjxray/utils/fasm2frames.py" --help
 run_stage fasm "$python_bin" "$script_dir/db2fasm.py" \
     design_state.db design.fasm --db-dir "$script_dir/db" --warnings design_fasm.warnings
 if [[ -s design_fasm.warnings ]]; then

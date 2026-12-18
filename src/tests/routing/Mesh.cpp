@@ -562,7 +562,30 @@ Route traceToDriver(const Route &branch)
                 }
             }
         }
-        throw std::runtime_error("missing parent at fork");
+        std::ostringstream detail;
+        detail << std::format("missing parent at fork ({},{}) type={} node={} source={} sink={}",
+                              fork.to.x, fork.to.y, fork.to_node_type, fork.to_node,
+                              static_cast<const void *>(child->from), static_cast<const void *>(child->to));
+        for (auto &ref : at->routedNets)
+            if (ref.peer)
+                for (auto &binding : ref.peer->routes)
+                {
+                    const auto *owner = fpga::routeBindingStorage(binding);
+                    if (!owner)
+                        continue;
+                    detail << std::format("\\n  route size={} child={} same source={}", owner->size(),
+                                          owner == &path, rtl::sameRouteSource(
+                                              child->from, child->from_port, binding.from, binding.from_port));
+                    for (const auto &step : *owner)
+                        if (step.to == fork.to)
+                        {
+                            const auto end = fpga::forkAfter(step);
+                            detail << std::format(" [step={} kind={} node={} unrouted={} match={}]", int(step.type),
+                                                  end.to_node_type, end.to_node, step.anchor_unrouted,
+                                                  fpga::forkMatches(fork, step));
+                        }
+                }
+        throw std::runtime_error(detail.str());
     };
     // Follow registered ownership to the driver and reject cycles and foreign sources.
     // Called by traceToDriver() recursively once for each parent branch.
