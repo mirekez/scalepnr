@@ -1772,6 +1772,16 @@ starts. Basic is called Generic routing in the implementation.
             packing and Landing checks. If this pass fails, restore the full
             placement range and try the ordinary search in the same call.
 
+            When retracing to a fixed sink, check the one-JUMP options at
+            every start first. Keep the usual distance order if the start
+            that reached the placement is among the first eight. Otherwise
+            searching up to and including that start at 4,000 states each
+            could cost more than 32,768 states. Try that start first.
+            Aim at the fixed sink, then try the preferred heading if it
+            differs. Both searches must reach the same fixed input within
+            the JUMP count of the placement trace. If neither succeeds,
+            keep the other starts eligible in the same call.
+
 ### 3.7.9. Output rebuild order for smaller groups
 
         When rebuilding outputs of one physical driver with no surviving exit,

@@ -8280,8 +8280,11 @@ bool RouteDesign::sinkMoving(
         size_t packing_previews = 0;
         RouteDiagnostic::DeadendReplay replay_deadends;
         const bool profile_placement = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", route_task.net_name);
-        std::function<bool(bool, size_t)> scan_move_candidate = [&](bool fixed_sink, size_t hop_limit)
+        std::function<bool(std::optional<size_t>, size_t)> scan_move_candidate =
+            [&](std::optional<size_t> placement_start, size_t hop_limit)
         {
+            const bool fixed_sink = placement_start.has_value();
+            const auto *placement_starts = fixed_sink ? active_starts : nullptr;
             const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
@@ -8843,7 +8846,8 @@ bool RouteDesign::sinkMoving(
                 // Give each independent placement root its own Moving allowance.
                 // The generic forward trace default can spend a million states at one failed fork.
                 const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = moving_trace_budget,
-                                     size_t first_anchor_work = full_search_states_per_hop)
+                                     size_t first_anchor_work = full_search_states_per_hop,
+                                     std::optional<size_t> only_start = std::nullopt)
                 {
                     const on_return clear_probe_snapshots([&] { probe_base_states = nullptr; });
                     size_t running = starts.size(), previous_states = 0, previous_probes = 0;
@@ -8881,7 +8885,7 @@ bool RouteDesign::sinkMoving(
                         }, RouteSearchEngine::moving_destination, hops, false, first_anchor_work,
                         [&](size_t index, size_t allowance)
                         {
-                            if (index < first || !valid_start(starts, index))
+                            if (index < first || (only_start && index != *only_start) || !valid_start(starts, index))
                                 return size_t{0};
                             if (profile_placement)
                                 profile_start(index);
@@ -8949,6 +8953,26 @@ bool RouteDesign::sinkMoving(
                     if (!packing_extent)
                         packing_extent = packingCrossbarExtent(*fpga);
                     docking.placement_extent = packing_extent;
+                }
+
+                // Keep distance order when the earlier starts fit in one Moving allowance.
+                // Otherwise try the start that reached the placement before a deep scan of
+                // every branch. The endpoint stays fixed even when using the original heading.
+                if (placement_starts == &starts && hop_limit > 1 &&
+                    *placement_start >= first + moving_trace_budget / initial_moving_placement_states)
+                {
+                    const auto retrace = [&](Coord heading)
+                    {
+                        auto attempt = run(hop_limit, heading, initial_moving_placement_states,
+                                           full_search_states_per_hop, placement_start);
+                        count_work(attempt, nearby);
+                        nearby = std::move(attempt);
+                        return nearby.success || nearby.cancelled;
+                    };
+                    // Search again from the successful placement start with its own search budget.
+                    // Called by trace_anchors() after all direct JUMPs have been tried.
+                    if (retrace(aim) || (preferred_site != aim && retrace(preferred_site)))
+                        return nearby;
                 }
 
                 if (immediate_work > starts.size() + 1)
@@ -9654,7 +9678,7 @@ bool RouteDesign::sinkMoving(
                             route_task.net_name,
                             "Moving destination failure replay", replay_nets,
                             &replay_decisions);
-                        scan_move_candidate(false, std::numeric_limits<size_t>::max());
+                        scan_move_candidate(std::nullopt, std::numeric_limits<size_t>::max());
                     }
 
                     replay_manifest
@@ -10382,7 +10406,7 @@ bool RouteDesign::sinkMoving(
             selected_terminal.clear();
             selected_borrowed_terminal.clear();
             bool published = false;
-            if (scan_move_candidate(true, placement_hops))
+            if (scan_move_candidate(anchor, placement_hops))
             {
                 PNR_LOG1("ROUT",
                          "Moving sink fixed route: net='{}', placement_fragments={}, routed_fragments={}",
@@ -10439,7 +10463,7 @@ bool RouteDesign::sinkMoving(
         // Retrace the exact packed sink and finish its move before returning to the reached Forward arrival.
         // Called by the free and occupied searches in scan_move_candidate().
 
-        if (scan_move_candidate(false, std::numeric_limits<size_t>::max()))
+        if (scan_move_candidate(std::nullopt, std::numeric_limits<size_t>::max()))
             return true;
         if (routeStageSearchCancelled())
         {
