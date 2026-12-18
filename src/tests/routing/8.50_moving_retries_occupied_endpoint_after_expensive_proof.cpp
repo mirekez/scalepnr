@@ -1,9 +1,10 @@
 #include "ReplacementWork.h"
+#include "RouteReplacementBudget.h"
 
 namespace routing_engines
 {
 
-void case850()
+static void checkEndpointReplacementAllowance(bool nested)
 {
     using namespace fpga;
     Mesh mesh(16, 10);
@@ -40,12 +41,19 @@ void case850()
     router.route_preemption_enabled = router.moving_stage = router.moving_trunks_stage = true;
     pnr::RouteDesign::ActiveRouteRequest request(router, requester, false);
     constexpr size_t allowance = 2 * pnr::route_detail::full_search_states_per_hop;
+    using Budget = pnr::route_detail::RouteReplacementBudget;
+    constexpr size_t parent_allowance = 2 * pnr::route_detail::moving_trace_budget;
+    const Budget enclosing(nested ? parent_allowance : 0);
     const auto before = work(Engine::preemption_replacement);
     const std::vector<RouteCutNode> expensive_cut{{cut_tile, CB_NODE_SRC, requested[1].jump}};
     require(!router.replacePreemptedRoutes(requester, expensive_cut, requested),
             "the expensive candidate replaced its owner");
     const auto spent = work(Engine::preemption_replacement) - before;
     require(spent == allowance, "the candidate spent " + std::to_string(spent) + " states");
+    size_t unused = 0;
+    if (nested)
+        require(Budget::workLeft(unused) == parent_allowance - allowance,
+                "the enclosing move did not keep its unused replacement states");
     expectPath(mesh.route(owner), original);
 
     const std::vector<RouteCutNode> alternate_cut{{alternate_hop.from, CB_NODE_SRC, alternate_hop.jump}};
@@ -62,6 +70,14 @@ void case850()
     mesh.audit();
 }
 // Check that a costly endpoint proof preserves its owner and leaves the next candidate usable.
+// Called by case850() with and without a larger enclosing replacement budget.
+
+void case850()
+{
+    checkEndpointReplacementAllowance(false);
+    checkEndpointReplacementAllowance(true);
+}
+// Exercise a standalone endpoint and the same proof nested inside a displaced output search.
 // Called by runRoutingEngineRegression() for 8.50_moving_retries_occupied_endpoint_after_expensive_proof.
 
 } // namespace routing_engines

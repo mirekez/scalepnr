@@ -900,7 +900,9 @@ starts. Basic is called Generic routing in the implementation.
         Moving Trunks gives a complete endpoint candidate up to 32,768 replacement
         states when the proof has to reconnect multiple bindings. Those bindings
         share the allowance. A single-binding proof has up to 4,000 states.
-        An enclosing replacement allowance still applies to nested probes.
+        For a single binding, use the smaller of 4,000 states and the remaining
+        states of the enclosing move. Charge the move only for consumed states.
+        Trying other branches of the same driver uses the same candidate limit.
         A refused candidate leaves its owners in place and the next candidate
         keeps the enclosing connection deadline.
 
