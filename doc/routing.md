@@ -1698,7 +1698,11 @@ starts. Basic is called Generic routing in the implementation.
         search allowance between tracing backward from the input and forward
         from the placed driver. The forward trace uses the work left when the
         backward trace fails. Both traces honor the same Tile corridor, visit
-        limits and packed reservations.
+        limits and packed reservations. A free JUMP whose two ends are inside
+        the rectangle between the fixed driver and sink may cross back to
+        another lane. If either end is outside that rectangle, apply the
+        normal overshoot check. A search that can preempt a route always
+        applies the normal check.
 
 ### 3.7.5. Sink placement and reconnection
 

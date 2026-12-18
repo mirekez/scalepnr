@@ -195,6 +195,7 @@ void case7110();
 void case7111();
 void case7110OccupiedTakeoff();
 void case7112();
+void case7113();
 void case81();
 void case82();
 void case83();
@@ -588,6 +589,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.111_moving_input_preserves_held_takeoff", case7111},
         Test{"7.110_moving_checks_occupied_takeoff_continuation", case7110OccupiedTakeoff},
         Test{"7.112_moving_sink_restarts_placement_search", case7112},
+        Test{"7.113_moving_returns_between_held_endpoints", case7113},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_landing_preemption", case83},

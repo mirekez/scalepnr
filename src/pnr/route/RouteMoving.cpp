@@ -1792,6 +1792,18 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
     }
     const Tile &aim = forward ? sink : driver;
     const RouteOvershoot corridor{.tiles = held_route_overshoot_tiles};
+    const auto within_corridor = [&](Coord from, Coord to)
+    {
+        if (!corridor.rejects(driver.coord, from, to, sink.coord))
+            return true;
+        // A long JUMP can return across a sparse part of the fabric without passing
+        // either endpoint. Allow it only when proving a free path between fixed pins.
+        return !accept_cut && landing_cut < 0 &&
+               !jumpOvershootsTarget(driver.coord, from, sink.coord, 0) &&
+               !jumpOvershootsTarget(driver.coord, to, sink.coord, 0);
+    };
+    // Keep both ends of a return JUMP inside the rectangle between the fixed endpoints.
+    // Called when following forward and backward transitions in traceWiderHeldConnection().
     RouteSearchBudget budget{"fastSearchWiderHeldConnection"};
     using Node = RouteStartNodes::value_type;
     using SeenDepths = absl::flat_hash_map<Node, size_t>;
@@ -1911,7 +1923,7 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
             const auto add = [&](Tile *target, CBNodeNameType type, int id)
             {
                 if (target && target->cb_type &&
-                    !corridor.rejects(driver.coord, tile->coord, target->coord, sink.coord))
+                    within_corridor(tile->coord, target->coord))
                     adjacent.emplace_back(target, id, type);
                 return false;
             };
@@ -1943,7 +1955,7 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
                 {
                     auto *departure = Device::current().getTile(at.x, at.y);
                     if (departure && departure->cb_type &&
-                        !corridor.rejects(driver.coord, at, tile->coord, sink.coord))
+                        within_corridor(at, tile->coord))
                         adjacent.emplace_back(departure, previous, before);
                 });
         }
