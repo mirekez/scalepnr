@@ -1,5 +1,6 @@
 #include "RouteMoving.h"
 #include "Mesh.h"
+#include "RouteFork.h"
 #include "MovedSourceTrunks.h"
 
 namespace routing_engines
@@ -152,8 +153,70 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
+static void checkSplitForkOrder()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    const Coord old{2, 4}, placed{5, 3}, fork{3, 4}, left{3, 6},
+                right{5, 4}, shared{6, 4}, far{7, 4}, near{6, 5};
+    auto &driver = mesh.cell(old, "driver", {{"O", true}});
+    auto &a = mesh.cell(left, "first", {{"I0", false}});
+    auto &b = mesh.cell(far, "second", {{"I0", false}});
+    auto &c = mesh.cell(near, "third", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", a, "I0", "split");
+    mesh.net(driver, "O", b, "I0", "split");
+    mesh.net(driver, "O", c, "I0", "split");
+    const auto first = mesh.task(net, driver, a);
+    const auto second = mesh.task(net, driver, b);
+    const auto third = mesh.task(net, driver, c);
+    auto owner = mesh.line({old, fork, left});
+    Route pair{mesh.jump(fork, right, anchor_node),
+               mesh.jump(right, shared, anchor_node), mesh.jump(shared, far, anchor_node)};
+    Route child{mesh.jump(shared, near, anchor_node)};
+    for (auto *branch : {&pair, &child})
+    {
+        branch->front().pos = ROUTE_POS_FORK;
+        branch->front().owns_dst = false;
+        mesh.ground(*branch, branch->back().to, anchor_node);
+    }
+    mesh.jump(placed, right, output_local, anchor_node, 0, true);
+    mesh.jump(shared, left, anchor_node);
+    mesh.finalize();
+    mesh.store(first, owner);
+    mesh.store(second, pair);
+    mesh.store(third, child);
+    for (auto *sink : {&b, &c})
+    {
+        auto &route = sink->wires.front();
+        route.insert(route.begin(), routeFork(route.front().from, CB_NODE_DST, anchor_node));
+    }
+    mesh.audit();
+
+    driver.coord = placed;
+    driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(placed)));
+    pnr::MovedSourceTrunks plan;
+    require(plan.prepare(mesh.router, {&net}, {&driver}, true),
+            "the isolated sink can only join after reconnecting the larger branch");
+    require(plan.retained.size() == 3, "all three sinks must retain their terminal paths");
+    plan.install();
+    require(mesh.route(first).front().type == Wire::WIRE_FORK && mesh.route(first).front().to == shared &&
+            mesh.route(second).front().from == placed, "wrong owner after splitting the old fork");
+    const auto &retained = mesh.route(third);
+    require(retained.size() == child.size() + 1 && retained.front().type == Wire::WIRE_FORK &&
+            retained.front().to == shared && retained[1].jump == child.front().jump,
+            "the third sink must retain its private path without a copy of the new trunk");
+    for (const auto &task : {first, second, third})
+        require(mesh.router.routeTaskIsComplete(task), "disconnected sink after joining the retained tree");
+    mesh.audit();
+}
+// Prove an isolated leaf through a JUMP that only the larger surviving tree can supply.
+// Called by case8182().
+// Each branch owns a different JUMP and terminates at a distinct input pin.
+
 void case8182()
 {
+    checkSplitForkOrder();
     checkMovedFork(true, false, false, true, true);
     for (bool backward : {false, true})
     {

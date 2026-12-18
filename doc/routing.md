@@ -386,6 +386,11 @@ starts. Basic is called Generic routing in the implementation.
         Both directions see the same occupied nodes, released trunk and
         retained branches. Other trunks on the same output can connect to a
         branch already reached by the new driver.
+        If the search exhausts all paths to a fork with states left,
+        try the next JUMP on each surviving branch. Reconnect the largest
+        remaining subtree first so that smaller branches can join its
+        retained JUMPs. Keep every previously proved trunk in place.
+        A search that reached its state limit cannot justify splitting a fork.
         Prove all replacements before publishing any of them. If a proof
         fails, reject the attempted placement and keep the old tree intact.
 

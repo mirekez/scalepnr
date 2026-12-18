@@ -6059,6 +6059,12 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         trunks[index] = std::move(parts.front());
         for (size_t i = 1; i < parts.size(); ++i)
             trunks.push_back(std::move(parts[i]));
+        // Give the largest surviving tree the first chance to reach the driver.
+        // Its JUMPs then become starts for the smaller branches, including leaves.
+        std::stable_sort(trunks.begin() + index, trunks.end(), [](const Trunk &a, const Trunk &b)
+        {
+            return a.branches.size() > b.branches.size();
+        });
         return true;
     };
     // Preserve each downstream branch at its next anchor if the previous DST is unreachable.
