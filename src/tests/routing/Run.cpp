@@ -391,9 +391,8 @@ void case121();
 void runRoutingEngineRegression(std::string_view name)
 {
     using namespace routing_engines;
-    // Some meshes and snapshots rely on the original five- and seven-Tile
-    // search boundaries to reach a specific branch of Moving.
-    enum class Bounds { production, five_and_seven };
+    // Use the captured overshoot when a wider route would bypass the move under test.
+    enum class Bounds { production, five_and_seven, twelve };
     struct Test
     {
         std::string_view name;
@@ -684,13 +683,13 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.91_moving_retraces_short_occupied_landing", case891},
         Test{"8.92_very_high_fanout_driver_moving_reroute_must_be_successful", case892},
         Test{"8.93_moving_retraces_two_occupied_endpoints", case893},
-        Test{"8.94_moving_skips_exhausted_occupied_placements", case894},
+        Test{"8.94_moving_skips_exhausted_occupied_placements", case894, Bounds::twelve},
         Test{"8.95_moving_joins_remote_wider_first_arrival", case895, Bounds::five_and_seven},
         Test{"8.96_moving_finishes_stencil_held_input", case896},
         Test{"8.97_moving_replays_fixed_driver_budget", case897},
         Test{"8.98_moving_replays_shared_fanout_preemption", case898},
         Test{"8.99_moving_preserves_checked_feedback_source", case899},
-        Test{"8.101_moving_limits_input_landing_replacements", case8101},
+        Test{"8.101_moving_limits_input_landing_replacements", case8101, Bounds::five_and_seven},
         Test{"8.102_moving_retries_driver_with_retained_input", case8102},
         Test{"8.103_moving_prefers_nearby_free_input_landings", case8103},
         Test{"8.104_moving_prioritizes_nearby_fanout_inputs", case8104},
@@ -730,7 +729,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.138_moving_preserves_single_input_for_nearby_trunk", case8138},
         Test{"8.139_moving_routes_remote_held_input", case8139},
         Test{"8.140_moving_traces_from_driver_after_landing_refusal", case8140},
-        Test{"8.141_moving_preserves_eight_branches_before_retrying_sink", case8141},
+        Test{"8.141_moving_preserves_eight_branches_before_retrying_sink", case8141, Bounds::twelve},
         Test{"8.142_moving_keeps_reached_driver_for_distant_input", case8142},
         Test{"8.143_moving_preserves_driver_inputs_behind_adapter", case8143},
         Test{"8.144_moving_rebuilds_seventy_outputs_from_central_sink", case8144},
@@ -755,7 +754,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.162_moving_restarts_forward_trunk_placement", case8162, Bounds::five_and_seven},
         Test{"8.163_moving_extends_shared_branch_with_child_moves", case8163},
         Test{"8.164_moving_traces_forward_after_landing_refusal", case8164},
-        Test{"8.165_moving_keeps_driver_near_its_inputs", case8165},
+        Test{"8.165_moving_keeps_driver_near_its_inputs", case8165, Bounds::five_and_seven},
         Test{"8.166_moving_traces_to_sink_with_fewer_inputs", case8166},
         Test{"8.167_moving_restarts_forward_feedback_placement", case8167, Bounds::five_and_seven},
         Test{"8.168_moving_reconnects_blocked_feedback_input", case8168},
@@ -794,6 +793,11 @@ void runRoutingEngineRegression(std::string_view name)
     {
         pnr::route_overshoot_tiles = 5;
         pnr::held_route_overshoot_tiles = 7;
+    }
+    if (entry->bounds == Bounds::twelve)
+    {
+        pnr::route_overshoot_tiles = 12;
+        pnr::held_route_overshoot_tiles = 12;
     }
     if (name.starts_with("8."))
         runMovingRegression(entry->run);

@@ -205,26 +205,25 @@ struct TraceRouteForward::TakeoffDistances
                         continue;
                     auto &tile = *source.tile;
                     auto &seen_nodes = seen[&tile];
-                    const auto predecessors = [&](const auto &walk, CBNodeNameType kind, int node) -> bool
+                    const auto predecessors = [&](CBNodeNameType kind, int node)
                     {
                         if (stopped() || (kind == CB_NODE_LOCAL && &tile == &driver && node == output))
-                            return true;
+                            return SearchStep::done;
                         if (seen_nodes[kind].testBit(node) || congestionNodeMask(tile.cb, kind).testBit(node))
-                            return false;
+                            return SearchStep::stop;
                         seen_nodes[kind].setBit(node);
                         if (kind == CB_NODE_DST)
                         {
                             const BackwardResolveKey key{tile.coord.x, tile.coord.y, node};
                             if (hops.emplace(key, distance).second)
                                 next_layer.push_back(key);
-                            return false;
+                            return SearchStep::stop;
                         }
-                        return CrossbarTraversal::predecessors(*tile.cb_type, kind, node,
-                            [&](CBNodeNameType previous, int number) { return walk(walk, previous, number); });
+                        return SearchStep::expand;
                     };
-                    // Follow the Crossbar arcs that can supply an admissible JUMP.
-                    // Called for each incoming SRC and recursively for each of its typed predecessors.
-                    if (predecessors(predecessors, CB_NODE_SRC, source.src))
+                    // Record every distinct free arrival feeding the current SRC.
+                    // Called by localSearch() for each incoming JUMP in this distance layer.
+                    if (localSearch(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, predecessors))
                         return;
                 }
             }

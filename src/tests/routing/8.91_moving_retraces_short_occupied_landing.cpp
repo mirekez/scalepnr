@@ -45,6 +45,15 @@ void case891()
             "expected a free departure to DST_244 and an occupied departure to DST_2305");
     first_exit.setBit(241);
 
+    // The remote Takeoff can now replace all four branches and bypass the occupied Landing.
+    // Protect that tree so this case continues to exercise the short retrace through DST_21.
+    const std::vector<fpga::RouteCutNode> remote_jump{
+        {{57, 75}, fpga::CB_NODE_SRC, 1792}, {{66, 75}, fpga::CB_NODE_DST, 1792}};
+    const auto remote = fpga::findNetRouteCutVictims(remote_jump);
+    require(remote.size() == 4, "expected four branches on the remote Takeoff");
+    for (const auto &owner : remote)
+        owner.net->route_protected = true;
+
     const auto trunk_work_at_entry = work(Engine::moving_trunk);
     std::uint64_t trunk_work = 0;
     bool observed = false;
@@ -105,6 +114,16 @@ void case891()
     require(!completed_without_retrace, "29372/I1 finished without exercising the fixed driver retrace");
     require(observed, "Moving did not finish the fixed driver retrace for 29372/I1");
     require(occupied, "Landing through (57,85)/DST_21 and JOINT_35 had no incumbent");
+    for (const auto &owner : remote)
+    {
+        auto &binding = owner.net->routes.at(owner.binding_index);
+        const auto *route = fpga::routeBindingStorage(binding);
+        const auto path = route ? traceToDriver(*route) : std::vector<Wire>{};
+        require(route && fpga::isRouteComplete(path) &&
+                    fpga::routeUsesNode(path, *checkpoint.device.getTile(57, 75), fpga::CB_NODE_SRC, 1792,
+                                        /*transit_only=*/false, /*owned_only=*/false),
+                "the short retrace displaced a protected remote branch");
+    }
     require(valid_retrace, "Moving did not commit the short retrace through (57,85)/DST_21");
     require(trunk_work > 0 && trunk_work <= 30000,
             "the short fixed retrace used " + std::to_string(trunk_work) + " trunk search states");

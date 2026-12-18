@@ -1,4 +1,6 @@
 #include "RoutePreemption.h"
+#include "RouteMoving.h"
+#include "on_return.h"
 #include "SourceInputFixture.h"
 #include "RouteSource.h"
 #include <algorithm>
@@ -43,6 +45,8 @@ bool complete(const rtl::Net& net,const rtl::Inst* sink) {
 }
 }
 
+// Exercise the independent input and transit replacement for each destination topology.
+// Called by the destination input cases in landing_preemption.cpp.
 void destination_input_preemption_regression(int mode) {
   const bool repeated=mode>=6, broad=mode>=3 && !repeated, saturated=mode==5;
   SourceInputFixture f(false,0,16,repeated?16:8,repeated?20:broad?12:0);
@@ -178,6 +182,12 @@ void destination_input_preemption_regression(int mode) {
   auto& r=f.tech.route;r.moving_stage=r.complete_routes_only=r.preserve_routes=true;
   r.route_preemption_enabled=true;
   r.iteration_limit=r.route_suffix_depth_limit=r.route_recursion_budget=200;
+  // Both component cases expose 13 Tiles with eight slots each before the only valid input.
+  auto &placement_limit = pnr::route_detail::moving_placement_limit;
+  const auto saved_limit = placement_limit;
+  const on_return restore_limit([&] { placement_limit = saved_limit; });
+  if (repeated)
+    placement_limit = 200;
   r.indexSourceRoute(other,tight,"O");r.indexSourceRoute(trigger,reg,"Q");
   pnr::RouteDesign::RouteTask task{reg,sink,trigger,"Q","I1",ti.makeNetName()};
   task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;

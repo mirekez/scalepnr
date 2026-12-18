@@ -305,15 +305,14 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     require(std::find(ordered.begin(), ordered.end(),
                       exact_north_but_unreachable) == ordered.end(),
             "node-specific priority retained another local node's source");
+    cb.ensureDerivedMasks();
+    const auto exits = cb.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
     pnr::FastSearchCursor cursor;
-    require(pnr::fastSearch(cb, {-20, 0}, cursor, fpga::CB_NODE_LOCAL,
-                                 selected_local) == west_short,
+    require(pnr::fastSearch(cb, {-20, 0}, cursor, exits) == west_short,
             "next-hop selector lost the first angle-ranked source");
-    require(pnr::fastSearch(cb, {-20, 0}, cursor, fpga::CB_NODE_LOCAL,
-                                 selected_local) == west_long,
+    require(pnr::fastSearch(cb, {-20, 0}, cursor, exits) == west_long,
             "next-hop selector lost the second angle-ranked source");
-    require(pnr::fastSearch(cb, {-20, 0}, cursor, fpga::CB_NODE_LOCAL,
-                                 selected_local) < 0,
+    require(pnr::fastSearch(cb, {-20, 0}, cursor, exits) < 0,
             "next-hop selector repeated a source after exhaustion");
 
     // A remapped physical jump leaves the encoded SRC order intact. The
@@ -328,21 +327,20 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     remapped.dst_by_src[encoded_west].front().delta = {0, -8};
     remapped.rebuildOutgoingSrcs();
 
+    remapped.ensureDerivedMasks();
+    const auto remapped_exits = remapped.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
     pnr::FastSearchCursor remapped_cursor;
     const int first = pnr::fastSearch(
-        remapped, {0, -8}, remapped_cursor, fpga::CB_NODE_LOCAL, selected_local);
+        remapped, {0, -8}, remapped_cursor, remapped_exits);
     require(first == encoded_north,
             "resolved displacement overrode the SRC's encoded offset");
     require(remapped.dst_by_src.get(first).front().delta == north_anchor,
             "angle selection changed the SRC used to resolve its anchor");
-    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
-                           fpga::CB_NODE_LOCAL, selected_local) == encoded_west,
+    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor, remapped_exits) == encoded_west,
             "encoded fallback lost a reachable remapped SRC");
-    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
-                           fpga::CB_NODE_LOCAL, selected_local) == unranked,
+    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor, remapped_exits) == unranked,
             "unranked encoded offset was lost after angle buckets exhausted");
-    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
-                           fpga::CB_NODE_LOCAL, selected_local) < 0,
+    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor, remapped_exits) < 0,
             "remapped cursor repeated an exhausted SRC");
 
 }
@@ -694,26 +692,29 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 static void testResolvedJumpOvershoot()
 {
     const fpga::Coord target{32, 90};
-    require(pnr::jumpOvershootsTarget({26, 88}, {50, 88}, target),
+    require(pnr::jumpOvershootsTarget({26, 88}, {50, 88}, target, 5),
             "forward search would consider the 24-tile overshooting jump");
-    require(!pnr::jumpOvershootsTarget({26, 88}, {32, 92}, target),
+    require(!pnr::jumpOvershootsTarget({26, 88}, {32, 92}, target, 5),
             "shorter departure toward the same target was rejected");
-    require(!pnr::jumpOvershootsTarget({26, 88}, {37, 95}, target),
+    require(!pnr::jumpOvershootsTarget({26, 88}, {37, 95}, target, 5),
             "five tiles beyond the target must be allowed");
-    require(pnr::jumpOvershootsTarget({26, 88}, {37, 96}, target),
+    require(pnr::jumpOvershootsTarget({26, 88}, {37, 96}, target, 5),
             "one excessive axis must reject a diagonal jump");
-    require(pnr::jumpOvershootsTarget({32, 90}, {20, 88}, {26, 88}),
+    require(pnr::jumpOvershootsTarget({32, 90}, {20, 88}, {26, 88}, 5),
             "reverse search accepted a jump six tiles beyond its target");
-    require(pnr::jumpOvershootsTarget({26, 88}, {20, 89}, target),
+    require(pnr::jumpOvershootsTarget({26, 88}, {20, 89}, target, 5),
             "forward search accepted a six-Tile jump away from the target");
-    require(!pnr::jumpOvershootsTarget({26, 88}, {21, 90}, target),
+    require(!pnr::jumpOvershootsTarget({26, 88}, {21, 90}, target, 5),
             "a five-Tile retreat was rejected");
-    require(pnr::jumpOvershootsTarget({26, 90}, {29, 96}, target),
+    require(pnr::jumpOvershootsTarget({26, 90}, {29, 96}, target, 5),
             "a long jump away from an aligned axis was accepted");
     require(!pnr::jumpOvershootsTarget({26, 88}, {50, 88}, {-1, -1}),
             "a trace without a target must allow its ordinary exits");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {47, 105}, target) &&
+            pnr::jumpOvershootsTarget({26, 88}, {47, 106}, target),
+            "the default fifteen-Tile allowance must apply independently on each axis");
 }
-// Verify the five-tile boundary, diagonal and reverse crossings, and physical jumps observed in Example 1.
+// Check the explicit five-Tile limit and the default fifteen-Tile limit in both directions.
 // Called by main().
 
 static void testSingleIncomingDirection()

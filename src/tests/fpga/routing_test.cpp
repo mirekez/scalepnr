@@ -797,10 +797,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     type.local_src[local].nodes |= busy_bit;
     live.src_busy.nodes |= busy_bit;
 
-    // require(live.iterate(false, local, {0, 0}, {1, 0}, -1) < 0,
-    //     "normal candidate iteration exposed a leased source");
-    // fpga::CBState preemption_view = pnr::sourceCandidateIterationState(
-    //     live, type.local_src[local].nodes, true);
     NodeMask normal_candidates = pnr::availableSourceCandidates(
         type.local_src[local].nodes, live, false);
     NodeMask preemption_candidates = pnr::availableSourceCandidates(
@@ -811,8 +807,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
         "normal source candidate mask exposed a leased source");
     require((preemption_candidates & busy_bit) != NodeMask{},
         "preemption source candidate mask filtered the busy transit exit");
-    // require(preemption_view.iterate(false, local, {0, 0}, {1, 0}, -1) == busy_src,
-    //     "preemption candidate iteration filtered the busy transit exit");
     require(isSet(live.src_busy.nodes, busy_src),
         "preemption candidate iteration modified the live source lease");
 

@@ -13,17 +13,6 @@ using namespace fpga;
 
 namespace {
 
-// Joint selection needs only the first common bit, not a materialized mask.
-// Inspect words in the same order as (left & right).firstSetBit().
-int firstCommonJoint(const NodeMask& left, const NodeMask& right)
-{
-    for (int word = 0; word < NodeMask::words_count; ++word) {
-        const auto common = left.words[word] & right.words[word];
-        if (common != 0) return word * 128 + NodeMask::ctz128(common);
-    }
-    return -1;
-}
-
 // Content hashes are used only while loading, never to choose routing edges.
 size_t combineCommonHash(size_t seed, size_t value)
 {
@@ -1819,40 +1808,6 @@ int CBType::localNodeNum(const std::string& name) const
         return -1;
     }
     return it->second.start_num + first_id - it->second.base_id;
-}
-
-// Find a DST-to-SRC transit path for RouteDesign and RouteEndpoints's
-// forward trace; supports up to two JOINTs.
-bool CBType::canJump(int dst, int src, int orig_curr, int& joint, int* first_joint)
-{
-    ensureDerivedMasks();
-    PNR_LOG3("CBAR", "canJump, dst: {}, src: {}, dst_src[dst]: {}, dst_joint[dst]: {}, src_joint[src]: {},  intersect: {}",
-        dst, src, dst_src.get(dst).nodes.str(), dst_joint.get(dst).nodes.str(), src_joint.get(src).nodes.str(), (dst_joint.get(dst).nodes&src_joint.get(src).nodes).str());
-    joint = -1;
-    if (first_joint) {
-        *first_joint = -1;
-    }
-    if (dst_src.get(dst).nodes.testBit(src)) {  // direct path
-        return true;
-    }
-    // trying joint
-    const NodeMask& dst_to_joints = dst_joint.get(dst).nodes;
-    const NodeMask& joints_to_src = src_reachable_joints.get(src).nodes;
-    if ((joint = firstCommonJoint(dst_to_joints, joints_to_src)) != -1) {
-        return true;
-    }
-    return dst_to_joints.for_each_set_bit( [&](int index) {
-            if ((joint = firstCommonJoint(joints_to_src, joint_joint.get(index).nodes)) != -1) {
-                if (first_joint) {
-                    *first_joint = index;
-                }
-                PNR_LOG3("CBAR", "canOut, found double joint {} for dst_to_joints {} and joint_joint[index] {} and joints_to_src {}",
-                    joint, dst_to_joints.str(), joint_joint.get(index).nodes.str(), joints_to_src.str());
-                return true;
-            }
-            return false;
-        }
-    );
 }
 
 // No production caller: only former test calls used this query.

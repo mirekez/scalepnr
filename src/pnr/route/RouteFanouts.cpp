@@ -1680,7 +1680,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         const size_t before = fanout_landing_budget;
         const auto &fabric = Device::current();
         auto index = backwardResolveIndex(sink_crossbar->coord, std::max(fabric.size_width, fabric.size_height));
-        const bool disconnected = !fastSearch(index, *sink_crossbar, pins, starts, fanout_landing_budget,
+        const bool disconnected = !canReachFanoutStart(index, *sink_crossbar, pins, starts, fanout_landing_budget,
                                                [&] { return routeStageSearchCancelled(); });
         const size_t component_work = before - fanout_landing_budget;
         if (disconnected)

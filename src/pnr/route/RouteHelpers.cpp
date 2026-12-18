@@ -184,47 +184,16 @@ bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming
         return false;
 
     std::array<NodeMask, CB_NODE_DST> visited{};
-    const auto walk = [&](const auto &self, CBNodeNameType type, int node) -> bool
-    {
-        if (type == CB_NODE_DST)
-            return !incoming || incoming->testBit(node);
-        if (visited[type].testBit(node))
-            return false;
-        visited[type].setBit(node);
-        return CrossbarTraversal::predecessors(cb, type, node,
-            [&](CBNodeNameType predecessor, int previous)
-            {
-                return self(self, predecessor, previous);
-            });
-    };
-    return walk(walk, CB_NODE_LOCAL, local);
-}
-
-// Dedicated input relays need not have an incoming DST in the endpoint CB.
-// Called by routeTileHasIncomingForLocalNodes() and supportsLocalNodes().
-// Each sparse LOCAL adjacency row has its own reachable ingress or JOINT nodes.
-//
-// Only recognize an actual LOCAL entry here; an isolated JOINT is insufficient.
-bool hasLocalInputEntry(const fpga::CBType &cb, int pin)
-{
-    for (const auto &[local, row] : cb.local_local.values)
-        if (row.nodes.testBit(pin))
-            return true;
-    const NodeMask last = cb.local_reachable_joints.get(pin).nodes;
-    for (const auto &[local, row] : cb.local_joint.values)
-    {
-        if ((row.nodes & last) != NodeMask{})
-            return true;
-        if (row.nodes.for_each_set_bit(
-                [&](int joint)
-                {
-                    return (cb.joint_joint.get(joint).nodes & last) !=
-                           NodeMask{};
-                }))
-            return true;
-    }
-
-    return false;
+    return localSearch(cb, LocalSearchDirection::input, CB_NODE_LOCAL, local,
+        [&](CBNodeNameType type, int node)
+        {
+            if (type == CB_NODE_DST)
+                return !incoming || incoming->testBit(node) ? SearchStep::done : SearchStep::stop;
+            if (visited[type].testBit(node))
+                return SearchStep::stop;
+            visited[type].setBit(node);
+            return SearchStep::expand;
+        });
 }
 
 // Sign-extend a four-bit routing offset for diagnostics.

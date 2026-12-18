@@ -4740,38 +4740,35 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         {
             NodeMask seen_joints = joints | terminal_reservations;
             NodeMask seen_locals = locals;
-            const auto ground = [&](const auto &walk, ReplacementEndpoint downstream) -> bool
+            const auto landing = [&](const LocalArcPath &arc)
             {
-                return CrossbarTraversal::predecessors(*tile->cb_type, downstream.type, downstream.node,
-                    [&](CBNodeNameType kind, int node)
-                    {
-                        if (diagnostic_work)
-                            ++diagnostic_work->landing_arcs;
-                        if (stopped())
-                            return true;
-                        const ReplacementEndpoint upstream{tile->coord, kind, node};
-                        if (upstream == at)
-                        {
-                            path.push_back(replacementEdge(upstream, downstream));
-                            return true;
-                        }
-                        if (kind != CB_NODE_LOCAL && kind != CB_NODE_JOINT)
-                            return false;
-                        auto &seen = kind == CB_NODE_LOCAL ? seen_locals : seen_joints;
-                        if (seen.testBit(node))
-                            return false;
-                        seen.setBit(node);
-                        const auto size = path.size();
-                        if (!walk(walk, upstream) || path.size() == size)
-                            return false;
-                        path.push_back(replacementEdge(upstream, downstream));
-                        return true;
-                    });
+                if (!arc.parent)
+                    return SearchStep::expand;
+                if (diagnostic_work)
+                    ++diagnostic_work->landing_arcs;
+                if (stopped())
+                    return SearchStep::done;
+                if (ReplacementEndpoint{tile->coord, arc.type, arc.node} == at)
+                {
+                    for (auto *part = &arc; part->parent; part = part->parent)
+                        path.push_back(replacementEdge({tile->coord, part->type, part->node},
+                            {tile->coord, part->parent->type, part->parent->node}));
+                    return SearchStep::done;
+                }
+                if (arc.type != CB_NODE_LOCAL && arc.type != CB_NODE_JOINT)
+                    return SearchStep::stop;
+                auto &seen = arc.type == CB_NODE_LOCAL ? seen_locals : seen_joints;
+                if (seen.testBit(arc.node))
+                    return SearchStep::stop;
+                seen.setBit(arc.node);
+                return SearchStep::expand;
             };
-            // Follow free typed predecessors until Landing reaches this exact arrival.
-            // Called by the replacement trace at the sink and recursively for each usable predecessor.
+            // Emit the Landing edges in signal order when the search reaches the exact arrival.
+            // Called by localSearch() in the replacement trace at the sink.
+            // Each parent contributes a separate edge to the replacement route.
             const auto size = path.size();
-            if (ground(ground, last) && path.size() != size)
+            if (localSearch(*tile->cb_type, LocalSearchDirection::input, {last.type, last.node}, landing)
+                && path.size() != size)
             {
                 if (combinatorialRouteVisitsValid(path))
                     return true;
@@ -4790,6 +4787,23 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         joints |= fpga::packedInputJointReservations(*tile);
         for (const auto &reservation : tile->input_local_reservations)
             locals.setBit(reservation.first);
+        // Check the last one or two JUMPs against the loaded Tile adjacency.
+        // Called by can_follow_jump() before expanding a departure or any of its relay paths.
+        // Each intermediate Tile has a different set of directed neighbors.
+        const auto can_finish = [&](const fpga::RoutingTileNeighbors &neighbors)
+        {
+            if (std::ranges::contains(neighbors.jumps, finish))
+                return true;
+            if (depth == 2)
+                return false;
+            for (const auto *intermediate : neighbors.jumps)
+            {
+                const auto next_tiles = device.routingTileNeighbors(*intermediate);
+                if (!next_tiles || std::ranges::contains(next_tiles->jumps, finish))
+                    return true;
+            }
+            return false;
+        };
         const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived)
         {
             if ((arrived != last && anchor_occupied(destination, arrived.node)) ||
@@ -4801,10 +4815,10 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                 cutoff |= min_remaining_jumps != std::numeric_limits<size_t>::max();
                 return false;
             }
-            if (depth == 2 && &destination != finish)
+            if ((depth == 2 || depth == 3) && &destination != finish)
             {
                 const auto neighbors = device.routingTileNeighbors(destination);
-                if (neighbors && !std::ranges::contains(neighbors->jumps, finish))
+                if (neighbors && !can_finish(*neighbors))
                 {
                     // Only a Tile with an available exit can benefit from a deeper pass.
                     if (destination.cb_type && !neighbors->jumps.empty())
@@ -4821,7 +4835,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
             cutoff |= failed->second != std::numeric_limits<size_t>::max();
             return false;
         };
-        // Check leases and depth, including physical adjacency when only one more JUMP fits.
+        // Check leases and depth, including adjacency for the last two JUMPs.
         // Called before finding an internal bridge and before appending a physical JUMP.
         const auto allow_bridged_exit = [&](int src)
         {
@@ -5014,29 +5028,29 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
     }
 
     size_t work_left = 64;
-    const auto visit = [&](const auto &walk, CBNodeNameType downstream, int node) -> bool
+    const auto visit = [&](const LocalArcPath &arc)
     {
-        return CrossbarTraversal::predecessors(*tile.cb_type, downstream, node,
-            [&](CBNodeNameType type, int predecessor)
-            {
-                RouteSearchBudget::expired(nullptr);
-                if (seen[type].testBit(predecessor) || cut_nodes[type].testBit(predecessor))
-                    return false;
-                seen[type].setBit(predecessor);
-                if (origins[type].testBit(predecessor))
-                    return true;
-                if (occupied[type].testBit(predecessor))
-                    return false;
-                if (!work_left || !routeSearchHasStackRoom() || type == CB_NODE_DST)
-                    return true;
-                --work_left;
-                return walk(walk, type, predecessor);
-            });
+        if (!arc.parent)
+            return SearchStep::expand;
+        const auto type = arc.type;
+        const int predecessor = arc.node;
+        RouteSearchBudget::expired(nullptr);
+        if (seen[type].testBit(predecessor) || cut_nodes[type].testBit(predecessor))
+            return SearchStep::stop;
+        seen[type].setBit(predecessor);
+        if (origins[type].testBit(predecessor))
+            return SearchStep::done;
+        if (occupied[type].testBit(predecessor))
+            return SearchStep::stop;
+        if (!work_left || !routeSearchHasStackRoom() || type == CB_NODE_DST)
+            return SearchStep::done;
+        --work_left;
+        return SearchStep::expand;
     };
-    // Look for a retained origin or a free arrival using only the leases that the cut would change.
-    // Called at the incumbent's LOCAL and recursively for its Crossbar predecessors.
+    // Stop at a retained origin or a free arrival under the proposed releases.
+    // Called by localSearch() for each predecessor of the incumbent input.
     seen[CB_NODE_LOCAL].setBit(pin);
-    return visit(visit, CB_NODE_LOCAL, pin);
+    return localSearch(*tile.cb_type, LocalSearchDirection::input, {CB_NODE_LOCAL, pin}, visit);
 }
 // Reject a disconnected victim input using the proposed releases and any proved requester leases.
 // Called by preemptLandingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.

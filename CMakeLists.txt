@@ -1790,7 +1790,7 @@ add_library(scalepnr_search_hash STATIC
 )
 target_include_directories(scalepnr_search_hash PUBLIC libs/abseil-cpp)
 # Small Crossbar fixtures use the local selectors without linking the Device search.
-set_property(SOURCE src/pnr/route/FastSearch.cpp APPEND PROPERTY
+set_property(SOURCE src/pnr/route/LocalSearch.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS
         "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_DEVICE_SEARCH>>:SCALEPNR_DEVICE_ROUTE_SEARCH>")
 # Scheduler-facing preemption also needs RouteDesign's task queue and stage state.

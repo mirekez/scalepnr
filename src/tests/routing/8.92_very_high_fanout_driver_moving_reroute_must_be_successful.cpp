@@ -144,9 +144,20 @@ void checkMovedFanoutTree(bool allow_child_moves)
                                                task.to_port, task.net_name);
         require(path != nullptr, "lost a branch");
         const auto connected = traceToDriver(*path);
-        require(connected.size() > tail.size() &&
-                std::equal(tail.rbegin(), tail.rend(), connected.rbegin(), pnr::samePhysicalFragment),
-                "Moving rebuilt a surviving branch below (54,82)/DST_4081");
+        require(!tail.empty() && connected.size() > tail.size(), "lost the saved branch or its trunk");
+        const auto first = connected.end() - tail.size();
+        // The compact departure stores the incoming DST of the replacement trunk.
+        // Require the live predecessor to supply that DST before comparing every outgoing arc.
+        const auto &arrival = *std::prev(first);
+        require(first->type == fpga::Wire::WIRE_CROSSBAR && first->from == Coord{54, 82} &&
+                    arrival.to == first->from && fpga::routeAnchorDst(arrival) >= 0 &&
+                    fpga::routeAnchorDst(arrival) == first->local,
+                "the preserved departure is disconnected from its replacement trunk");
+        auto departure = tail.front();
+        departure.local = first->local;
+        require(pnr::samePhysicalFragment(departure, *first) &&
+                    std::equal(tail.begin() + 1, tail.end(), first + 1, pnr::samePhysicalFragment),
+                "Moving rebuilt a surviving branch after the departure from (54,82)");
     }
     const auto inputs = router.movingInputTasks(*driver, trigger.net);
     require(inputs.size() == 2 && std::ranges::all_of(inputs, [&](const Task &input)

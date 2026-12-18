@@ -290,6 +290,99 @@ void checkLongEndpointPath(bool extra_joint)
     mesh.audit();
 }
 
+// Reject a path that consumes the only JOINT for a second input and retry through the same LOCAL.
+// Called by case32() to check localSearch() in both directions.
+void checkCompetingLocalPaths()
+{
+    using namespace fpga;
+    using namespace pnr;
+    CBType type;
+    Tile tile;
+    tile.coord = {0, 0};
+    tile.cb_type = tile.cb.type = &type;
+    constexpr int output = 10, relay = 11, sink = 12, sibling = 13;
+    constexpr int shared = 20, other = 21, last = 22, dst = 30, second_dst = 31, src = 40;
+    type.dst_local[dst].nodes.setBit(output);
+    type.local_joint[output].nodes.setBit(shared);
+    type.local_joint[output].nodes.setBit(other);
+    type.joint_local[shared].nodes.setBit(relay);
+    type.joint_local[other].nodes.setBit(relay);
+    type.local_joint[relay].nodes.setBit(last);
+    type.joint_local[last].nodes.setBit(output);
+    type.joint_local[last].nodes.setBit(sink);
+    type.local_src[sink].nodes.setBit(src);
+    for (int choice : {shared, other})
+    {
+        type.dst_joint[second_dst].nodes.setBit(choice);
+        type.joint_local[choice].nodes.setBit(sibling);
+    }
+
+    const auto free = [](const LocalNodePath &, const LocalSearchNode &) { return true; };
+    const auto exhausted = [](const LocalNodePath &) {};
+    const auto selected_joint = [&](const LocalNodePath &path)
+    {
+        for (auto *part = path.parent; part; part = part->parent)
+            if (part->node.type == CB_NODE_JOINT && part->node.node != last)
+                return part->node.node;
+        return -1;
+    };
+    // Identify the JOINT that distinguishes the two candidate paths.
+    // Called by the Landing and Takeoff checks in checkCompetingLocalPaths().
+    // Each parent stores one node of the candidate path.
+    int attempts = 0;
+    int required_joint = shared;
+    const auto try_input = [&](const LocalNodePath &path)
+    {
+        if (path.node.type != CB_NODE_DST)
+            return SearchStep::expand;
+        if (path.node.node != dst)
+            return SearchStep::stop;
+        ++attempts;
+        const int held = selected_joint(path);
+        require(held == shared || held == other, "input path missed both JOINTs");
+        const auto available = [&](const LocalNodePath &, const LocalSearchNode &node)
+        {
+            return node.type != CB_NODE_JOINT || (node.node == required_joint && node.node != held);
+        };
+        const auto finish = [&](const LocalNodePath &entry)
+        {
+            return entry.node.type != CB_NODE_DST ? SearchStep::expand :
+                entry.node.node == second_dst ? SearchStep::done : SearchStep::stop;
+        };
+        const LocalPathSearch second{tile.coord, 0, nullptr, finish, available, exhausted, false};
+        return localSearch(second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr})
+            ? SearchStep::done : SearchStep::stop;
+    };
+    // Keep the first path's JOINT unavailable while searching for the sibling's entry.
+    // Called by localSearch() at each node along an input path.
+    const LocalPathSearch input{tile.coord, 0, nullptr, try_input, free, exhausted, false};
+    // Run both assignments so exactly one needs backtracking, regardless of adjacency order.
+    for (int choice : {shared, other})
+    {
+        required_joint = choice;
+        require(localSearch(input, {{&tile, CB_NODE_LOCAL, sink}, nullptr}),
+                "input search failed to reconsider a shared LOCAL after a sibling conflict");
+    }
+    require(attempts == 3, "expected one rejected and two accepted input paths");
+
+    NodeMask choices;
+    const auto takeoff = [&](const LocalNodePath &path)
+    {
+        if (path.node.type != CB_NODE_SRC)
+            return SearchStep::expand;
+        require(path.node.node == src && path.size == 6, "output search followed a cycle");
+        const int choice = selected_joint(path);
+        require(choice == shared || choice == other, "output path missed both JOINTs");
+        choices.setBit(choice);
+        return SearchStep::stop;
+    };
+    const LocalPathSearch forward{tile.coord, 0, nullptr, takeoff, free, exhausted, false,
+                                  LocalSearchDirection::output};
+    require(!localSearch(forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}) &&
+            choices.testBit(shared) && choices.testBit(other),
+            "output search skipped an alternative path to the same SRC");
+}
+
 // Verify candidate order, live occupancy and cycle detection in both mask widths.
 // Called by case32() for compact and wide Crossbar types.
 void checkTypedSearchNodeBanks(bool wide)
@@ -326,7 +419,7 @@ void checkTypedSearchNodeBanks(bool wide)
     }
 
     int arrivals = 0;
-    const auto enter = [&](const pnr::TypedLandingPath &path)
+    const auto enter = [&](const pnr::LocalNodePath &path)
     {
         if (path.node.type != CB_NODE_DST)
             return pnr::SearchStep::expand;
@@ -334,9 +427,9 @@ void checkTypedSearchNodeBanks(bool wide)
         ++arrivals;
         return pnr::SearchStep::stop;
     };
-    const pnr::TypedLandingSearch search{tile.coord, 0, nullptr, enter,
+    const pnr::LocalPathSearch search{tile.coord, 0, nullptr, enter,
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
-    require(!pnr::fastSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
+    require(!pnr::localSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
             "a node visited on one sibling path remained marked on the next path");
     require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == (wide ? 270 : 0) &&
                 type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0) &&
@@ -390,6 +483,7 @@ void case32()
     checkReservedLandingJoint();
     checkLongEndpointPath(false);
     checkLongEndpointPath(true);
+    checkCompetingLocalPaths();
     checkTypedSearchNodeBanks(false);
     checkTypedSearchNodeBanks(true);
 }

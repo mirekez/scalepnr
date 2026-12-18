@@ -519,21 +519,9 @@ void releaseNode(const RouteNode &node)
 
 }
 
-// Pass each set node number in a connectivity mask to the visitor.
-// Called by outgoing().
-template <typename State, typename Append>
-void appendMask(const State &state, Append append)
-{
-    state.for_each_set_bit(
-        [&](int value)
-        {
-            append(value);
-            return false;
-        });
-}
-
 // Enumerate legal outgoing clock connections from a typed node.
 // Called by extendTree(), routeTaskTree() and routeTaskTreeBatch().
+// Each outgoing physical link has a distinct target Tile and node.
 std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
 {
     std::vector<RouteNode> result;
@@ -543,17 +531,15 @@ std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
     }
 
     const fpga::CBType &type = *node.tile->cb_type;
-    auto same = [&](CBNodeNameType kind, int value)
-    { result.push_back(RouteNode{node.tile, kind, value}); };
+    pnr::localSearch(type, pnr::LocalSearchDirection::output, {node.type, node.value},
+        [&](CBNodeNameType kind, int value)
+        {
+            result.push_back(RouteNode{node.tile, kind, value});
+            return false;
+        }, true);
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        appendMask(type.local_local.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_LOCAL, value); });
-        appendMask(type.local_joint.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_JOINT, value); });
-        appendMask(type.local_src.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_SRC, value); });
         for (const fpga::TileLocalTarget &target :
              device.resolveLocalTargets(*node.tile, node.value))
         {
@@ -562,25 +548,7 @@ std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
         }
 
         break;
-    case fpga::CB_NODE_DST:
-        appendMask(type.dst_local.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_LOCAL, value); });
-        appendMask(type.dst_joint.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_JOINT, value); });
-        appendMask(type.dst_src.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_SRC, value); });
-        break;
-    case fpga::CB_NODE_JOINT:
-        appendMask(type.joint_local.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_LOCAL, value); });
-        appendMask(type.joint_joint.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_JOINT, value); });
-        appendMask(type.joint_src.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_SRC, value); });
-        break;
     case fpga::CB_NODE_SRC:
-        appendMask(type.src_joint.get(node.value).nodes,
-                   [&](int value) { same(fpga::CB_NODE_JOINT, value); });
         for (const fpga::TileJumpTarget &target :
              device.resolveJumpTargets(*node.tile, node.value))
         {

@@ -26,5 +26,5 @@ Checks
 - Keep placement and routing checks within the same operation.
 
 History
-
+- Give the 104 candidate slots their original 200-placement allowance independently of suffix depth.
 - Added the ownership check for a Takeoff with no Landing path and verified that a rejected move leaves its input unfinished.

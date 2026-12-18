@@ -10,8 +10,8 @@ Each call consumes one SRC from a typed connectivity and availability mask.
 Opposite-direction choices remain available after preferred choices.
 The SRC's encoded offset supplies its angle rank.
 A remapped physical anchor leaves this rank intact.
-The trace still rejects resolved JUMPs crossing the target by more than five Tiles.
-The Example 1 GAP checks the 24-tile eastward departure and the shorter alternative.
+The trace rejects a JUMP if either axis exceeds the configured overshoot.
+The Example 1 case checks a 24-Tile eastward JUMP and a shorter alternative.
 Bucket coordinates cover the symmetric range from -7 through +7.
 An encoded displacement component of -8 uses numeric fallback.
 
@@ -32,6 +32,7 @@ Multiple reverse offsets follow angle priority and then distance.
 ## History
 
 Added encoded offset checks, direct and bridged SRC ordering, and resolved overshoot checks.
+The five-Tile cases use an explicit limit. The default permits fifteen Tiles and rejects sixteen.
 
 The transit case follows a chain of two JOINTs and a LOCAL and checks that a
 cycle does not repeat a node. The depth-pass case checks limits of 3, 6 and 9

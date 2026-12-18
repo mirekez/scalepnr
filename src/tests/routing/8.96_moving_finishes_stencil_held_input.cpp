@@ -130,6 +130,8 @@ private:
     std::streambuf *const output;
 };
 
+// Exercise a nested move with a bounded number of destination placements.
+// Called by case896() for the accepted, retried and one-placement cases.
 void routeStencilHeldInput(bool reject_first_position, int placement_limit)
 {
     Mesh mesh;
@@ -237,7 +239,9 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
             unsetenv(profile);
     });
     require(setenv(profile, nested_trigger.net_name.c_str(), 1) == 0, "failed to set the task timing filter");
-    router.route_suffix_depth_limit = placement_limit;
+    const size_t saved_limit = pnr::route_detail::moving_placement_limit;
+    const on_return restore_limit([&] { pnr::route_detail::moving_placement_limit = saved_limit; });
+    pnr::route_detail::moving_placement_limit = placement_limit;
     ObserveStencilMoving observe(mesh, nested, nested_trigger, held_input, !reject_first_position);
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;

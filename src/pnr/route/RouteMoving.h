@@ -1600,6 +1600,9 @@ size_t preserveExternalPreemptionTasks(std::vector<Task> &tasks,
 namespace pnr::route_detail
 {
 
+// Count candidate placements per pass independently of the route suffix depth.
+inline thread_local size_t moving_placement_limit = 15;
+
 // Build distinct placement orders for the members of a Moving cluster.
 // Called by RouteDesign::failRouting() and RouteDesign::sinkMoving().
 // Each cluster member can start a different dependency-respecting packing order.

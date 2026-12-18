@@ -69,6 +69,8 @@ void case8101()
             "the captured move must reconnect 28672/O to 28686/I0");
     for (const auto &input : sink_inputs)
         require(input && router.routeTaskIsComplete(*input), "28686 lost an input during the move");
+    require(driver->coord != Coord{56, 88} || driver->pos != 135,
+            "the fixed driver bypassed the input replacement case");
     for (const auto &input : driver_inputs)
         require(input && input->to == driver && router.routeTaskIsComplete(*input),
                 "28672 lost an input during the move");

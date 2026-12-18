@@ -387,7 +387,7 @@ struct BackwardTerminalIngress
     fpga::Tile *tile;
     int dst;
     int pin;
-    std::vector<BackwardTerminalNode> nodes;
+    std::vector<LocalSearchNode> nodes;
     std::vector<fpga::Wire> suffix;
     const TracePathLeases *trace_leases = nullptr;
 };
@@ -395,18 +395,12 @@ struct BackwardTerminalIngress
 
 struct RouteEndpoints
 {
-    // Visit a mapped LOCAL's typed paths inside the current Moving Crossbar.
-    // Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
-    static bool visitLocalEndpoint(
-        fpga::Tile &tile, int local, LocalSearchDirection direction,
-        absl::FunctionRef<bool(const BackwardTerminalNode &)> available,
-        absl::FunctionRef<SearchStep(const TypedLandingPath &)> visit);
     // Preserve the compact wire representation for paths through zero to two JOINTs.
     // Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
-    static std::optional<LocalPath> compactEndpointPath(const TypedLandingPath &path);
+    static std::optional<LocalPath> compactEndpointPath(const LocalNodePath &path);
     // Emit the exact internal arcs in physical route order.
     // Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
-    static void appendLocalEndpointEdges(const TypedLandingPath &path,
+    static void appendLocalEndpointEdges(const LocalNodePath &path,
                                          LocalSearchDirection direction,
                                          std::vector<fpga::Wire> &edges);
     // A reverse mark can be bypassed only for a legal next-hop driver placement.
@@ -434,25 +428,25 @@ struct RouteEndpoints
 
         // Append terminal nodes from the root through the selected entry.
         // Called by TerminalSearch::enter() and recursively by appendNodes().
-        static void appendNodes(const TypedLandingPath &path,
-                                std::vector<BackwardTerminalNode> &nodes);
+        static void appendNodes(const LocalNodePath &path,
+                                std::vector<LocalSearchNode> &nodes);
         // Materialize the directed terminal suffix and its mapped input pin.
         // Called by TerminalSearch::enter() and retainTypedDiagnostic().
-        static void appendSuffix(const TypedLandingPath &path,
+        static void appendSuffix(const LocalNodePath &path,
                                  fpga::Tile &target, int pin,
                                  std::vector<fpga::Wire> &suffix);
         // Keep the longest diagnostic fragment sequence reached by this search.
         // Called by TerminalSearch::run() and its predecessor callback.
         static void retainTypedDiagnostic(
-            const TypedLandingPath &path, const BackwardTerminalNode *blocked,
+            const LocalNodePath &path, const LocalSearchNode *blocked,
             fpga::Tile &target, int pin, BackwardTakeoffRoute &result);
         // Match a typed ingress against the already tried compact paths.
         // Called by TerminalSearch::run().
-        static bool triedCompactPath(int dst, const TypedLandingPath &path,
+        static bool triedCompactPath(int dst, const LocalNodePath &path,
                                      fpga::Tile &target, int pin);
         // Check live occupancy and packed-input reservations on a predecessor.
         // Called by TerminalSearch::run().
-        bool available(const BackwardTerminalNode &node, fpga::Tile &target,
+        bool available(const LocalSearchNode &node, fpga::Tile &target,
                        int pin) const;
         // Find the minimum typed Landing length from each reachable node to a DST.
         // Called by visitBackwardTerminals() before the first fixed-driver typed pass.
@@ -461,7 +455,7 @@ struct RouteEndpoints
                               fpga::Coord corridor_target, BackwardRouteDepth &depth) const;
         // Offer a physical DST entry to the reverse trace and charge the search budget.
         // Called by TerminalSearch::run().
-        SearchStep enter(const TypedLandingPath &path, fpga::Tile &target,
+        SearchStep enter(const LocalNodePath &path, fpga::Tile &target,
                          BackwardResolveIndex &index, std::ostream *decisions,
                          BackwardTakeoffRoute &result, bool &stopped, int pin,
                          BackwardRouteDepth *depth) const;
@@ -535,7 +529,7 @@ struct RouteEndpoints
 
     struct TerminalLeaseScope
     {
-        std::span<const BackwardTerminalNode> nodes;
+        std::span<const LocalSearchNode> nodes;
         bool leased = false;
         // Release the terminal nodes claimed by this scope.
         // Called on scope exit in RouteEndpoints::visitLeasedIngress().
@@ -831,11 +825,10 @@ bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &ou
     const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot,
     const TakeoffPathAccept &finish_prefix = {});
 
-// Exact physical predecessors for the numeric reverse trace.
-// Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in
-// 6.1_close_nearby_gap.cpp, backwards_resolve.cpp and source_candidate_inputs.cpp.
-//
-// LOCAL links retain their literal grid coordinates.
+using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
+
+// Visit the exact JUMP or LOCAL predecessors of an endpoint at its grid coordinates.
+// Called by visitReverseComponent(), traceWiderHeldConnection(), traceMovingConnectionImpl() and backwards_resolve.cpp.
 void visitBackwardPhysicalSources(
     BackwardResolveIndex &index, fpga::Coord at, fpga::CBNodeNameType type,
     int node, const VisitIncomingSource &visit);

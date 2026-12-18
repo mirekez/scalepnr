@@ -59,9 +59,6 @@ namespace pnr::route_detail
 
 using rtl::routeSourceEndpoint;
 
-// Count candidate placements per pass independently of the route suffix depth.
-static constexpr size_t moving_placement_limit = 15;
-
 static fpga::Rect packingCrossbarExtent(fpga::Device &device)
 {
     fpga::Rect extent{{device.size_width, -1}, {device.size_height, -1}};
@@ -1931,8 +1928,8 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
                 return false;
             };
             // Collect one typed successor if it fits the same corridor as a predecessor.
-            // Called by visitSuccessors(), visitLocalTargets() and the physical JUMP cursor.
-            CrossbarTraversal::visitSuccessors(*tile->cb_type, kind, number,
+            // Called by localSearch(), visitLocalTargets() and the physical JUMP cursor.
+            localSearch(*tile->cb_type, LocalSearchDirection::output, {kind, number},
                 [&](CBNodeNameType after, int id) { return add(tile, after, id); });
             if (kind == CB_NODE_LOCAL)
                 device.visitLocalTargets(*tile, number, [&](const TileLocalTarget &arrival)
@@ -1947,7 +1944,7 @@ static BackwardTakeoffRoute traceWiderHeldConnection(
         }
         else
         {
-            CrossbarTraversal::predecessors(*tile->cb_type, kind, number,
+            localSearch(*tile->cb_type, LocalSearchDirection::input, {kind, number},
                 [&](CBNodeNameType before, int previous)
                 {
                     adjacent.emplace_back(tile, previous, before);
@@ -2091,36 +2088,38 @@ static NodeMask occupiedHeldLandingJoints(Tile &tile, const NodeMask &pins,
 {
     NodeMask candidates, seen_locals, seen_joints;
     const auto blocked_locals = blockedTransitLocals(tile);
-    const auto visit = [&](const auto &self, CBNodeNameType kind, int node) -> bool
+    const auto visit = [&](CBNodeNameType kind, int node)
     {
         if (stop() || !routeSearchHasStackRoom())
-            return true;
+            return SearchStep::done;
         if (kind == CB_NODE_JOINT)
         {
             if (reserved.testBit(node) || seen_joints.testBit(node))
-                return false;
+                return SearchStep::stop;
             seen_joints.setBit(node);
             if (tile.cb.joint_busy.nodes.testBit(node))
             {
                 candidates.setBit(node);
-                return false;
+                return SearchStep::stop;
             }
         }
         else if (kind == CB_NODE_LOCAL)
         {
             if (seen_locals.testBit(node) ||
                 (!pins.testBit(node) && blocked_locals.testBit(node)))
-                return false;
+                return SearchStep::stop;
             seen_locals.setBit(node);
         }
         else
-            return false;
-        return CrossbarTraversal::predecessors(*tile.cb_type, kind, node,
-            [&](CBNodeNameType before, int previous) { return self(self, before, previous); });
+            return SearchStep::stop;
+        return SearchStep::expand;
     };
-    // Follow free terminal arcs until reaching the first occupied JOINT on each chain.
-    // Called by occupiedHeldLandingJoints() at each mapped pin and recursively at exact predecessors.
-    pins.for_each_set_bit([&](int pin) { return visit(visit, CB_NODE_LOCAL, pin); });
+    // Stop each chain at its first busy JOINT, keeping the others available.
+    // Called by localSearch() for each predecessor of a held pin.
+    pins.for_each_set_bit([&](int pin)
+    {
+        return localSearch(*tile.cb_type, LocalSearchDirection::input, CB_NODE_LOCAL, pin, visit);
+    });
     return candidates;
 }
 // Find the occupied JOINTs that can reach a held input through otherwise available local arcs.
@@ -2430,9 +2429,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const auto &backward_expansions = route_search_expansions[
                         static_cast<size_t>(RouteSearchEngine::backward_join)];
                     const auto before = backward_expansions.load(std::memory_order_relaxed);
-                    const bool grounded = RouteEndpoints::visitLocalEndpoint(
+                    const bool grounded = localSearch(
                         tile, pin, LocalSearchDirection::input,
-                        [&](const BackwardTerminalNode &node)
+                        [&](const LocalSearchNode &node)
                         {
                             switch (node.type)
                             {
@@ -2451,7 +2450,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 return false;
                             }
                         },
-                        [&](const TypedLandingPath &path)
+                        [&](const LocalNodePath &path)
                         {
                             RouteEndpoints::appendLocalEndpointEdges(path, LocalSearchDirection::input,
                                                              terminal);
@@ -3189,32 +3188,36 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
                 const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node) -> bool
                 {
-                    if (type == CB_NODE_DST && retained.contains({&tile, node}))
-                        return true;
-                    const bool terminal = &tile == target && type == CB_NODE_DST && node == arrival;
-                    if (!terminal && fpga::congestionNodeMask(tile.cb, type).testBit(node))
-                        return false;
-                    if (visited.contains({&tile, type, node}))
-                        return false;
-                    if (visited.size() >= limit || stop_trace() || !routeSearchHasStackRoom() ||
-                        !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
-                        return true;
-                    visited.emplace(&tile, type, node);
-                    --landing_work;
-                    countRouteSearchExpansion(RouteSearchEngine::backward_join);
-                    if (type == CB_NODE_DST)
+                    const auto enter = [&](CBNodeNameType type, int node)
                     {
-                        const auto sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
-                        return sources && std::ranges::any_of(*sources, [&](const auto &source)
+                        if (type == CB_NODE_DST && retained.contains({&tile, node}))
+                            return SearchStep::done;
+                        const bool terminal = &tile == target && type == CB_NODE_DST && node == arrival;
+                        if (!terminal && fpga::congestionNodeMask(tile.cb, type).testBit(node))
+                            return SearchStep::stop;
+                        if (visited.contains({&tile, type, node}))
+                            return SearchStep::stop;
+                        if (visited.size() >= limit || stop_trace() || !routeSearchHasStackRoom() ||
+                            !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
+                            return SearchStep::done;
+                        visited.emplace(&tile, type, node);
+                        --landing_work;
+                        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+                        if (type == CB_NODE_DST)
                         {
-                            return source.tile && source.tile->cb_type && bounds.contains(source.tile->coord) &&
-                                !jumpOvershootsTarget(source.tile->coord, tile.coord, target->coord, allowance) &&
-                                self(self, *source.tile, CB_NODE_SRC, source.src);
-                        });
-                    }
-                    return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
-                        [&](CBNodeNameType previous, int previous_node)
-                        { return self(self, tile, previous, previous_node); });
+                            const auto sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
+                            return sources && std::ranges::any_of(*sources, [&](const auto &source)
+                            {
+                                return source.tile && source.tile->cb_type && bounds.contains(source.tile->coord) &&
+                                    !jumpOvershootsTarget(source.tile->coord, tile.coord, target->coord, allowance) &&
+                                    self(self, *source.tile, CB_NODE_SRC, source.src);
+                            }) ? SearchStep::done : SearchStep::stop;
+                        }
+                        return SearchStep::expand;
+                    };
+                    // At a DST, continue from each eligible predecessor Tile.
+                    // Called by localSearch() while checking retained endpoints.
+                    return localSearch(*tile.cb_type, LocalSearchDirection::input, type, node, enter);
                 };
                 // Ignore path-specific leases and visit each reachable numeric node once.
                 // Called from the selected Landing DST and recursively for its predecessors.
@@ -3434,7 +3437,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 }
                                 continue;
                             }
-                            if (CrossbarTraversal::predecessors(*from->cb_type, CB_NODE_SRC, source.src,
+                            if (localSearch(*from->cb_type, LocalSearchDirection::input, {CB_NODE_SRC, source.src},
                                     [&](CBNodeNameType kind, int predecessor)
                                     {
                                         if (kind != CB_NODE_DST)
@@ -3551,9 +3554,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 return result.success;
                             };
                             // Hold the one contested JUMP and trace its free predecessors to a retained DST.
-                            // Called by CrossbarTraversal for the selected final SRC in try_entry().
+                            // Called by localSearch() for the selected final SRC in try_entry().
                             // Every predecessor DST has a distinct incoming physical graph.
-                            CrossbarTraversal::predecessors(*tile.cb_type, CB_NODE_SRC, departure.src, trace_predecessor);
+                            localSearch(*tile.cb_type, LocalSearchDirection::input,
+                                        {CB_NODE_SRC, departure.src}, trace_predecessor);
                             const size_t spent = initial_work - pair_work;
                             paired_work_left -= spent;
                             landing_work -= spent;
@@ -4057,76 +4061,93 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
-            // An occupied DST can still be the first arrival if its Takeoff proves the cut.
-            if (bounded_forward_source && type == CB_NODE_DST)
-                takeoff_suffix_arrivals[&tile].setBit(node);
-            if (!held_source && type == CB_NODE_DST &&
-                retained_anchors.contains({tile.coord.x, tile.coord.y, node}))
-                return record_component_end("retained_dst", tile, node);
-            if (type == CB_NODE_LOCAL &&
-                std::ranges::find(source_starts, RouteStartNodes::value_type{&tile, node, type}) !=
-                    source_starts.end())
+            const auto enter = [&](CBNodeNameType type, int node)
             {
-                if (held_source)
-                    return record_component_end("held_driver", tile, node);
-                source_reachable = true;
-            }
-            const auto visit = std::tuple{&tile, type, node, links, &input_tile};
-            if (congestionNodeMask(tile.cb, type).testBit(node) ||
-                (&tile == &input_tile && type == CB_NODE_JOINT && reserved_joints.testBit(node)) ||
-                (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
-                return false;
-            if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
-                !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
-                return record_component_end("search_limit", tile, node);
-            visited.insert(visit);
-            countRouteSearchExpansion(RouteSearchEngine::backward_join);
-            if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
-                    [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from, links, input_tile, reserved_joints); }))
-                return true;
-            bool reachable = false;
-            visitBackwardPhysicalSources(index, tile.coord, type, node,
-                [&](Coord at, CBNodeNameType previous, int from)
+                // An occupied DST can still be the first arrival if its Takeoff proves the cut.
+                if (bounded_forward_source && type == CB_NODE_DST)
+                    takeoff_suffix_arrivals[&tile].setBit(node);
+                if (!held_source && type == CB_NODE_DST &&
+                    retained_anchors.contains({tile.coord.x, tile.coord.y, node}))
                 {
-                    has_physical_predecessor = true;
-                    if (reachable)
-                        return;
-                    const bool outside = !corridor.contains(at);
-                    // A Forward Landing join bounds both ends of every
-                    // resolved connection, including dedicated LOCALs.
-                    if (outside && (forward_only || held_source))
+                    record_component_end("retained_dst", tile, node);
+                    return SearchStep::done;
+                }
+                if (type == CB_NODE_LOCAL &&
+                    std::ranges::find(source_starts, RouteStartNodes::value_type{&tile, node, type}) !=
+                        source_starts.end())
+                {
+                    if (held_source)
                     {
-                        excluded_local_link |= previous == CB_NODE_LOCAL;
-                        may_route_backward |= !forward_only &&
-                            (bounded_forward_source || previous != CB_NODE_SRC);
-                        return;
+                        record_component_end("held_driver", tile, node);
+                        return SearchStep::done;
                     }
-                    auto previous_links = links;
-                    if (previous == CB_NODE_SRC)
+                    source_reachable = true;
+                }
+                const auto visit = std::tuple{&tile, type, node, links, &input_tile};
+                if (congestionNodeMask(tile.cb, type).testBit(node) ||
+                    (&tile == &input_tile && type == CB_NODE_JOINT && reserved_joints.testBit(node)) ||
+                    (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
+                    return SearchStep::stop;
+                if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
+                    !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
+                {
+                    record_component_end("search_limit", tile, node);
+                    return SearchStep::done;
+                }
+                visited.insert(visit);
+                countRouteSearchExpansion(RouteSearchEngine::backward_join);
+                return SearchStep::expand;
+            };
+            // Stop at an eligible retained endpoint, a held driver or the search limit.
+            // Called by localSearch() while checking placed Landing.
+            const auto follow_links = [&](CBNodeNameType type, int node)
+            {
+                bool reachable = false;
+                visitBackwardPhysicalSources(index, tile.coord, type, node,
+                    [&](Coord at, CBNodeNameType previous, int from)
                     {
-                        // A resolved LOCAL can move the actual Landing Crossbar.
-                        if (links == LandingLinks::remote_local)
+                        has_physical_predecessor = true;
+                        if (reachable)
+                            return;
+                        const bool outside = !corridor.contains(at);
+                        // A Forward Landing join bounds both ends of every
+                        // resolved connection, including dedicated LOCALs.
+                        if (outside && (forward_only || held_source))
                         {
-                            reachable = record_component_end("jump_behind_remote_local", tile, node);
+                            excluded_local_link |= previous == CB_NODE_LOCAL;
+                            may_route_backward |= !forward_only &&
+                                (bounded_forward_source || previous != CB_NODE_SRC);
                             return;
                         }
-                        // A pure JUMP cannot leave the widest corridor of every eligible start.
-                        // A dedicated LOCAL may move the Crossbar where the JUMP corridor begins.
-                        if (outside || (links == LandingLinks::jumps &&
-                            ((bound_held_trunk_fanout && !held_source && !jump_corridor.contains(at)) ||
-                             jumpOvershootsTarget(at, tile.coord, input_tile.coord, held_route_overshoot_tiles))))
-                            return;
-                    }
-                    else if (outside)
-                        previous_links = LandingLinks::remote_local;
-                    else if (links == LandingLinks::jumps)
-                        previous_links = LandingLinks::dedicated_local;
-                    if (auto *source = device.getTile(at.x, at.y))
-                        reachable = self(self, *source, previous, from, previous_links, input_tile,
-                                         reserved_joints);
-                });
-            return reachable;
+                        auto previous_links = links;
+                        if (previous == CB_NODE_SRC)
+                        {
+                            // A resolved LOCAL can move the actual Landing Crossbar.
+                            if (links == LandingLinks::remote_local)
+                            {
+                                reachable = record_component_end("jump_behind_remote_local", tile, node);
+                                return;
+                            }
+                            // A pure JUMP cannot leave the widest corridor of every eligible start.
+                            // A dedicated LOCAL may move the Crossbar where the JUMP corridor begins.
+                            if (outside || (links == LandingLinks::jumps &&
+                                ((bound_held_trunk_fanout && !held_source && !jump_corridor.contains(at)) ||
+                                 jumpOvershootsTarget(at, tile.coord, input_tile.coord, held_route_overshoot_tiles))))
+                                return;
+                        }
+                        else if (outside)
+                            previous_links = LandingLinks::remote_local;
+                        else if (links == LandingLinks::jumps)
+                            previous_links = LandingLinks::dedicated_local;
+                        if (auto *source = device.getTile(at.x, at.y))
+                            reachable = self(self, *source, previous, from, previous_links, input_tile,
+                                             reserved_joints);
+                    });
+                return reachable;
+            };
+            // Continue the physical search from each locally reachable node.
+            // Called by localSearch() after exhausting predecessors within the Tile.
+            return localSearch(*tile.cb_type, LocalSearchDirection::input, type, node, enter, follow_links);
         };
         // Check free predecessors and remember remote LOCALs that only the backward search can try.
         // Called recursively and for each input LOCAL below.
@@ -5808,7 +5829,7 @@ struct DriverInputRefusal
 {
     PlacementLandingNodes busy;
     PlacementLandingNodes takeoff;
-    std::vector<BackwardTerminalNode> remote_busy;
+    std::vector<LocalSearchNode> remote_busy;
     uint64_t revision = 0;
     bool skipped_transit = false;
 };
@@ -5847,7 +5868,7 @@ static bool placementInputsCanGround(
         refusal = nullptr;
     if (refusal && *refusal && (skipped_transit || !(*refusal)->skipped_transit) &&
         (*refusal)->revision == fpga::routeMutationRevision() &&
-        std::ranges::all_of((*refusal)->remote_busy, [](const BackwardTerminalNode &node)
+        std::ranges::all_of((*refusal)->remote_busy, [](const LocalSearchNode &node)
         {
             return fpga::congestionNodeMask(node.tile->cb, node.type).testBit(node.node) ||
                    (node.type == CB_NODE_LOCAL && node.tile->isPinNodeLeased(node.node));
@@ -5996,7 +6017,7 @@ static bool placementInputsCanGround(
                (placement_timer.due() && router.routeStageSearchCancelled());
     };
     // Check the remaining input work on every probe and poll the stage timer periodically.
-    // Called by ground_next(), try_paths() and fastSearch() for this packing candidate.
+    // Called by ground_next(), try_paths() and localSearch() for this packing candidate.
     // Repeated signals can share a path. In that case a different choice
     // can help a later pin even if it did not conflict with this one.
     const bool distinct_signals = inputs.size() == signal_order.size();
@@ -6018,7 +6039,7 @@ static bool placementInputsCanGround(
         const auto &input = inputs[next];
         bool independent_failure = false;
         auto &[checked, usable, transit_cuts] = availability[next];
-        const auto available = [&](const BackwardTerminalNode &node)
+        const auto available = [&](const LocalSearchNode &node)
         {
             const auto kind = node.type;
             const int id = node.node;
@@ -6114,7 +6135,7 @@ static bool placementInputsCanGround(
         const bool can_cut = landings && allocate_with_transit_cuts && !input.constant;
         const auto try_paths = [&](int pin, bool occupied)
         {
-            const auto available_in_pass = [&](const BackwardTerminalNode &node)
+            const auto available_in_pass = [&](const LocalSearchNode &node)
             {
                 return available(node) && (node.type != CB_NODE_DST || !can_cut ||
                     transit_cuts.testBit(node.node) == occupied);
@@ -6156,7 +6177,7 @@ static bool placementInputsCanGround(
                 Coord{std::max(from.x, to.x), std::max(from.y, to.y)} + margin};
             absl::flat_hash_set<std::tuple<const Tile *, CBNodeNameType, int>> visited;
             bool assigned = false;
-            const auto enter = [&](const TypedLandingPath &path)
+            const auto enter = [&](const LocalNodePath &path)
             {
                 if (stopped())
                     return SearchStep::done;
@@ -6191,8 +6212,8 @@ static bool placementInputsCanGround(
                 return node.type == CB_NODE_DST ? SearchStep::stop : SearchStep::expand;
             };
             // Offer Landing only at an incoming DST, a driver output or a local constant.
-            // Called by fastSearch() for each predecessor of this candidate input.
-            const auto available_predecessor = [&](const TypedLandingPath &, const BackwardTerminalNode &node)
+            // Called by localSearch() for each predecessor of this candidate input.
+            const auto available_predecessor = [&](const LocalNodePath &, const LocalSearchNode &node)
             {
                 if (node.tile == tile)
                     return available_in_pass(node);
@@ -6218,20 +6239,20 @@ static bool placementInputsCanGround(
                 return shared;
             };
             // Check dedicated links and remember the off-Tile nodes that blocked this assignment.
-            // Called by fastSearch() before visiting a predecessor inside or outside the candidate Crossbar.
-            const TypedLandingSearch search{
+            // Called by localSearch() before visiting a predecessor inside or outside the candidate Crossbar.
+            const LocalPathSearch search{
                 .target = tile->coord,
                 .radius = index.radius,
                 .incoming = &index,
                 .enter = enter,
                 .available = available_predecessor,
-                .exhausted = +[](const TypedLandingPath &) {},
+                .exhausted = +[](const LocalNodePath &) {},
                 .count_root = false,
                 .stopped = stopped,
                 .check_joint_deadends = false,
                 .interrupted = selected_nodes ? &interrupted : &independent_check_interrupted,
             };
-            fastSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
+            localSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
             return assigned;
         };
         // Try this input's free paths before paths that need a transit replacement.
@@ -8093,9 +8114,9 @@ bool RouteDesign::sinkMoving(
 
                     if (!canUseLocalInput(reached_tile->cb, reached_dst, pin, {}, reached_owned))
                         return false;
-                    const bool grounded = RouteEndpoints::visitLocalEndpoint(
+                    const bool grounded = localSearch(
                         *reached_tile, pin, LocalSearchDirection::input,
-                        [&](const BackwardTerminalNode &node)
+                        [&](const LocalSearchNode &node)
                         {
                             switch (node.type)
                             {
@@ -8113,7 +8134,7 @@ bool RouteDesign::sinkMoving(
                                 return false;
                             }
                         },
-                        [&](const TypedLandingPath &path)
+                        [&](const LocalNodePath &path)
                         {
                             terminal_pin = pin;
                             if (auto compact = RouteEndpoints::compactEndpointPath(path))
@@ -8361,19 +8382,18 @@ bool RouteDesign::sinkMoving(
                 if (single_register && !replaying && !packing_audit && tile.cb_type && dst >= 0)
                 {
                     std::array<NodeMask, CB_NODE_DST + 1> seen;
-                    const auto visit = [&](const auto &walk, CBNodeNameType type, int node) -> bool
+                    const auto visit = [&](CBNodeNameType type, int node)
                     {
                         if (!routeSearchHasStackRoom() || move_search_cancelled())
-                            return true;
+                            return SearchStep::done;
                         if (seen[type].testBit(node))
-                            return false;
+                            return SearchStep::stop;
                         seen[type].setBit(node);
-                        return CrossbarTraversal::visitSuccessors(*tile.cb_type, type, node,
-                            [&](CBNodeNameType successor, int next) { return walk(walk, successor, next); });
+                        return SearchStep::expand;
                     };
-                    // Follow every local arc reachable from this arrival, regardless of the current leases.
-                    // Called by the Moving placement probe for an individual register.
-                    if (!visit(visit, CB_NODE_DST, dst))
+                    // Collect reachable input LOCALs without filtering by current leases.
+                    // Called by localSearch() for a single register placement.
+                    if (!localSearch(*tile.cb_type, LocalSearchDirection::output, CB_NODE_DST, dst, visit))
                         reachable_inputs = seen[CB_NODE_LOCAL];
                 }
 
@@ -10749,9 +10769,9 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                         CBState state = states.contains(route_tile)
                                             ? states[route_tile] : initial_state(route_tile);
                         const NodeMask reserved_joints = fpga::packedInputJointReservations(*route_tile);
-                        const bool found = RouteEndpoints::visitLocalEndpoint(
+                        const bool found = localSearch(
                             *route_tile, local, LocalSearchDirection::output,
-                            [&](const BackwardTerminalNode &node)
+                            [&](const LocalSearchNode &node)
                             {
                                 switch (node.type)
                                 {
@@ -10769,7 +10789,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                     return false;
                                 }
                             },
-                            [&](const TypedLandingPath &path)
+                            [&](const LocalNodePath &path)
                             {
                                 const int src = path.node.node;
                                 if ((required && src != required_src) ||
@@ -13242,7 +13262,7 @@ bool RouteDesign::driverMoving(
                    (scan_timer.due() && routeStageSearchCancelled());
         };
         // Check cancellation flags immediately and sample the deadline across driver probes.
-        // Called by stop_backward(), candidate_positions() and placement_probe().
+        // Called by stop_backward(), stop_scan(), candidate_positions() and placement_probe().
         const auto stop_backward = [&]
         {
             return scan_cancelled() || (held_placement && held_takeoff_work_left == 0) ||
@@ -14406,7 +14426,7 @@ bool RouteDesign::driverMoving(
                             (probing_takeoff && rejected_routes.size() >= refusals_before + 2) ||
                             leave_landing ||
                             (placements_left && *placements_left == 0) ||
-                            (wider_held_route ? routeStageSearchCancelled() : stop_backward());
+                            (wider_held_route ? scan_cancelled() : stop_backward());
                     };
                     // End a multi-hop scan if a nested attempt consumes its last possible retrace.
                     // Called by trace_placements() and run_backward() before starting another pass.

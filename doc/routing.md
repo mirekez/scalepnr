@@ -946,6 +946,11 @@ starts. Basic is called Generic routing in the implementation.
         current Tile and each proposed arrival. It skips continuations that
         cannot fit the depth of this pass. The estimate uses the device's
         maximum JUMP spans without walking backward from the sink.
+        When one or two JUMPs remain after a proposed arrival, check the loaded
+        outgoing Tile connections for a direct JUMP or, with two remaining,
+        a path through one intermediate Tile. Skip a proven miss at this depth
+        and keep the candidate eligible for deeper passes. If the topology
+        is unavailable, let the ordinary trace decide.
         A wider retry applies only when the held limit exceeds the ordinary
         limit and a rejected JUMP fits the wider bounds. The retry shares
         the replacement proof's timer. Siblings that contain the same physical
@@ -1347,10 +1352,12 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.4.35.2. Preserve traversal order and clear active paths
 
-            Fast tracing preserves angle order, and
-            the numeric searches visit each node type in numeric order. Recursive calls
-            clear the active-path bit when they return so sibling paths can use the same
-            node.
+            `localSearch()` walks the Crossbar in either direction. It considers
+            LOCAL and JOINT paths in every direction, including alternative paths
+            after a visitor rejects an exit. For a trace between Tiles, `fastSearch()`
+            ranks the eligible JUMPs by angle. The reverse search keeps its node
+            masks active through the next Tile and clears them on return so sibling
+            paths can reuse those nodes.
 
 ### 3.4.36. Terminal and moving exceptions
 
@@ -2383,11 +2390,10 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.10.1. Target direction
 
         `fastSearch()` tries the target direction first, then nearby angles. At the
-        same angle it prefers shorter JUMPs. `tryJoint()` walks connected LOCALs and
-        JOINTs, excluding busy or reserved nodes and tracking the active chain with
-        masks. It lets a path cross multiple internal nodes inside one Tile. A child
-        failure returns to the parent's next choice. Hops that move away from the
-        destination remain eligible.
+        same angle it prefers shorter JUMPs. `localSearch()` uses `tryJoint()`
+        to walk connected LOCALs and JOINTs. It excludes busy or reserved nodes
+        and tracks the active chain with masks. If a child fails, the parent
+        tries its next choice. Hops away from the destination remain eligible.
 
 ### 3.10.2. Direct JUMPs and internal chains
 
@@ -2441,11 +2447,21 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.10.6. Local and compact endpoint searches
 
-        `localSearch()` handles connections inside one Crossbar. Compact endpoint
-        paths store up to two JOINTs. For a typed path, `localSearch()` starts at a
-        LOCAL, JOINT or DST and recursively follows available LOCALs and JOINTs to
-        a mapped input. It tries short paths first and uses visited masks to avoid
-        cycles. Constants and ordinary local connections use the same traversal.
+        `localSearch()` follows directed arcs inside a Crossbar without filtering
+        them by angle. Takeoff starts at the output LOCAL and follows successors
+        to a SRC. Landing starts at the input LOCAL and follows predecessors to
+        a DST. Both can cross any number of LOCALs and JOINTs within the search
+        budget. The compact endpoint table covers paths with up to two JOINTs.
+
+        For transit, `localSearch()` finds the reachable exits. `fastSearch()`
+        orders the JUMPs by angle and distance. For each selected exit,
+        `localSearch()` can supply the chain of internal nodes in either direction.
+
+        A reachability check can visit each node once while occupancy stays fixed.
+        When assigning several inputs together, the search marks nodes on the
+        current path and clears those marks on return. If one input blocks another,
+        it can try a different path to the same DST. Test 3.2 checks this case
+        and two distinct Takeoff paths to the same SRC.
 
 ### 3.10.7. Shared fanout branch selection
 
@@ -2496,11 +2512,12 @@ starts. Basic is called Generic routing in the implementation.
         to the same driver. It asks `localSearch()` for the remaining path and commits
         only the new arcs and input pin. If a lease fails, the sibling keeps its route.
 
-        When several fanout branches compete for search time, `fastSearch()` can
-        walk backward from the mapped sink pins to check whether any branch can
-        reach them through free nodes. It shares the predecessor traversal with
-        the occupied Takeoff check. Only an exhaustive result can rule out every
-        free connection. Hitting a limit leaves the branches eligible.
+        When several fanout branches compete for search time,
+        `canReachFanoutStart()` walks backward from the mapped sink pins to
+        check whether any branch can reach them through free nodes. It shares
+        the predecessor traversal with the occupied Takeoff check. Only an
+        exhaustive result can rule out every free connection. Hitting a limit
+        leaves the branches eligible.
 
 ## 3.11. Clock Routing (test family 11)
 
@@ -2555,7 +2572,8 @@ check the clock on entry and every 16 recursive Tile expansions.
 Forward and backward transit, endpoint joins and replacement proofs sample
 the clock every 64 node probes. This includes the proof that reconnects
 a retained tail. Moving checks the same interval when scanning a route
-prefix or probing driver and sink candidates. Other Crossbar scans,
+prefix or probing driver and sink candidates, including the wider search
+for held endpoints. Every probe still checks cancellation flags. Other Crossbar scans,
 Takeoff distance measurements and Moving route snapshots sample every
 16 probes. State limits, stack
 bounds and leases still apply on every probe.
@@ -2567,6 +2585,8 @@ bounds and leases still apply on every probe.
     any replacements. The caller
     suspends its timer while a nested search or placement probe is active.
     This includes the packing eligibility check at a reached or marked anchor.
+    When retracing a fixed driver with known output Tiles, skip placement
+    probes outside those Tiles. Other Tiles can still carry transit JUMPs.
 
 # 7. Connection deadline
 
@@ -2898,9 +2918,9 @@ for future searches.
 
 ### 14.7.1. Follow incoming dedicated LOCAL links
 
-        An incoming dedicated LOCAL link can lead
-        to a disconnected chain. Follow its predecessors with backward fastSearch
-        until reaching the driving output or a DST with an incoming JUMP.
+        A dedicated LOCAL link can lead to a disconnected chain. At each
+        linked Tile, `localSearch()` follows predecessors until it reaches
+        the driving output or a DST with an incoming JUMP.
 
 ### 14.7.2. Bounds and leases for remote Landing paths
 

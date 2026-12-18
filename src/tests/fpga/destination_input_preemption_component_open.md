@@ -20,13 +20,11 @@ Checks
 - Verify the preserved transit Takeoff and Landing alongside the requester.
 - Require Moving to pass the disconnected anchor and reach Tile `(3,15)`.
 - Find slot 3 on the final Tile, where the independent input has its only Landing.
-- Use the topology control to distinguish an available path from a cut.
 - Exercise the ordinary completed transit eligibility checks.
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
-- Keep placement and routing checks within the same operation.
 
 History
-
+- Give the 104 candidate slots their original 200-placement allowance independently of suffix depth.
 - Retry a different slot on the same Tile after the first slot's input search fails.
 - Fit the same 61-Crossbar path to the fixed endpoint JUMP overshoot check.

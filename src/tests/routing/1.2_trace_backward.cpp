@@ -163,6 +163,18 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     trace.accept_route = nullptr;
     trace.try_reached_driver = &refuse_driver;
     trace.fixed_driver_retrace = true;
+    const std::array other_outputs{pnr::FixedDriverTakeoff{&mesh.tile(sink), starts[0].output_locals}};
+    trace.fixed_driver_tiles = other_outputs;
+    unsigned placement_checks = 0;
+    endpoints.placement_allowed = [&](Tile &) { ++placement_checks; return false; };
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
+                                    ingress, nullptr, nullptr, nullptr, &leases) && placement_checks == 0,
+            "a fixed retrace probed placement outside the mapped output Tiles");
+    trace.fixed_driver_tiles = starts;
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
+                                    ingress, nullptr, nullptr, nullptr, &leases) && placement_checks == 1,
+            "a mapped Takeoff must still check the site");
+    endpoints.placement_allowed = {};
     require(!trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
                                     ingress, nullptr, nullptr, &incoming.front(), &leases) &&
                 refused_replacements == 1,

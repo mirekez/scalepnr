@@ -58,29 +58,32 @@ bool hasExternalLanding(const RouteEndpoints &endpoints, fpga::Tile &sink, const
     };
     // Check the live LOCAL leases and whether this pin belongs to a different packed input.
     // Called by the sink Crossbar walk and its incoming LOCAL link check.
-    const auto follow = [&](const auto &self, CBNodeNameType type, int node) -> bool
+    const auto follow = [&](const auto &self, int pin) -> bool
     {
-        auto &seen = visited[type];
-        if (seen.testBit(node) || !routeSearchHasStackRoom())
-            return false;
-        seen.setBit(node);
-        if ((type == CB_NODE_LOCAL && !free_local(sink, node)) ||
-            (type != CB_NODE_LOCAL && RouteEndpoints::terminalMask(sink, type).testBit(node)) ||
-            (type == CB_NODE_JOINT && reserved_joints.testBit(node)))
-            return false;
-        const auto sources = incoming.find({sink.coord.x, sink.coord.y, type, node});
-        if (sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
-            {
-                return source.tile && (source.tile == &sink
-                    ? self(self, CB_NODE_LOCAL, source.local) : free_local(*source.tile, source.local));
-            }))
-            return true;
-        return CrossbarTraversal::predecessors(*sink.cb_type, type, node,
-            [&](CBNodeNameType previous, int number) { return self(self, previous, number); });
+        const auto enter = [&](CBNodeNameType type, int node)
+        {
+            auto &seen = visited[type];
+            if (seen.testBit(node) || !routeSearchHasStackRoom())
+                return SearchStep::stop;
+            seen.setBit(node);
+            if ((type == CB_NODE_LOCAL && !free_local(sink, node)) ||
+                (type != CB_NODE_LOCAL && RouteEndpoints::terminalMask(sink, type).testBit(node)) ||
+                (type == CB_NODE_JOINT && reserved_joints.testBit(node)))
+                return SearchStep::stop;
+            const auto sources = incoming.find({sink.coord.x, sink.coord.y, type, node});
+            if (sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
+                {
+                    return source.tile && (source.tile == &sink
+                        ? self(self, source.local) : free_local(*source.tile, source.local));
+                }))
+                return SearchStep::done;
+            return SearchStep::expand;
+        };
+        return localSearch(*sink.cb_type, LocalSearchDirection::input, CB_NODE_LOCAL, pin, enter);
     };
-    // Follow free typed predecessors within the sink Crossbar to a dedicated link from another Tile.
-    // Called by the input pin visitor and recursively for same-Crossbar predecessors.
-    return pins.for_each_set_bit([&](int pin) { return follow(follow, CB_NODE_LOCAL, pin); });
+    // Follow resolved LOCAL links that also begin in this Crossbar.
+    // Called for each mapped pin and recursively for a linked LOCAL.
+    return pins.for_each_set_bit([&](int pin) { return follow(follow, pin); });
 }
 // Detect when fixed Landing can leave the sink Crossbar through resolved LOCAL links.
 // Called by TraceRouteBackward::run() when choosing the scope of STEP depth ordering.
@@ -94,26 +97,22 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
     const auto &tile = *source.tile;
     const auto &local_incoming = index.incomingLocals();
     std::array<NodeMask, CB_NODE_DST + 1> visited;
-    const auto may_feed = [&](const auto &recurse, CBNodeNameType type, int node) -> bool
+    const auto may_feed = [&](CBNodeNameType type, int node)
     {
         if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(budget))
-            return true;
+            return SearchStep::done;
         if (visited[type].testBit(node))
-            return false;
+            return SearchStep::stop;
         visited[type].setBit(node);
 
         const auto at = tile.coord;
         if (local_incoming.contains({at.x, at.y, type, node}))
-            return true;
+            return SearchStep::done;
         if (type == CB_NODE_DST)
-            return bool(resolveBackwardSources(index, {at.x, at.y, node}, true));
-        return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
-            [&](CBNodeNameType predecessor, int id)
-            {
-                return recurse(recurse, predecessor, id);
-            });
+            return resolveBackwardSources(index, {at.x, at.y, node}, true) ? SearchStep::done : SearchStep::stop;
+        return SearchStep::expand;
     };
-    return may_feed(may_feed, CB_NODE_SRC, source.src);
+    return localSearch(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, may_feed);
 }
 // Check whether a departure from a non-driver Tile has any physical ingress.
 // Called by mayFeedTakeoffAnchor() for each immediate predecessor SRC.
@@ -377,6 +376,18 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
 // Offer the reached path once at a fixed site or retry another slot during open placement.
 // Called by next() and tryBlockedTakeoff().
 
+// A fixed retrace can probe only the routing Tiles that expose the chosen driver.
+// Called by TraceRouteBackward::next() and tryBlockedTakeoff() before pausing for placement.
+// The mapped outputs can belong to several different Tiles with separate node banks.
+static bool mayProbeDriverTile(const TraceRouteBackward &trace, const fpga::Tile &tile)
+{
+    return !trace.fixed_driver_retrace || trace.fixed_driver_tiles.empty() ||
+           std::ranges::any_of(trace.fixed_driver_tiles, [&](const FixedDriverTakeoff &driver)
+           {
+               return driver.tile == &tile;
+           });
+}
+
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
@@ -392,6 +403,8 @@ bool TraceRouteBackward::tryBlockedTakeoff(
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
     {
         auto &tile = *source->tile;
+        if (!known_source && !mayProbeDriverTile(*this, tile))
+            continue;
         if (outsideNarrowHeldCorridor(overshoot, placement_bounds, source_hint, tile.coord))
             continue;
         if (fixed_driver_position &&
@@ -986,6 +999,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 // Charge bounds checks to the trace. Only a Moving placement
                 // callback can suspend the parent timer inside canPlaceIn().
                 placement_allowed = (!placement_bounds || predecessor_placement.contains(tile.coord)) &&
+                                    mayProbeDriverTile(*this, tile) &&
                                     docking->canPlaceIn(tile, probe_parent_budget);
             }
 
