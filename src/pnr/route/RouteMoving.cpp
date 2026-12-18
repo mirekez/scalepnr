@@ -8270,6 +8270,15 @@ bool RouteDesign::sinkMoving(
         const bool profile_placement = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", route_task.net_name);
         std::function<bool(bool, size_t)> scan_move_candidate = [&](bool fixed_sink, size_t hop_limit)
         {
+            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
+                ? upstream_site : search_origin.first;
+            int preferred_distance = 0;
+            const auto within_preferred_distance = [&](const Tile &resource)
+            {
+                return !preferred_distance || routeDistance(resource.coord, preferred_site) <= preferred_distance;
+            };
+            // Apply the first pass's proximity limit to the Tile where the cell would be packed.
+            // Called by the placement filter and the per-resource probe in scan_move_candidate().
             std::unordered_map<const Tile *, bool> resource_fits;
             const auto can_pack_at_resource = [&](Tile &resource)
             {
@@ -8360,6 +8369,8 @@ bool RouteDesign::sinkMoving(
                     audit_candidate = false;
                     if (move_search_cancelled())
                         return false;
+                    if (!within_preferred_distance(*resource))
+                        continue;
                     if (replaying && replay_candidate >= replay_output_limit)
                     {
                         replay_truncated = true;
@@ -8748,20 +8759,15 @@ bool RouteDesign::sinkMoving(
                          resource.coord.y == forced_move_y));
             };
 
-            // Shift the heading only when a single driver has more routed inputs at risk than the sink.
-            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
-                ? upstream_site : search_origin.first;
-            int preferred_distance = 0;
             docking.placement_allowed = [&](Tile &route_tile)
             {
-                if (preferred_distance && routeDistance(route_tile.coord, preferred_site) > preferred_distance)
-                    return false;
                 if (fixed_sink)
                     return std::ranges::find(fixed_targets, &route_tile) != fixed_targets.end();
-                if (placement_resource(route_tile) && can_pack_at_resource(route_tile))
+                if (within_preferred_distance(route_tile) && placement_resource(route_tile) &&
+                    can_pack_at_resource(route_tile))
                     return true;
                 for (Tile *resource : route_tile.attached_resource_tiles)
-                    if (resource && resource != &route_tile &&
+                    if (resource && resource != &route_tile && within_preferred_distance(*resource) &&
                         placement_resource(*resource) && can_pack_at_resource(*resource))
                         return true;
                 return false;
