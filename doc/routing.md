@@ -380,8 +380,12 @@ starts. Basic is called Generic routing in the implementation.
         driver moves, keep every branch beyond the first fork of each shared
         trunk. The last JUMP before that fork identifies the exact Tile and DST
         where the replacement trunk must connect. Try a backward search from
-        that anchor to the new driver. Other trunks on the same output can
-        connect to a branch already reached by the new driver.
+        that anchor to the new driver. Reserve a quarter of the remaining
+        states for a forward search from the new driver's mapped output
+        LOCALs to the same DST if the backward search reaches its limit.
+        Both directions see the same occupied nodes, released trunk and
+        retained branches. Other trunks on the same output can connect to a
+        branch already reached by the new driver.
         Prove all replacements before publishing any of them. If a proof
         fails, reject the attempted placement and keep the old tree intact.
 
@@ -2417,8 +2421,10 @@ starts. Basic is called Generic routing in the implementation.
         When an owning sink moves, the child that branches furthest along its path
         takes over the trunk. Earlier children still refer to the same nodes.
         Moving a driver replaces each independent trunk once, up to the first
-        fork. Moving traces backward from its DST to the new driver. If that
-        DST cannot be reached, keep each outgoing branch at the next JUMP.
+        fork. When the backward trace runs out of states, try the same DST
+        from the driver as described in section 2.4.4. Exhausting that
+        allowance cannot justify moving the fork. When the backward trace
+        runs out of paths with states left, keep each outgoing branch at the next JUMP.
         A private approach may advance to its next DST while it feeds no
         earlier child. A trunk ending at the fork Tile has no further JUMP.
         Reconnect that sink in the same move, leaving the other branches intact.

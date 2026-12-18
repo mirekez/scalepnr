@@ -4,12 +4,15 @@
 
 namespace routing_engines
 {
-static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false)
+static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
+                           bool dense_reverse = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh;
-    const Coord old{2, 4}, placed{3, 3}, fork{3, 4}, left{3, 6}, right{5, 4};
+    Mesh mesh(dense_reverse ? 22 : 10, 10);
+    const int x = dense_reverse ? 16 : 2;
+    const Coord old{x, 4}, placed = dense_reverse ? Coord{1, 4} : Coord{3, 3},
+                fork{x + 1, 4}, left{x + 1, 6}, right{x + 3, 4};
     auto &driver = mesh.cell(old, "driver", {{"O", true}});
     auto &a = mesh.cell(left, "first", {{"I0", false}});
     auto &b = mesh.cell(right, "second", {{"I0", false}});
@@ -22,7 +25,25 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     tail.front().pos = ROUTE_POS_FORK;
     tail.front().owns_dst = false;
     mesh.ground(tail, right, anchor_node);
-    if (reuse_exit)
+    if (dense_reverse)
+    {
+        constexpr int lanes = 12;
+        for (int col = 6; col < x; ++col)
+            for (int lane = 0; lane < lanes; ++lane)
+            {
+                auto jump = mesh.jump({col, 4}, {col + 1, 4}, 70, 70 + lane, lane);
+                for (int entry = 1; entry < lanes; ++entry)
+                    mesh.arc({col, 4}, CB_NODE_DST, 70 + entry, CB_NODE_SRC, jump.jump);
+                if (col + 1 == x)
+                    mesh.arc(old, CB_NODE_DST, 70 + lane, CB_NODE_SRC, original[1].jump);
+            }
+        mesh.jump(placed, {6, 6}, output_local, 44, 0, true);
+        mesh.jump({6, 6}, {11, 6}, 44, 44);
+        mesh.jump({11, 6}, {16, 6}, 44, 44);
+        mesh.jump({16, 6}, old, 44, 44);
+        mesh.arc(old, CB_NODE_DST, 44, CB_NODE_SRC, original[1].jump);
+    }
+    else if (reuse_exit)
     {
         // The old SRC is the only predecessor of the fork, now fed by another DST.
         mesh.jump(placed, old, output_local, 44, 0, true);
@@ -52,7 +73,11 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     driver.coord = placed;
     driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(placed)));
     pnr::MovedSourceTrunks plan;
+    const auto before = work(Engine::moving_trunk);
     const bool ready = plan.prepare(mesh.router, {&net}, {&driver}, backward);
+    if (dense_reverse)
+        require(work(Engine::moving_trunk) - before >= moving_trace_budget * 3 / 4,
+                "the dead lanes did not fill the reverse allowance");
     require(ready != blocked, backward ? "backward trunk proof" : "forward trunk proof");
     if (blocked)
     {
@@ -125,9 +150,11 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
 }
 // Exercise both directions and both ownership roles at a shared fork.
 // Called by case8182().
+// The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
 void case8182()
 {
+    checkMovedFork(true, false, false, true, true);
     for (bool backward : {false, true})
     {
         checkMovedFork(backward, false, true);

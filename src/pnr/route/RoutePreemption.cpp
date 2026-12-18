@@ -6163,6 +6163,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
             for (const auto &branch : tree.branches)
                 collect(route_of(branch), &branch, branch.keep_from);
         }
+        bool reverse_limit_reached = false;
         if (!starts.empty() || backward)
         {
             // Start at the existing fork DST. No sink LOCAL or second Landing is needed.
@@ -6225,12 +6226,33 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
             }
             if (backward && work && trunk.prefix.empty())
             {
+                // A highly connected fork can consume the entire trace before
+                // reaching the driver's few exits. Keep a share for those exits.
+                const size_t forward_reserve = work / 4;
+                size_t reverse_work = work - forward_reserve;
                 auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
                     [](Tile &, int, BackwardTakeoffChoice &) { return false; }, stop, nullptr, trace_steps ? &std::cerr : nullptr,
-                    work, [](Tile &) { return false; }, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
-                    &ingress, {}, nullptr, {}, &work, source->coord);
+                    reverse_work, [](Tile &) { return false; }, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
+                    &ingress, {}, nullptr, {}, &reverse_work, source->coord);
+                work = forward_reserve + reverse_work;
                 if (result.success)
                     trunk.prefix = std::move(result.fragments);
+                else if (!reverse_work && work && !stop())
+                {
+                    reverse_limit_reached = true;
+                    const BackwardTakeoffCancel cancel = stop;
+                    for (const auto &[tile, pins] : takeoffs)
+                    {
+                        if (!work || stop())
+                            break;
+                        if (fastSearchToTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
+                                                       work, &cancel, {}, {}, &index))
+                            break;
+                    }
+                    if (debug_trunk)
+                        std::cerr << std::format("MOVING_OUTPUT_FORWARD fragments={} states={}\n",
+                                                trunk.prefix.size(), forward_reserve - work);
+                }
             }
         }
         if (!backward && trunk.prefix.empty() && work)
@@ -6250,7 +6272,9 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         if (debug_trunk)
             std::cerr << std::format("MOVING_OUTPUT_RESULT fragments={} states={}\n",
                                      trunk.prefix.size(), moving_trace_budget - work);
-        if (trunk.prefix.empty() && work && !stop() && advance_anchor(index_in_plan))
+        // An exhausted reverse search cannot establish that this fork is unreachable,
+        // even when the forward trace returns some of its reserved states.
+        if (trunk.prefix.empty() && work && !reverse_limit_reached && !stop() && advance_anchor(index_in_plan))
             continue;
         if (trunk.prefix.empty() || stop() || trunk.prefix.back().to != last.tile ||
             routeAnchorDst(trunk.prefix.back()) != last.node)
