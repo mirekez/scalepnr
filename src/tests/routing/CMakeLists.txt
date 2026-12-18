@@ -188,6 +188,7 @@ set(routing_engine_cases
     7.110_moving_checks_occupied_takeoff_continuation
     7.112_moving_sink_restarts_placement_search
     7.113_moving_returns_between_held_endpoints
+    7.114_moving_prefers_nearby_feedback
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption

@@ -7834,19 +7834,22 @@ bool RouteDesign::sinkMoving(
 
         };
 
+        // A sink that drives its own source must also reach that source on the return path.
+        std::optional<Coord> feedback_receiver;
+        if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer && route_task.from)
+            for (const RouteTask &input : movingInputTasks(*route_task.from))
+                if (moved_endpoint(input.from) && !routeTaskIsComplete(input))
+                {
+                    feedback_receiver = trigger_driver->coord;
+                    break;
+                }
+        const bool nearby_feedback = feedback_receiver && withinSearchWindow(
+            *feedback_receiver, search_origin.first, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
         const auto rank_placement_branches = [&](size_t first)
         {
             if (anchors.size() - first < 2)
                 return;
-            // A sink that drives its own source must also reach that source on the return path.
-            Coord branch_target = search_origin.first;
-            if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer && route_task.from)
-                for (const RouteTask &input : movingInputTasks(*route_task.from))
-                    if (moved_endpoint(input.from) && !routeTaskIsComplete(input))
-                    {
-                        branch_target = trigger_driver->coord;
-                        break;
-                    }
+            const Coord branch_target = feedback_receiver.value_or(search_origin.first);
             struct Branch
             {
                 RouteStartNodes::value_type start;
@@ -8290,7 +8293,11 @@ bool RouteDesign::sinkMoving(
             int preferred_distance = 0;
             const auto within_preferred_distance = [&](const Tile &resource)
             {
-                return !preferred_distance || routeDistance(resource.coord, preferred_site) <= preferred_distance;
+                if (!preferred_distance)
+                    return true;
+                if (nearby_feedback)
+                    return routeSquareDistance(resource.coord, *feedback_receiver) <= preferred_distance;
+                return routeDistance(resource.coord, preferred_site) <= preferred_distance;
             };
             // Apply the first pass's proximity limit to the Tile where the cell would be packed.
             // Called by the placement filter and the per-resource probe in scan_move_candidate().
@@ -8913,15 +8920,19 @@ bool RouteDesign::sinkMoving(
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
                 // to the preferred site. If that fails, keep every ordinary placement eligible.
-                if ((has_nearby_output || connected_inputs > 1) && !fixed_sink &&
-                    !replaying && !rejected_placements && first < starts.size())
+                // A rejected placement may have established the first free start after
+                // an occupied Takeoff. Give that new start the same nearby feedback check.
+                if ((nearby_feedback || (!rejected_placements && (has_nearby_output || connected_inputs > 1))) &&
+                    !fixed_sink && !replaying && first < starts.size())
                 {
                     int nearest = std::numeric_limits<int>::max();
                     for (size_t i = first; i < starts.size(); ++i)
                         nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, preferred_site));
-                    if (nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
+                    if (nearby_feedback || nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
                     {
-                        preferred_distance = nearest / 2;
+                        // A nearby start can immediately leave the receiver's neighborhood
+                        // on a long JUMP. Prefer placements within the return search radius.
+                        preferred_distance = nearby_feedback ? held_route_overshoot_tiles : nearest / 2;
                         docking.inspect_ineligible_arrivals = false;
                         // This pass ranks sites before the ordinary search. Size each independent
                         // root by the number of alternatives so a large tree can still try both.
@@ -9302,6 +9313,17 @@ bool RouteDesign::sinkMoving(
             if (!forward.success && !forward.cancelled && !move_search_cancelled())
             {
                 size_t suffix_work_left = moving_trace_budget;
+                if (nearby_feedback && !fixed_sink && !replaying)
+                {
+                    // Occupied departures can be the only way out of the driver.
+                    // Charge their nearby placement probes to the same suffix allowance.
+                    preferred_distance = held_route_overshoot_tiles;
+                    size_t nearby_work = initial_moving_placement_states;
+                    find_takeoff(anchors, &nearby_work);
+                    find_takeoff(source_starts, &nearby_work);
+                    suffix_work_left -= initial_moving_placement_states - nearby_work;
+                    preferred_distance = 0;
+                }
                 find_takeoff(anchors, &suffix_work_left);
                 find_takeoff(source_starts, &suffix_work_left);
             }

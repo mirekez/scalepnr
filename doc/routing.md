@@ -1772,6 +1772,16 @@ starts. Basic is called Generic routing in the implementation.
             packing and Landing checks. If this pass fails, restore the full
             placement range and try the ordinary search in the same call.
 
+            During Moving Trunks, a sink may also drive an unrouted input
+            of its own source. If the original pair is within the direction
+            switch distance, first try sites within the configured overshoot
+            distance of that receiver on each axis. Measure at the packing
+            Tile. Apply this preference to free departures, newly connected
+            branches and paths after occupied Takeoffs. The first probes
+            after occupied Takeoffs use up to 4,000 states from the existing
+            suffix budget. Keep the ordinary placement search available when
+            no nearby site can complete the move.
+
             When retracing to a fixed sink, check the one-JUMP options at
             every start first. Keep the usual distance order if the start
             that reached the placement is among the first eight. Otherwise

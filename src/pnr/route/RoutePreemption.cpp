@@ -6282,9 +6282,15 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         // even when the forward trace returns some of its reserved states.
         if (trunk.prefix.empty() && work && !reverse_limit_reached && !stop() && advance_anchor(index_in_plan))
             continue;
-        if (trunk.prefix.empty() || stop() || trunk.prefix.back().to != last.tile ||
-            routeAnchorDst(trunk.prefix.back()) != last.node)
+        if (trunk.prefix.empty() || stop())
             return false;
+        if (trunk.prefix.back().to != last.tile || routeAnchorDst(trunk.prefix.back()) != last.node)
+        {
+            if (debug_trunk)
+                std::cerr << std::format("MOVING_OUTPUT_REJECT wrong_anchor=({},{})/DST_{}\n",
+                    trunk.prefix.back().to.x, trunk.prefix.back().to.y, routeAnchorDst(trunk.prefix.back()));
+            return false;
+        }
         if (trunk.prefix.front().type != Wire::WIRE_FORK)
             prependSourceEndpoint(trunk.prefix, *source, port);
         const Tile *previous = nullptr;
@@ -6305,10 +6311,20 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         // Count the upstream visits of a newly attached trunk, including earlier trunk joins.
         // Called recursively for the path to the selected departure before committing a driver move.
         if (!count_head(count_head, trunk, trunk.prefix.size()))
+        {
+            if (debug_trunk)
+                std::cerr << "MOVING_OUTPUT_REJECT too_many_prefix_visits\n";
             return false;
+        }
         for (const auto &[tile, count] : visits)
             if (count + head[tile] > RouteTileVisit::limit)
+            {
+                if (debug_trunk)
+                    std::cerr << std::format("MOVING_OUTPUT_REJECT tile=({},{}) prefix_visits={} "
+                                             "retained_visits={} limit={}\n",
+                        tile->coord.x, tile->coord.y, head[tile], count, int(RouteTileVisit::limit));
                 return false;
+            }
         addRouteNodes(reserved, trunk.prefix);
         for (const auto &branch : trunk.branches)
             retained.emplace(branch.ref.net, branch.ref.binding_index);
