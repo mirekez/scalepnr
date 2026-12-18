@@ -12086,6 +12086,12 @@ bool RouteDesign::routeWithDriverMoving(
         const bool can_try_another = allow_sink_move && placements_left && routeSearchHasStackRoom();
         if (connected && reconnect_sink())
             return true;
+        if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+            std::cerr << std::format("MOVING_TRUNK_SINK_REFUSED net='{}' sink=({},{})/{} "
+                "held={} connected={} placements={} failed='{}' reason='{}'\n",
+                task.net_name, task.to->coord.x, task.to->coord.y, task.to->pos,
+                held_neighbors != nullptr, connected, sink_move.tried.empty() ? 0 : sink_move.tried.size() - 1,
+                input_failure.task ? input_failure.task->net_name : std::string{}, *fail_reason);
         if (!can_try_another || routeStageSearchCancelled())
             return false;
 
@@ -12498,6 +12504,11 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                          RouteDesign::TrunkSinkMove &sink_move, TrunkSinkSearch search,
                          const PlacedDriverTrunkProof *proof)
 {
+    // The first entry is the original site. Each subsequent entry records
+    // a published sink move even when the driver stayed in its original slot.
+    const size_t limit = static_cast<size_t>(std::max(1, router.route_suffix_depth_limit));
+    if (sink_move.tried.size() > limit)
+        return false;
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
     if (!old || cluster.empty() ||

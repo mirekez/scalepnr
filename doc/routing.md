@@ -216,6 +216,14 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 2.4.2. Find a sink and trace back to the driver
 
+        Each pass allows up to `route_suffix_depth_limit` new sink placements
+        and the same number of driver placements, normally five of each.
+        Count a sink move as soon as the new site is installed, even if
+        the driver stays put and another connection fails. The original
+        site and rejected packing previews consume no placements. When
+        incident connections require moving neighboring cells, the recursive
+        pass starts with fresh placement counts in the same call.
+
         Check Landing at the old sink position. If there is no legal reverse
         ingress there, check sink positions in square spiral order. Start at
         the original sink unless a completed enclosing route holds the driver
