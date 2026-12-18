@@ -1757,9 +1757,11 @@ starts. Basic is called Generic routing in the implementation.
             If every start in the Forward trace is more than twice the direction
             switch distance from the preferred site, first try to reduce the Manhattan
             distance to that site by at least half. Measure from the closest start.
-            Use the initial placement state budget for this trace and the usual
-            packing and Landing checks. If it fails, restore the full placement
-            range and try the ordinary search in the same call.
+            Divide 32,768 by the number of starting points in this pass.
+            Give each start that many states, with a minimum of 200 and a
+            maximum of 4,000. Each root counts independently. Keep the usual
+            packing and Landing checks. If this pass fails, restore the full
+            placement range and try the ordinary search in the same call.
 
 ### 3.7.9. Output rebuild order for smaller groups
 

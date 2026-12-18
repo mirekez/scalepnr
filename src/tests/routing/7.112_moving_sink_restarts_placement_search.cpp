@@ -71,10 +71,69 @@ static void checkSinkPlacementPasses(bool placed_output)
 // Called by case7112() with and without a fixed route from the later site.
 // Each position exposes its own Takeoff and is observed before any downstream placement changes.
 
+static void checkPreferredSiteWork()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(30, 22);
+    constexpr Coord driver{1, 1}, original{27, 9}, site{2, 9}, load{27, 10}, sibling{1, 20};
+    auto &source = mesh.cell(driver, "source", {{"O", true}}, true);
+    auto &sink = mesh.cell(original, "sink", {{"I0", false}, {"O", true}}, true);
+    auto &child = mesh.cell(load, "child", {{"I0", false}}, true);
+    auto &other = mesh.cell(sibling, "sibling", {{"I0", false}}, true);
+    source.outline.fixed = child.outline.fixed = other.outline.fixed = true;
+    mesh.packable(site);
+    auto &net = mesh.net(source, "O", sink, "I0", "trigger");
+    mesh.net(source, "O", other, "I0", "trigger");
+    auto &output_net = mesh.net(sink, "O", child, "I0", "output");
+    auto trigger = mesh.task(net, source, sink);
+    trigger.fanout = true;
+    auto output = mesh.task(output_net, sink, child);
+    auto retained = mesh.task(net, source, other);
+    Route trunk{mesh.pin(driver, output_local, true)};
+    for (int y = 2; y <= sibling.y; ++y)
+    {
+        trunk.push_back(mesh.jump({1, y - 1}, {1, y}, y == 2 ? output_local : anchor_node,
+                                  anchor_node, 0, y == 2));
+        mesh.jump({1, y}, {2, y}, anchor_node, 90);
+        mesh.jump({1, y}, {2, y}, anchor_node, 91, 1);
+        for (int x = 2; x < 14; ++x)
+            for (int entry : {90, 91})
+            {
+                mesh.jump({x, y}, {x + 1, y}, entry, 90);
+                mesh.jump({x, y}, {x + 1, y}, entry, 91, 1);
+            }
+    }
+    mesh.ground(trunk, sibling, anchor_node);
+    mesh.jump({1, 9}, site, anchor_node, 92, 2);
+    mesh.arc(site, CB_NODE_DST, 92, CB_NODE_LOCAL, input_local);
+    mesh.line({site, {8, 9}, {14, 9}, {20, 9}, load}, output_local, input_local, 3);
+    mesh.store(output, mesh.line({original, load}));
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    startMovingStageTimers(router);
+    std::string reason;
+    const auto before = work(Engine::moving_destination);
+    require(router.moveUnfinishedDestination(trigger, nullptr, &reason, false), reason);
+    const auto spent = work(Engine::moving_destination) - before;
+    require(sink.coord == site && router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(output),
+            "the ordinary pass must connect both ends at the only usable site");
+    expectPath(mesh.route(retained), trunk);
+    require(spent <= moving_trace_budget + full_search_states_per_hop,
+            "preferred placement consumed " + std::to_string(spent) + " states across the retained branches");
+    mesh.audit();
+}
+// Bound the first placement pass across a retained trunk before trying a site near the driver.
+// Called by case7112() to exercise a sink with a nearby load and many distant starting points.
+
 void case7112()
 {
     checkSinkPlacementPasses(true);
     checkSinkPlacementPasses(false);
+    checkPreferredSiteWork();
 }
 // Check the order of the held and recursive sink placement passes.
 // Called by runRoutingEngineRegression() for 7.112_moving_sink_restarts_placement_search.

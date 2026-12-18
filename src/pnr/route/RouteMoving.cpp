@@ -8907,7 +8907,11 @@ bool RouteDesign::sinkMoving(
                     {
                         preferred_distance = nearest / 2;
                         docking.inspect_ineligible_arrivals = false;
-                        nearby = run(hop_limit, preferred_site, initial_moving_placement_states);
+                        // This pass ranks sites before the ordinary search. Size each independent
+                        // root by the number of alternatives so a large tree can still try both.
+                        const auto preferred_work = std::clamp(moving_trace_budget / (starts.size() - first),
+                            fixed_trace_budget, initial_moving_placement_states);
+                        nearby = run(hop_limit, preferred_site, preferred_work);
                         docking.inspect_ineligible_arrivals = true;
                         preferred_distance = 0;
                         if (nearby.success || nearby.cancelled)
