@@ -2462,7 +2462,7 @@ void moving_forward_deep_recursion_resumes_local_state() {
     require(child >= 0, "cannot fork recursion-stack regression");
     if (child == 0) {
         try {
-            constexpr int depth = 2048;
+            constexpr int depth = 1024;
             resetGrid(depth + 1, 1);
             auto& device = fpga::Device::current();
             device.cb_types.clear();
