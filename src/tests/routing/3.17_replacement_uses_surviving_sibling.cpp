@@ -1,5 +1,6 @@
 #include "Mesh.h"
 #include "RouteFork.h"
+#include "RouteTreeAudit.h"
 
 namespace routing_engines
 {
@@ -243,6 +244,14 @@ static void checkDownstreamFork(bool connected)
     store_branch(late, late_branch, 5);
     store_branch(early, early_branch, 4);
     store_branch(sibling, upstream_branch, 1);
+    require(!malformedRouteTree(net, false), "a fork reference was counted as another lease");
+    auto &stored = early.to->wires.front();
+    Route saved = stored;
+    stored = {original.front(), mesh.pin(source, input_local, false)};
+    require(!malformedRouteTree(net, false), "a second load on the driver pin was rejected");
+    stored = original;
+    require(malformedRouteTree(net, false), "two independent claims on the same JUMP were accepted");
+    stored = std::move(saved);
     mesh.audit();
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
@@ -265,6 +274,7 @@ static void checkDownstreamFork(bool connected)
     expectPath(mesh.route(owner), expected);
     require(mesh.route(owner)[mesh.route(owner).size() - (original.size() - 5)].type == Wire::WIRE_CROSSBAR,
             "preemption rebuilt the intact tail");
+    require(!malformedRouteTree(net, false), "replacement made duplicate claims on the tree");
     require(router.pending_route_todo.empty(), "preemption deferred an affected branch");
     mesh.audit();
 }

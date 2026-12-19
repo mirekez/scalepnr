@@ -2,6 +2,7 @@
 #include "MovedSourceTrunks.h"
 #include "ElapsedClock.h"
 #include "RouteDump.h"
+#include "RouteTreeAudit.h"
 #include "RouteDesign.h"
 #include "RouteSearchBudget.h"
 #include "RouteFanouts.h"
@@ -710,7 +711,7 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks)
 }
 
 // Format one visualized numeric node with the exact CBType name used by the renderer, retaining a numeric fallback when no annotation is available.
-// Called by visualizationRouteTrace().
+// Called by routeDiagnosticNodes().
 std::string visualizationNodeName(fpga::Device &device, Coord coord,
                                   fpga::CBNodeNameType type, int node)
 {
@@ -732,64 +733,57 @@ std::string visualizationNodeName(fpga::Device &device, Coord coord,
     return std::format("{}({},{})/{}", kind, coord.x, coord.y, name);
 }
 
-// Reproduce drawPhysicalRoute's node order as text so a highlighted failure line can be located precisely in the generated 5x5 visualization.
-// Called by RouteDesign::failRouting().
+static std::vector<std::string> routeDiagnosticNodes(const std::vector<Wire> &route, fpga::Device *device)
+{
+    std::vector<std::string> nodes;
+    const auto append = [&](Coord at, int type, int node)
+    {
+        if (node < 0)
+            return;
+        constexpr std::array kinds{"LOCAL", "JOINT", "JUMP", "SRC", "DST"};
+        auto id = device ? visualizationNodeName(*device, at, static_cast<fpga::CBNodeNameType>(type), node)
+                         : std::format("({},{})/{}_{}", at.x, at.y, kinds.at(type), node);
+        if (nodes.empty() || nodes.back() != id)
+            nodes.push_back(std::move(id));
+    };
+    // Merge adjacent descriptions of the same node at a fragment boundary.
+    // Called by routeDiagnosticNodes() for typed and compact route fragments.
+    for (const Wire &step : route)
+    {
+        switch (step.type)
+        {
+        case Wire::WIRE_TILE_PIN:
+            append(step.from, fpga::CB_NODE_LOCAL, step.local);
+            break;
+        case Wire::WIRE_FORK:
+            append(step.to, step.to_node_type, step.to_node);
+            break;
+        case Wire::WIRE_ROUTE_EDGE:
+            append(step.from, step.from_node_type, step.from_node);
+            append(step.to, step.to_node_type, step.to_node);
+            break;
+        case Wire::WIRE_CROSSBAR:
+            append(step.from, step.pos == ROUTE_POS_SOURCE ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST, step.local);
+            append(step.from, fpga::CB_NODE_JOINT, step.joint2);
+            append(step.from, fpga::CB_NODE_JOINT, step.joint);
+            if (step.jump >= 0)
+            {
+                append(step.from, fpga::CB_NODE_SRC, step.jump);
+                append(step.to, fpga::CB_NODE_DST, step.dst);
+            }
+            break;
+        }
+    }
+    return nodes;
+}
+// Identify nodes consistently across compact JUMPs, typed edges, fork references and pins.
+// Called by visualizationRouteTrace() and malformedRouteTree().
+// An ordered walk distinguishes a repeated node from two adjacent descriptions of one arrival.
+
 std::string visualizationRouteTrace(fpga::Device &device,
                                     const std::vector<Wire> &route)
 {
-    std::vector<std::string> nodes;
-    auto append = [&](Coord coord, fpga::CBNodeNameType type, int node)
-    {
-        if (node < 0)
-        {
-            return;
-        }
-
-        std::string value = visualizationNodeName(device, coord, type, node);
-        if (nodes.empty() || nodes.back() != value)
-        {
-            nodes.push_back(std::move(value));
-        }
-
-    };
-
-    for (const Wire &fragment : route)
-    {
-        if (fragment.type == Wire::WIRE_TILE_PIN)
-        {
-            append(fragment.from, fpga::CB_NODE_LOCAL, fragment.local);
-            continue;
-        }
-
-        if (fragment.type == Wire::WIRE_ROUTE_EDGE)
-        {
-            append(fragment.from,
-                   static_cast<fpga::CBNodeNameType>(fragment.from_node_type),
-                   fragment.from_node);
-            append(fragment.to,
-                   static_cast<fpga::CBNodeNameType>(fragment.to_node_type),
-                   fragment.to_node);
-            continue;
-        }
-
-        if (fragment.type != Wire::WIRE_CROSSBAR)
-        {
-            continue;
-        }
-
-        append(fragment.from,
-               fragment.pos == 0 ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST,
-               fragment.local);
-        append(fragment.from, fpga::CB_NODE_JOINT, fragment.joint2);
-        append(fragment.from, fpga::CB_NODE_JOINT, fragment.joint);
-        append(fragment.from, fpga::CB_NODE_SRC, fragment.jump);
-        if (fragment.jump >= 0)
-        {
-            append(fragment.to, fpga::CB_NODE_DST, fragment.dst);
-        }
-
-    }
-
+    const auto nodes = routeDiagnosticNodes(route, &device);
     std::ostringstream trace;
     for (size_t index = 0; index < nodes.size(); ++index)
     {
@@ -803,6 +797,9 @@ std::string visualizationRouteTrace(fpga::Device &device,
 
     return trace.str();
 }
+// Write the node sequence highlighted in the routing failure image.
+// Called by RouteDesign::failRouting().
+// The trace prints each node in order with separators between consecutive nodes.
 
 // Select a named physical connection for the requested Crossbar arc.
 // Called by concreteSrcWireName().
@@ -3719,7 +3716,7 @@ bool routeTreeDebugMatches(const rtl::Net &net, const std::string &filter)
 }
 
 // Format the list of route owners for a diagnostic record.
-// Called by logMalformedRouteTrees().
+// Called by malformedRouteTree().
 // Each owner contributes a separate value to the ordered diagnostic text.
 std::string routeTreeOwnerList(const std::vector<size_t> &owners)
 {
@@ -3739,8 +3736,98 @@ std::string routeTreeOwnerList(const std::vector<size_t> &owners)
     return out.str();
 }
 
-// Inspect routed nets and report malformed source trees matching the filter.
-// Called by RouteDesign::routeDesign().
+bool malformedRouteTree(rtl::Net &net, bool report)
+{
+    std::unordered_map<std::string, std::vector<size_t>> node_routes;
+    std::unordered_set<const std::vector<Wire> *> storage;
+    std::vector<std::vector<std::string>> route_nodes;
+    std::vector<size_t> binding_indices;
+    bool self_repeat = false;
+    bool duplicate_non_root = false;
+    for (size_t index = 0; index < net.routes.size(); ++index)
+    {
+        auto *route = fpga::routeBindingStorage(net.routes[index]);
+        if (!route || route->empty() || !routeIsComplete(*route) || !storage.insert(route).second)
+            continue;
+        auto nodes = routeDiagnosticNodes(*route, nullptr);
+        if (nodes.empty())
+            continue;
+
+        // Multiple Takeoffs can leave the same driver pin. A WIRE_FORK names
+        // its parent's node, and only the suffix after it belongs to this branch.
+        const auto start = route->front().type;
+        const bool reference = start == Wire::WIRE_FORK || start == Wire::WIRE_TILE_PIN;
+        std::unordered_set<std::string> seen;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            if (!seen.insert(nodes[i]).second)
+                self_repeat = true;
+            if ((i == 0 && reference) || (i + 1 == nodes.size() && route->back().shared))
+                continue;
+            auto &owners = node_routes[nodes[i]];
+            if (!owners.empty() && owners.back() != index)
+                duplicate_non_root = true;
+            owners.push_back(index);
+        }
+        binding_indices.push_back(index);
+        route_nodes.push_back(std::move(nodes));
+    }
+    if (!self_repeat && !duplicate_non_root)
+        return false;
+    if (!report)
+        return true;
+
+    PNR_LOG1("ROUT", "routeTree malformed: net='{}', routes={}, self_repeat={}, duplicate_non_root={}",
+             net.makeName(FULL_NAME_LIMIT), route_nodes.size(), self_repeat, duplicate_non_root);
+    for (size_t i = 0; i < route_nodes.size(); ++i)
+    {
+        rtl::NetRouteBinding &binding = net.routes[binding_indices[i]];
+        PNR_LOG1(
+            "ROUT",
+            "routeTree route: net='{}', binding={}, route_name='{}', "
+            "from='{}' port='{}', to='{}' port='{}', nodes={}, "
+            "owner='{}', route_index={}",
+            net.makeName(FULL_NAME_LIMIT), binding_indices[i],
+            binding.route_name,
+            binding.from ? binding.from->makeName(FULL_NAME_LIMIT)
+                         : std::string{},
+            binding.from_port,
+            binding.to ? binding.to->makeName(FULL_NAME_LIMIT)
+                       : std::string{},
+            binding.to_port, route_nodes[i].size(),
+            binding.owner ? binding.owner->makeName(FULL_NAME_LIMIT)
+                          : std::string{},
+            binding.route_index);
+        if (route_nodes[i].size() >= 2)
+        {
+            PNR_LOG1("ROUT",
+                     "routeTree route ends: binding={}, first='{}', "
+                     "second='{}', "
+                     "last='{}'",
+                     binding_indices[i], route_nodes[i][0],
+                     route_nodes[i][1], route_nodes[i].back());
+        }
+
+    }
+
+    for (const auto &[node, owners] : node_routes)
+    {
+        if (owners.size() <= 1)
+        {
+            continue;
+        }
+
+        PNR_LOG1("ROUT",
+                 "routeTree duplicate node: net='{}', node='{}', "
+                 "bindings={}",
+                 net.makeName(FULL_NAME_LIMIT), node,
+                 routeTreeOwnerList(owners));
+    }
+    return true;
+}
+// Check for cycles within a branch and duplicate ownership between separate branches.
+// Called by logMalformedRouteTrees() and the downstream fork regression in case317().
+
 void logMalformedRouteTrees(rtl::Design &design)
 {
     const std::string filter = routeTreeDebugFilter();
@@ -3758,163 +3845,9 @@ void logMalformedRouteTrees(rtl::Design &design)
                 continue;
             }
 
-            std::unordered_map<std::string, std::vector<size_t>> node_routes;
-            std::unordered_map<std::string, std::vector<std::string>> children;
-            std::vector<std::vector<std::string>> route_nodes;
-            std::vector<size_t> binding_indices;
-            bool self_repeat = false;
-            bool duplicate_non_root = false;
-            bool duplicate_source_takeoff = false;
-
-            for (size_t binding_index = 0; binding_index < net.routes.size();
-                 ++binding_index)
-            {
-                rtl::NetRouteBinding &binding = net.routes[binding_index];
-                std::vector<Wire> *route = fpga::routeBindingStorage(binding);
-                if (!route || route->empty() || !routeIsComplete(*route))
-                {
-                    continue;
-                }
-
-                std::vector<std::string> nodes = routeTreeNodes(*route);
-                if (nodes.empty())
-                {
-                    continue;
-                }
-
-                std::unordered_set<std::string> seen_in_route;
-                for (const std::string &node : nodes)
-                {
-                    if (!seen_in_route.insert(node).second)
-                    {
-                        self_repeat = true;
-                    }
-
-                    node_routes[node].push_back(binding_index);
-                }
-
-                for (size_t i = 0; i + 1 < nodes.size(); ++i)
-                {
-                    auto &outs = children[nodes[i]];
-                    if (std::find(outs.begin(), outs.end(), nodes[i + 1]) ==
-                        outs.end())
-                    {
-                        outs.push_back(nodes[i + 1]);
-                    }
-
-                }
-
-                binding_indices.push_back(binding_index);
-                route_nodes.push_back(std::move(nodes));
-            }
-
-            if (route_nodes.size() < 2 && !self_repeat)
-            {
-                continue;
-            }
-
-            std::string root = route_nodes.empty() || route_nodes[0].empty()
-                                   ? std::string{}
-                                   : route_nodes[0][0];
-            for (const auto &[node, owners] : node_routes)
-            {
-                if (node != root && owners.size() > 1)
-                {
-                    duplicate_non_root = true;
-                    break;
-                }
-
-            }
-
-            if (!root.empty())
-            {
-                auto child_it = children.find(root);
-                duplicate_source_takeoff =
-                    child_it != children.end() && child_it->second.size() > 1;
-            }
-
-            if (!self_repeat && !duplicate_non_root &&
-                !duplicate_source_takeoff)
-            {
-                continue;
-            }
-
-            ++malformed;
-            PNR_LOG1("ROUT",
-                     "routeTree malformed: net='{}', routes={}, root='{}', "
-                     "self_repeat={}, duplicate_non_root={}, "
-                     "duplicate_source_takeoff={}",
-                     net.makeName(FULL_NAME_LIMIT), route_nodes.size(), root,
-                     self_repeat, duplicate_non_root, duplicate_source_takeoff);
-            for (size_t i = 0; i < route_nodes.size(); ++i)
-            {
-                rtl::NetRouteBinding &binding = net.routes[binding_indices[i]];
-                PNR_LOG1(
-                    "ROUT",
-                    "routeTree route: net='{}', binding={}, route_name='{}', "
-                    "from='{}' port='{}', to='{}' port='{}', nodes={}, "
-                    "owner='{}', route_index={}",
-                    net.makeName(FULL_NAME_LIMIT), binding_indices[i],
-                    binding.route_name,
-                    binding.from ? binding.from->makeName(FULL_NAME_LIMIT)
-                                 : std::string{},
-                    binding.from_port,
-                    binding.to ? binding.to->makeName(FULL_NAME_LIMIT)
-                               : std::string{},
-                    binding.to_port, route_nodes[i].size(),
-                    binding.owner ? binding.owner->makeName(FULL_NAME_LIMIT)
-                                  : std::string{},
-                    binding.route_index);
-                if (route_nodes[i].size() >= 2)
-                {
-                    PNR_LOG1("ROUT",
-                             "routeTree route ends: binding={}, first='{}', "
-                             "second='{}', "
-                             "last='{}'",
-                             binding_indices[i], route_nodes[i][0],
-                             route_nodes[i][1], route_nodes[i].back());
-                }
-
-            }
-
-            for (const auto &[node, owners] : node_routes)
-            {
-                if (node == root || owners.size() <= 1)
-                {
-                    continue;
-                }
-
-                PNR_LOG1("ROUT",
-                         "routeTree duplicate node: net='{}', node='{}', "
-                         "bindings={}",
-                         net.makeName(FULL_NAME_LIMIT), node,
-                         routeTreeOwnerList(owners));
-            }
-
-            if (!root.empty())
-            {
-                auto child_it = children.find(root);
-                if (child_it != children.end() && child_it->second.size() > 1)
-                {
-                    PNR_LOG1("ROUT",
-                             "routeTree source takeoff: net='{}', root='{}', "
-                             "children={}",
-                             net.makeName(FULL_NAME_LIMIT), root,
-                             child_it->second.size());
-                    for (const std::string &child : child_it->second)
-                    {
-                        PNR_LOG1("ROUT",
-                                 "routeTree source child: net='{}', root='{}', "
-                                 "child='{}'",
-                                 net.makeName(FULL_NAME_LIMIT), root, child);
-                    }
-
-                }
-
-            }
-
+            if (malformedRouteTree(net, true))
+                ++malformed;
         }
-
     }
 
     if (malformed || !filter.empty())
@@ -3924,6 +3857,10 @@ void logMalformedRouteTrees(rtl::Design &design)
     }
 
 }
+// Inspect routed nets and report malformed source trees matching the filter.
+// Called by RouteDesign::routeDesign().
+// Each net has independent bindings, route storage and filter matches.
+
 
 using LocalRouteNode = pnr::LocalEndpointNode;
 
