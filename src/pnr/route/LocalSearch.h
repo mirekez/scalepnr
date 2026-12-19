@@ -17,6 +17,11 @@ struct Tile;
 namespace pnr
 {
 
+// Resume placement at this Crossbar while the caller still owns the active mesh path.
+// Called by both fastSearch() directions, tryBlockedTakeoff() and the occupied sink Takeoff probe.
+bool localSearch(absl::FunctionRef<bool(bool &retry_slot)> try_slot);
+
+
 // Enumerate each choice in numeric order until a visitor succeeds.
 // Called by RouteEndpoints::TerminalSearch::trace(), RouteEndpoints::TerminalSearch::tried_compact_path(),
 // ForwardJoinSearch::blockedStart(), reverseFastSearchToAnchor(), fastSearch(),
@@ -191,7 +196,7 @@ struct CrossbarTraversal
 // Called by RouteEndpoints, visitTypedLandingEntries() and placementInputsCanGround().
 bool localSearch(const LocalPathSearch &search, const LocalNodePath &path);
 // Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
-// Called by visitLocalPath() and TraceRouteBackward::next().
+// Called by visitLocalPath() and TraceRouteBackward::fastSearch().
 void markJointDstDeadend(fpga::Tile &tile, int joint,
                         const BackwardResolveIndex *index, RouteSearchBudget *budget,
                         const NodeMask *reserved_joints = nullptr,
@@ -209,7 +214,7 @@ struct CrossbarPath
 };
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
+// Called by TraceRouteForward::fastSearch(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node);
 // Select the compact JOINT chain to an exact SRC.
@@ -261,7 +266,7 @@ NodeMask mandatoryInputJoints(const fpga::CBType &type, int local, const NodeMas
 NodeMask freeTransitSources(fpga::Tile &tile, int dst);
 
 // Keep all intermediate leases active through a physical hop.
-// Called by TraceRouteForward::next() and TraceRouteBackward::next().
+// Called by TraceRouteForward::fastSearch() and TraceRouteBackward::fastSearch().
 bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit);
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,

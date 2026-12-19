@@ -895,7 +895,7 @@ void moving_source_disconnected_control_regression() {
     if(!open_control) {
       pnr::RouteDesign::RouteTask input{f.control,f.source,f.enable,"O","CE",
           SourceInputFixture::port(*f.source,"CE").makeNetName()};
-      require(failed_after_cut && router.route_stage_failed &&
+      require(!failed_after_cut && !router.route_stage_failed && !moved && !reason.empty() &&
           !router.routeTaskIsComplete(input) && router.pending_route_todo.empty(),
           "closed recursive input did not stop with its unfinished binding");
     }

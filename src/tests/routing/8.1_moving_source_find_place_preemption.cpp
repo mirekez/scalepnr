@@ -287,7 +287,7 @@ void checkTransitTakeoff()
     mesh.audit();
 }
 
-// Repair an occupied Takeoff's victim before trying a new driver placement.
+// Restore the owner of a rejected Takeoff before trying another placement.
 // Used by case81() when the first driver's input cannot reach that position.
 void checkRetryAfterTakeoffCut(bool move_sink)
 {
@@ -306,20 +306,22 @@ void checkRetryAfterTakeoffCut(bool move_sink)
     const auto rejected = mesh.line({old, {5, 4}, sink});
     const auto victim = occupyJump(mesh, rejected[1]);
     const auto proposed = mesh.line({selected, {5, 5}, sink}, output_local, input_local, 1);
-    const auto incoming = mesh.line({upstream, {2, 6}, selected});
+    const auto incoming = mesh.line({upstream, {2, 6}, move_sink ? old : selected});
+    if (move_sink)
+        mesh.store(input_task, incoming);
     mesh.finalize();
 
     mesh.router.route_preemption_enabled = true;
     std::string reason;
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
-    require(driver.coord == selected && load.coord == sink &&
+    require(driver.coord == (move_sink ? old : selected) && load.coord == sink &&
                 mesh.router.route_stats.preempt_success == 1,
-            "the first cut must be repaired before accepting the second position");
-    expectPath(mesh.route(task), proposed);
+            "Moving did not commit the reachable endpoint with exactly one replacement proof");
+    expectPath(mesh.route(task), move_sink ? rejected : proposed);
     expectPath(mesh.route(input_task), incoming);
-    expectPath(mesh.route(victim.task), victim.bypass);
-    require(mesh.router.pending_route_todo.empty(), "a cut victim escaped blocking repair");
+    expectPath(mesh.route(victim.task), move_sink ? victim.bypass : victim.original);
+    require(mesh.router.pending_route_todo.empty(), "a rejected move left a pending victim");
     mesh.audit();
 }
 

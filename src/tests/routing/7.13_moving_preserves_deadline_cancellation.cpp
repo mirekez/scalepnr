@@ -134,7 +134,7 @@ void checkDeadlineAfterPublishedMove()
     const auto driver_task = mesh.task(input, driver, sink, "I1");
     const auto nested_task = mesh.task(deadline, control, driver);
 
-    const auto grounded = mesh.line({source, {2, 3}, selected});
+    mesh.line({source, {2, 3}, selected});
     mesh.jump(driver_old, {2, 6}, output_local, 40, 1, true);
     Route other{mesh.pin(driver_new, output_local, true),
                 mesh.jump(driver_new, selected, output_local, 45, 1, true)};
@@ -162,16 +162,16 @@ void checkDeadlineAfterPublishedMove()
     const bool complete = router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
             "a nested input reported a hard failure instead of returning the expired stage: " + reason);
-    require(sink.coord == selected && driver.coord == driver_new,
-            "deadline cancellation discarded a published endpoint placement");
+    require(sink.coord == old && driver.coord == driver_old,
+            "deadline cancellation retained a trial endpoint placement");
     require(reason.contains("recursive input") && reason.contains(nested_task.net_name),
             "the cancelled placed probe did not return the active input connection: " + reason);
-    expectPath(mesh.route(trigger_task), grounded);
-    expectPath(mesh.route(driver_task), other);
+    require(!router.routeTaskIsComplete(trigger_task) && !router.routeTaskIsComplete(driver_task),
+            "rollback retained trial routes to the relocated endpoints");
     require(!router.routeTaskIsComplete(nested_task), "the expired input was marked complete");
     mesh.audit();
 }
-// Check the cancelled input identity and the two routes already published by Moving.
+// Check the cancelled input identity and rollback of both trial routes.
 // Called by case713() for cancellation during the nested placed probe.
 
 void checkDeadlineOnNestedOutput()
@@ -187,8 +187,9 @@ void checkDeadlineOnNestedOutput()
     auto &output = mesh.net(sink, "O", load, "I0", "deadline_output");
     const auto trigger_task = mesh.task(trigger, driver, sink);
     const auto output_task = mesh.task(output, sink, load);
-    const auto grounded = mesh.line({source, {2, 3}, selected});
-    mesh.store(output_task, mesh.line({old, {9, 6}, output_sink}));
+    mesh.line({source, {2, 3}, selected});
+    const auto original = mesh.line({old, {9, 6}, output_sink});
+    mesh.store(output_task, original);
     mesh.line({selected, {6, 5}, {7, 6}});
     mesh.finalize();
 
@@ -217,9 +218,10 @@ void checkDeadlineOnNestedOutput()
     require(router.deadline_route_task && router.deadline_route_task->net_name == output_task.net_name &&
                 router.deadline_route_task->to == output_task.to,
             "the deadline lost the active output when the recursive move returned");
-    require(sink.coord == selected, "deadline discarded the published destination move");
-    expectPath(mesh.route(trigger_task), grounded);
-    require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");
+    require(sink.coord == old && !router.routeTaskIsComplete(trigger_task),
+            "deadline retained the trial destination or its trigger");
+    expectPath(mesh.route(output_task), original);
+    require(router.routeTaskIsComplete(output_task), "deadline lost the original output");
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("DEADLINE_TASK") &&

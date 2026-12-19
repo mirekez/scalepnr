@@ -404,16 +404,16 @@ struct RouteEndpoints
                                          LocalSearchDirection direction,
                                          std::vector<fpga::Wire> &edges);
     // A reverse mark can be bypassed only for a legal next-hop driver placement.
-    // Called by TraceRouteBackward::next().
+    // Called by TraceRouteBackward::fastSearch().
     bool canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
                                   const BackwardResolveIndex &index) const;
 
     // Retain eligible occupied endpoints for the caller's preemption pass.
-    // Called by TraceRouteBackward::next().
+    // Called by TraceRouteBackward::fastSearch().
     void recordBackwardSourceBlock(BackwardTakeoffRoute &result,
                                    fpga::Tile &tile, int src) const;
     // A blocked reverse DST matters only if its next Tile can host the driver.
-    // Called by TraceRouteBackward::next().
+    // Called by TraceRouteBackward::fastSearch().
     void recordBackwardDstBlock(BackwardTakeoffRoute &result, fpga::Tile &tile,
                                 int dst, BackwardResolveIndex &index) const;
 
@@ -487,7 +487,7 @@ struct RouteEndpoints
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
     // Enumerate bounded terminal ingress paths that preserve other packed inputs.
-    // Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
+    // Called by TraceRouteBackward::run(), RouteDesign::routeFanoutConnection().
     void visitBackwardTerminals(
         fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
         BackwardResolveIndex &index, std::ostream *decisions,
@@ -546,7 +546,7 @@ struct RouteEndpoints
     static NodeMask &terminalMask(fpga::CBState &state, fpga::CBNodeNameType type);
 
     // Build inverse connectivity and angle-order indexes before tracing.
-    // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::run() and moveTrunkSink().
+    // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::run().
     // Each indexed arrival has its own source Tile and node to register.
     static void prepareBackwardTrace(BackwardResolveIndex &index);
 
@@ -662,27 +662,27 @@ struct RouteEndpoints
     // Moving may cross an ineligible Tile without attempting cell placement.
     // Called by RouteEndpoints::canPlaceAtReverseAnchor(), RouteEndpoints::canProbeSink(),
     // RouteEndpoints::recordBackwardDstBlock(), RouteEndpoints::tryDriver(), RouteDesign::sinkMoving(),
-    // TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff(), TraceRouteForward::canFinishJump()
-    // and TraceRouteForward::next().
+    // TraceRouteBackward::fastSearch(), TraceRouteBackward::tryBlockedTakeoff(), TraceRouteForward::canFinishJump()
+    // and TraceRouteForward::fastSearch().
     bool canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
 
     // Decide whether a sink probe may inspect this arrival Tile.
-    // Called by RouteEndpoints::tryTerminal() and TraceRouteForward::next().
+    // Called by RouteEndpoints::tryTerminal() and TraceRouteForward::fastSearch().
     bool canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
     // Check whether the forward trace has a mapped terminal or a physical exit.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     bool canContinueIn(const fpga::Tile &tile) const;
     // A reserved input LOCAL may be visited only when this docking attempt can accept it as its own terminal.
-    // Called by RouteEndpoints::canEnterReservedLocal(), TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+    // Called by RouteEndpoints::canEnterReservedLocal(), TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
     bool hasLocalTerminal() const;
     // Allow a reserved input LOCAL only when RouteEndpoints has a local terminal to test.
     // No in-tree callers.
     bool canEnterReservedLocal(fpga::Tile &tile, int node) const;
     // Protect an input LOCAL from use as an intermediate transit node.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     bool blocksReservedTransit(fpga::Tile &tile, int node, bool root) const;
     // Append a completed terminal to the caller-owned path, without a trace-local vector.
-    // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+    // Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
     // The terminal wires must be appended individually in their existing order.
     bool appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                         bool root_dst, bool terminal_only,
@@ -690,17 +690,17 @@ struct RouteEndpoints
                         RouteSearchBudget *parent_budget = nullptr) const;
 
     // Preserve a blocked anchor for the caller's later targeted cut attempt.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     void recordBlockedArrival(fpga::Tile &tile, int dst) const;
     // Check a candidate source placement while its speculative path is leased.
     // Called by RouteEndpoints::tryDriver() and TraceRouteBackward::run().
     bool hasDriver() const;
     // Try the driver placement callback for an eligible Tile and SRC.
-    // Called by TraceRouteBackward::next().
+    // Called by TraceRouteBackward::fastSearch().
     bool tryDriver(fpga::Tile &tile, int src,
                    BackwardTakeoffChoice &choice) const;
     // Check the caller's cancellation callback during forward or backward routing.
-    // Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::next().
+    // Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::fastSearch(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::fastSearch().
     bool searchStopped() const;
     // Look up the saved Crossbar state for this driver placement probe.
     // Called by RouteEndpoints::driverState().

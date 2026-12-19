@@ -16,7 +16,7 @@ Checks
 - Run the real Destination Moving entry point.
 - Require zero expansions by the retired input proof.
 - Require Destination Moving to reject the current move without latching a stage failure.
-- Verify that the disconnected input remains incomplete.
+- Check that the original input, output and sink placement survive rollback.
 - Require zero preemptions and preserve the complete foreign transit.
 - Audit ownership on the live routes after the failure.
 - Use the topology control to distinguish an available path from a cut.
@@ -26,5 +26,5 @@ Checks
 - Keep placement and routing checks within the same operation.
 
 History
-- Give the 104 candidate slots their original 200-placement allowance independently of suffix depth.
-- Added the ownership check for a Takeoff with no Landing path and verified that a rejected move leaves its input unfinished.
+- This 104-slot fixture retains its explicit test depth of 200 in both component cases.
+- Added the ownership check for a Takeoff with no Landing path and checked that a rejected move restores its original routes.

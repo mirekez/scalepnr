@@ -653,7 +653,7 @@ size_t removeCompletedMovingTasks(std::vector<Task> &tasks,
 }
 
 // Moving preserves ordinary protected trees for their dedicated owner.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(), with calls in routing_test.cpp.
 //
 // A distributed constant branch is instead rebuilt synchronously in Const mode.
 inline bool movementDefersProtectedTree(bool route_protected,
@@ -1600,8 +1600,8 @@ size_t preserveExternalPreemptionTasks(std::vector<Task> &tasks,
 namespace pnr::route_detail
 {
 
-// Count candidate placements per pass independently of the route suffix depth.
-inline thread_local size_t moving_placement_limit = 15;
+// Limit successive placement trials on a trace, including the depth inherited from its caller.
+inline thread_local size_t moving_depth_limit = 15;
 
 // Build distinct placement orders for the members of a Moving cluster.
 // Called by RouteDesign::failRouting() and RouteDesign::sinkMoving().
@@ -1611,7 +1611,7 @@ clusterPlacementOrders(const std::vector<rtl::Inst *> &cluster);
 // Collect the placed cells and attached passthroughs that must move with this cell.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), markMovingClusterFinished(),
-// moveTrunkSink(), movingClusterKey(), movingFocusEndpointClosure() and unmarkMovingClusterFinished(), with
+// movingClusterKey(), movingFocusEndpointClosure() and unmarkMovingClusterFinished(), with
 // calls in 8.3_moving_trunks_move_landing_preemption.cpp.
 std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed);
 // Resolve the current canonical owner because passthrough insertion can change strict packing-cluster membership while Moving routing is active.

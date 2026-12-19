@@ -530,7 +530,7 @@ struct RouteDesign
     // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
     // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
     // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
-    // RouteDesign::visitTakeoffJumps(), installRetainedFork(), moveTrunkSink(), repairFromRetainedFork(),
+    // RouteDesign::visitTakeoffJumps(), installRetainedFork(), repairFromRetainedFork(),
     // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
     // destination_direct_move.cpp and moving_test.cpp,
     // also exercised by 2.3_trace_forward_moving_destination.cpp.
@@ -552,7 +552,7 @@ struct RouteDesign
     // Create a bounded backward RouteEndpoints index backed by the router's shared connectivity cache.
     // Called by RouteDesign::failRouting(), RouteDesign::driverMoving(),
     // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(),
-    // auditMovingInputFailure(), moveTrunkSink(), traceFixedConnection() and traceMovingConnection(), with
+    // auditMovingInputFailure(), traceFixedConnection() and traceMovingConnection(), with
     // calls in 1.4_trace_docking_5x5.cpp, 3.3_endpoint_preemption_proof.cpp, 6.1_close_nearby_gap.cpp,
     // moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp and source_local_output.cpp.
     //
@@ -822,7 +822,7 @@ struct RouteDesign
                                        const std::string &from_port) const;
     // Unroute a physical source tree for reconnection by the current move.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-    // RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in landing_preemption.cpp and
+    // RouteDesign::prepareRouteTaskEndpoints(), with calls in landing_preemption.cpp and
     // moving_test.cpp.
     size_t unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                              const std::string &from_port,
@@ -908,7 +908,7 @@ struct RouteDesign
     // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::sinkMoving(),
     // RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving(),
     // RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(), RouteDesign::routeTaskBatch(),
-    // RouteDesign::routeTaskOrFail() and moveTrunkSink(), with calls in arena_test.cpp, basic_detour.cpp and
+    // RouteDesign::routeTaskOrFail(), with calls in arena_test.cpp, basic_detour.cpp and
     // moving_test.cpp.
     void
     failRouting(const RouteTask *task, std::string_view reason,
@@ -1017,7 +1017,6 @@ struct RouteDesign
         const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement,
         std::pair<fpga::Coord, int> search_origin);
 
-    struct TrunkSinkMove;
     enum class DriverPlacementSearch
     {
         relocation_allowed,
@@ -1033,15 +1032,15 @@ struct RouteDesign
     bool driverMoving(
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
-        bool *candidate_retryable, TrunkSinkMove &sink_move,
+        bool *candidate_retryable,
         MovedRouteConnections &connections,
-        bool allow_sink_move, DriverPlacementSearch placement_search,
+        bool can_trace_sink, DriverPlacementSearch placement_search,
         std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_landing_probe_work = nullptr,
-        const FinishDriverPlacement *finish_candidate = nullptr, size_t *placements_left = nullptr,
+        const FinishDriverPlacement *finish_candidate = nullptr,
         const ReachedDriverPlacement *reached = nullptr, std::optional<std::pair<fpga::Coord, int>> search_origin = std::nullopt);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.
-    // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink().
+    // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving().
     void collectMovedConnections(std::span<rtl::Inst *const> cluster, const RouteTask &trigger,
                                  MovedRouteConnections &connections);
 

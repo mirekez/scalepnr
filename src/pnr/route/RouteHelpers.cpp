@@ -850,7 +850,7 @@ bool isIOBEndpoint(const rtl::Inst &inst)
 // Look up the cell type in the technology's I/O buffer-port table.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::driverMoving(),
-// RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail(), makeEndpointWire(), moveTrunkSink()
+// RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail(), makeEndpointWire()
 // and routeTileEndpointNodes().
 bool isIoBuffer(const rtl::Inst &inst,
                 const std::multimap<std::string, std::string> &buffer_ports)
@@ -1005,7 +1005,7 @@ bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const Tile &tile)
 }
 
 // A resource Tile and its mapped routing CB identify the same destination.
-// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::next().
+// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::fastSearch().
 bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination)
 {
     if (anchor.coord == destination)

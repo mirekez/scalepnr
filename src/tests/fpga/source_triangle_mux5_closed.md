@@ -16,15 +16,15 @@ Bound failed source relocation with a disconnected MUXF7 logic input.
 - Share that allowance across compact and typed terminal ingress.
 - Budget exhaustion must not set a forward SRC deadend.
 - Failed driver placement does not prove forward continuation exhausted.
-- Require a hard stage failure when the cut connection stays incomplete.
+- Reject the placement without latching a stage failure.
 - Keep the stationary register and original input driver in place.
 - Preserve the completed register trunk.
-- Inspect the live binding and verify the disconnected input stays incomplete.
+- Verify the original local input and placement, with the trigger still unfinished.
 - Audit live ownership, registration and resource leases.
 - The matching open test supplies a real fabric completion.
 
 History:
 
-- Added bounded backward recursion and aligned failure checks with blocking cuts. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
+- Added bounded backward recursion and aligned failure checks with blocking cuts. The closed case checks restoration of the original placement and input.
 
 Fixture connectivity and node names are vendor-agnostic.

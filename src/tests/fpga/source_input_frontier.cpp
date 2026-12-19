@@ -177,7 +177,7 @@ void moving_source_fan_input_frontier_regression() {
     if(!connect_branch) {
       pnr::RouteDesign::RouteTask input{f.control,f.source,f.enable,"O","CE",
           SourceInputFixture::port(*f.source,"CE").makeNetName()};
-      require(failed_after_cut && router.route_stage_failed &&
+      require(!failed_after_cut && !router.route_stage_failed && !moved && !reason.empty() &&
           !router.routeTaskIsComplete(input) && router.pending_route_todo.empty() &&
           router.route_stats.preempt_success == 0,
           "disconnected CE did not stop with its input unfinished and other owners intact");

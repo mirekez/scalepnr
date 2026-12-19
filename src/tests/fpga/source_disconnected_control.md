@@ -16,7 +16,7 @@ The trial output route alone cannot establish a valid candidate.
 
 - Call production Moving Trunks.
 - Reject a candidate whose required CE cannot be routed.
-- Inspect the terminal stage failure after the requesting cut.
+- Verify that rejecting the trial restores the driver without failing the stage.
 - Do not report an incomplete input as complete.
 - Preserve unrelated routes.
 - Ensure there were no successful foreign preemptions.
@@ -26,5 +26,5 @@ The trial output route alone cannot establish a valid candidate.
 
 ## History
 
-Updated the negative case for blocking failure after a requesting cut. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
+Updated the negative case for blocking failure after a requesting cut. The closed case now checks that the driver returns to its original slot.
 Run `ctest --test-dir build-release -R '^fpga.source_disconnected_control$'`.

@@ -19,6 +19,19 @@
 namespace pnr
 {
 
+// Resume placement at this Crossbar while the caller still owns the active mesh path.
+// Called by both fastSearch() directions, tryBlockedTakeoff() and the occupied sink Takeoff probe.
+bool localSearch(absl::FunctionRef<bool(bool &retry_slot)> try_slot)
+{
+    bool retry_slot = false;
+    if (try_slot(retry_slot))
+        return true;
+    return retry_slot && routeSearchHasStackRoom() && localSearch(try_slot);
+}
+// Try the next packing slot only after a rejected callback has released its trial path.
+// Called by TraceRouteForward::fastSearch(), TraceRouteBackward::fastSearch(), tryBlockedTakeoff(), sinkMoving() and itself.
+
+
 // Search one Crossbar from a retained terminal or a set of mapped LOCAL roots.
 // Called by appendLocalLanding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
 std::vector<LocalEndpointNode> localSearch(
@@ -837,7 +850,7 @@ bool localSearch(const CBType &type, LocalSearchDirection direction, CBNodeNameT
 }
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Called by TraceRouteForward::next() and fastSearch(), with calls in angle_priority.cpp.
+// Called by TraceRouteForward::fastSearch() and fastSearch(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node)
 {
@@ -1348,7 +1361,7 @@ bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
     return withTransitLeases(tile.cb, path, visit);
 }
 // Keep the intermediate node marks on the live Crossbar through a physical hop.
-// Called by TraceRouteForward::next().
+// Called by TraceRouteForward::fastSearch().
 
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit)

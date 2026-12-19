@@ -20,14 +20,11 @@ Bound failed destination relocation with a disconnected ordinary logic input.
 - If the outer deadline arrives first, require a hard failure naming the input.
 - Keep the stationary register and original input driver in place.
 - Preserve the completed register trunk.
-- Inspect the live binding and verify the disconnected input stays incomplete.
+- Verify the original local input and placement, with the trigger still unfinished.
 - Audit live ownership, registration and resource leases.
 - The matching open test supplies a real fabric completion.
 
 ## History
-
 - Set the Moving destinations stage index so nested input searches use their production limits.
-
-- Updated the closed control to check the failed move and its live input binding.
-
+- Added checks for restoring the original local connection after a failed move.
 Fixture connectivity and node names are vendor-agnostic.

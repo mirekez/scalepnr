@@ -2,6 +2,7 @@
 #include "SourceInputFixture.h"
 
 #include "route/RouteDesign.h"
+#include "route/MovingRollback.h"
 
 #include <cstdint>
 #include <iostream>
@@ -9,6 +10,71 @@
 #include <vector>
 
 namespace {
+
+void rollbackRetargetsOriginalBinding(bool extend_chain) {
+  using routing_tests::SourceInputFixture;
+  using routing_tests::require;
+
+  SourceInputFixture f(false, 0, 8);
+  auto *first = f.cell("first", "FDRE", {{"D", false}, {"Q", true}}, {1, 0});
+  auto *second = f.cell("second", "FDRE", {{"D", false}, {"Q", true}}, {2, 0});
+  first->cell_ref->attributes["scalepnr_passthrough"] = "source";
+  second->cell_ref->attributes["scalepnr_passthrough"] = "source";
+  auto &net = *f.signal;
+  auto &sink = *f.sink;
+  const std::string name = "moved_input";
+  auto install = [&](rtl::Inst *driver, int src, int dst) {
+    const auto start = driver->coord;
+    std::vector<fpga::Wire> path{
+        SourceInputFixture::pin(start, 141, true),
+        f.edge(start, sink.coord, 141, src, dst, true),
+        f.terminal(sink.coord, dst, 87),
+        SourceInputFixture::pin(sink.coord, 87, false)};
+    f.tile(start).cb_type->rebuildOutgoingSrcs();
+    f.device.rebuildIncomingDstMasks();
+    require(pnr::commitPreparedRoute(path), "could not lease moved input");
+    sink.wires.push_back(std::move(path));
+    const auto index = fpga::attachNetRoute(net, sink, sink.wires.size() - 1,
+                                            driver, &sink, "Q", "I0", name);
+    fpga::registerNetRouteTiles(net, sink.wires.back(), index);
+  };
+  // Install an input route in fresh storage under its current driver.
+  // Called by rollbackRetargetsOriginalBinding() before and after the rejected move.
+  install(f.source, 220, 620);
+  const auto id = net.routes.front().route_id;
+  {
+    pnr::MovingRollback move(&net, &sink, "I0");
+    require(fpga::unrouteNetRoute(net, 0), "original path was not released");
+    f.connect(*f.source, "Q", *first, "D");
+    require(fpga::retargetNetRouteSourceBindings(net, f.source, "Q", first, "Q") == 1,
+            "first passthrough did not replace the original source");
+    move.restore();
+  }
+  require(net.routes.front().from == f.source && fpga::isRouteComplete(sink.wires.front()),
+          "rejected move did not restore the original route");
+  if (extend_chain)
+    f.connect(*first, "Q", *second, "D");
+  if (extend_chain) {
+    require(fpga::unrouteNetRoute(net, 0), "restored route was not released");
+    require(fpga::retargetNetRouteSourceBindings(net, first, "Q", second, "Q") == 1,
+            "extending the passthrough chain missed the restored driver");
+  } else {
+    require(fpga::truncateNetRoute(net, 0, 2) && sink.wires.front().size() == 2,
+            "retry did not retain the original takeoff and JUMP");
+  }
+  auto *replacement = extend_chain ? second : first;
+  install(replacement, 221, 621);
+  require(net.routes.size() == 1 && net.routes.front().route_id == id &&
+              net.routes.front().from == replacement &&
+              fpga::routeBindingStorage(net.routes.front()) == &sink.wires.back(),
+          "retry left the original binding beside the completed passthrough route");
+  require(sink.wires.front().empty() && !f.tile({7, 0}).cb.src_busy.nodes.testBit(220) &&
+              !f.tile({0, 0}).cb.dst_busy.nodes.testBit(620),
+          "replacement leaked the old takeoff or arrival");
+  f.auditAll();
+}
+// Check that reusing or extending a passthrough preserves the binding restored by a rejected move.
+// Called by moving_retarget_retirement_regression().
 
 void retargetedCompletionRetiresOldTask() {
   using routing_tests::SourceInputFixture;
@@ -159,8 +225,12 @@ void voidCompletionRetiresWithoutRoute() {
 } // namespace
 
 void moving_retarget_retirement_regression() {
+  rollbackRetargetsOriginalBinding(true);
+  rollbackRetargetsOriginalBinding(false);
   retargetedCompletionRetiresOldTask();
 }
+// Exercise source changes during both rollback and completion.
+// Called by the moving_retarget_retirement case in landing_preemption.cpp.
 
 void moving_void_retirement_regression() {
   voidCompletionRetiresWithoutRoute();

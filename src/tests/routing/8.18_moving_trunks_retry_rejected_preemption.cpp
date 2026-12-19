@@ -1,3 +1,4 @@
+#include "RouteMoving.h"
 #include "Mesh.h"
 #include "on_return.h"
 
@@ -11,7 +12,7 @@ namespace routing_engines
 {
 
 static void checkRejectedReplacement(bool same_placement, bool original_landing = false,
-                                     std::optional<int> placement_limit = std::nullopt)
+                                     std::optional<int> depth_limit = std::nullopt)
 {
     using namespace fpga;
     Mesh mesh;
@@ -108,8 +109,11 @@ static void checkRejectedReplacement(bool same_placement, bool original_landing 
 
     auto &router = mesh.router;
     router.route_preemption_enabled = true;
-    if (placement_limit)
-        router.route_suffix_depth_limit = *placement_limit;
+    auto &limit = pnr::route_detail::moving_depth_limit;
+    const auto saved_limit = limit;
+    const on_return restore_limit([&] { limit = saved_limit; });
+    if (depth_limit)
+        limit = *depth_limit;
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure parent;
     std::ostringstream profile;
@@ -131,6 +135,20 @@ static void checkRejectedReplacement(bool same_placement, bool original_landing 
         }};
         setenv("SCALEPNR_PROFILE_TASK_NET", task.net_name.c_str(), 1);
         complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
+    }
+    if (depth_limit == 1)
+    {
+        const auto trace = profile.str();
+        require(trace.contains("MOVING_DRIVER_SITE ") &&
+                    trace.find("MOVING_DRIVER_SITE ") == trace.rfind("MOVING_DRIVER_SITE "),
+                "a depth of one must allow exactly one driver placement");
+        require(!complete && driver.coord == old && load.coord == sink &&
+                    !router.routeTaskIsComplete(task) && router.pending_route_todo.empty(),
+                "a rejected driver placement retained work or tried a second site");
+        expectPath(mesh.route(first_task), first_path);
+        expectPath(mesh.route(second_task), second_path);
+        mesh.audit();
+        return;
     }
     require(complete, reason);
     require(driver.coord == second && load.coord == sink && router.routeTaskIsComplete(task),
@@ -180,7 +198,7 @@ static void checkRejectedReplacement(bool same_placement, bool original_landing 
     require(router.pending_route_todo.empty(), "a rejected preemption queued an owner");
     mesh.audit();
 }
-// Verify replacement refusal preserves the relocation allowance and all resulting leases.
+// Check that sibling driver sites consume separate placement steps and refusal preserves every lease.
 // Called by case818() with the next Takeoff available at the same or a different placement.
 // Each fixed-placement trace reports its share of the remaining search allowance.
 
@@ -190,8 +208,9 @@ void case818()
     checkRejectedReplacement(true);
     checkRejectedReplacement(false, true);
     checkRejectedReplacement(false, false, 1);
+    checkRejectedReplacement(false, false, 2);
 }
-// Retry a refused Takeoff at the same site, at a new site and with only one permitted move.
+// Verify that a second site requires a second placement step after a refused Takeoff.
 // Called by runRoutingEngineRegression() for 8.18_moving_trunks_retry_rejected_preemption.
 
 } // namespace routing_engines

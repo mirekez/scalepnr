@@ -217,7 +217,7 @@ int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga:
 }
 
 // Select a reverse DST by applying the live occupancy to its direct mask.
-// Called by TraceRouteBackward::next().
+// Called by TraceRouteBackward::fastSearch().
 int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &connected,
                const NodeMask &occupied)
@@ -335,7 +335,7 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
 }
 
 // Visit angle-ranked departures through free internal nodes.
-// Called by TraceRouteForward::next() and angle_priority.cpp.
+// Called by TraceRouteForward::fastSearch() and angle_priority.cpp.
 bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,
@@ -346,7 +346,7 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
 }
 
 // Visit exact routes to reverse DSTs ordered by their incoming directions.
-// Called by TraceRouteBackward::next(), with coverage in angle_priority.cpp.
+// Called by TraceRouteBackward::fastSearch(), with coverage in angle_priority.cpp.
 bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
@@ -388,7 +388,7 @@ bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destinat
 }
 
 // Keep resolved JUMPs within the root and hop bounds, plus the held endpoints when joining.
-// Called by TraceRouteForward::next(), TraceRouteBackward::next() and mayFeedTakeoffAnchor().
+// Called by TraceRouteForward::fastSearch(), TraceRouteBackward::fastSearch() and mayFeedTakeoffAnchor().
 bool RouteOvershoot::rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to,
                              fpga::Coord target) const
 {

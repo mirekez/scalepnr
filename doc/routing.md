@@ -201,8 +201,8 @@ starts. Basic is called Generic routing in the implementation.
 
 ## 2.4. Moving Trunks
 
-    **Engine: sink placement followed by angle-guided backward tracing and
-    recursive driver and input routing.** It reads and writes the DST deadend mask through `TraceRouteBackward`. The stage works on
+    **Moving Trunks uses forward sink tracing or backward driver tracing and
+    recursive routing of the affected connections.** It reads and writes the DST deadend mask through `TraceRouteBackward`. The stage works on
     unfinished trunks and must finish with zero unfinished trunks before Fanouts
     starts.
 
@@ -214,38 +214,28 @@ starts. Basic is called Generic routing in the implementation.
         finish other affected trunk outputs, including trunks without a binding.
         Untouched Fanout outputs start in Fanouts.
 
-### 2.4.2. Find a sink and trace back to the driver
+### 2.4.2. Trace from the fixed endpoint
 
-        Each pass allows up to 15 new sink placements and 15 new driver
-        placements. The `moving_placement_limit` counts distinct Tile and slot
-        pairs, so several placements can use the same CB. The route suffix
-        depth is independent of this limit.
-        Count a sink move as soon as the new site is installed, even if
-        the driver stays put and another connection fails. The original
-        site and rejected packing previews consume no placements. When
-        incident connections require moving neighboring cells, the recursive
-        pass starts with fresh placement counts in the same call.
+        For a sink move, start at the placed driver or its retained route and
+        trace forward toward the original sink. For a driver move, hold the
+        sink and trace backward from its input toward the original driver.
+        A candidate must be reached through the fabric. A nearby packing slot
+        alone is insufficient.
 
-        Check Landing at the old sink position. If there is no legal reverse
-        ingress there, check sink positions in square spiral order. Start at
-        the original sink unless a completed enclosing route holds the driver
-        more than five Tiles away. In that case center the spiral halfway
-        between the original sink and the driver. Bound the free and occupied
-        scans at each position so one remote pin cannot spend the entire
-        connection deadline. The short proof below still starts at the sink.
-        Move to the first position with a legal packing and Landing entry.
-        Resume that sink scan if the placed driver's chosen Landing needs a
-        preemption whose replacement proof fails.
+#### 2.4.2.1. Try placements inside the trace
 
-#### 2.4.2.1. Prove a nearby sink placement
+            At a reached Crossbar, fastSearch() uses localSearch() to check the
+            local path and invoke the packing callback. The callback retraces
+            the route with the proposed position fixed and reconnects the
+            affected inputs and outputs. A refusal returns to the same path
+            to try another slot or another JUMP. Success ends the search.
 
-            If the shallow reverse scan reaches its allowance without probing a
-            driver candidate, check nearby sink positions within five Tiles. Use
-            the placed driver's first Takeoff arrivals to prove the complete trunk
-            and check compatible Landing for the other packed inputs. Share up
-            to 10,000 states across the positions. Place a sink only after that
-            proof succeeds, then use the proved route. If the search finds no such
-            position, continue the driver trace from the original sink.
+            First hold neighboring cells fixed. If an incident connection
+            needs a neighbor to move, restore the original state and trace
+            once more with recursive moves enabled. Both passes share the
+            connection deadline. The existing fastSearch() and localSearch()
+            bounds control the path search. Each slot submitted for fixed
+            retracing counts toward the placement limit, even on the same Tile.
 
 #### 2.4.2.2. Follow incoming JUMPs
 
@@ -940,6 +930,16 @@ starts. Basic is called Generic routing in the implementation.
         The first replacement edge claims the retained origin DST before the old
         compact departure releases its lease.
 
+        When a cut leaves a downstream fanout attached to the displaced route,
+        reconnect the first surviving branch point after the cut. Keep the
+        remaining fragments and all dependent branches leased. For a branch
+        inside a Crossbar, retain the path from its incoming DST. Count the
+        retained path's Tile visits when checking each possible replacement.
+        A branch that depends on the missing connection cannot supply its own
+        replacement. Search from the intact prefix or an independent branch of
+        the same output. If no replacement works, reject the preemption without
+        changing the tree. Regression 3.17 covers both outcomes.
+
 ### 3.4.5. Deeper sibling replacements
 
         The replacement trace estimates the minimum remaining JUMPs from the
@@ -1051,18 +1051,32 @@ starts. Basic is called Generic routing in the implementation.
         A fixed or held group still gets only the initial scan allowances.
         If the proof fails, start the full driver search.
 
-### 3.4.13. Publishing, charging, and rolling back moves
+### 3.4.13. Moving depth and rollback
 
-        After a published sink fails to connect its incident
-        routes, the same request selects a different sink placement and continues
-        from that Landing with its remaining driver placement allowance.
-        Charge a driver move when the new placement and its trunk are installed.
-        A failed replacement proof restores the driver and leaves the rejected
-        site in the tried set. The search still spends its scan and proof budgets.
-        A published move counts even if a later input or output fails.
-        A driver rollback keeps exact refused routes for their slots while the sink
-        stays fixed. A failed fixed sink retrace restores the previous placement
-        and returns to the Forward arrival that reached the candidate.
+        A trace starts at its caller's placement depth. Each proposed driver
+        or sink slot consumes one step before fixed retracing. A rejection
+        restores the routes but keeps that step spent. Switching endpoints
+        on the same connection shares the count. At depth 15 only routing
+        between fixed endpoints remains available.
+
+        A child connection inherits the depth reached by its caller. Its
+        trials stay local to that child. If the first pass requires moving
+        neighbors, the second pass starts at the original inherited depth.
+
+        The enclosing move saves each affected route and placement before
+        its first change. A nested move protects its own entry state and that
+        of its parent. If reconnection fails, restore the original placements,
+        route bindings, fragments, Tile registrations and leases before trying
+        the next candidate. No unfinished connection goes to a queue.
+
+        Generated source passthroughs can survive a rejected placement. A
+        restored binding can therefore name the original output while the
+        next task names a passthrough. When replacing that output, use
+        `rtl::sameRouteSource()` for both unrouting and retargeting. Keep the
+        binding ID so the new path replaces the released path for that input.
+        A retry that reuses a passthrough can skip retargeting. If the exact
+        binding is missing at attachment, check upstream pins for one unfinished
+        binding of the same net, sink, sink port and route name. Reuse its ID.
 
 ### 3.4.14. Retained Fanout proofs
 
@@ -1675,17 +1689,14 @@ starts. Basic is called Generic routing in the implementation.
     uses the reached path's JUMP count and proves any Takeoff replacements before
     claiming their nodes.
 
-### 3.7.1. Recursive completion and placement allowance
+### 3.7.1. Recursive completion and rollback
 
-        Once the trigger route is installed, recursively finish the sink's other
-        inputs and affected outputs while the Forward frame is still active. On
-        rejection, truncate the private trigger suffix to its retained prefix and
-        keep successful child moves. Reacquire the temporary path against live
-        occupancy. If a child move now owns a path node, return to the last usable
-        frame and continue from there. A first JUMP kept by the trigger becomes a
-        source-connected start even when the move began without a routed tree.
-        The connection's allowance of reached placements is capped by the route
-        recursion limit.
+        Once the trigger route is installed, finish the sink's other inputs
+        and affected outputs while the forward trace is still active. A rejected
+        placement restores the original routes and cells, including children
+        moved during that attempt. Reacquire the speculative path and continue
+        at the next slot or JUMP if placement depth remains. The search's
+        state, stack and time limits remain in effect.
 
 ### 3.7.2. Placed prechecks and retained arrivals
 
@@ -1908,9 +1919,9 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.8.5. Incomplete placements and failed Takeoffs
 
-        If a driver placement left inputs or outputs disconnected, a later
-        forward trace to a new sink must finish those connections too. Keep
-        the driver's unfinished bindings when a sink attempt fails.
+        A rejected placement must restore the original incident connections
+        before the suspended trace continues. A successful placement must
+        finish all affected connections in the current call.
         When tracing backward to a candidate driver, check an occupied Takeoff
         before testing simultaneous Landing of the candidate's inputs.
         This avoids repeating that search for an exit already rejected by
@@ -2076,17 +2087,30 @@ starts. Basic is called Generic routing in the implementation.
         exact one-JUMP Takeoffs across the eligible entries.
         Both passes use the same occupied placement allowance.
 
-### 3.8.16. Current-site retries and sink repacking
+### 3.8.16. Current-site probes and rejected Landings
 
-        When a movable driver retries its current placement within seven Tiles
-        of overshoot, give each Landing entry up to 500 of the 2,000 states
-        available for that pass before trying relocation.
-        When a fixed sink is repacked on its original resource Tile, give the
-        placed driver up to 3,000 states within five Tiles of overshoot. Keep
-        the 2,000-state limit per Landing entry and reserve 1,000 states for
-        an eligible seven-Tile retry within the same placed-probe allowance.
-        If the narrow scan exhausts after rejecting a JUMP that fits within seven Tiles,
-        give its unused work to the full-depth wider proof after the short pass.
+        Probe an existing driver tree before moving its driver. If this
+        probe found no path, enabling child moves cannot change that result
+        at the restored placement. Repeat the probe only when it reached a
+        placement whose incident connections needed a neighbor to move.
+
+        For a remote input with a held sink, Moving Trunks and Moving
+        Fanouts can both try the current driver before relocating it.
+        When the first trace reaches the wider corridor, check the connection
+        backward and then forward using the remaining free search budget.
+        Stop at the first complete route.
+
+        When a held sink needs an input from a driver with a large routed
+        tree, try replacement Landings before replacing its Takeoff at the
+        current site. This leaves the existing exits available to siblings.
+
+        If a replacement proof fails at an occupied Landing and the sink can
+        move, trace forward from the original driver to a new sink position.
+        A failed input on a rolled-back driver site must not suppress this
+        forward trace while neighbors are held. Both directions consume the
+        same placement depth.
+        With a fixed sink, continue the active backward trace for other driver
+        positions. Keep the incumbent route leased until a replacement succeeds.
 
 ### 3.8.17. Direction switches and typed Landing
 
@@ -2590,7 +2614,7 @@ bounds and leases still apply on every probe.
 
 # 7. Connection deadline
 
-The outer routing request also has ten seconds of elapsed time for the entire
+The outer routing request also has twenty seconds of elapsed time for the entire
 connection. Nested searches, placement attempts, and routing displaced
 connections all consume that time. Expiration immediately raises a hard
 routing failure and records the active net and its enclosing request.
@@ -2687,7 +2711,7 @@ for future searches.
 
 ## 12.2. Connection and stage limits
 
-    The outer ordinary connection has ten seconds of wall time. Its placed search,
+    The outer ordinary connection has twenty seconds of wall time. Its placed search,
     Moving fallback, nested routing, and replacement proofs all use that same
     deadline. On expiration, routing reports both the outer connection and the
     connection active at the cutoff, then terminates the request.

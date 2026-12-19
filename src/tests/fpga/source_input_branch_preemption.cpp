@@ -194,8 +194,8 @@ void source_input_branch_preemption_regression(int mode) {
       failed_after_cut = true;
     }
     if(blocked) {
-      require(!done && failed_after_cut && router.route_stage_failed,
-          "disconnected CE branch did not stop the routing stage");
+      require(!done && !failed_after_cut && !router.route_stage_failed && !moved && !reason.empty(),
+          "a disconnected CE branch did not roll back the driver");
       require(router.route_stats.preempt_success == 0 &&
           fpga::isRouteComplete(receiver->wires[0]) &&
           std::none_of(router.pending_route_todo.begin(), router.pending_route_todo.end(),

@@ -1,5 +1,6 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "UnstartedInputs.h"
 
 #include <filesystem>
 
@@ -19,6 +20,7 @@ void case8133()
             router.moving_trunks_stage && !router.routeTaskIsComplete(task),
             "expected the unfinished Moving Trunk from 31337/O to 31341/I5");
 
+    const UnstartedInputs unstarted(router, *task.from, router.fanout_route_todo);
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, task, true);
     std::string reason;
@@ -36,9 +38,9 @@ void case8133()
     });
     // Find the shared driver whose input could not connect at the first four sites.
     // Called by case8133() on the driver inputs after the outer move returns.
-    require(shared != inputs.end() && router.routeTaskIsComplete(*shared),
+    require(shared != inputs.end() && (router.routeTaskIsComplete(*shared) || unstarted.unchanged(*shared)),
             "Moving left 12610/Q to 31337/I1 disconnected");
 }
-// Finish both moved endpoints and the driver input that rejected earlier sites.
+// Require the shared input on a moved driver and preserve its original request at a fixed driver.
 // Called by runRoutingEngineRegression() for 8.133_moving_finishes_last_driver_placement.
 } // namespace routing_engines

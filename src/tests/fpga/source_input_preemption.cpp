@@ -60,18 +60,18 @@ void source_input_preemption_regression(int mode) {
     }
     f.auditAll();
     if (mode == 2) {
-      require(!done && moved && router.route_stage_failed && !failure.empty(),
-          "Moving did not stop when it could not repair the relocated CE");
+      require(!done && !moved && !router.route_stage_failed && failure.empty() && !reason.empty(),
+          "Moving did not roll back the disconnected CE placement");
       require(std::none_of(router.pending_route_todo.begin(), router.pending_route_todo.end(),
           [&](const auto &task){return task.net==f.enable || task.net==victim;}),
           "Moving deferred the failed input or its transit owner to a later pass");
       const auto &binding = victim->routes[id];
       require(binding.owner && binding.route_index < binding.owner->wires.size(),
-          "hard routing failure lost the cut binding");
+          "driver rollback lost the cut binding");
       const auto &retained = binding.owner->wires[binding.route_index];
       require(retained.size() >= 2 && retained.front().from == fpga::Coord{4,2} &&
           f.tile({4,2}).cb.src_busy.nodes.testBit(1500),
-          "hard routing failure released the cut binding's Takeoff");
+          "driver rollback released the cut binding's Takeoff");
       return;
     }
     require(done,"Moving Trunks rejected the only legal bank: CE needs eligible transit preemption: "+reason);

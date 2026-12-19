@@ -6,10 +6,9 @@
 
 namespace rtl {
 
-// Generated source helpers alias the upstream driver; resolve the same identity
-// for scheduling, shared leases and repair without inspecting routing names.
-inline std::pair<const Inst*, std::string> routeSourceEndpoint(
-    const Inst* inst, std::string port)
+template <typename Stop>
+inline std::pair<const Inst*, std::string> walkRouteSource(
+    const Inst* inst, std::string port, Stop stop)
 {
     // Cell attributes use a non-transparent string map. Construct its fixed
     // lookup key once, rather than allocating 21 bytes on every comparison.
@@ -31,9 +30,21 @@ inline std::pair<const Inst*, std::string> routeSourceEndpoint(
             driver->inst_ref.peer == current) break;
         current = driver->inst_ref.peer;
         port = driver->port_ref->makeName();
+        if (stop(current, port)) break;
     }
     return {current, std::move(port)};
 }
+// Visit the upstream pins of generated source helpers, stopping at a requested pin.
+// Called by routeSourceEndpoint() and attachNetRoute().
+// Each input connection identifies the next instance and port in the chain.
+
+inline std::pair<const Inst*, std::string> routeSourceEndpoint(
+    const Inst* inst, std::string port)
+{
+    return walkRouteSource(inst, std::move(port), [](const Inst*, const std::string&) { return false; });
+}
+// Resolve the original driver through the entire generated source chain.
+// Called by sameRouteSource(), sourceRouteKey(), sinkMoving(), Moving protection and diagnostics.
 
 // Equal names or designators are insufficient: require the same resolved pin.
 inline bool sameRouteSource(const Inst* left, const std::string& left_port,

@@ -1,5 +1,6 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "UnstartedInputs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -23,6 +24,7 @@ void case8111()
     });
     require(sibling != checkpoint.insts.end(), "missing sibling 31170");
 
+    const UnstartedInputs unstarted(router, **sibling, router.route_todo);
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;
@@ -36,11 +38,12 @@ void case8111()
         for (const auto *pin : {"I0", "I1", "I2", "I3"})
             require(std::ranges::any_of(inputs, [&](const Task &input)
             {
-                return input.to == sink && input.to_port == pin && router.routeTaskIsComplete(input);
-            }), "missing completed input " + sink->makeName(FULL_NAME_LIMIT) + "/" + pin);
+                return input.to == sink && input.to_port == pin &&
+                       (router.routeTaskIsComplete(input) || unstarted.unchanged(input));
+            }), "lost or unfinished input " + sink->makeName(FULL_NAME_LIMIT) + "/" + pin);
     }
 }
-// Complete the second chunk's Moving Trunk and the two cells' active inputs within the connection deadline.
+// Finish the moved cell and preserve the fixed sibling's active input and unstarted Trunks.
 // Called by runRoutingEngineRegression() for 8.111_moving_checks_constrained_input_landings_first.
 // Each input has an independent binding and must reach the current placement of the correct cell.
 } // namespace routing_engines

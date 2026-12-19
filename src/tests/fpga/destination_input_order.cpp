@@ -133,14 +133,15 @@ void run(int mode) {
  if(!open) {
   require(!done && !r.route_stage_failed && reason.starts_with("recursive input "),
           "closed local input did not reject the current move: "+reason);
-  require(parent_failure.published_move && parent_failure.task && parent_failure.task->to == receiver &&
+  require(!parent_failure.published_move && parent_failure.task && parent_failure.task->to == receiver &&
               (parent_failure.task->net == wi || parent_failure.task->net == ti),
           "enclosing move did not retain a failed receiver input");
   const auto inputs = r.movingInputTasks(*receiver);
-  require(std::any_of(inputs.begin(), inputs.end(), [&](const auto &input)
-                     { return input.net == ti && input.to_port == "I5" &&
-                              !r.routeTaskIsComplete(input); }),
-          "closed local input was reported complete");
+  require(receiver->tile.peer == &f.tile(original), "failed move retained the rejected site");
+  for (auto *net : {wi, ti})
+    require(std::ranges::any_of(inputs, [&](const auto &input) {
+      return input.net == net && r.routeTaskIsComplete(input);
+    }), "failed move did not restore an original input");
   f.auditAll();
   return;
  }

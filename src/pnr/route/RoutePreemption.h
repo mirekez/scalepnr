@@ -472,7 +472,7 @@ struct ProvenRoutePrefix
 };
 
 // Invalidate affected sink routes after an endpoint moves, respecting the supplied exclusions.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // with calls in moving_incident_retry.cpp and moving_test.cpp.
 bool invalidateMovedSinkRoutes(
     const std::vector<NetRouteRef> &routes,

@@ -25,7 +25,7 @@ class ObserveStencilMoving final : public std::streambuf
 public:
     ObserveStencilMoving(const Mesh &mesh, const rtl::Inst &driver,
                          const Task &nested_trigger, const Task &held_input, bool reproduce_timeout)
-        : router(mesh.router), driver(driver), previous_site(driver.coord),
+        : router(mesh.router), driver(driver), original_site(driver.coord), previous_site(driver.coord),
           trigger_field(std::format("route=\"{}\"", nested_trigger.net_name)),
           net_field(std::format("net=\"{}\"", nested_trigger.net_name)),
           held_rejection(std::format("CONNECTION_REJECT reason=no_available_terminal net=\"{}\"", held_input.net_name)),
@@ -63,7 +63,9 @@ private:
                 ++trace;
             if (line.starts_with("TASK_TIME_END "))
             {
-                if (driver.coord != previous_site)
+                if (driver.coord == original_site)
+                    previous_site = original_site;
+                else if (driver.coord != previous_site)
                 {
                     ++moves;
                     previous_site = driver.coord;
@@ -90,7 +92,7 @@ private:
         }
         line.clear();
     }
-    // Count driver sites and let the real connection deadline elapse after three identical rejections.
+    // Count new driver sites, excluding a return to the original site during rollback.
     // Called by xsputn() and overflow() for each fragment of the Moving trace.
 
     std::streamsize xsputn(const char *data, std::streamsize size) override
@@ -119,6 +121,7 @@ private:
 
     const pnr::RouteDesign &router;
     const rtl::Inst &driver;
+    const Coord original_site;
     Coord previous_site;
     const std::string trigger_field;
     const std::string net_field;
@@ -130,9 +133,9 @@ private:
     std::streambuf *const output;
 };
 
-// Exercise a nested move with a bounded number of destination placements.
-// Called by case896() for the accepted, retried and one-placement cases.
-void routeStencilHeldInput(bool reject_first_position, int placement_limit)
+// Exercise a nested move with limited depth for retries at the last driver.
+// Called by case896() for the accepted, retried and depth-limited cases.
+void routeStencilHeldInput(bool reject_first_position, int depth_limit)
 {
     Mesh mesh;
     constexpr Coord source_site{0, 3}, old_held_site{9, 3}, new_held_site{5, 3};
@@ -239,22 +242,35 @@ void routeStencilHeldInput(bool reject_first_position, int placement_limit)
             unsetenv(profile);
     });
     require(setenv(profile, nested_trigger.net_name.c_str(), 1) == 0, "failed to set the task timing filter");
-    const size_t saved_limit = pnr::route_detail::moving_placement_limit;
-    const on_return restore_limit([&] { pnr::route_detail::moving_placement_limit = saved_limit; });
-    pnr::route_detail::moving_placement_limit = placement_limit;
+    const size_t saved_limit = pnr::route_detail::moving_depth_limit;
+    const on_return restore_limit([&] { pnr::route_detail::moving_depth_limit = saved_limit; });
+    pnr::route_detail::moving_depth_limit = depth_limit;
     ObserveStencilMoving observe(mesh, nested, nested_trigger, held_input, !reject_first_position);
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;
     const bool complete = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason,
                                                       false, nullptr, &failure);
-    if (placement_limit == 1)
+    if (depth_limit <= 4)
     {
-        require(!complete && observe.moves == 1, "Moving exceeded the one-site allowance");
+        require(!complete && observe.moves == (depth_limit == 4 ? 1u : 0u), "Moving exceeded the placement depth limit");
+        const bool blocked_sink = depth_limit == 2;
+        const auto &blocked = blocked_sink ? first_fanout : nested_trigger;
         require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
         {
-            return decision.contains(nested_trigger.net_name) &&
-                   decision.contains("exhausted its driver placement attempts");
-        }), "the backward trace did not report its exhausted driver placement allowance");
+            return decision.contains(blocked.net_name) && decision.contains(blocked_sink
+                ? "sink move reached the placement depth limit"
+                : "driver move reached the placement depth limit");
+        }), "the expected endpoint did not report its placement limit");
+        require(held.coord == old_held_site && first.coord == old_first_site &&
+                fanout.coord == old_fanout_site && nested.coord == old_nested_site,
+                "a rejected recursive placement left a cell at a trial site");
+        expectPath(mesh.route(first_input), old_first);
+        expectPath(mesh.route(first_fanout), old_fanout);
+        expectPath(mesh.route(held_input), old_held_input);
+        expectPath(mesh.route(nested_trigger), old_nested_trigger);
+        if (guard_input)
+            expectPath(mesh.route(*guard_input), old_guard);
+        require(!router.routeTaskIsComplete(trigger), "a rejected placement retained the trigger");
         mesh.audit();
         return;
     }
@@ -297,9 +313,11 @@ void case896()
 {
     routeStencilHeldInput(false, 5);
     routeStencilHeldInput(true, 5);
-    routeStencilHeldInput(true, 1);
+    routeStencilHeldInput(true, 4);
+    routeStencilHeldInput(true, 3);
+    routeStencilHeldInput(true, 2);
 }
-// Verify the Stencil Mesh Landing handoff and backtracking within a live backward trace.
+// Check inherited depth at both endpoints and charge a retry at the deepest driver.
 // Called by runRoutingEngineRegression() for 8.96_moving_finishes_stencil_held_input.
 
 } // namespace routing_engines

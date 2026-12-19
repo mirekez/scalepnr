@@ -63,7 +63,8 @@ void case8101()
     const on_return restore([&] { RouteTaskObserver::current = old; });
     startMovingStageTimers(router);
     std::string reason;
-    const bool completed = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
+    const bool completed = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason, false, nullptr,
+        nullptr, nullptr, std::pair{trigger.to->coord, trigger.to->pos}, /*allow_child_moves=*/true);
     require(completed && !router.routeStageSearchCancelled(), "Moving failed to reconnect 28686: " + reason);
     require(driver && driver->makeName(FULL_NAME_LIMIT).ends_with("$28672"),
             "the captured move must reconnect 28672/O to 28686/I0");

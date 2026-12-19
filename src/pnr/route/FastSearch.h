@@ -59,7 +59,7 @@ struct BackwardDstCursor
     bool initialized = false;
 
     // Discard the cursor for the previous reverse SRC or bridge.
-    // Called by TraceRouteBackward::next().
+    // Called by TraceRouteBackward::fastSearch().
     void reset()
     {
         bucket = nullptr;
@@ -94,7 +94,7 @@ int fastSearch(const fpga::CBType &type, fpga::Coord angle,
 int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &allowed);
 // Select a reverse DST by applying the live occupancy to its direct mask.
-// Called by TraceRouteBackward::next().
+// Called by TraceRouteBackward::fastSearch().
 int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &connected,
                const NodeMask &occupied);
@@ -103,7 +103,7 @@ int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga:
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle);
 // Rank departures by angle and visit each eligible in-Tile path to a departure.
-// Called by TraceRouteForward::next() and angle_priority.cpp.
+// Called by TraceRouteForward::fastSearch() and angle_priority.cpp.
 bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 fpga::CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints,
@@ -122,7 +122,7 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle, fpga::CBNodeNameTyp
                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit);
 
 // Rank reverse predecessors by angle and walk their free LOCAL and JOINT chains.
-// Called by TraceRouteBackward::next(), with coverage in angle_priority.cpp.
+// Called by TraceRouteBackward::fastSearch(), with coverage in angle_priority.cpp.
 bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, fpga::Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,

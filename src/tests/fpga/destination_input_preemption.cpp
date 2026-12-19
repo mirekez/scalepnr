@@ -182,12 +182,12 @@ void destination_input_preemption_regression(int mode) {
   auto& r=f.tech.route;r.moving_stage=r.complete_routes_only=r.preserve_routes=true;
   r.route_preemption_enabled=true;
   r.iteration_limit=r.route_suffix_depth_limit=r.route_recursion_budget=200;
-  // Both component cases expose 13 Tiles with eight slots each before the only valid input.
-  auto &placement_limit = pnr::route_detail::moving_placement_limit;
-  const auto saved_limit = placement_limit;
-  const on_return restore_limit([&] { placement_limit = saved_limit; });
+  // The component cases enumerate 13 Tiles with eight slots each. Retain their explicit test depth.
+  auto &placement_depth = pnr::route_detail::moving_depth_limit;
+  const auto saved_depth = placement_depth;
+  const on_return restore_depth([&] { placement_depth = saved_depth; });
   if (repeated)
-    placement_limit = 200;
+    placement_depth = r.route_recursion_budget;
   r.indexSourceRoute(other,tight,"O");r.indexSourceRoute(trigger,reg,"Q");
   pnr::RouteDesign::RouteTask task{reg,sink,trigger,"Q","I1",ti.makeNetName()};
   task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
@@ -215,10 +215,11 @@ void destination_input_preemption_regression(int mode) {
   if(disconnected) {
     require(!moved && !r.route_stage_failed && reason.starts_with("recursive input "),
             "disconnected recursive input did not reject the current move: "+reason);
-    require(parent_failure.published_move && parent_failure.task &&
+    require(!parent_failure.published_move && parent_failure.task &&
                 parent_failure.task->net == other && parent_failure.task->to == sink,
             "enclosing move did not retain the failed independent input");
-    require(!complete(*other,sink),"disconnected input acquired a complete route");
+    require(sink->tile.peer == &f.tile(old) && complete(*other,sink) && complete(*onward,out),
+            "the rejected placement lost the original input, output or packing slot");
     require(r.route_stats.preempt_success == 0 && complete(*victim,vs),
             "Takeoff cut the transit owner without a path from its anchor to the input LOCAL");
     f.auditAll();return;

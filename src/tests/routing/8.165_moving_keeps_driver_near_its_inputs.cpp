@@ -1,5 +1,6 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "UnstartedInputs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -27,6 +28,7 @@ void case8165()
     require(sibling != checkpoint.insts.end() && (*sibling)->coord == Coord{33, 98}, "missing the other sink 31350");
     const auto slot = (*sibling)->pos;
 
+    const UnstartedInputs unstarted(router, *trigger.from, router.fanout_route_todo);
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;
@@ -36,13 +38,15 @@ void case8165()
     const auto inputs = router.movingInputTasks(*trigger.from, trigger.net);
     require(inputs.size() == 6, "expected six inputs on 31356");
     for (const auto &input : inputs)
-        require(router.routeTaskIsComplete(input), "unfinished input on 31356/" + input.to_port);
+        require(router.routeTaskIsComplete(input) ||
+                    (input.to_port != "I4" && unstarted.unchanged(input)),
+                "lost or unfinished input on 31356/" + input.to_port);
     require((*sibling)->coord == Coord{33, 98} && (*sibling)->pos == slot, "Moving displaced 31350");
     const auto branches = router.movingInputTasks(**sibling);
     const auto branch = std::ranges::find(branches, "I1", &Task::to_port);
     require(branch != branches.end() && router.routeTaskIsComplete(*branch), "lost the route to 31350/I1");
 }
-// Verify Moving can restore all driver inputs without displacing a distant sibling.
+// Check both reconnected inputs and preserve any unstarted Fanouts at an unchanged driver.
 // Called by runRoutingEngineRegression() for 8.165_moving_keeps_driver_near_its_inputs.
 // The six physical input bindings need separate completion checks after nested moves.
 } // namespace routing_engines

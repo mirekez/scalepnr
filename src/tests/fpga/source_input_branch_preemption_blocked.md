@@ -15,7 +15,7 @@ Reachability must include the moved register's real input LOCAL.
 ## Checks
 
 - Attempt the move through the production Moving Trunks entry.
-- Require explicit stage failure after the requesting route was cut.
+- Require rollback with a reason and no stage failure.
 - Reject the incomplete CE connection.
 - Require zero successful foreign cuts.
 - Keep the transit owner complete.
@@ -26,5 +26,5 @@ Reachability must include the moved register's real input LOCAL.
 
 ## History
 
-Adjusted the disconnected case to inspect the blocking failure. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
+Adjusted the disconnected case to inspect the blocking failure. The closed case now checks that the driver returns to its original slot.
 Run `ctest --test-dir build-release -R '^fpga.source_input_branch_preemption_blocked$'`.

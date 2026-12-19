@@ -82,12 +82,12 @@ static void checkDisplacedOutput(bool retained_trunk)
     }
     else
     {
-        require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+        require(std::ranges::none_of(router.failure_decisions, [&](const auto &decision)
         {
             return decision.contains("SCAN phase=new_trigger_prefix" + trigger_label) &&
                    decision.contains("success=true");
-        }), "the trigger did not continue from its newly retained Takeoff");
-        // Find the completed Forward search from the trigger's first committed JUMP.
+        }), "the rejected trial became a new committed route prefix");
+        // A failed placement cannot become a new starting branch.
         // Called by any_of() when the initial driver had no route tree.
     }
     require(!mesh.tile(rejected).isPinNodeLeased(input_local) &&
@@ -100,7 +100,7 @@ static void checkDisplacedOutput(bool retained_trunk)
     mesh.audit();
 }
 // Reject a reached sink whose displaced output has no route, then finish from the live trigger tree.
-// Called by case724() with a preexisting trunk and with a newly retained first JUMP.
+// Called by case724() with a preexisting trunk and without a preexisting trunk.
 
 void case724()
 {

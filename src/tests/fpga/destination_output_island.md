@@ -13,13 +13,12 @@ In the second variant, a nearby compatible site has a free output bridge.
 Keep its resource Tile and Crossbar mapping explicit.
 
 ## Checks
-
 - The trigger reaches its input after the cluster and its output are connected.
-- The generated output endpoint stays with its driver at the new placement.
+- The generated output endpoint stays with its driver after success or rollback.
 - The output load stays at its old placement after all sink candidates fail.
-- The closed output releases its saved route and Landing lease.
+- The closed case restores the complete output route and its Landing lease.
 - Exhausted parent positions release the private trigger Landing and keep the trunk.
-- The hard failure identifies the unresolved output and its sink search.
+- Rejection leaves the original driver placement and its output connected.
 - Add a reachable site and require sink Moving to complete the output there.
 - In both variants the output stays out of the queue.
 
@@ -27,6 +26,5 @@ Returning success would leave an incident output disconnected after Moving.
 The final audit checks all physical leases and registered owners.
 
 ## History
-
 Check the exact bypass whether it is recorded as typed or compact fragments.
 The closed case now checks exhaustion of the parent placements as well.

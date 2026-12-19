@@ -61,6 +61,15 @@ static void checkShortPlacedArrival()
 // Check that a held input finds the short route to its existing driver within one bounded pass.
 // Called by case871() with a three-JUMP route.
 
+static bool completedRemoteDriverProof(const std::string &event)
+{
+    return event.contains("success=true") &&
+           (event.contains("phase=held_input_free_route ") ||
+            event.contains("phase=source_wider_held_arrivals "));
+}
+// Accept either fixed-driver search that proves the wider route before relocation.
+// Called by checkLongerPlacedArrival() and checkRemoteLongerSuffix().
+
 static void checkLongerPlacedArrival(bool remote)
 {
     using namespace fpga;
@@ -92,9 +101,8 @@ static void checkLongerPlacedArrival(bool remote)
     require(active.finish(connected), reason);
     require(std::ranges::any_of(router.failure_decisions, [remote](const auto &event)
     {
-        return event.contains(remote ? "phase=source_wider_held_arrivals" :
-                                      "phase=source_ordinary_held_arrivals") &&
-               event.contains("success=true");
+        return remote ? completedRemoteDriverProof(event) :
+            event.contains("phase=source_ordinary_held_arrivals ") && event.contains("success=true");
     }), "the held input skipped its longer fixed-driver arrival proof");
     require(request.from->coord == driver && request.to->coord == sink,
             "the longer placed proof moved an endpoint");
@@ -127,10 +135,8 @@ static void checkRemoteLongerSuffix()
     const bool connected = router.routeWithDriverMoving(request, nullptr, &reason, nullptr, nullptr,
                                                        nullptr, &failure);
     require(active.finish(connected), reason);
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-    {
-        return event.contains("phase=source_wider_held_arrivals") && event.contains("success=true");
-    }), "the wider held-input proof stopped before the twelve-JUMP suffix");
+    require(std::ranges::any_of(router.failure_decisions, completedRemoteDriverProof),
+            "the wider held-input proof stopped before the twelve-JUMP suffix");
     require(request.from->coord == driver && request.to->coord == sink,
             "the wider held-input proof moved an endpoint");
     expectPath(mesh.route(request), expected);

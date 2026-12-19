@@ -1,5 +1,6 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "UnstartedInputs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -37,6 +38,7 @@ void case8168()
     require(branch.from == trigger.from && router.routeTaskIsComplete(branch), "expected a branch to 31400/I2");
     require(feedback.from == trigger.to && !router.routeTaskIsComplete(feedback), "expected unfinished 13619/D");
 
+    const UnstartedInputs unstarted(router, *trigger.to, router.fanout_route_todo);
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;
@@ -52,9 +54,10 @@ void case8168()
     const auto inputs = router.movingInputTasks(*trigger.to);
     require(inputs.size() == 5, "expected five inputs on 31398");
     for (const auto &task : inputs)
-        require(router.routeTaskIsComplete(task), "unfinished input of 31398 on " + task.to_port);
+        require(router.routeTaskIsComplete(task) || unstarted.unchanged(task),
+                "lost or unfinished input of 31398 on " + task.to_port);
 }
-// Finish both directions of the feedback pair and preserve the existing output branch.
+// Finish the feedback pair and preserve its branch and any unstarted inputs at the fixed sink.
 // Called by runRoutingEngineRegression() for 8.168_moving_reconnects_blocked_feedback_input.
 // The controls, data and branch use independent bindings and can fail separately.
 } // namespace routing_engines

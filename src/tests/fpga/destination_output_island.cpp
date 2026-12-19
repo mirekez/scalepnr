@@ -215,8 +215,8 @@ static void checkDestinationOutputIsland(int mode) {
   }
   require(router.routeTaskIsComplete(task) == open,
       "the trigger's completion disagrees with the parent placement result");
-  require(router.routeTaskIsComplete(output_task) == open,
-      "blocking output repair confused a disconnected island with its open bridge");
+  require(router.routeTaskIsComplete(output_task),
+      "failed move did not restore the output or successful move left it disconnected");
   require(std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
         return next.net == signal && next.from == endpoint && next.to == sink;
       }), "Moving duplicated the output in its list of affected tasks");
@@ -229,17 +229,16 @@ static void checkDestinationOutputIsland(int mode) {
       require(!f.tile(load_cb).isPinNodeLeased(87), "Moving retained the old Landing lease");
   } else {
     const auto &binding = signal->routes.at(0);
-    require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
-            !f.tile(load_cb).isPinNodeLeased(87),
-        "closed output island retained a route or its Landing");
+    require(binding.owner && fpga::isRouteComplete(binding.owner->wires.at(binding.route_index)) &&
+            f.tile(load_cb).isPinNodeLeased(87) && moving->tile.peer == &f.tile(old),
+        "closed output island lost the original route or its Landing");
     require(!f.tile(cb).isPinNodeLeased(89) &&
             std::ranges::any_of(trigger->routes, [&](auto &branch) {
               const auto *route = fpga::routeBindingStorage(branch);
               return branch.to == sibling && route && fpga::isRouteComplete(*route);
             }), "exhausted parent retries must release the trigger's Landing and keep its trunk");
-    require(!moved && router.route_stage_failed &&
-            failure.starts_with("routing failed: recursive output") &&
-            failure.contains(output_task.net_name) && failure.contains("no candidate"),
+    require(!moved && !router.route_stage_failed && failure.empty() &&
+            reason.starts_with("recursive output") && reason.contains(output_task.net_name),
         "Moving did not report the isolated output after exhausting sink placements");
     require(router.pending_route_todo.empty(),
         "Moving requeued the exhausted output");
@@ -263,8 +262,8 @@ static void checkDestinationOutputIsland(int mode) {
     require(router.routeTaskIsComplete(task) && router.routeTaskIsComplete(output_task),
             "transit replacement disturbed the completed input or output");
   }
-  require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
-  require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,
+  require(moving->tile.peer==&f.tile(open ? candidate : old),"unexpected selected placement");
+  require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==(open ? 129 : 137),
       "generated endpoint was not rehomed/restored with its driver");
   require(sink->tile.peer==&f.tile(move_load ? alternate_load : load),
       "the affected output did not select the expected sink placement");

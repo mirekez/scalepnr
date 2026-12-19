@@ -21,7 +21,7 @@ static void checkProductionOvershoot(int distance, bool reachable)
         return true;
     }};
     // Accept only the dedicated sink arrival at the end of the six JUMPs.
-    // Called from TraceRouteForward::next().
+    // Called from TraceRouteForward::fastSearch().
     Tile *mapped[] = {&mesh.tile(sink)};
     endpoint.terminal_tiles = mapped;
     pnr::TraceRouteForward trace;

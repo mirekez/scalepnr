@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "RouteFork.h"
 
 namespace routing_engines
 {
@@ -168,8 +169,112 @@ static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
 // Called by case317().
 // The decoy uses distinct JUMP lanes, each with a separate physical destination.
 
+static void checkDownstreamFork(bool connected)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord source{1,4}, upstream{2,4}, departure{3,4}, contested{4,4}, first{5,4};
+    constexpr Coord later{6,4}, load{7,4}, other{2,2}, sibling_end{3,2}, request_end{4,6};
+    constexpr Coord child{6,6}, child_end{7,6}, other_end{6,2};
+    auto request = connection(mesh, departure, request_end);
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(load, "sink", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", sink, "I0", "tree");
+    auto owner = mesh.task(net, driver, sink);
+    const auto branch = [&](Coord at, const char *name)
+    {
+        auto &cell = mesh.cell(at, name, {{"I0", false}});
+        mesh.net(driver, "O", cell, "I0", "tree");
+        return mesh.task(net, driver, cell);
+    };
+    // Create another sink of the displaced driver.
+    // Called by checkDownstreamFork() for each dependent branch and the independent sibling.
+    auto early = branch(child_end, "early");
+    auto late = branch(other_end, "late");
+    auto sibling = branch(sibling_end, "sibling");
+    Route original{mesh.pin(source, output_local, true),
+                   mesh.jump(source, upstream, output_local, anchor_node, 0, true),
+                   mesh.jump(upstream, departure, anchor_node),
+                   mesh.jump(departure, contested, anchor_node),
+                   mesh.jump(contested, first, anchor_node),
+                   mesh.jump(first, later, anchor_node),
+                   mesh.jump(later, load, anchor_node)};
+    mesh.ground(original, load, anchor_node);
+    Route requested{mesh.pin(departure, output_local, true),
+                    mesh.jump(departure, contested, output_local, anchor_node, 0, true),
+                    mesh.jump(contested, request_end, anchor_node)};
+    mesh.ground(requested, request_end, anchor_node);
+    Route upstream_branch{mesh.jump(upstream, other, anchor_node), mesh.jump(other, sibling_end, anchor_node)};
+    Route early_branch{mesh.jump(first, child, anchor_node), mesh.jump(child, child_end, anchor_node)};
+    Route late_branch{mesh.jump(later, other_end, anchor_node)};
+    mesh.ground(upstream_branch, sibling_end, anchor_node);
+    mesh.ground(early_branch, child_end, anchor_node);
+    mesh.ground(late_branch, other_end, anchor_node);
+    // A shortcut to the owner pin would disconnect both children. The early child
+    // itself has a return path that would create a cycle if used as an origin.
+    mesh.jump(departure, load, anchor_node, 75);
+    mesh.arc(load, CB_NODE_DST, 75, CB_NODE_LOCAL, input_local);
+    mesh.jump(child, contested, anchor_node, 76);
+    mesh.arc(contested, CB_NODE_DST, 76, CB_NODE_SRC, original[4].jump);
+    Route bypass{original[0], original[1], upstream_branch.front()};
+    if (connected)
+    {
+        bypass.push_back(mesh.jump(other, contested, anchor_node, 77));
+        mesh.arc(contested, CB_NODE_DST, 77, CB_NODE_SRC, original[4].jump);
+        bypass.push_back(original[4]);
+        bypass.back().local = 77;
+    }
+    mesh.finalize();
+    mesh.store(owner, original);
+    const auto store_branch = [&](const Task &task, Route path, size_t parent)
+    {
+        path.front().pos = ROUTE_POS_FORK;
+        path.front().owns_dst = false;
+        require(pnr::commitPreparedRoute(path), "could not install the test branch");
+        fillTilePinEndpoint(path.back(), *task.to, "I0", TILE_PIN_INPUT);
+        path.insert(path.begin(), forkAfter(original[parent]));
+        task.to->wires.push_back(std::move(path));
+        auto index = attachNetRoute(net, *task.to, 0, &driver, task.to, "O", "I0", task.net_name);
+        registerNetRouteTiles(net, task.to->wires.front(), index);
+    };
+    // Install one separately owned branch at its exact parent arrival.
+    // Called by checkDownstreamFork() before preemption.
+    store_branch(late, late_branch, 5);
+    store_branch(early, early_branch, 4);
+    store_branch(sibling, upstream_branch, 1);
+    mesh.audit();
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    const std::vector<RouteCutNode> cuts{{departure, CB_NODE_SRC, original[3].jump},
+                                         {contested, CB_NODE_DST, anchor_node}};
+    const bool proved = router.replacePreemptedRoutes(request, cuts, requested);
+    require(proved == connected, connected ? "missed the sibling path to the first downstream fork"
+                                          : "a disconnected child supplied its own source");
+    if (connected)
+        mesh.store(request, requested);
+    Route expected = connected ? bypass : Route(original.begin(), original.begin() + 5);
+    auto expected_child = expected;
+    expected_child.insert(expected_child.end(), early_branch.begin(), early_branch.end());
+    expectPath(mesh.route(early), expected_child);
+    expected.push_back(original[5]);
+    auto expected_late = expected;
+    expected_late.insert(expected_late.end(), late_branch.begin(), late_branch.end());
+    expectPath(mesh.route(late), expected_late);
+    expected.insert(expected.end(), original.begin() + 6, original.end());
+    expectPath(mesh.route(owner), expected);
+    require(mesh.route(owner)[mesh.route(owner).size() - (original.size() - 5)].type == Wire::WIRE_CROSSBAR,
+            "preemption rebuilt the intact tail");
+    require(router.pending_route_todo.empty(), "preemption deferred an affected branch");
+    mesh.audit();
+}
+// Check that preemption reconnects the first downstream fork without using a detached child.
+// Called by case317() with and without the sibling detour.
+
 void case317()
 {
+    checkDownstreamFork(false);
+    checkDownstreamFork(true);
     checkSurvivingSibling(false);
     checkSurvivingSibling(true);
     checkSurvivingSibling(false, true);
@@ -179,7 +284,7 @@ void case317()
             "six siblings spent " + std::to_string(six_siblings) + " states after one spent " +
                 std::to_string(one_sibling));
 }
-// Check sibling replacements at both widths and bound work on an unreachable wider origin.
+// Check downstream fork preservation, sibling replacements and work on an unreachable origin.
 // Called by runRoutingEngineRegression() for 3.17_replacement_uses_surviving_sibling.
 
 } // namespace routing_engines

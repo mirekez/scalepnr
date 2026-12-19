@@ -1,5 +1,6 @@
 #include "RouteFork.h"
 #include "MovedSourceTrunks.h"
+#include "MovingRollback.h"
 #include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "RoutePreemption.h"
@@ -755,6 +756,7 @@ static void transferSurvivingPrefix(
 
     auto promote_from_net = [&](rtl::Net &candidate_net)
     {
+        pnr::MovingRollback::changing(&candidate_net);
         for (size_t sibling_index = 0;
              sibling_index < candidate_net.routes.size(); ++sibling_index)
         {
@@ -1185,6 +1187,32 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
     // Resolve the complete endpoint identity through the net's stable index.
     rtl::NetRouteLookup lookup =
         net.findRouteBinding(from, to, from_port, to_port, route_name);
+    if (!lookup.count && !net.routes.empty())
+    {
+        // A retry can reuse a passthrough without inserting another one.
+        // Look up the restored binding by each upstream pin, keeping the
+        // exact net, sink, sink port and branch name throughout.
+        rtl::walkRouteSource(from, from_port, [&](const rtl::Inst *upstream, const std::string &port)
+        {
+            const auto candidate = net.findRouteBinding(upstream, to, port, to_port, route_name);
+            if (!candidate.count)
+                return false;
+            if (candidate.count != 1)
+                return true;
+            auto &restored = net.routes[candidate.index];
+            const auto *path = routeBindingStorage(restored);
+            if (path && isRouteComplete(*path))
+                return true;
+            restored.from = from;
+            restored.from_port = from_port;
+            net.invalidateRouteLookup();
+            lookup = candidate;
+            ++route_mutation_revision;
+            return true;
+        });
+        // Reuse a unique unfinished binding without touching a completed source path.
+        // Called by walkRouteSource() during attachment after an exact lookup miss.
+    }
     if (lookup.index != std::numeric_limits<size_t>::max())
     {
         rtl::NetRouteBinding &binding = net.routes[lookup.index];
@@ -1278,6 +1306,8 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
         &owner, route_index, from, to, from_port, to_port, route_name});
     return net.routes.size() - 1;
 }
+// Attach a path to its exact binding or the unfinished binding of its upstream source.
+// Called by the routing, readback and test callers listed above.
 
 // Move route ownership to replacement physical endpoints while preserving its logical name.
 // Called by RouteDesign::prepareRouteTaskEndpoints(), with calls in routing_puzzle.cpp and routing_test.cpp.
@@ -1354,9 +1384,6 @@ size_t fpga::retargetNetRouteBindings(rtl::Net &old_net, rtl::Net &new_net,
     return changed;
 }
 
-// Keep every branch of one physical source tree on the same endpoint identity.
-// Called by RouteDesign::prepareRouteTaskEndpoints(), with calls in routing_test.cpp.
-// Each binding referencing the old physical source must be updated separately.
 size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
                                             const std::string &old_from_port,
                                             rtl::Inst *new_from,
@@ -1365,7 +1392,10 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
     size_t changed = 0;
     for (rtl::NetRouteBinding &binding : net.routes)
     {
-        if (binding.from != old_from || binding.from_port != old_from_port)
+        // Rollback can restore the upstream LUT while the generated passthrough
+        // remains. Match the same source tree that unrouteSourceTreeImpl released.
+        if ((binding.from == new_from && binding.from_port == new_from_port) ||
+            !rtl::sameRouteSource(binding.from, binding.from_port, old_from, old_from_port))
         {
             continue;
         }
@@ -1383,6 +1413,9 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
 
     return changed;
 }
+// Move all bindings of one physical driver to its replacement, including restored aliases.
+// Called by prepareRouteTaskEndpoints(), routing_test.cpp and rollbackRetargetsOriginalBinding().
+// Each branch stores its own endpoint pointer and port, which a mask cannot update.
 
 // Register the route's Tile ownership starting with its first fragment.
 // Called by RouteDesign::ActiveRouteRequest::constRepair(), RouteDesign::sinkMoving(),
@@ -2082,6 +2115,7 @@ fpga::RouteHistoryScope::RouteHistoryScope(rtl::Net *net, const char *operation,
                                            std::string_view actor)
     : operation(operation)
 {
+    pnr::MovingRollback::changing(net);
     const auto &watch = routeHistoryWatch();
     if (routeHistoryNet().empty() && watch.node < 0)
         return;
@@ -3449,7 +3483,7 @@ bool fpga::invalidateMovedSinkRoute(rtl::Net &net, size_t route_binding_index)
 // Called by Moving and the single-sink ownership regressions.
 
 // Invalidate affected sink routes after an endpoint moves, respecting the supplied exclusions.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // with calls in moving_incident_retry.cpp and moving_test.cpp.
 bool fpga::invalidateMovedSinkRoutes(
     const std::vector<NetRouteRef> &routes,
@@ -3535,7 +3569,7 @@ bool fpga::invalidateMovedSinkRoutes(
     return changed;
 }
 // Promote surviving owners before detaching the private input paths of the entire moving cluster.
-// Called by sinkMoving(), moveTrunkSink(), driverMoving() and invalidateMovedSinkRoute().
+// Called by sinkMoving(), driverMoving() and invalidateMovedSinkRoute().
 
 // Discard the branch while preserving fragments still owned by its siblings.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
@@ -5055,6 +5089,59 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
 // Reject a disconnected victim input using the proposed releases and any proved requester leases.
 // Called by preemptLandingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
 
+static size_t collectDownstreamBranches(
+    const rtl::NetRouteBinding &owner, std::span<const Wire> route, size_t begin,
+    std::unordered_set<const rtl::NetRouteBinding *> &unavailable)
+{
+    size_t first = route.size();
+    for (size_t i = begin; i + 1 < route.size(); ++i)
+    {
+        const auto &step = route[i];
+        auto *tile = Device::current().getTile(step.to.x, step.to.y);
+        if (!tile || step.type == Wire::WIRE_TILE_PIN || step.type == Wire::WIRE_FORK)
+            continue;
+        const auto inspect = [&](rtl::NetRouteBinding &candidate)
+        {
+            if (unavailable.contains(&candidate))
+                return;
+            auto *child = routeBindingStorage(candidate);
+            if (!child || child->empty() || child->front().type != Wire::WIRE_FORK ||
+                !forkMatches(child->front(), step) ||
+                !rtl::sameRouteSource(owner.from, owner.from_port, candidate.from, candidate.from_port))
+                return;
+            // A logical alias follows the original input pin during publication.
+            if (child->size() == 2 && child->back().shared && child->back().type == Wire::WIRE_TILE_PIN &&
+                route.back().type == Wire::WIRE_TILE_PIN && child->back().from == route.back().from &&
+                child->back().local == route.back().local)
+                return;
+            first = std::min(first, i);
+            unavailable.insert(&candidate);
+            collectDownstreamBranches(candidate, *child, 1, unavailable);
+        };
+        // Exclude each dependent path and its children from potential replacement origins.
+        // Called for registrations on the current Tile in collectDownstreamBranches().
+        if (tile->routed_bindings_authoritative)
+        {
+            for (const auto &ref : tile->routed_bindings)
+                if (ref.net && ref.first_fragment == 0)
+                {
+                    const auto index = ref.net->findRouteBindingById(ref.route_id);
+                    if (index < ref.net->routes.size())
+                        inspect(ref.net->routes[index]);
+                }
+        }
+        else
+            for (const auto &ref : tile->routedNets)
+                if (ref.peer)
+                    for (auto &candidate : ref.peer->routes)
+                        inspect(candidate);
+    }
+    return first;
+}
+// Locate the earliest dependent fork and exclude the disconnected subtree from sibling searches.
+// Called by replacePreemptionVictims() and recursively for each child binding.
+// Each registration identifies a distinct parent node and a separate set of descendants.
+
 static bool preservesBranchPoints(std::vector<ProvedVictimRoute> &proved,
                                   const std::vector<RouteCutNode> &cuts)
 {
@@ -5132,6 +5219,7 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
     std::unordered_set<const rtl::NetRouteBinding *> replacing;
     for (auto &proof : proved)
     {
+        pnr::MovingRollback::changing(proof.victim.net);
         replacing.insert(&proof.victim.net->routes[proof.victim.binding_index]);
         replacing.insert(proof.pin_aliases.begin(), proof.pin_aliases.end());
     }
@@ -5395,8 +5483,15 @@ static bool replacePreemptionVictims(
         reserved[node.tile][node.type].setBit(node.node);
     addRouteNodes(reserved, requester);
 
-    std::vector<size_t> retained_sizes;
-    retained_sizes.reserve(victims.size());
+    std::unordered_set<const rtl::NetRouteBinding *> unavailable;
+    for (const auto &victim : victims)
+        unavailable.insert(&victim.net->routes[victim.binding_index]);
+    struct RetainedRange
+    {
+        size_t prefix, tail;
+    };
+    std::vector<RetainedRange> retained;
+    retained.reserve(victims.size());
     for (const auto &victim : victims)
     {
         auto &binding = victim.net->routes[victim.binding_index];
@@ -5407,7 +5502,7 @@ static bool replacePreemptionVictims(
         {
             if (!fpga::isRouteComplete(original))
                 return false;
-            retained_sizes.push_back(0);
+            retained.push_back({0, original.size()});
             continue;
         }
         size_t keep = std::min(routeNodeCut(original, cuts), firstCutTileFragment(original, cuts));
@@ -5423,7 +5518,27 @@ static bool replacePreemptionVictims(
         }
         if (!keep || keep == original.size())
             return false;
-        retained_sizes.push_back(keep);
+        size_t tail = original.size();
+        if (isRouteComplete(original))
+        {
+            size_t fork = collectDownstreamBranches(binding, original, keep, unavailable);
+            if (fork < original.size())
+            {
+                // A fork on an internal Crossbar edge retains the entry to that Crossbar too.
+                while (fork > keep && replacementStart(original[fork]).type != CB_NODE_DST)
+                    --fork;
+                const auto target = replacementStart(original[fork]);
+                if (target.type != CB_NODE_DST || target.node < 0 ||
+                    reserved[target.tile][target.type].testBit(target.node))
+                    return false;
+                tail = fork + 1;
+                const auto suffix = std::span(original).subspan(tail);
+                if (routeNodeCut(suffix, cuts) != suffix.size())
+                    return false;
+                addRouteNodes(reserved, suffix);
+            }
+        }
+        retained.push_back({keep, tail});
         addRouteNodes(reserved, std::span(original).first(keep));
     }
 
@@ -5453,13 +5568,23 @@ static bool replacePreemptionVictims(
             continue;
         }
 
-        const size_t keep = retained_sizes[index];
+        const auto [keep, tail] = retained[index];
+        const bool rejoin = tail < original.size();
+        ReplacementTileVisits tail_visits;
+        if (rejoin)
+        {
+            const auto coord = original[tail - 1].to;
+            const Tile *previous = Device::current().getTile(coord.x, coord.y);
+            if (!countReplacementTileVisits(std::span(original).subspan(tail), previous, tail_visits))
+                return false;
+        }
         const auto first = replacementStart(original[keep - 1]);
         const bool has_original_sink = fpga::isRouteComplete(original);
-        const auto prove_pin = [&](const Wire &pin) -> bool
+        const auto prove_destination = [&](const Wire &pin) -> bool
         {
-            const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
-            if (victims.size() == 1 && has_original_sink &&
+            const auto last = rejoin ? replacementStart(original[tail - 1])
+                                     : ReplacementEndpoint{pin.from, CB_NODE_LOCAL, pin.local};
+            if (!rejoin && victims.size() == 1 && has_original_sink &&
                 std::ranges::any_of(cuts, [&](const auto &cut) { return cut.tile == last.tile; }))
             {
                 auto *terminal = Device::current().getTile(last.tile.x, last.tile.y);
@@ -5472,9 +5597,10 @@ static bool replacePreemptionVictims(
             if (diagnose)
             {
                 PNR_LOG1("ROUT", "PREEMPTION_VICTIM_BEGIN route='{}' retained={} "
-                         "from=({},{})/{}:{} sink=({},{})/LOCAL_{}",
+                         "from=({},{})/{}:{} target=({},{})/{}_{} retained_tail={}",
                          binding.route_name, keep, first.tile.x, first.tile.y,
-                         static_cast<int>(first.type), first.node, last.tile.x, last.tile.y, last.node);
+                         static_cast<int>(first.type), first.node, last.tile.x, last.tile.y,
+                         rejoin ? "DST" : "LOCAL", last.node, original.size() - tail);
                 for (const auto &node : released_nodes)
                     PNR_LOG1("ROUT", "PREEMPTION_RELEASE tile=({},{}) type={} node={}",
                              node.tile.x, node.tile.y, static_cast<int>(node.type), node.node);
@@ -5485,7 +5611,7 @@ static bool replacePreemptionVictims(
             const auto matches = [&](const ProvedVictimRoute &proof)
             {
                 const auto &other = proof.victim.net->routes[proof.victim.binding_index];
-                if (last != proof.last || !rtl::sameRouteSource(other.from, other.from_port,
+                if (rejoin || proof.retained_tail_size || last != proof.last || !rtl::sameRouteSource(other.from, other.from_port,
                                                                 binding.from, binding.from_port))
                     return false;
                 if (proof.uses_sibling_prefix || first == proof.first)
@@ -5519,7 +5645,7 @@ static bool replacePreemptionVictims(
             else
             {
                 const auto terminal = reserved.find(last.tile);
-                if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
+                if (!rejoin && terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
                     return false;
                 const auto matching_prefix_size = [&](const ProvedVictimRoute &earlier)
                 {
@@ -5556,7 +5682,7 @@ static bool replacePreemptionVictims(
                             continue;
                         proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
                         if (proveReplacementSuffix(replacementStart(edge), last, binding, released, reserved,
-                                                   retained_bounds, proof.route, work_left, stopped, max_hops, &depth))
+                                                   retained_bounds, proof.route, work_left, stopped, max_hops, &depth, nullptr, tail_visits))
                         {
                             proof.first = replacementStart(original[prefix - 1]);
                             proof.replacement_start = prefix;
@@ -5593,7 +5719,7 @@ static bool replacePreemptionVictims(
                     ReplacementProofWork diagnostic_work;
                     const bool found = proveReplacementSuffix(start, last, binding, released, reserved,
                         bounds, proof.route, work_left, stopped, max_hops, depth_progress,
-                        diagnose ? &diagnostic_work : nullptr);
+                        diagnose ? &diagnostic_work : nullptr, tail_visits);
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
                                  "elapsed_us={} "
@@ -5667,8 +5793,7 @@ static bool replacePreemptionVictims(
                     {
                         auto &sibling = victim.net->routes[sibling_index];
                         if (!rtl::sameRouteSource(sibling.from, sibling.from_port, binding.from, binding.from_port) ||
-                            std::ranges::any_of(victims, [&](const auto &ref)
-                                { return ref.net == victim.net && ref.binding_index == sibling_index; }))
+                            unavailable.contains(&sibling))
                             continue;
                         const auto *sibling_route = fpga::routeBindingStorage(sibling);
                         if (!sibling_route || !fpga::isRouteComplete(*sibling_route))
@@ -5711,7 +5836,7 @@ static bool replacePreemptionVictims(
                                          sibling.route_name, size, start.tile.x, start.tile.y,
                                          start.node, max_hops, overshoot_tiles);
                             const bool found = proveReplacementSuffix(start, last, binding, released, reserved,
-                                sibling_bounds, proof.route, work_left, stopped, max_hops, &depth);
+                                sibling_bounds, proof.route, work_left, stopped, max_hops, &depth, nullptr, tail_visits);
                             if (diagnose)
                                 PNR_LOG1("ROUT", "PREEMPTION_SIBLING_END prefix={} success={} states={} "
                                          "elapsed_us={}",
@@ -5799,17 +5924,27 @@ static bool replacePreemptionVictims(
             if (proof.route.size() > proof.replacement_start)
                 proof.route[proof.replacement_start].owns_from = proof.replacement_start == 0 ||
                     proof.route[proof.replacement_start - 1].type != Wire::WIRE_FORK;
-            proof.route.push_back(pin);
-            proof.route.back().shared = false;
+            if (rejoin)
+            {
+                proof.retained_tail_size = original.size() - tail;
+                proof.route.insert(proof.route.end(), original.begin() + tail, original.end());
+                if (!combinatorialRouteVisitsValid(proof.route))
+                    return false;
+            }
+            else
+            {
+                proof.route.push_back(pin);
+                proof.route.back().shared = false;
+            }
             addRouteNodes(reserved, proof.route);
             proved.push_back(std::move(proof));
             return true;
         };
-        // Check local Landing and prove a complete path while keeping the original leases.
-        // Called for the old endpoint of a complete route and each pin of a relocated sink.
+        // Reconnect a dependent fork or prove a complete Landing while the original tree stays leased.
+        // Called by replacePreemptionVictims() for each complete route and each relocated input pin.
         if (has_original_sink)
         {
-            if (!prove_pin(original.back()))
+            if (!prove_destination(original.back()))
                 return false;
             continue;
         }
@@ -5836,7 +5971,7 @@ static bool replacePreemptionVictims(
                 pin.from = pin.to = tile->coord;
                 pin.local = local;
                 route_detail::fillTilePinEndpoint(pin, *binding.to, binding.to_port, TILE_PIN_INPUT);
-                return prove_pin(pin);
+                return prove_destination(pin);
             });
             if (connected)
                 break;
@@ -5852,7 +5987,7 @@ static bool replacePreemptionVictims(
         publishVictimRoutes(proved);
     return true;
 }
-// Prove complete replacements, charging a shared state budget only when the caller supplies one.
+// Reconnect the first dependent fork or the input pin, preserving unaffected branches until all proofs succeed.
 // Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
@@ -6125,7 +6260,8 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
                 visits[tile] = std::max(visits[tile], count);
         }
 
-        size_t work = moving_trace_budget;
+        constexpr size_t output_search_budget = 4 * moving_trace_budget;
+        size_t work = output_search_budget;
         const auto stop = [&] { return router.routeStageSearchCancelled(); };
         // Keep the whole search inside the enclosing move's time limit.
         // Called by proveReplacementSuffix() and by prepare() between output candidates.
@@ -6225,6 +6361,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
                 trace.docking = &endpoints;
                 trace.retained_anchors = &arrivals;
                 trace.engine = RouteSearchEngine::moving_trunk;
+                trace.max_expansions = work;
                 trace.moving_work_left = &work;
                 auto result = trace.run(*target, {}, nearest->anchor.tile, index, nullptr, &ingress, {}, nullptr);
                 if (result.success && result.completed_from_anchor)
@@ -6283,7 +6420,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
         }
         if (debug_trunk)
             std::cerr << std::format("MOVING_OUTPUT_RESULT fragments={} states={}\n",
-                                     trunk.prefix.size(), moving_trace_budget - work);
+                                     trunk.prefix.size(), output_search_budget - work);
         // An exhausted reverse search cannot establish that this fork is unreachable,
         // even when the forward trace returns some of its reserved states.
         if (trunk.prefix.empty() && work && !reverse_limit_reached && !stop() && advance_anchor(index_in_plan))
@@ -6338,8 +6475,8 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
     }
     return true;
 }
-// Prove each new driver-to-fork path against the still-leased downstream routes before changing the placement.
-// Called by sinkMoving(), driverMoving(), moveTrunkSink() and unrouteSourceTree().
+// Prove each replacement output path with its own search budget while keeping downstream routes leased.
+// Called by sinkMoving(), driverMoving(), unrouteSourceTree().
 
 void MovedSourceTrunks::install()
 {
@@ -6349,6 +6486,7 @@ void MovedSourceTrunks::install()
         for (const auto &branch : trunk.branches)
         {
             auto &net = *branch.ref.net;
+            pnr::MovingRollback::changing(&net);
             auto &route = *routeBindingStorage(net.routes[branch.ref.binding_index]);
             if (branch.parent_end && route.front().type == Wire::WIRE_FORK)
                 continue;
@@ -6400,7 +6538,7 @@ void MovedSourceTrunks::install()
     clearRouteLeases(old, true);
 }
 // Replace the trunk once on its owner and leave existing branch vectors untouched.
-// Called by sinkMoving(), driverMoving(), moveTrunkSink() and unrouteSourceTree().
+// Called by sinkMoving(), driverMoving(), unrouteSourceTree().
 // Each branch has a separate route vector and the old trunk may cross several Tiles.
 
 bool provePreemptionReplacements(RouteDesign &router,

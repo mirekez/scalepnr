@@ -60,7 +60,7 @@ struct TraceRouteForward
         bool diagnostic_added = false;
 
         // Save the diagnostic Tile snapshot for this forward hop.
-        // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+        // Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
         LeaseScope(fpga::Tile &tile, RouteDiagnostic *diagnostic,
                    TraceRouteForward &trace)
             : tile(tile), diagnostic(diagnostic)
@@ -70,7 +70,7 @@ struct TraceRouteForward
         }
 
         // Reserve a node and remember whether its lease was already present.
-        // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+        // Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
         void lease(NodeMask &mask, int node)
         {
             if (node < 0)
@@ -109,7 +109,7 @@ struct TraceRouteForward
         }
 
         // Release temporary hop leases and remove this hop's diagnostic snapshot.
-        // Called on scope exit in TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+        // Called on scope exit in TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
         ~LeaseScope()
         {
             release();
@@ -176,7 +176,7 @@ struct TraceRouteForward
              bool *hop_cutoff = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     void rememberExhaustion(fpga::Coord coord, fpga::CBNodeNameType type,
                             int node, size_t depth);
 
@@ -191,7 +191,7 @@ struct TraceRouteForward
     }
 
     // Select the mutable lease mask for a typed node.
-    // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+    // Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
     static NodeMask &node_mask(fpga::Tile &tile, fpga::CBNodeNameType type)
     {
         return type == fpga::CB_NODE_LOCAL   ? tile.cb.local_busy.nodes
@@ -219,26 +219,26 @@ struct TraceRouteForward
     static bool markDeadend(fpga::Tile &tile, int src);
 
     // A marked exit remains a candidate only for an eligible next-hop endpoint.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     // A jump may reach different Tiles and only one may admit the requested terminal.
     bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim,
                        RouteSearchBudget *placement_budget) const;
 
     // Failure replay can read the marks that were visible to the original walk.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     bool markedForTransit(fpga::Tile &tile, int src) const;
     // Report a newly learned mark without deriving it from failed placement probes.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     void recordDeadend(fpga::Tile &tile, int src, size_t depth, size_t cursor);
 
     // Report an occupied node without changing deadend proof.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     void
     blocked(fpga::Tile &tile, const char *reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes);
 
     // Add a typed graph edge to the route under construction.
-    // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+    // Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
     static void append_arc(std::vector<fpga::Wire> &path, fpga::Coord from,
                            fpga::CBNodeNameType from_type, int from_node,
                            fpga::Coord to, fpga::CBNodeNameType to_type,
@@ -256,13 +256,13 @@ struct TraceRouteForward
     }
 
     // Check one selected LOCAL terminal without a same-Tile recursive call.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
                           int arrival, int local, bool terminal_only,
                           size_t cursor, RouteSearchBudget *budget);
 
     // Ask the caller for bounded Landing from a reached endpoint-window candidate.
-    // Called by TraceRouteForward::next().
+    // Called by TraceRouteForward::fastSearch().
     RouteEndpoints::ApproachResult finishApproach(
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
@@ -271,8 +271,8 @@ struct TraceRouteForward
     struct TakeoffDistances;
     struct FirstJumpWork;
     // Trace one physical hop through an available LOCAL or JOINT chain.
-    // Called by TraceRouteForward::next() and TraceRouteForward::run().
-    bool next(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
+    // Called by TraceRouteForward::fastSearch() and TraceRouteForward::run().
+    bool fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
               size_t &queued, ReentryCounts &reentries,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,

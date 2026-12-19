@@ -27,7 +27,7 @@ struct RouteSearchBudget
     {
     public:
         using TimeoutHandler = void (*)(void *);
-        static constexpr unsigned timeout_seconds = 10;
+        static constexpr unsigned timeout_seconds = 20;
 
         Connection(TimeoutHandler report, void *request)
             : report(report), request(request)
@@ -117,7 +117,7 @@ struct RouteSearchBudget
         return !budget->timed_out;
     }
     // Start each root immediately and check the timer every sixteen recursive expansions.
-    // Called by TraceRouteForward::next() and TraceRouteBackward::next().
+    // Called by TraceRouteForward::fastSearch() and TraceRouteBackward::fastSearch().
 
     static bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
     {
@@ -231,7 +231,7 @@ public:
     };
 
     // Report a timeout already observed by the search before route cleanup.
-    // Called by TraceRouteForward::next() after an interrupted search.
+    // Called by TraceRouteForward::fastSearch() after an interrupted search.
     static bool timedOut(const RouteSearchBudget *budget)
     {
         return budget && budget->timed_out;

@@ -230,7 +230,7 @@ bool isIOBEndpoint(const rtl::Inst &inst);
 // Look up the cell type in the technology's I/O buffer-port table.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::driverMoving(),
-// RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail(), makeEndpointWire(), moveTrunkSink()
+// RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail(), makeEndpointWire()
 // and routeTileEndpointNodes().
 bool isIoBuffer(const rtl::Inst &inst,
                 const std::multimap<std::string, std::string> &buffer_ports);
@@ -266,7 +266,7 @@ bool bindingToTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // Called by RouteDesign::preemptLandingTerminal().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // A resource Tile and its mapped routing CB identify the same destination.
-// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::next().
+// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::fastSearch().
 bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination);
 // Map a signed coordinate delta to a routing direction index.
 // Called by offsetMatchesDirection() and routeTileCandidates().
@@ -604,7 +604,7 @@ NodeMask routeTileEndpointNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), attachSharedDestinationLocalFanout(),
 // auditMovingInputFailure(), dumpContinuationOptionsLog(), dumpTargetCandidateSummaryLog(),
-// dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(), moveTrunkSink(),
+// dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(),
 // reuseCompletedMovedInput() and traceMovingConnection().
 NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
                              const std::string &port);
@@ -615,7 +615,7 @@ NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // auditMovingInputFailure(), dumpRouteTileCandidates(), dumpTargetCandidateSummaryLog(), extendPartialRoute(),
-// logTargetTileEntryTable(), moveTrunkSink(), reuseCompletedMovedInput() and traceMovingConnection().
+// logTargetTileEntryTable(), reuseCompletedMovedInput() and traceMovingConnection().
 std::vector<fpga::Tile *>
 routeTileCandidates(rtl::Inst &inst, const std::string &port, bool output,
                     const fpga::Coord *preferred_target = nullptr);
@@ -633,8 +633,7 @@ void prependSourceEndpoint(std::vector<fpga::Wire> &route, rtl::Inst &from,
                            const std::string &from_port);
 // Collect the physical nets incident on an instance, including distributed constant routes.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::movingInputTasks(), allIncidentRoutesComplete(), and
-// moveTrunkSink().
+// RouteDesign::movingInputTasks() and allIncidentRoutesComplete().
 std::vector<rtl::Net *>
 incidentRouteNets(const std::unordered_set<rtl::Inst *> &endpoints,
                   rtl::Net *extra_net = nullptr);

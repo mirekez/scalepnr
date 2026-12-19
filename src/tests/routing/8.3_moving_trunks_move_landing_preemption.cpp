@@ -51,10 +51,10 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     const Coord old_driver{1, 4}, new_driver{2, 4}, relay{4, 4};
     const Coord old_sink{7, 4}, bad_sink{8, 4}, disconnected_sink{8, 5};
     const Coord new_sink{7, 5}, farther_sink{9, 4};
-    auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
+    auto &driver = mesh.cell(new_driver, "driver", {{"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}, {"I1", false}}, true);
     sink.outline.fixed = sink.pnr_completed = previously_completed;
-    mesh.packable(new_driver);
+    driver.outline.fixed = true;
     mesh.packable(bad_sink);
     mesh.packable(disconnected_sink);
     mesh.packable(new_sink);
@@ -100,9 +100,9 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     mesh.line({new_driver, relay, bad_sink});
     mesh.jump({8, 6}, disconnected_sink, 33);
     mesh.arc(disconnected_sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
-    const auto proposed = mesh.line({new_driver, relay, new_sink});
-    const auto victim = occupyJump(mesh, proposed[2], true);
-    mesh.line({new_driver, {5, 4}, farther_sink});
+    const auto proposed = mesh.line({new_driver, new_sink});
+    const auto victim = occupyJump(mesh, proposed[1]);
+    mesh.line({old_driver, {5, 4}, farther_sink});
     mesh.finalize();
     // Leave one data input slot beside the protected background in each trial Tile.
     for (const auto coord : {old_sink, bad_sink, disconnected_sink, new_sink, farther_sink})
@@ -111,14 +111,14 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
             "could not route the old sink's Const input");
     mesh.router.route_preemption_enabled = true;
     std::string reason;
-    const auto before = work(Engine::moving_trunk);
+    const auto before = work(Engine::moving_destination);
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
     require(sink.coord == new_sink && driver.coord == new_driver,
             "the trunk did not continue past the disconnected Landing");
     require(!sink.pnr_completed, "the committed sink move left its old admission complete");
-    require(work(Engine::moving_trunk) > before,
-            "no backward trace ran from the selected Landing");
+    require(work(Engine::moving_destination) > before,
+            "no forward trace ran from the fixed driver");
     expectPath(mesh.route(task), proposed);
     expectPath(mesh.route(victim.task), victim.bypass);
     expectPath(mesh.route(task), proposed);
@@ -178,10 +178,10 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
 
         const char *previous = std::getenv("SCALEPNR_PROFILE_TASK_NET");
         const auto filter = previous ? std::optional<std::string>{previous} : std::nullopt;
-        auto *stream = std::cout.rdbuf(profile.rdbuf());
+        auto *stream = std::cerr.rdbuf(profile.rdbuf());
         const on_return restore([&]
         {
-            std::cout.rdbuf(stream);
+            std::cerr.rdbuf(stream);
             if (filter)
                 setenv("SCALEPNR_PROFILE_TASK_NET", filter->c_str(), 1);
             else
@@ -195,8 +195,9 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     const bool complete = run();
     require(complete, reason);
     if (check_independent)
-        require(profile.str().contains("INDEPENDENT_LANDING_REJECT site=(8,4)/3 pin=21"),
-                "the sink must reject the disconnected input before enumerating trigger arrivals");
+        require(profile.str().contains("fixed=true aim=(8,5)") &&
+                    !profile.str().contains("fixed=true aim=(8,4)"),
+                "the disconnected input must reject the slot before its fixed retrace");
     require(sink.coord == selected, "the sink kept a placement with an unroutable second input");
     if (move_receiver)
         require(consumer.coord == receiver_new, "the displaced output did not move its downstream sink");
@@ -209,7 +210,7 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
 // Retry the sink and restore its output at the placed or newly moved consumer.
 // Called by case83() with newly admitted and previously completed sinks.
 
-void checkPublishedSinkOutputRejection()
+void checkPublishedSinkOutputRejection(int depth_limit)
 {
     Mesh mesh;
     const Coord source{3, 4}, original{7, 4}, rejected{8, 4}, selected{8, 5};
@@ -246,14 +247,26 @@ void checkPublishedSinkOutputRejection()
     const auto *previous = std::exchange(RouteTaskObserver::current, &observer);
     const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
     std::string reason;
-    require(router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    auto &limit = pnr::route_detail::moving_depth_limit;
+    const auto saved_limit = limit;
+    const on_return restore_limit([&] { limit = saved_limit; });
+    limit = depth_limit;
+    const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(attempted_isolated_output, "the first sink was rejected before its trunk and output were tried");
+    if (depth_limit == 1)
+    {
+        require(!complete && sink.coord == original && router.routeTaskIsComplete(output) &&
+                    !router.routeTaskIsComplete(task) && router.pending_route_todo.empty(),
+                "a rejected sink placement retained work or tried a second site");
+        mesh.audit();
+        return;
+    }
+    require(complete, reason);
     require(sink.coord == selected && driver.coord == source && load.coord == load_site,
             "the failed sink output did not lead to the next Landing");
     const auto resumed = std::ranges::count_if(router.failure_decisions, [&](const auto &decision)
     {
-        return decision.contains("MOVING_TRUNK_SINK_CONTINUE net=\"" + task.net_name + "\"") &&
-               decision.contains("from=(8,4)/3 to=(8,5)/3");
+        return decision.contains("MOVING_SINK_RESUME net=\"" + task.net_name + "\"");
     });
     // Count the handoff from the published rejected sink to the selected Landing.
     // Called by count_if() after the normal Trunk routing entry has completed.
@@ -269,13 +282,13 @@ void checkPublishedSinkOutputRejection()
 // Finish a trunk at a new Landing after a published sink isolates its output.
 // Called by case83() to check that the handoff occurs after incident routing rejects the first sink.
 
-static void checkLiveDriverAfterSinkRetry()
+static void checkLiveDriverAfterSinkRetry(bool connected_driver)
 {
     Mesh mesh;
     constexpr Coord old_driver{2, 4}, working_driver{5, 4}, decoy_driver{3, 5};
     constexpr Coord old_sink{7, 4}, first_sink{8, 4}, second_sink{8, 5};
     constexpr Coord relay{6, 6}, disconnected_output{7, 2}, load_site{9, 7};
-    auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
+    auto &driver = mesh.cell(connected_driver ? working_driver : old_driver, "driver", {{"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}, {"O", true}}, true);
     auto &load = mesh.cell(load_site, "load", {{"I0", false}}, true);
     sink.outline.fixed = sink.pnr_completed = true;
@@ -298,17 +311,24 @@ static void checkLiveDriverAfterSinkRetry()
     auto &router = mesh.router;
     std::string reason;
     const bool complete = router.moveUnfinishedTrunk(trunk, nullptr, &reason);
+    if (!connected_driver)
+    {
+        require(!complete && driver.coord == old_driver && sink.coord == old_sink &&
+                    router.routeTaskIsComplete(output) && router.pending_route_todo.empty(),
+                "an unreachable placement must leave the old endpoints and output intact");
+        mesh.audit();
+        return;
+    }
     require(complete && router.routeTaskIsComplete(output), reason);
     const bool retried_sink = std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
-        return decision.contains("MOVING_TRUNK_SINK_CONTINUE net=\"" + trunk.net_name + "\"") &&
-               decision.contains("from=(8,4)/3 to=(8,5)/3");
+        return decision.contains("MOVING_SINK_RESUME net=\"" + trunk.net_name + "\"");
     });
     // Verify that the first Landing was published and then rejected.
     // Called by the decision scan after Moving Trunks has completed both routes.
-    require(retried_sink, "the trunk must retry after placing the driver and rejecting the first sink");
+    require(retried_sink, "the forward trace did not resume after the first sink failed");
     require(sink.coord == second_sink && driver.coord == working_driver,
-            "the next Landing must first probe the driver that the current pass already placed");
+            "a sink retry changed the fixed endpoint of the trace");
     expectPath(mesh.route(trunk), expected);
     mesh.audit();
 }
@@ -442,8 +462,10 @@ void case83()
     checkSinkRetryAfterInputFailure(true);
     checkSinkRetryAfterInputFailure(false, true);
     checkSinkRetryAfterInputFailure(false, false, true);
-    checkPublishedSinkOutputRejection();
-    checkLiveDriverAfterSinkRetry();
+    checkPublishedSinkOutputRejection(1);
+    checkPublishedSinkOutputRejection(2);
+    checkLiveDriverAfterSinkRetry(false);
+    checkLiveDriverAfterSinkRetry(true);
     checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedLandingWithFreeIngress(false);
     checkOccupiedLandingWithFreeIngress(true);

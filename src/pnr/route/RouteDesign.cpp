@@ -1,3 +1,4 @@
+#include "MovingRollback.h"
 #include "MovedSourceTrunks.h"
 #include "ElapsedClock.h"
 #include "RouteDump.h"
@@ -138,7 +139,7 @@ void RouteDesign::RouteStats::clear()
 // Create a bounded view of the loaded reverse fabric topology.
 // Called by RouteDesign::routeDesign(), RouteDesign::failRouting(), RouteDesign::driverMoving(),
 // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(), auditMovingInputFailure(),
-// moveTrunkSink(), traceFixedConnection() and traceMovingConnection(), with calls in 1.4_trace_docking_5x5.cpp,
+// traceFixedConnection() and traceMovingConnection(), with calls in 1.4_trace_docking_5x5.cpp,
 // 3.3_endpoint_preemption_proof.cpp, 6.1_close_nearby_gap.cpp, moving_test.cpp, source_boundary_restarts.cpp,
 // source_candidate_inputs.cpp and source_local_output.cpp.
 BackwardResolveIndex RouteDesign::backwardResolveIndex(fpga::Coord center,
@@ -576,7 +577,7 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), attachSharedDestinationLocalFanout(),
 // auditMovingInputFailure(), dumpContinuationOptionsLog(), dumpTargetCandidateSummaryLog(),
-// dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(), moveTrunkSink(),
+// dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(),
 // reuseCompletedMovedInput() and traceMovingConnection().
 NodeMask routeTileInputNodes(const Tile &route_tile, rtl::Inst &inst,
                              const std::string &port)
@@ -1302,7 +1303,7 @@ bool hasRoutableExitFromDst(Tile &tile, int dst_node)
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // auditMovingInputFailure(), dumpRouteTileCandidates(), dumpTargetCandidateSummaryLog(), extendPartialRoute(),
-// logTargetTileEntryTable(), moveTrunkSink(), reuseCompletedMovedInput() and traceMovingConnection().
+// logTargetTileEntryTable(), reuseCompletedMovedInput() and traceMovingConnection().
 std::vector<Tile *> routeTileCandidates(rtl::Inst &inst,
                                         const std::string &port, bool output,
                                         const Coord *preferred_target)
@@ -2922,8 +2923,7 @@ void prependSourceEndpoint(std::vector<Wire> &route, rtl::Inst &from,
 
 // Collect the physical nets incident on an instance, including distributed constant routes.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::movingInputTasks(), allIncidentRoutesComplete(), and
-// moveTrunkSink().
+// RouteDesign::movingInputTasks() and allIncidentRoutesComplete().
 std::vector<rtl::Net *>
 incidentRouteNets(const std::unordered_set<rtl::Inst *> &endpoints,
                   rtl::Net *extra_net)
@@ -4277,6 +4277,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
       timing(operation, task.net_name),
       sampled_source_input(sample_source_input)
 {
+    MovingRollback::rememberStorage(task.to);
     parent_attempt = router.active_failure_attempt;
     attempt = ++router.failure_attempt_sequence;
     router.active_failure_attempt = attempt;
@@ -6015,7 +6016,7 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
 // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
-// RouteDesign::visitTakeoffJumps(), installRetainedFork(), moveTrunkSink(), repairFromRetainedFork(),
+// RouteDesign::visitTakeoffJumps(), installRetainedFork(), repairFromRetainedFork(),
 // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
 // destination_direct_move.cpp and moving_test.cpp,
 // also exercised by 2.3_trace_forward_moving_destination.cpp.
@@ -6229,7 +6230,7 @@ size_t RouteDesign::sourceTreeRouteCount(rtl::Net &seed_net, rtl::Inst *from,
 
 // Unroute a relocated source and identify the sinks the caller must reconnect.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in landing_preemption.cpp and
+// RouteDesign::prepareRouteTaskEndpoints(), with calls in landing_preemption.cpp and
 // moving_test.cpp.
 // Each enclosing repair scope has a separate requester that may own the source already.
 size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
@@ -6265,7 +6266,7 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                                 include_empty_bindings, repair_cuts, *trunks);
 }
 // Keep driver-to-fork replacements intact when releasing the remaining independent connections.
-// Called by driverMoving(), sinkMoving(), moveTrunkSink() and prepareRouteTaskEndpoints().
+// Called by driverMoving(), sinkMoving(), prepareRouteTaskEndpoints().
 // Each enclosing request can own a different physical driver.
 
 // Release the driver's bindings across logical aliases for synchronous reconnection.
@@ -7501,7 +7502,7 @@ void RouteDesign::rememberFailureDecision(std::string decision)
 // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving(),
 // RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(), RouteDesign::routeTaskBatch(),
-// RouteDesign::routeTaskOrFail() and moveTrunkSink(), with calls in arena_test.cpp, basic_detour.cpp and
+// RouteDesign::routeTaskOrFail(), with calls in arena_test.cpp, basic_detour.cpp and
 // moving_test.cpp.
 //
 void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,

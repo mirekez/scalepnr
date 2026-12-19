@@ -18,7 +18,7 @@ Checks
 - Count calls to the retired whole-input proof.
 - Require zero input-proof expansions.
 - Require Destination Moving to reject the current move without latching a stage failure.
-- Verify a disconnected input remains incomplete.
+- Verify both original input routes and the receiver placement after rollback.
 - Keep the failed connection inspectable through its live endpoint.
 - Audit live CB and pin leases.
 - Preserve the completed sibling branch.
@@ -27,5 +27,4 @@ Checks
 - Use the corresponding closed or open case to distinguish feasibility.
 
 History
-
-- Changed completion checks to follow blocking incident routing and verified that a rejected move leaves its input unfinished.
+- Changed completion checks to follow blocking incident routing and checked that a rejected move restores its original routes.

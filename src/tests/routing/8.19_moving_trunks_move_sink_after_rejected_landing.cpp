@@ -35,12 +35,16 @@ static void checkRejectedLanding()
     auto &router = mesh.router;
     router.route_preemption_enabled = true;
     std::string reason;
-    const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
-    require(complete, reason);
+    require(!router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, nullptr,
+                                          /*fixed_endpoints=*/true),
+            "the occupied Landing unexpectedly allowed a fixed route");
+    expectPath(mesh.route(victim), owned);
     require(std::ranges::any_of(router.failure_decisions, [](const std::string &decision)
             { return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                      decision.contains("occupied_landing=true"); }),
             "the fixture did not exercise a rejected replacement for occupied Landing");
+    reason.clear();
+    require(router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
     require(router.routeTaskIsComplete(task) && driver.coord == source && sink.coord == next_sink,
             "the placed driver did not reach the alternate Landing after moving the sink");
     expectPath(mesh.route(task), expected);
@@ -60,6 +64,7 @@ static void checkNearbySinkBeforeDeepDriverSearch()
     constexpr int lane_base = 80, lanes = 12;
     auto &driver = mesh.cell(source, "driver", {{"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}}, true);
+    driver.outline.fixed = true;
     mesh.packable(next_sink);
     auto &net = mesh.net(driver, "O", sink, "I0", "nearby_sink");
     auto task = mesh.task(net, driver, sink);
@@ -84,17 +89,14 @@ static void checkNearbySinkBeforeDeepDriverSearch()
     mesh.finalize();
 
     const auto before = work(Engine::moving_trunk);
+    const auto before_forward = work(Engine::moving_destination);
     std::string reason;
     require(mesh.router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
     const auto states = work(Engine::moving_trunk) - before;
     require(driver.coord == source && sink.coord == next_sink, "Moving did not use the reachable sink");
     require(states < 2 * initial_moving_placement_states,
             "Moving used its deep driver scan before trying the nearby sink: " + std::to_string(states));
-    require(std::ranges::any_of(mesh.router.failure_decisions, [](const auto &decision)
-    {
-        return decision.contains("phase=source_nearby_sink_proof") &&
-               decision.contains("success=true");
-    }), "Moving did not trace the new Landing back to a mapped driver's first arrival");
+    require(work(Engine::moving_destination) > before_forward, "Moving skipped the forward trace from the fixed driver");
     expectPath(mesh.route(task), expected);
     require(mesh.router.pending_route_todo.empty(), "Moving left unfinished routing");
     mesh.audit();

@@ -16,7 +16,7 @@ Checks
 - Run the real Destination Moving entry point.
 - Require zero expansions by the retired input proof.
 - Require Destination Moving to reject the current move without latching a stage failure.
-- Verify that the disconnected input remains incomplete.
+- Check that the original input, output and sink placement survive rollback.
 - Require zero preemptions and preserve the complete foreign transit.
 - Audit ownership on the live routes after the failure.
 - Use the topology control to distinguish an available path from a cut.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Added the ownership check for a Takeoff with no Landing path and verified that a rejected move leaves its input unfinished.
+- Added the ownership check for a Takeoff with no Landing path and checked that a rejected move restores its original routes.

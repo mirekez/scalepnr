@@ -278,17 +278,17 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   require(done==open,"triangle gave the wrong reachability result: "+reason);
   if (!open) {
     if (source_moving)
-      require(failed_after_cut && router.route_stage_failed,
-              "closed source triangle did not end Moving Trunks");
+      require(!failed_after_cut && !router.route_stage_failed && !reason.empty(),
+              "closed source triangle did not roll back the rejected move");
     else if (connection_timed_out)
       require(router.route_stage_failed, "the enclosing connection timeout did not stop routing");
     else
       require(!router.route_stage_failed && reason.starts_with("recursive input ") &&
-                  parent_failure.published_move && parent_failure.task &&
+                  !parent_failure.published_move && parent_failure.task &&
                   parent_failure.task->net == other && parent_failure.task->to == receiver,
               "closed destination triangle did not reject the current move: "+reason);
   }
-  if(source_moving)require(moved,"source triangle did not attempt the reachable candidate");
+  if(source_moving)require(moved == open,"source triangle reported a rejected move as installed");
   require(reg->tile.peer==&f.tile(reg_at) && first->tile.peer==&f.tile(original),
       "triangle Moving changed a stationary endpoint");
   require(complete(*signal,*sibling,"I0"),"Destination Moving damaged the completed register trunk");
@@ -311,15 +311,9 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     require(fabric && endpoint,"former internal input did not become fabric connected at the moved cell");
     if(source_moving)require(complete(*output,*reg,"D"),"moved source did not complete its output");
   } else {
-    // The failed recursive input is visible on its live binding.
-    require(!complete(*other,*receiver,other_port.c_str()),
-        "disconnected triangle input was silently reported complete");
-    size_t unfinished=0;
-    for(const auto& input_task:router.movingInputTasks(*receiver)) {
-      if(router.routeTaskIsComplete(input_task))continue;
-      ++unfinished;
-    }
-    require(unfinished>0,"closed triangle has no recorded unfinished input");
+    require(receiver->tile.peer == &f.tile(original) && complete(*other,*receiver,other_port.c_str()),
+            "failed triangle did not restore its original local input and placement");
+    require(!router.routeTaskIsComplete(task), "a rejected triangle retained the trigger");
   }
   for(auto& net:f.parent->nets)for(const auto& b:net.routes)
     if(b.owner && b.route_index<b.owner->wires.size() && !b.owner->wires[b.route_index].empty() &&

@@ -1446,7 +1446,7 @@ void RouteEndpoints::appendLocalEndpointEdges(const LocalNodePath &path,
 }
 
 // A reverse anchor can host the driver if any linked Tile admits placement.
-// Called by TraceRouteBackward::next().
+// Called by TraceRouteBackward::fastSearch().
 bool RouteEndpoints::canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
                                        const BackwardResolveIndex &index) const
 {
@@ -1458,7 +1458,7 @@ bool RouteEndpoints::canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
 }
 
 // Record an occupied source only after Moving admitted its placement Tile.
-// Called by TraceRouteBackward::next().
+// Called by TraceRouteBackward::fastSearch().
 void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
                                         fpga::Tile &tile, int src) const
 {
@@ -1466,7 +1466,7 @@ void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
 }
 
 // Report the first blocked reverse DST with an upstream Tile that can host the driver.
-// Called by TraceRouteBackward::next().
+// Called by TraceRouteBackward::fastSearch().
 // Each incoming SRC can lead to a distinct candidate placement Tile.
 void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
                                      fpga::Tile &tile, int dst,
@@ -1491,7 +1491,7 @@ void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
 }
 
 // Prepare immutable connectivity views before entering recursive tracing.
-// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::run() and moveTrunkSink().
+// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::run().
 // Each indexed arrival has its own source Tile and node to register.
 void RouteEndpoints::prepareBackwardTrace(BackwardResolveIndex &index)
 {
@@ -1541,10 +1541,10 @@ bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_bu
         canPlaceIn(tile, sink_probe_mode == SinkProbeMode::simple ? nullptr : parent_budget));
 }
 // Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
-// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::next().
+// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::fastSearch().
 
 // Check whether the forward trace has a mapped terminal or a physical exit.
-// Called by TraceRouteForward::next().
+// Called by TraceRouteForward::fastSearch().
 bool RouteEndpoints::canContinueIn(const fpga::Tile &tile) const
 {
     return terminal_tiles.empty() || !tile.cb_type ||
@@ -1555,7 +1555,7 @@ bool RouteEndpoints::canContinueIn(const fpga::Tile &tile) const
 }
 
 // A reserved input LOCAL may be visited only when this docking attempt can accept it as its own terminal.
-// Called by RouteEndpoints::canEnterReservedLocal(), TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+// Called by RouteEndpoints::canEnterReservedLocal(), TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
 bool RouteEndpoints::hasLocalTerminal() const
 {
     return static_cast<bool>(local_terminal);
@@ -1569,14 +1569,14 @@ bool RouteEndpoints::canEnterReservedLocal(fpga::Tile &tile, int node) const
 }
 
 // Protect an input LOCAL from use as an intermediate transit node.
-// Called by TraceRouteForward::next().
+// Called by TraceRouteForward::fastSearch().
 bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root) const
 {
     return !root && inputLocalReserved(tile, node);
 }
 
 // Keep terminal enumeration and its result buffer inside RouteEndpoints.
-// Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
 //
 // A marked arrival may finish here but cannot leave this routing CB again.
@@ -1641,11 +1641,11 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     return true;
 }
 // Append a proved terminal after checking eligibility and assign ownership of its arrival.
-// Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
 // The terminal-only check needs each fragment's coordinates and resource type.
 
 // Preserve a blocked anchor for the caller's later targeted cut attempt.
-// Called by TraceRouteForward::next().
+// Called by TraceRouteForward::fastSearch().
 void RouteEndpoints::recordBlockedArrival(fpga::Tile &tile, int dst) const
 {
     if (blocked_arrival)
@@ -1660,7 +1660,7 @@ bool RouteEndpoints::hasDriver() const
 }
 
 // Invoke the driver placement callback after the caller checks Tile eligibility.
-// Called by TraceRouteBackward::next().
+// Called by TraceRouteBackward::fastSearch().
 bool RouteEndpoints::tryDriver(fpga::Tile &tile, int src,
                         BackwardTakeoffChoice &choice) const
 {
@@ -1668,7 +1668,7 @@ bool RouteEndpoints::tryDriver(fpga::Tile &tile, int src,
 }
 
 // Check the attempt time limit and caller cancellation during forward or backward routing.
-// Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::next().
+// Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::fastSearch(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::fastSearch().
 bool RouteEndpoints::searchStopped() const
 {
     return search_cancel && *search_cancel && (*search_cancel)();
@@ -3822,7 +3822,7 @@ void RouteEndpoints::visitBackwardTerminals(
                                      physical_blockers, result);
 }
 // Try live compact and typed entries and report a disconnection when the corridor omitted no LOCAL predecessor.
-// Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
+// Called by TraceRouteBackward::run(), RouteDesign::routeFanoutConnection().
 
 // Visit the exact incoming physical arcs used by reverse tracing.
 // Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in

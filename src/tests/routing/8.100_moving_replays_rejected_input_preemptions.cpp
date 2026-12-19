@@ -2,6 +2,8 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
 #include "RouteDiagnostic.h"
+#include "RouteTaskObserver.h"
+#include <utility>
 
 #include <algorithm>
 #include <chrono>
@@ -71,6 +73,30 @@ void case8100()
     const auto trigger = restoreInputProtections(router, *input.to);
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
+    size_t rejected = 0, occupied_takeoffs = 0;
+    auto counted = router.failure_decision_sequence;
+    const auto count_decisions = [&](const Task &, std::string_view, bool)
+    {
+        const auto end = router.failure_decision_sequence;
+        require(end - counted <= router.failure_decisions.size(),
+                "replacement history wrapped within one routing operation");
+        while (counted < end)
+        {
+            const auto &event = router.failure_decisions[counted++ % router.failure_decisions.size()];
+            if (!event.contains("TRUNK_LEASE_REJECT phase=replacement_proof") ||
+                !event.contains(input.net_name) || !event.contains("occupied_landing=true"))
+                continue;
+            ++rejected;
+            occupied_takeoffs += event.contains("occupied_takeoff=true");
+        }
+    };
+    // Count replacement rejections before the bounded decision history overwrites them.
+    // Called by RouteTaskObserver at task boundaries and by case8100() on return.
+    // Each new decision has its own sequence, connection name and rejection reason.
+    using pnr::route_detail::RouteTaskObserver;
+    const RouteTaskObserver::Callback observer(count_decisions);
+    const auto *old = std::exchange(RouteTaskObserver::current, &observer);
+    const on_return restore_observer([&] { RouteTaskObserver::current = old; });
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, trigger, true);
     const auto before = pnr::routeSearchCounts();
@@ -79,17 +105,7 @@ void case8100()
                                                          nullptr, &failure);
     const auto elapsed = scalepnr::ElapsedClock::now() - start;
     const auto after = pnr::routeSearchCounts();
-    require(router.failure_decision_sequence <= router.failure_decisions.size(),
-            "the decision history wrapped before all replacement rejections could be counted");
-    size_t rejected = 0, occupied_takeoffs = 0;
-    for (const auto &event : router.failure_decisions)
-    {
-        if (!event.contains("TRUNK_LEASE_REJECT phase=replacement_proof") ||
-            !event.contains(input.net_name) || !event.contains("occupied_landing=true"))
-            continue;
-        ++rejected;
-        occupied_takeoffs += event.contains("occupied_takeoff=true");
-    }
+    count_decisions(input, {}, false);
     constexpr auto replacement = static_cast<size_t>(pnr::RouteSearchEngine::preemption_replacement);
     std::cout << "15778/Q to 37529/I0 rejected=" << rejected
               << " occupied_takeoffs=" << occupied_takeoffs
@@ -110,7 +126,7 @@ void case8100()
             "Moving must connect I0 without losing I4 or moving the held sink");
     siblingRoute(input);
 }
-// Replay the held input search before Moving tries another placement for 37529.
+// Replay the held input search and check its final route and replacement rejections.
 // Called by runRoutingEngineRegression() for 8.100_moving_replays_rejected_input_preemptions.
 // The ordered decisions distinguish repeated attempts at the same site that a node mask would merge.
 } // namespace routing_engines
