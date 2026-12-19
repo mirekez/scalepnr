@@ -1,9 +1,40 @@
 #include "Mesh.h"
+#include "MovingRollback.h"
 
 namespace routing_engines
 {
 namespace
 {
+
+void checkConstRollback(Mesh &mesh, const Task &input, fpga::Coord crossbar, bool full_save)
+{
+    auto &net = *input.net;
+    auto &resource = mesh.tile({crossbar.x + 1, crossbar.y});
+    const auto old_cb = resource.cb_coord;
+    resource.cb_coord = crossbar;
+    const Route original = mesh.route(input);
+    const auto index = net.findRouteBinding(input.from, input.to, input.from_port,
+                                             input.to_port, input.net_name).index;
+    const auto id = net.routeId(index);
+    pnr::MovingRollback move(&net, input.to, input.to_port);
+    if (full_save)
+    {
+        pnr::MovingRollback::changingLocalRoots(net, {0, 0}, {1, 0});
+        pnr::MovingRollback::changing(&net);
+    }
+    else
+        pnr::MovingRollback::changingLocalRoots(net, resource.coord, {1, 0});
+    require(fpga::invalidateMovedSinkRoutes({{&net, index}}), "Const input was never detached");
+    move.restore();
+    resource.cb_coord = old_cb;
+    require(net.findRouteBindingById(id) < net.routes.size() &&
+                std::ranges::equal(mesh.route(input), original, pnr::samePhysicalFragment),
+            full_save ? "a full save skipped the rest of a partially captured Const net"
+                      : "rollback missed the Const path in the attached Crossbar");
+    mesh.audit();
+}
+// Detach one existing Const input and reject a driver placement with separate resource and routing Tiles.
+// Called by checkConstLanding() for an attached Crossbar and a later full save.
 
 void checkLandingPreservesUnboundConst()
 {
@@ -111,6 +142,11 @@ void checkConstLanding(bool alternate, bool shared_joint = false)
     require(mesh.router.routeDistributedLocalTask(victim) &&
                 mesh.router.routeDistributedLocalTask(sibling),
             "could not seed the two protected Const loads");
+    if (alternate && !shared_joint)
+    {
+        checkConstRollback(mesh, victim, sink, true);
+        checkConstRollback(mesh, victim, sink, false);
+    }
     const auto &original = mesh.route(victim);
     require(original.size() == 4 && original.front().to_node == contested,
             "the original Const route must own the signal Landing JOINT");

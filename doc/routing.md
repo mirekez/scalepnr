@@ -1069,6 +1069,12 @@ starts. Basic is called Generic routing in the implementation.
         route bindings, fragments, Tile registrations and leases before trying
         the next candidate. No unfinished connection goes to a queue.
 
+        A Const net can serve many unrelated Tiles. Before moving a driver,
+        save local paths on both the old and proposed resource Tiles and their
+        attached Crossbars. The cell and its input route can have different
+        coordinates. If a later edit needs the full net, add the remaining
+        paths without overwriting the ones saved before the first trial.
+
         Generated source passthroughs can survive a rejected placement. A
         restored binding can therefore name the original output while the
         next task names a passthrough. When replacing that output, use

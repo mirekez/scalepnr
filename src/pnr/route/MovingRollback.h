@@ -4,6 +4,9 @@
 #include "Device.h"
 #include "Tile.h"
 
+#include <algorithm>
+#include <array>
+
 namespace pnr
 {
 // The owning move keeps one original copy across both search passes.
@@ -15,6 +18,7 @@ class MovingRollback
         std::vector<rtl::NetRouteBinding> bindings;
         std::vector<std::vector<fpga::Wire>> routes;
         std::vector<bool> captured;
+        bool complete = false;
     };
     struct Placement
     {
@@ -44,12 +48,12 @@ class MovingRollback
     size_t own_depth = entry_depth;
     size_t &depth;
 
-    using LocalRoots = std::pair<fpga::Coord, fpga::Coord>;
+    using LocalRoots = std::array<fpga::Coord, 4>;
     std::pair<size_t, size_t> save(rtl::Net &net, const LocalRoots *roots = nullptr)
     {
         dirty = true;
         auto [entry, first] = nets.try_emplace(&net);
-        if (!first && !roots)
+        if (!first && entry->second.complete)
             return {};
         if (parent)
             parent->save(net, roots);
@@ -77,8 +81,8 @@ class MovingRollback
             if (saved.captured[i])
                 continue;
             const auto *route = fpga::routeBindingStorage(saved.bindings[i]);
-            if (roots && route && !route->empty() && route->front().from != roots->first &&
-                route->front().from != roots->second && std::ranges::all_of(*route, [&](const auto &wire)
+            if (roots && route && !route->empty() && !std::ranges::contains(*roots, route->front().from) &&
+                std::ranges::all_of(*route, [&](const auto &wire)
                 { return wire.from == route->front().from && wire.to == wire.from; }))
                 continue;
             saved.captured[i] = true;
@@ -93,10 +97,11 @@ class MovingRollback
                     save_tile(wire.to);
             }
         }
+        saved.complete = !roots;
         return {count, sites.size()};
     }
-    // Remember original bindings once, even when multiple candidates touch the same tree.
-    // Called by changing() and the checkpoint of a nested move.
+    // Keep earlier captures and add missing paths when a local save expands to the entire net.
+    // Called by changing(), changingLocalRoots() and save() in a nested move.
     // Each variable-length route owns distinct storage and touches different Tiles.
 
   public:
@@ -154,11 +159,20 @@ class MovingRollback
 
     static std::pair<size_t, size_t> changingLocalRoots(rtl::Net &net, fpga::Coord from, fpga::Coord to)
     {
-        const LocalRoots roots{from, to};
-        return active ? active->save(net, &roots) : std::pair<size_t, size_t>{};
+        if (!active)
+            return {};
+        const auto crossbar = [](fpga::Coord coord)
+        {
+            const auto *tile = fpga::Device::current().getTile(coord.x, coord.y);
+            return tile && tile->cb_coord.x >= 0 && tile->cb_coord.y >= 0 ? tile->cb_coord : coord;
+        };
+        // Locate the Crossbar where a resource's local Const fragments are stored.
+        // Called by changingLocalRoots() for both placements.
+        const LocalRoots roots{from, to, crossbar(from), crossbar(to)};
+        return active->save(net, &roots);
     }
-    // Save the Const paths sharing the previous and proposed Crossbars.
-    // Called by driverMoving() before detaching a cluster.
+    // Save Const paths on both resource Tiles and their attached routing Tiles.
+    // Called by driverMoving() before detaching a cluster and by checkConstRollback().
 
     static void trying(std::span<const fpga::Wire> path)
     {
