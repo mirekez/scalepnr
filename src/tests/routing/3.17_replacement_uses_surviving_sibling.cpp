@@ -251,6 +251,20 @@ static void checkDownstreamFork(bool connected)
     require(!malformedRouteTree(net, false), "a second load on the driver pin was rejected");
     stored = original;
     require(malformedRouteTree(net, false), "two independent claims on the same JUMP were accepted");
+    net.route_protected = true;
+    require(!malformedRouteTree(net, false), "a repeated clock path was counted twice");
+    ++stored[1].jump;
+    require(malformedRouteTree(net, false), "a clock arrival with two different parents was accepted");
+    net.route_protected = false;
+    stored = original;
+    for (auto &step : stored)
+    {
+        step.shared = true;
+        step.owns_dst = step.owns_anchor = false;
+    }
+    require(!malformedRouteTree(net, false), "a borrowed path was counted as an independent claim");
+    stored[1].owns_anchor = true;
+    require(malformedRouteTree(net, false), "a shared JUMP concealed a second lease on its DST");
     stored = std::move(saved);
     mesh.audit();
     auto &router = mesh.router;
@@ -280,6 +294,7 @@ static void checkDownstreamFork(bool connected)
 }
 // Check that preemption reconnects the first downstream fork without using a detached child.
 // Called by case317() with and without the sibling detour.
+// Each borrowed fragment carries its own lease flags, including the terminal pin.
 
 void case317()
 {

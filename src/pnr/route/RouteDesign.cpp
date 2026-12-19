@@ -733,18 +733,26 @@ std::string visualizationNodeName(fpga::Device &device, Coord coord,
     return std::format("{}({},{})/{}", kind, coord.x, coord.y, name);
 }
 
-static std::vector<std::string> routeDiagnosticNodes(const std::vector<Wire> &route, fpga::Device *device)
+struct RouteDiagnosticNode
 {
-    std::vector<std::string> nodes;
-    const auto append = [&](Coord at, int type, int node)
+    std::string name;
+    bool owned;
+};
+
+static std::vector<RouteDiagnosticNode> routeDiagnosticNodes(const std::vector<Wire> &route, fpga::Device *device)
+{
+    std::vector<RouteDiagnosticNode> nodes;
+    const auto append = [&](Coord at, int type, int node, bool owned)
     {
         if (node < 0)
             return;
         constexpr std::array kinds{"LOCAL", "JOINT", "JUMP", "SRC", "DST"};
         auto id = device ? visualizationNodeName(*device, at, static_cast<fpga::CBNodeNameType>(type), node)
                          : std::format("({},{})/{}_{}", at.x, at.y, kinds.at(type), node);
-        if (nodes.empty() || nodes.back() != id)
-            nodes.push_back(std::move(id));
+        if (nodes.empty() || nodes.back().name != id)
+            nodes.push_back({std::move(id), owned});
+        else
+            nodes.back().owned |= owned;
     };
     // Merge adjacent descriptions of the same node at a fragment boundary.
     // Called by routeDiagnosticNodes() for typed and compact route fragments.
@@ -753,23 +761,25 @@ static std::vector<std::string> routeDiagnosticNodes(const std::vector<Wire> &ro
         switch (step.type)
         {
         case Wire::WIRE_TILE_PIN:
-            append(step.from, fpga::CB_NODE_LOCAL, step.local);
+            append(step.from, fpga::CB_NODE_LOCAL, step.local, !step.shared);
             break;
         case Wire::WIRE_FORK:
-            append(step.to, step.to_node_type, step.to_node);
+            append(step.to, step.to_node_type, step.to_node, false);
             break;
         case Wire::WIRE_ROUTE_EDGE:
-            append(step.from, step.from_node_type, step.from_node);
-            append(step.to, step.to_node_type, step.to_node);
+            append(step.from, step.from_node_type, step.from_node, !step.shared && step.owns_from);
+            append(step.to, step.to_node_type, step.to_node,
+                   !step.shared && step.owns_dst && !step.anchor_unrouted);
             break;
         case Wire::WIRE_CROSSBAR:
-            append(step.from, step.pos == ROUTE_POS_SOURCE ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST, step.local);
-            append(step.from, fpga::CB_NODE_JOINT, step.joint2);
-            append(step.from, fpga::CB_NODE_JOINT, step.joint);
+            append(step.from, step.pos == ROUTE_POS_SOURCE ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST,
+                   step.local, !step.shared && (step.pos == ROUTE_POS_SOURCE || step.owns_dst));
+            append(step.from, fpga::CB_NODE_JOINT, step.joint2, !step.shared);
+            append(step.from, fpga::CB_NODE_JOINT, step.joint, !step.shared);
             if (step.jump >= 0)
             {
-                append(step.from, fpga::CB_NODE_SRC, step.jump);
-                append(step.to, fpga::CB_NODE_DST, step.dst);
+                append(step.from, fpga::CB_NODE_SRC, step.jump, !step.shared);
+                append(step.to, fpga::CB_NODE_DST, step.dst, step.owns_anchor);
             }
             break;
         }
@@ -792,7 +802,7 @@ std::string visualizationRouteTrace(fpga::Device &device,
             trace << " -> ";
         }
 
-        trace << nodes[index];
+        trace << nodes[index].name;
     }
 
     return trace.str();
@@ -3740,7 +3750,8 @@ bool malformedRouteTree(rtl::Net &net, bool report)
 {
     std::unordered_map<std::string, std::vector<size_t>> node_routes;
     std::unordered_set<const std::vector<Wire> *> storage;
-    std::vector<std::vector<std::string>> route_nodes;
+    std::vector<std::vector<RouteDiagnosticNode>> route_nodes;
+    std::unordered_map<std::string, std::string> clock_parent;
     std::vector<size_t> binding_indices;
     bool self_repeat = false;
     bool duplicate_non_root = false;
@@ -3760,11 +3771,20 @@ bool malformedRouteTree(rtl::Net &net, bool report)
         std::unordered_set<std::string> seen;
         for (size_t i = 0; i < nodes.size(); ++i)
         {
-            if (!seen.insert(nodes[i]).second)
+            const auto &node = nodes[i];
+            if (!seen.insert(node.name).second)
                 self_repeat = true;
-            if ((i == 0 && reference) || (i + 1 == nodes.size() && route->back().shared))
+            if (!node.owned || (i == 0 && reference))
                 continue;
-            auto &owners = node_routes[nodes[i]];
+            // Clock routing stores a full path per load. A repeated edge has
+            // one owner, but reaching the node from a second parent is a conflict.
+            if (net.route_protected && i > 0)
+            {
+                auto [parent, inserted] = clock_parent.try_emplace(node.name, nodes[i - 1].name);
+                if (!inserted && parent->second == nodes[i - 1].name)
+                    continue;
+            }
+            auto &owners = node_routes[node.name];
             if (!owners.empty() && owners.back() != index)
                 duplicate_non_root = true;
             owners.push_back(index);
@@ -3804,8 +3824,8 @@ bool malformedRouteTree(rtl::Net &net, bool report)
                      "routeTree route ends: binding={}, first='{}', "
                      "second='{}', "
                      "last='{}'",
-                     binding_indices[i], route_nodes[i][0],
-                     route_nodes[i][1], route_nodes[i].back());
+                     binding_indices[i], route_nodes[i][0].name,
+                     route_nodes[i][1].name, route_nodes[i].back().name);
         }
 
     }
