@@ -25,6 +25,7 @@
 
 #include <ranges>
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 #include <absl/container/inlined_vector.h>
 #include <algorithm>
 #include <array>
@@ -4725,6 +4726,74 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
     // Poll deadlines inside long Crossbar walks without rereading the clock on every arc.
     // Called by fastSearch() and the direct and bridged JUMP scans in proveReplacementSuffix().
 
+    // This projection is fixed for one suffix. Active path leases can remove
+    // options from it, so the recursive trace still checks the chosen route.
+    NodeMask final_arrivals;
+    absl::flat_hash_set<const Tile *> final_departures;
+    bool arrivals_known = false;
+    const auto find_arrivals = [&]
+    {
+        if (arrivals_known)
+            return;
+        arrivals_known = true;
+        if (last.type == CB_NODE_DST)
+        {
+            final_arrivals.setBit(last.node);
+            return;
+        }
+        auto locals = occupied(*finish, CB_NODE_LOCAL);
+        auto joints = occupied(*finish, CB_NODE_JOINT) | terminal_reservations;
+        locals.setBit(last.node);
+        localSearch(*finish->cb_type, LocalSearchDirection::input, {last.type, last.node},
+            [&](const LocalArcPath &arc)
+            {
+                if (!arc.parent)
+                    return SearchStep::expand;
+                if (arc.type == CB_NODE_DST && !anchor_occupied(*finish, arc.node))
+                    final_arrivals.setBit(arc.node);
+                if (arc.type != CB_NODE_LOCAL && arc.type != CB_NODE_JOINT)
+                    return SearchStep::stop;
+                auto &seen = arc.type == CB_NODE_LOCAL ? locals : joints;
+                if (seen.testBit(arc.node))
+                    return SearchStep::stop;
+                seen.setBit(arc.node);
+                return SearchStep::expand;
+            });
+    };
+    // Collect the exact target DST or all available DSTs feeding the target LOCAL.
+    // Called lazily by can_follow_jump() and can_finish() for the last three JUMPs.
+
+    const bool inverse_available = use_jump_span && device.routingTileNeighbors(*finish).has_value();
+    bool departures_known = false;
+    const auto can_finish = [&](const Tile &from, const fpga::RoutingTileNeighbors &neighbors, size_t remaining)
+    {
+        if (!departures_known)
+        {
+            find_arrivals();
+            final_arrivals.for_each_set_bit([&](int dst)
+            {
+                for (const auto &jump : finish->cb_type->src_by_dst.get(dst))
+                {
+                    const auto at = finish->coord + jump.delta;
+                    auto *source = device.getTile(at.x, at.y);
+                    if (source && !occupied(*source, CB_NODE_SRC).testBit(jump.node))
+                        final_departures.insert(source);
+                }
+                return false;
+            });
+            departures_known = true;
+        }
+        if (final_departures.contains(&from))
+            return true;
+        return remaining == 2 && std::ranges::any_of(neighbors.jumps, [&](const Tile *via)
+        {
+            return final_departures.contains(via);
+        });
+    };
+    // Check whether one or two JUMPs can reach a usable arrival under the projected leases.
+    // Called by can_follow_jump() only with complete reverse topology.
+    // Each arrival has distinct incoming offsets and each departure has its own SRC lease.
+
     const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
                            bool &cutoff) -> bool
     {
@@ -4821,23 +4890,6 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         joints |= fpga::packedInputJointReservations(*tile);
         for (const auto &reservation : tile->input_local_reservations)
             locals.setBit(reservation.first);
-        // Check the last one or two JUMPs against the loaded Tile adjacency.
-        // Called by can_follow_jump() before expanding a departure or any of its relay paths.
-        // Each intermediate Tile has a different set of directed neighbors.
-        const auto can_finish = [&](const fpga::RoutingTileNeighbors &neighbors)
-        {
-            if (std::ranges::contains(neighbors.jumps, finish))
-                return true;
-            if (depth == 2)
-                return false;
-            for (const auto *intermediate : neighbors.jumps)
-            {
-                const auto next_tiles = device.routingTileNeighbors(*intermediate);
-                if (!next_tiles || std::ranges::contains(next_tiles->jumps, finish))
-                    return true;
-            }
-            return false;
-        };
         const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived)
         {
             if ((arrived != last && anchor_occupied(destination, arrived.node)) ||
@@ -4849,10 +4901,19 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                 cutoff |= min_remaining_jumps != std::numeric_limits<size_t>::max();
                 return false;
             }
-            if ((depth == 2 || depth == 3) && &destination != finish)
+            if (depth == 1 && &destination == finish)
+            {
+                find_arrivals();
+                if (!final_arrivals.testBit(arrived.node))
+                {
+                    cutoff = true;
+                    return false;
+                }
+            }
+            if (inverse_available && (depth == 2 || depth == 3) && &destination != finish)
             {
                 const auto neighbors = device.routingTileNeighbors(destination);
-                if (neighbors && !can_finish(*neighbors))
+                if (neighbors && !can_finish(destination, *neighbors, depth - 1))
                 {
                     // Only a Tile with an available exit can benefit from a deeper pass.
                     if (destination.cb_type && !neighbors->jumps.empty())

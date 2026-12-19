@@ -1530,9 +1530,20 @@ starts. Basic is called Generic routing in the implementation.
             Skip the current node if its estimate exceeds the remaining depth. A
             proposed JUMP uses one unit of depth, so its arrival must have an estimate
             strictly below the current depth. A branch excluded by depth can still
-            participate in a deeper STEP pass. When a proposed arrival leaves exactly
-            one JUMP to another Tile, the device's existing neighbor list can rule out
-            that final JUMP. An unavailable index leaves the candidate eligible.
+            participate in a deeper STEP pass.
+
+            To check the final JUMP, use the exact retained DST for a downstream
+            fork. For an input LOCAL, use backward `localSearch()` once per suffix
+            to find every available DST that can reach it. Apply the proposed releases,
+            requester leases, earlier replacements and packed input reservations.
+            Reaching another DST in that Tile can still help on a deeper pass.
+
+            Where the reverse topology covers the entire search, read `src_by_dst`
+            for those arrivals and keep the Tiles with an available departure SRC.
+            With one JUMP left, the route must be on one of these Tiles. With two
+            left, it can also reach one through a directed neighbor. Without complete
+            reverse topology, skip this Tile check. The recursive search still
+            validates every selected arc, lease and visit before publication.
 
             Within one origin's forward search, remember the depth already explored
             from a DST under the same leases and overshoot. Discard a failed result
