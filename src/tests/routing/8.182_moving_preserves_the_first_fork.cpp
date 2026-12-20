@@ -5,6 +5,24 @@
 
 namespace routing_engines
 {
+static void addReverseLanes(Mesh &mesh, fpga::Coord old, int exit_src)
+{
+    using namespace fpga;
+    constexpr int lanes = 12;
+    for (int col = 6; col < old.x; ++col)
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            auto jump = mesh.jump({col, 4}, {col + 1, 4}, 70, 70 + lane, lane);
+            for (int entry = 1; entry < lanes; ++entry)
+                mesh.arc({col, 4}, CB_NODE_DST, 70 + entry, CB_NODE_SRC, jump.jump);
+            if (col + 1 == old.x)
+                mesh.arc(old, CB_NODE_DST, 70 + lane, CB_NODE_SRC, exit_src);
+        }
+}
+// Fill the reverse search with parallel paths disconnected from the new driver.
+// Called by checkMovedFork() and checkSplitForkOrder().
+// Each lane needs its own JUMPs and Crossbar edges to the preceding lanes.
+
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
                            bool dense_reverse = false)
 {
@@ -28,16 +46,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     mesh.ground(tail, right, anchor_node);
     if (dense_reverse)
     {
-        constexpr int lanes = 12;
-        for (int col = 6; col < x; ++col)
-            for (int lane = 0; lane < lanes; ++lane)
-            {
-                auto jump = mesh.jump({col, 4}, {col + 1, 4}, 70, 70 + lane, lane);
-                for (int entry = 1; entry < lanes; ++entry)
-                    mesh.arc({col, 4}, CB_NODE_DST, 70 + entry, CB_NODE_SRC, jump.jump);
-                if (col + 1 == x)
-                    mesh.arc(old, CB_NODE_DST, 70 + lane, CB_NODE_SRC, original[1].jump);
-            }
+        addReverseLanes(mesh, old, original[1].jump);
         mesh.jump(placed, {6, 6}, output_local, 44, 0, true);
         mesh.jump({6, 6}, {11, 6}, 44, 44);
         mesh.jump({11, 6}, {16, 6}, 44, 44);
@@ -153,13 +162,14 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
-static void checkSplitForkOrder()
+static void checkSplitForkOrder(bool dense_reverse)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(10, 10);
-    const Coord old{2, 4}, placed{5, 3}, fork{3, 4}, left{3, 6},
-                right{5, 4}, shared{6, 4}, far{7, 4}, near{6, 5};
+    Mesh mesh(dense_reverse ? 22 : 10, 10);
+    const int x = dense_reverse ? 16 : 2;
+    const Coord old{x, 4}, placed{dense_reverse ? 1 : 5, 3}, fork{x + 1, 4}, left{x + 1, 6},
+                right{x + 3, 4}, shared{x + 4, 4}, far{x + 5, 4}, near{x + 4, 5};
     auto &driver = mesh.cell(old, "driver", {{"O", true}});
     auto &a = mesh.cell(left, "first", {{"I0", false}});
     auto &b = mesh.cell(far, "second", {{"I0", false}});
@@ -180,7 +190,16 @@ static void checkSplitForkOrder()
         branch->front().owns_dst = false;
         mesh.ground(*branch, branch->back().to, anchor_node);
     }
-    mesh.jump(placed, right, output_local, anchor_node, 0, true);
+    if (dense_reverse)
+    {
+        addReverseLanes(mesh, old, owner[1].jump);
+        mesh.jump(placed, {6, 3}, output_local, 44, 0, true);
+        mesh.jump({6, 3}, {11, 3}, 44, 44);
+        mesh.jump({11, 3}, {16, 3}, 44, 44);
+        mesh.jump({16, 3}, right, 44, anchor_node);
+    }
+    else
+        mesh.jump(placed, right, output_local, anchor_node, 0, true);
     mesh.jump(shared, left, anchor_node);
     mesh.finalize();
     mesh.store(first, owner);
@@ -196,8 +215,12 @@ static void checkSplitForkOrder()
     driver.coord = placed;
     driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(placed)));
     pnr::MovedSourceTrunks plan;
-    require(plan.prepare(mesh.router, {&net}, {&driver}, true),
-            "the isolated sink can only join after reconnecting the larger branch");
+    const auto before = work(Engine::moving_trunk);
+    const bool proved = plan.prepare(mesh.router, {&net}, {&driver}, true);
+    if (dense_reverse)
+        require(work(Engine::moving_trunk) - before >= 3 * moving_trace_budget,
+                "the reverse search must consume its share before the forward search rules out the fork");
+    require(proved, "the isolated sink can only join after reconnecting the larger branch");
     require(plan.retained.size() == 3, "all three sinks must retain their terminal paths");
     plan.install();
     require(mesh.route(first).front().type == Wire::WIRE_FORK && mesh.route(first).front().to == shared &&
@@ -216,7 +239,8 @@ static void checkSplitForkOrder()
 
 void case8182()
 {
-    checkSplitForkOrder();
+    checkSplitForkOrder(false);
+    checkSplitForkOrder(true);
     checkMovedFork(true, false, false, true, true);
     for (bool backward : {false, true})
     {

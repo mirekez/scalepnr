@@ -382,7 +382,16 @@ starts. Basic is called Generic routing in the implementation.
         try the next JUMP on each surviving branch. Reconnect the largest
         remaining subtree first so that smaller branches can join its
         retained JUMPs. Keep every previously proved trunk in place.
-        A search that reached its state limit cannot justify splitting a fork.
+        A reverse state limit alone cannot justify splitting a fork.
+        If the forward search then exhausts the paths from every mapped
+        output with states left, use that result to try the downstream
+        branches. Keep the fork if the forward search also hits a limit.
+        A moved output has 131,072 states for the placement. Advancing
+        to another JUMP or splitting the tree shares the remaining states
+        across all paths from the same output.
+        When the search has checked every free predecessor of the target,
+        an absent arrival is unreachable. Only an incomplete distance scan
+        needs to treat an absent arrival as a possible path at greater depth.
         Prove all replacements before publishing any of them. If a proof
         fails, reject the attempted placement and keep the old tree intact.
 

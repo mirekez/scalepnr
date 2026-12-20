@@ -6272,6 +6272,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
     // Preserve each downstream branch at its next anchor if the previous DST is unreachable.
     // Called by prepare() before committing any route or changing any existing lease.
     // Each binding has a distinct parent offset and a different first retained JUMP.
+    std::unordered_map<std::string, size_t> output_work;
     for (size_t index_in_plan = 0; index_in_plan < trunks.size();)
     {
         auto &trunk = trunks[index_in_plan];
@@ -6321,8 +6322,12 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
                 visits[tile] = std::max(visits[tile], count);
         }
 
-        constexpr size_t output_search_budget = 4 * moving_trace_budget;
-        size_t work = output_search_budget;
+        // Advancing a JUMP or splitting a fork changes the destination,
+        // but all those branches still belong to the same moved output.
+        auto &work = output_work.try_emplace(sourceRouteKey(source, port), 4 * moving_trace_budget).first->second;
+        if (!work)
+            return false;
+        const size_t work_before = work;
         const auto stop = [&] { return router.routeStageSearchCancelled(); };
         // Keep the whole search inside the enclosing move's time limit.
         // Called by proveReplacementSuffix() and by prepare() between output candidates.
@@ -6372,7 +6377,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
             for (const auto &branch : tree.branches)
                 collect(route_of(branch), &branch, branch.keep_from);
         }
-        bool reverse_limit_reached = false;
+        bool fork_search_incomplete = false;
         if (!starts.empty() || backward)
         {
             // Start at the existing fork DST. No sink LOCAL or second Landing is needed.
@@ -6449,14 +6454,17 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
                     trunk.prefix = std::move(result.fragments);
                 else if (!reverse_work && work && !stop())
                 {
-                    reverse_limit_reached = true;
                     const BackwardTakeoffCancel cancel = stop;
                     for (const auto &[tile, pins] : takeoffs)
                     {
                         if (!work || stop())
                             break;
+                        // Ask for the normal STEP ceiling explicitly so a depth cutoff
+                        // is distinguishable from exhausting every forward path.
+                        const size_t hops = 10 * fastSearchStep(tile->coord, target->coord);
                         if (fastSearchToTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
-                                                       work, &cancel, {}, {}, &index))
+                                                       work, &cancel, {}, {}, &index, {}, hops, {},
+                                                       &fork_search_incomplete))
                             break;
                     }
                     if (debug_trunk)
@@ -6480,11 +6488,12 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
             }
         }
         if (debug_trunk)
-            std::cerr << std::format("MOVING_OUTPUT_RESULT fragments={} states={}\n",
-                                     trunk.prefix.size(), output_search_budget - work);
-        // An exhausted reverse search cannot establish that this fork is unreachable,
-        // even when the forward trace returns some of its reserved states.
-        if (trunk.prefix.empty() && work && !reverse_limit_reached && !stop() && advance_anchor(index_in_plan))
+            std::cerr << std::format("MOVING_OUTPUT_RESULT fragments={} states={} remaining={}\n",
+                                     trunk.prefix.size(), work_before - work, work);
+        // Either direction can exhaust the paths to this fork. A reverse state
+        // limit alone says nothing about a completed forward search.
+        if (trunk.prefix.empty() && work && !fork_search_incomplete && !stop() &&
+            !InputRepairBudget::stopped() && advance_anchor(index_in_plan))
             continue;
         if (trunk.prefix.empty() || stop())
             return false;
@@ -6536,7 +6545,7 @@ bool MovedSourceTrunks::prepare(RouteDesign &router, const std::vector<rtl::Net 
     }
     return true;
 }
-// Prove each replacement output path with its own search budget while keeping downstream routes leased.
+// Prove all retained branches under one allowance per moved output while keeping downstream routes leased.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree().
 
 void MovedSourceTrunks::install()

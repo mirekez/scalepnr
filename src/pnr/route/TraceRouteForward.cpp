@@ -165,11 +165,14 @@ struct TraceRouteForward::TakeoffDistances
 {
     absl::flat_hash_map<BackwardResolveKey, size_t, BackwardResolveKeyHash> hops;
     size_t covered = 0;
+    bool exhausted = false;
 
     size_t minimum(BackwardResolveKey arrival) const
     {
         const auto found = hops.find(arrival);
-        return found == hops.end() ? covered + 1 : found->second;
+        if (found != hops.end())
+            return found->second;
+        return exhausted ? std::numeric_limits<size_t>::max() : covered + 1;
     }
     // Read the shortest possible remaining JUMP count, including for an arrival outside the explored layers.
     // Called by TraceRouteForward::fastSearch() to skip continuations that cannot fit the current depth.
@@ -231,8 +234,7 @@ struct TraceRouteForward::TakeoffDistances
             layer.swap(next_layer);
             next_layer.clear();
         }
-        if (layer.empty())
-            covered = hop_limit;
+        exhausted = layer.empty();
     }
     // Measure the remaining JUMPs through the free graph until reaching the mapped driver output.
     // Called by TraceRouteForward::run() after the short exact Takeoff fails.
@@ -739,11 +741,19 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination)) ||
                 (marked && !canGroundMarkedAnchor(*docking, *target.tile, aim, placement_budget)))
                 continue;
-            if (takeoff_distances && takeoff_distances->minimum(
-                    {target.tile->coord.x, target.tile->coord.y, target.dst_node}) > limit - depth)
+            if (takeoff_distances)
             {
-                pass_cutoff = true;
-                continue;
+                const auto remaining = takeoff_distances->minimum(
+                    {target.tile->coord.x, target.tile->coord.y, target.dst_node});
+                // An arrival outside the entire free component cannot become
+                // reachable at a larger STEP. A partial measurement can.
+                if (remaining == std::numeric_limits<size_t>::max())
+                    continue;
+                if (remaining > limit - depth)
+                {
+                    pass_cutoff = true;
+                    continue;
+                }
             }
             if (needs_mapped_anchor && std::ranges::find(docking->terminal_tiles, target.tile) ==
                 docking->terminal_tiles.end())
