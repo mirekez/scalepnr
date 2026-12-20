@@ -386,8 +386,10 @@ foreach(case IN LISTS routing_engine_cases)
         ENVIRONMENT "SCALEPNR_FAILURE_ARTIFACT_DIR=${CMAKE_CURRENT_BINARY_DIR}/${case}"
     )
 endforeach()
-# This case waits out two connection deadlines as well as the placement checks.
-set_tests_properties(7.13_moving_preserves_deadline_cancellation PROPERTIES TIMEOUT 45)
+# Allow the real 20-second connection deadlines and failure images to finish.
+# The first case waits out one connection and several searches, the second waits out two connections.
+set_tests_properties(2.2_trace_forward_attempt_budget PROPERTIES TIMEOUT 45)
+set_tests_properties(7.13_moving_preserves_deadline_cancellation PROPERTIES TIMEOUT 60)
 set_tests_properties(8.88_moving_replays_recursive_relocation PROPERTIES TIMEOUT 90)
 set_tests_properties(8.89_moving_replays_blocked_sibling_landing PROPERTIES TIMEOUT 90)
 set_tests_properties(8.90_moving_proves_captured_shared_takeoff_replacements PROPERTIES TIMEOUT 90)
