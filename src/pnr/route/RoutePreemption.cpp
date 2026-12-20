@@ -6632,11 +6632,13 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     }
     const bool shared_moving_proof = moving_trunks_stage && victims.size() > 1;
     using Budget = route_detail::RouteReplacementBudget;
-    // A larger enclosing move can fund several attempts. One displaced route
-    // must not consume that entire allowance while trying sibling branches.
+    // A placed input set has already reserved its free nodes and has no
+    // requester path. Its simultaneous proof shares one placement budget
+    // even if only one affected route remains.
+    const bool input_proof = moving_trunks_stage && requester.empty();
     const Budget replacement_budget(
         shared_moving_proof ? route_detail::moving_trace_budget : 2 * route_detail::full_search_states_per_hop,
-        victims.size() == 1 ? Budget::Limit::cap : Budget::Limit::inherit);
+        victims.size() == 1 && !input_proof ? Budget::Limit::cap : Budget::Limit::inherit);
     if (victims.empty() || !replacePreemptionVictims(victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
             /*preserve_transit_tail=*/moving_trunks_stage))
@@ -6652,7 +6654,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Limit a single replacement independently while charging the enclosing move for every state used.
+// Charge simultaneous input replacements to the placement and cap individual candidate routes.
 // Called by commitHeldRouteReplacement(), driverMoving(), MovingInputLandings::allocate() and replacement regressions.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.

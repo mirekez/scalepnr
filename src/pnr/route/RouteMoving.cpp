@@ -6579,15 +6579,20 @@ public:
         {
             // A new slot must prove all simultaneous input cuts together.
             // Bound that placement check even when one DST carries many fanouts.
-            const RouteReplacementBudget landing_work(initial_moving_placement_states,
-                                                         RouteReplacementBudget::Limit::cap);
+            const bool outer_trunk = router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+                router.active_route_request && !router.active_route_request->previous;
+            const RouteReplacementBudget landing_work(outer_trunk ? 4 * moving_trace_budget : initial_moving_placement_states,
+                                                       RouteReplacementBudget::Limit::cap);
+            size_t fallback = 0;
+            const size_t before = RouteReplacementBudget::workLeft(fallback);
             const bool replaced = router.replacePreemptedRoutes(*requester, cuts, {});
             if (router.active_route_request &&
                 routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", router.active_route_request->request.net_name))
             {
                 std::cout << "MOVING_INPUT_TRANSIT net=" << std::quoted(router.active_route_request->request.net_name)
                           << " cuts=" << cuts.size() << " replaced=" << replaced
-                          << " budget_exhausted=" << RouteReplacementBudget::exhausted();
+                          << " states=" << before - RouteReplacementBudget::workLeft(fallback)
+                          << " limit=" << before << " budget_exhausted=" << RouteReplacementBudget::exhausted();
                 for (const auto &cut : cuts)
                     std::cout << " (" << cut.tile.x << ',' << cut.tile.y << ")/DST_" << cut.node;
                 std::cout << '\n';

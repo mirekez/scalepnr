@@ -901,8 +901,10 @@ starts. Basic is called Generic routing in the implementation.
         repeat a successful placement proof that took more than 4,000 states.
 
         `replacePreemptedRoutes()` explicitly allows up to 4,000 states for a
-        single binding. For multiple bindings in Moving Trunks it inherits the
-        enclosing allowance or provides 32,768 states when none is active.
+        single binding displaced by a proposed route. A placed input set
+        inherits its placement allowance even for a single binding. For
+        multiple bindings in Moving Trunks the router inherits the enclosing
+        allowance or provides 32,768 states when none is active.
         Charge the enclosing move only for consumed states.
         A refused candidate leaves its owners in place and the next candidate
         keeps the enclosing connection deadline.
@@ -2999,9 +3001,10 @@ for future searches.
 
         If a selected path needs a transit DST,
         claim the free nodes first and prove every affected replacement before
-        acquiring that DST. The selected slot gets one placement allowance of
-        4,000 states for all these replacements together, including shared
-        fanouts. An enclosing proof with less work left keeps its smaller limit.
+        acquiring that DST. For the outer Moving Trunks request, each slot
+        shares 131,072 states across its input replacements. A single owner
+        can use the remaining allowance. Nested moves keep the 4,000-state
+        limit. An enclosing proof with less work left keeps its smaller limit.
         If the paths cannot be claimed, continue with the next placement in
         the same call.
 

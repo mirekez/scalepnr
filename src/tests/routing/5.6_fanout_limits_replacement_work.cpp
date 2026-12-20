@@ -4,7 +4,7 @@
 namespace routing_engines
 {
 
-void checkPlacedReplacementBudget(bool moving_trunk)
+void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
 {
     using namespace fpga;
     Mesh mesh(16, 10);
@@ -56,6 +56,17 @@ void checkPlacedReplacementBudget(bool moving_trunk)
                                                  &released, false, false, requested, {}, &cuts),
                 "the occupied Takeoff did not reach the replacement proof");
         const auto before = work(Engine::preemption_replacement);
+        if (input_landing)
+        {
+            const pnr::route_detail::RouteReplacementBudget budget(4 * pnr::route_detail::moving_trace_budget);
+            require(router.replacePreemptedRoutes(requester, cuts, {}),
+                    "the input proof lost its enclosing placement budget for a single transit route");
+            require(work(Engine::preemption_replacement) - before > allowance,
+                    "the input bypass did not exercise the individual route limit");
+            expectPath(mesh.route(owner), replacement);
+            mesh.audit();
+            return;
+        }
         require(pnr::provePreemptionReplacements(router, cuts, requested, false),
                 "the preview missed the replacement from the earlier branch");
         const auto expanded = work(Engine::preemption_replacement) - before;
@@ -98,7 +109,7 @@ void checkPlacedReplacementBudget(bool moving_trunk)
 
 void case56()
 {
-    checkPlacedReplacementBudget(false);
+    checkPlacedReplacementBudget(false, false);
 }
 // Check the replacement cutoff in ordinary Fanouts.
 // Called by runRoutingEngineRegression() for 5.6_fanout_limits_replacement_work.
