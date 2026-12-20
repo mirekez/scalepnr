@@ -261,6 +261,13 @@ void routeStencilHeldInput(bool reject_first_position, int depth_limit)
                 ? "sink move reached the placement depth limit"
                 : "driver move reached the placement depth limit");
         }), "the expected endpoint did not report its placement limit");
+        if (depth_limit == 4)
+            require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+            {
+                return decision.contains("MOVING_TRUNK_REJECT net=\"" + nested_trigger.net_name + "\"") &&
+                       decision.contains(guard_input->net_name) &&
+                       decision.contains("search_stop=\"driver move reached the placement depth limit\"");
+            }), "the nested rejection must identify both the failed Fanout and the placement limit");
         require(held.coord == old_held_site && first.coord == old_first_site &&
                 fanout.coord == old_fanout_site && nested.coord == old_nested_site,
                 "a rejected recursive placement left a cell at a trial site");

@@ -320,6 +320,13 @@ void checkCurrentDriverThenRelocate()
     }), "the current driver rejection did not return to the reached-route search");
     // Identify rejection inside the shared placement continuation.
     // Called by any_of() to inspect the Moving decisions.
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
+    {
+        return decision.contains("MOVING_DRIVER_REJECT net=\"" + task.net_name + "\" site=(2,4)/") &&
+               decision.contains("phase=reconnect reason=\"") && !decision.ends_with("reason=\"\"");
+    }), "the rejected site must explain why the installed trunk could not keep its inputs");
+    // Distinguish a failed input reconnection from failure to reach or install the driver.
+    // Called by any_of() on the saved decisions after the next placement succeeds.
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(mesh.task(input, input_driver, driver)), expected_input);
     require(!mesh.tile(current).cb.src_busy.nodes.testBit(refused[1].jump) &&

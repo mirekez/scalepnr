@@ -12581,16 +12581,23 @@ bool RouteDesign::routeWithDriverMoving(
     }
     if (!completed && depth_limited && fail_reason)
         *fail_reason = "driver move reached the placement depth limit";
-    if (!completed && fail_reason && !fail_reason->empty())
-        rememberFailureDecision(std::format("MOVING_TRUNK_REJECT net=\"{}\" reason=\"{}\"",
-                                            task.net_name, *fail_reason));
     if (!completed)
     {
         original.restore();
         *source_moved = false;
         input_failure.published_move = false;
+        // Keep the placement stop condition alongside the more specific
+        // incident connection failure that we return to the caller.
+        std::string search_detail;
         if (input_failure.task && !input_failure.reason.empty() && !depth_limited)
+        {
+            if (!fail_reason->empty() && *fail_reason != input_failure.reason)
+                search_detail = std::format(" search_stop=\"{}\"", *fail_reason);
             *fail_reason = input_failure.reason;
+        }
+        if (!fail_reason->empty())
+            rememberFailureDecision(std::format("MOVING_TRUNK_REJECT net=\"{}\" reason=\"{}\"{}",
+                                                task.net_name, *fail_reason, search_detail));
         if (parent_failure)
             *parent_failure = std::move(input_failure);
         return false;
@@ -13333,9 +13340,12 @@ bool RouteDesign::driverMoving(
             std::vector<Wire> candidate_trace;
             MovingRollback::trying(trunk.fragments);
             bool moved = false;
-            const bool installed = driverMoving(task, fail_reason, released_prefixes, &moved,
+            std::string installation_reason;
+            const bool installed = driverMoving(task, &installation_reason, released_prefixes, &moved,
                 candidate_retryable, incident, false, placement_search, candidate_trace,
                 nullptr, nullptr, &candidate);
+            if (!installed && fail_reason)
+                *fail_reason = installation_reason;
             if (profile_source)
                 std::cout << std::format("MOVING_DRIVER_SITE net=\"{}\" site=({},{})/{} installed={} occupied_landing={} replacement_refused={} movable_sink={}\n",
                     task.net_name, candidate.resource->coord.x, candidate.resource->coord.y, candidate.pos,
@@ -13355,6 +13365,14 @@ bool RouteDesign::driverMoving(
                 *source_moved |= moved;
             if (!finished_reached_driver)
             {
+                if (trial)
+                {
+                    const auto &reason = installed && fail_reason ? *fail_reason : installation_reason;
+                    rememberFailureDecision(std::format(
+                        "MOVING_DRIVER_REJECT net=\"{}\" site=({},{})/{} phase={} reason=\"{}\"",
+                        task.net_name, candidate.resource->coord.x, candidate.resource->coord.y,
+                        candidate.pos, installed ? "reconnect" : "install", reason));
+                }
                 // Restoring binding storage may have invalidated the old vector address.
                 existing_route = findBoundRoute(task.net, task.from, task.to, task.from_port,
                                                task.to_port, task.net_name);

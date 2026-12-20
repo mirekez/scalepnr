@@ -997,6 +997,12 @@ starts. Basic is called Generic routing in the implementation.
         Takeoff at another slot. During a fixed retrace, a refused Takeoff must
         advance to a different path because the driver cannot change slots.
 
+        For a rejected driver slot, MOVING_DRIVER_REJECT records the Tile,
+        slot and whether installation or reconnection failed. When a child
+        connection fails, MOVING_TRUNK_REJECT reports that connection's
+        failure. A separate search_stop field records why the parent stopped
+        trying other placements if the two reasons differ.
+
 ### 3.4.8. Free scans and held sinks
 
         The placement scan and fixed retrace each keep separate free
