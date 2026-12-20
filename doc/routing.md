@@ -2978,10 +2978,12 @@ for future searches.
 
 ## 14.8. Transit candidates and Landing leases
 
-    During the placement search, a cuttable transit DST can be considered as a
-    possible input arrival. After installing the
-    placement and its triggering route, finish local Const inputs and select
-    compatible Landing paths from the live Crossbar state for the remaining
+    During Moving Trunks, check a moved sink's other inputs as well as
+    a moved driver's inputs. Prefer a free Landing. An eligible transit DST
+    can be a candidate when the input has no compatible free path.
+    After installing the placement and its triggering route, finish local
+    Const inputs and select compatible Landing paths from the live
+    Crossbar state for the remaining
     inputs. Claim their DST, JOINT and LOCAL nodes and pin leases together before
     reconnecting any of these inputs.
 

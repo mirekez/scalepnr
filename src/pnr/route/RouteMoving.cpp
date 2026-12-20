@@ -5968,7 +5968,7 @@ static bool placementInputsCanGround(
     std::span<const fpga::RouteCutNode> releases = {},
     std::span<const RouteDesign::RouteTask> live_inputs = {},
     std::vector<InputLandingAllocation> *landings = nullptr,
-    bool allocate_with_transit_cuts = false, bool *skipped_transit = nullptr,
+    bool allow_transit_cuts = false, bool *skipped_transit = nullptr,
     std::unique_ptr<DriverInputRefusal> *refusal = nullptr,
     size_t *placement_work = nullptr)
 {
@@ -6196,14 +6196,15 @@ static bool placementInputsCanGround(
                         input.driver->inst_ref.peer, input.driver->port_ref->makeName()))
                         return true;
 
-                    // Check a new driver site without displacing transit routes first.
-                    // The caller can then allow transit cuts under the same scan allowance.
-                    const bool cuttable = (!landings || allocate_with_transit_cuts) &&
-                        !trigger && kind == CB_NODE_DST && router.moving_trunks_stage &&
+                    // A moved sink can need an occupied DST for a different input.
+                    // Preview the same options as allocate(), which must prove every
+                    // replacement before committing any cuts.
+                    const bool cuttable = (allow_transit_cuts || (!landings && !trigger)) &&
+                        kind == CB_NODE_DST && router.moving_trunks_stage &&
                         router.route_preemption_enabled && router.canCutRoutes() &&
                         owner.net->routeCanBePreempted() && !owner.net->distributed_source &&
                         !bindingGroundsInTile(binding, *tile) &&
-                        (!landings || !preemptionOwnerIsProtected(&router, *owner.net, binding)) &&
+                        (!allow_transit_cuts || !preemptionOwnerIsProtected(&router, *owner.net, binding)) &&
                         fpga::canPreemptNetRouteFromNodes(*owner.net, owner.binding_index,
                                                        {{tile->coord, kind, id}});
                     if (cuttable && skipped_transit)
@@ -6211,7 +6212,7 @@ static bool placementInputsCanGround(
                         *skipped_transit = true;
                         return false;
                     }
-                    if (cuttable && landings)
+                    if (cuttable && allow_transit_cuts)
                         transit_cuts.setBit(id);
                     return cuttable;
                 });
@@ -6259,7 +6260,7 @@ static bool placementInputsCanGround(
         // Called by the compact and typed searches for each complete local path.
         // Each node kind has its own masks for reservations and failed suffixes.
 
-        const bool can_cut = landings && allocate_with_transit_cuts && !input.constant;
+        const bool can_cut = allow_transit_cuts && !input.constant;
         const auto try_paths = [&](int pin, bool occupied)
         {
             const auto available_in_pass = [&](const LocalSearchNode &node)
@@ -8421,7 +8422,8 @@ bool RouteDesign::sinkMoving(
                 const std::span<const fpga::RouteCutNode> released = takeoff
                     ? std::span<const fpga::RouteCutNode>{takeoff->released} : std::span<const fpga::RouteCutNode>{};
                 if (!placementInputsCanGround(*this, *inst->tile, placements, *reached_tile,
-                                               &used, &route_task, released))
+                                               &used, &route_task, released, {}, nullptr,
+                                               /*allow_transit_cuts=*/moving_trunks_stage && route_preemption_enabled && canCutRoutes()))
                 {
                     placement_reject_reason = "candidate inputs cannot ground together";
                     ++move_reject_route;
