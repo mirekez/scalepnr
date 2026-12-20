@@ -737,12 +737,13 @@ struct RouteDiagnosticNode
 {
     std::string name;
     bool owned;
+    bool first_landing_joint;
 };
 
 static std::vector<RouteDiagnosticNode> routeDiagnosticNodes(const std::vector<Wire> &route, fpga::Device *device)
 {
     std::vector<RouteDiagnosticNode> nodes;
-    const auto append = [&](Coord at, int type, int node, bool owned)
+    const auto append = [&](Coord at, int type, int node, bool owned, bool first_landing_joint = false)
     {
         if (node < 0)
             return;
@@ -750,7 +751,7 @@ static std::vector<RouteDiagnosticNode> routeDiagnosticNodes(const std::vector<W
         auto id = device ? visualizationNodeName(*device, at, static_cast<fpga::CBNodeNameType>(type), node)
                          : std::format("({},{})/{}_{}", at.x, at.y, kinds.at(type), node);
         if (nodes.empty() || nodes.back().name != id)
-            nodes.push_back({std::move(id), owned});
+            nodes.push_back({std::move(id), owned, first_landing_joint});
         else
             nodes.back().owned |= owned;
     };
@@ -774,8 +775,8 @@ static std::vector<RouteDiagnosticNode> routeDiagnosticNodes(const std::vector<W
         case Wire::WIRE_CROSSBAR:
             append(step.from, step.pos == ROUTE_POS_SOURCE ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST,
                    step.local, !step.shared && (step.pos == ROUTE_POS_SOURCE || step.owns_dst));
-            append(step.from, fpga::CB_NODE_JOINT, step.joint2, !step.shared);
-            append(step.from, fpga::CB_NODE_JOINT, step.joint, !step.shared);
+            append(step.from, fpga::CB_NODE_JOINT, step.joint2, !step.shared, step.jump < 0);
+            append(step.from, fpga::CB_NODE_JOINT, step.joint, !step.shared, step.jump < 0 && step.joint2 < 0);
             if (step.jump >= 0)
             {
                 append(step.from, fpga::CB_NODE_SRC, step.jump, !step.shared);
@@ -3752,6 +3753,7 @@ bool malformedRouteTree(rtl::Net &net, bool report)
     std::unordered_set<const std::vector<Wire> *> storage;
     std::vector<std::vector<RouteDiagnosticNode>> route_nodes;
     std::unordered_map<std::string, std::string> clock_parent;
+    std::unordered_map<std::string, std::pair<std::string, size_t>> landing_parent;
     std::vector<size_t> binding_indices;
     bool self_repeat = false;
     bool duplicate_non_root = false;
@@ -3783,6 +3785,19 @@ bool malformedRouteTree(rtl::Net &net, bool report)
                 auto [parent, inserted] = clock_parent.try_emplace(node.name, nodes[i - 1].name);
                 if (!inserted && parent->second == nodes[i - 1].name)
                     continue;
+            }
+            // A compact Landing records the same first JOINT in each branch
+            // when the paths split between the first and second JOINT.
+            if (node.first_landing_joint && i > 0)
+            {
+                auto [parent, inserted] = landing_parent.try_emplace(node.name, nodes[i - 1].name, index);
+                if (!inserted && parent->second.first == nodes[i - 1].name)
+                {
+                    const auto &first = net.routes[parent->second.second];
+                    const auto &current = net.routes[index];
+                    if (samePhysicalSource(first.from, first.from_port, current.from, current.from_port))
+                        continue;
+                }
             }
             auto &owners = node_routes[node.name];
             if (!owners.empty() && owners.back() != index)
@@ -3846,7 +3861,7 @@ bool malformedRouteTree(rtl::Net &net, bool report)
     return true;
 }
 // Check for cycles within a branch and duplicate ownership between separate branches.
-// Called by logMalformedRouteTrees() and the downstream fork regression in case317().
+// Called by logMalformedRouteTrees(), case317() and case513().
 
 void logMalformedRouteTrees(rtl::Design &design)
 {

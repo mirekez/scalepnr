@@ -1,5 +1,6 @@
 #include "Mesh.h"
 #include "RoutePreemption.h"
+#include "RouteTreeAudit.h"
 
 namespace routing_engines
 {
@@ -46,6 +47,11 @@ void case513()
             joined[joined.size() - 2].joint2 == -1 &&
             joined.back().local == secondary_local,
             "the shorter Fanout did not branch from the first JOINT");
+    require(!malformedRouteTree(*task.net, false), "the shared first JOINT was counted as two drivers");
+    auto &parent = original_task.to->wires.front();
+    ++parent[2].local;
+    require(malformedRouteTree(*task.net, false), "two DSTs driving one JOINT were accepted");
+    --parent[2].local;
     mesh.audit();
 
     fpga::unrouteNetRoute(*original_task.net, binding);
@@ -61,6 +67,7 @@ void case513()
                 restored[restored.size() - 2].joint2 == shared_joint &&
                 router.route_stats.preempt_success == 0,
             "the longer Fanout took a different Landing path or displaced its sibling");
+    require(!malformedRouteTree(*task.net, false), "restoring the long branch duplicated its shared JOINT");
     mesh.audit();
 
     const auto shorter_binding = task.net->findRouteBinding(
