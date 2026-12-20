@@ -3005,8 +3005,11 @@ for future searches.
         shares 131,072 states across its input replacements. A single owner
         can use the remaining allowance. Nested moves keep the 4,000-state
         limit. An enclosing proof with less work left keeps its smaller limit.
-        If the paths cannot be claimed, continue with the next placement in
-        the same call.
+        Prove the replacements while the Landing choices are still on the
+        recursion stack. If a proof fails, keep the original routes intact
+        and release the provisional claims for that choice. Try another
+        compatible transit DST at the same slot with the remaining states.
+        Continue to the next placement when the choices or states run out.
 
 ### 14.8.2. Keep other inputs’ leases occupied during reconnection
 

@@ -5971,14 +5971,14 @@ static bool placementInputsCanGround(
     const RouteDesign::RouteTask *trigger = nullptr,
     std::span<const fpga::RouteCutNode> releases = {},
     std::span<const RouteDesign::RouteTask> live_inputs = {},
-    std::vector<InputLandingAllocation> *landings = nullptr,
+    const std::function<bool(std::span<const InputLandingAllocation>)> &confirm = {},
     bool allow_transit_cuts = false, bool *skipped_transit = nullptr,
     std::unique_ptr<DriverInputRefusal> *refusal = nullptr,
     size_t *placement_work = nullptr)
 {
     auto *tile = Device::current().routeTile(resource);
     if (!tile || !tile->cb_type)
-        return true;
+        return !confirm || confirm({});
 
     // A packing candidate owns its refusal. Verify the recorded blockers
     // before rebuilding input pin mappings and constant reservations.
@@ -6040,7 +6040,7 @@ static bool placementInputsCanGround(
                 continue;
             const auto port = conn.port_ref->makeName();
             const RouteDesign::RouteTask *input_task = nullptr;
-            if (landings)
+            if (confirm)
             {
                 const auto input = std::ranges::find_if(live_inputs, [&](const auto &task)
                 {
@@ -6094,7 +6094,7 @@ static bool placementInputsCanGround(
                               fpga::packedInputJointReservations(*tile, placement.inst, port), constant, order});
         }
     if (inputs.empty())
-        return true;
+        return !confirm || confirm({});
 
     // Moving Trunks can exhaust the check on flexible pins before reaching a constrained pin.
     // For Fanouts keep the signal order used by MovingInputLandings::allocate() so a
@@ -6145,6 +6145,7 @@ static bool placementInputsCanGround(
     const auto stopped = [&]
     {
         return independent_check_interrupted || !work_left ||
+               (confirm && allow_transit_cuts && RouteReplacementBudget::exhausted()) ||
                (placement_timer.due() && router.routeStageSearchCancelled());
     };
     // Check the remaining input work on every probe and poll the stage timer periodically.
@@ -6152,13 +6153,24 @@ static bool placementInputsCanGround(
     // Repeated signals can share a path. In that case a different choice
     // can help a later pin even if it did not conflict with this one.
     const bool distinct_signals = inputs.size() == signal_order.size();
+    std::vector<InputLandingAllocation> selected;
+    if (confirm)
+        selected.reserve(inputs.size());
     PlacementLandingNodes conflicts;
     const auto ground_next = [&](const auto &self, size_t next, size_t end,
                                  const PlacementLandingNodes &other_signals,
                                  const PlacementLandingNodes &same_signal, PlacementLandingNodes &blocked) -> bool
     {
         if (next == end)
-            return true;
+        {
+            if (!confirm || confirm(selected))
+                return true;
+            // A refused replacement depends on the selected transit DSTs.
+            // Backtrack to their inputs, skipping unrelated choices of free pins.
+            for (const auto &path : selected)
+                blocked[CB_NODE_DST] |= path.transit_cuts;
+            return false;
+        }
         if (stopped())
             return false;
         if (!routeSearchHasStackRoom())
@@ -6203,7 +6215,7 @@ static bool placementInputsCanGround(
                     // A moved sink can need an occupied DST for a different input.
                     // Preview the same options as allocate(), which must prove every
                     // replacement before committing any cuts.
-                    const bool cuttable = (allow_transit_cuts || (!landings && !trigger)) &&
+                    const bool cuttable = (allow_transit_cuts || (!confirm && !trigger)) &&
                         kind == CB_NODE_DST && router.moving_trunks_stage &&
                         router.route_preemption_enabled && router.canCutRoutes() &&
                         owner.net->routeCanBePreempted() && !owner.net->distributed_source &&
@@ -6234,6 +6246,8 @@ static bool placementInputsCanGround(
             auto held = path;
             for (const auto kind : landing_node_types)
                 held[kind] |= same_signal[kind];
+            if (confirm)
+                selected.push_back({input.task, tile, pin, path, path[CB_NODE_DST] & transit_cuts});
             PlacementLandingNodes downstream;
             bool success;
             if (next + 1 < end && inputs[next + 1].driver == input.driver)
@@ -6256,8 +6270,8 @@ static bool placementInputsCanGround(
                 }
                 independent_failure = !obstructed;
             }
-            if (success && landings)
-                landings->push_back({input.task, tile, pin, path, path[CB_NODE_DST] & transit_cuts});
+            if (confirm)
+                selected.pop_back();
             return success;
         };
         // Hold a path's resources while checking the remaining inputs.
@@ -6544,45 +6558,14 @@ public:
                 std::ranges::find(resources, input.to->tile.peer) == resources.end())
                 resources.push_back(input.to->tile.peer);
 
-        for (auto *resource : resources)
+        const bool outer_trunk = router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            router.active_route_request && !router.active_route_request->previous;
+        const RouteReplacementBudget landing_work(outer_trunk ? 4 * moving_trace_budget : initial_moving_placement_states,
+                                                   RouteReplacementBudget::Limit::cap);
+        const auto prove = [&]
         {
-            auto *crossbar = Device::current().routeTile(*resource);
-            if (!crossbar)
-                continue;
-            std::vector<fpga::ElementPackingChoice> placements;
-            for (const auto &input : inputs)
-                if (input.to && input.to->tile.peer == resource &&
-                    std::ranges::find(placements, input.to, &fpga::ElementPackingChoice::inst) == placements.end())
-                    placements.push_back({input.to, input.to->pos});
-
-            const PlacementLandingNodes unused;
-            std::vector<InputLandingAllocation> selected;
-            if (!placementInputsCanGround(router, *resource, placements, *crossbar, &unused,
-                                          nullptr, {}, inputs, &selected) &&
-                !(router.moving_trunks_stage && router.route_preemption_enabled && router.canCutRoutes() &&
-                  placementInputsCanGround(router, *resource, placements, *crossbar, &unused,
-                                           nullptr, {}, inputs, &selected, true)))
-                return false;
-            for (auto &path : selected)
-            {
-                path.transit_cuts.for_each_set_bit([&](int dst)
-                {
-                    requester = path.input;
-                    cuts.push_back({path.tile->coord, CB_NODE_DST, dst});
-                    return false;
-                });
-                auto &claim = claims.emplace_back(Claim{std::move(path), {}});
-                lease(claim);
-            }
-        }
-        if (requester)
-        {
-            // A new slot must prove all simultaneous input cuts together.
-            // Bound that placement check even when one DST carries many fanouts.
-            const bool outer_trunk = router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
-                router.active_route_request && !router.active_route_request->previous;
-            const RouteReplacementBudget landing_work(outer_trunk ? 4 * moving_trace_budget : initial_moving_placement_states,
-                                                       RouteReplacementBudget::Limit::cap);
+            if (!requester)
+                return true;
             size_t fallback = 0;
             const size_t before = RouteReplacementBudget::workLeft(fallback);
             const bool replaced = router.replacePreemptedRoutes(*requester, cuts, {});
@@ -6597,14 +6580,77 @@ public:
                     std::cout << " (" << cut.tile.x << ',' << cut.tile.y << ")/DST_" << cut.node;
                 std::cout << '\n';
             }
-            if (!replaced)
-                return false;
-            reclaimShared();
-        }
-        return true;
-    }
+            if (replaced)
+                reclaimShared();
+            return replaced;
+        };
+        // Prove all affected transit routes together under one allowance for the placement.
+        // Called by select_resource() once every input has a provisional Landing.
+        // The diagnostic lists the distinct physical nodes submitted to the replacement search.
 
-    // Lease the new placement's input Landings and prove any transit replacements within one placement allowance.
+        const auto select_resource = [&](const auto &self, size_t index) -> bool
+        {
+            if (index == resources.size())
+                return prove();
+            if (!routeSearchHasStackRoom() || router.routeStageSearchCancelled())
+                return false;
+            auto *resource = resources[index];
+            auto *crossbar = Device::current().routeTile(*resource);
+            if (!crossbar)
+                return self(self, index + 1);
+            std::vector<fpga::ElementPackingChoice> placements;
+            for (const auto &input : inputs)
+                if (input.to && input.to->tile.peer == resource &&
+                    std::ranges::find(placements, input.to, &fpga::ElementPackingChoice::inst) == placements.end())
+                    placements.push_back({input.to, input.to->pos});
+
+            const PlacementLandingNodes unused;
+            bool found_free = false;
+            const auto confirm = [&](std::span<const InputLandingAllocation> selected)
+            {
+                const auto first_claim = claims.size();
+                const auto first_cut = cuts.size();
+                const auto *previous = requester;
+                for (const auto &path : std::views::reverse(selected))
+                {
+                    path.transit_cuts.for_each_set_bit([&](int dst)
+                    {
+                        requester = path.input;
+                        cuts.push_back({path.tile->coord, CB_NODE_DST, dst});
+                        return false;
+                    });
+                    auto &claim = claims.emplace_back(Claim{path, {}});
+                    lease(claim);
+                }
+                found_free |= cuts.size() == first_cut;
+                if (self(self, index + 1))
+                    return true;
+                while (claims.size() > first_claim)
+                {
+                    release(claims.back());
+                    claims.pop_back();
+                }
+                cuts.resize(first_cut);
+                requester = previous;
+                return false;
+            };
+            // Hold this group's free nodes until every replacement succeeds or this choice unwinds.
+            // Called by placementInputsCanGround() for each compatible set of input paths.
+            // Each claim owns different leases and must release only its own nodes on failure.
+            if (placementInputsCanGround(router, *resource, placements, *crossbar, &unused,
+                                         nullptr, {}, inputs, confirm))
+                return true;
+            return !found_free && router.moving_trunks_stage && router.route_preemption_enabled &&
+                   router.canCutRoutes() && !RouteReplacementBudget::exhausted() &&
+                   placementInputsCanGround(router, *resource, placements, *crossbar, &unused,
+                                            nullptr, {}, inputs, confirm, true);
+        };
+        // Select compatible paths for each moved resource before publishing a replacement.
+        // Called by allocate() and recursively from confirm() for the next resource.
+        // Each resource has separate input mappings and packing choices.
+        return select_resource(select_resource, 0);
+    }
+    // Lease compatible input Landings, revisiting a transit choice if its replacement fails.
     // Called by RouteDesign::moveInputSources() after Const inputs have been committed.
 
     // Transfer this input's leases to its synchronous route search, including same-signal sharing.

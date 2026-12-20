@@ -120,6 +120,19 @@ static void checkSinkInputTransit(bool free_alternative, bool move_other = false
     auto task = mesh.task(signal, driver, sink);
     auto input = mesh.task(control, other, sink, "I1");
     auto trigger = mesh.line({source, next_sink});
+    // The first incoming DST is used by a route with no bypass.
+    constexpr Coord busy_source{3, 1}, busy_relay{4, 2}, busy_sink{6, 1};
+    auto &unrelated = mesh.cell(busy_source, "unrelated", {{"O", true}});
+    auto &load = mesh.cell(busy_sink, "load", {{"I0", false}});
+    auto &net = mesh.net(unrelated, "O", load, "I0", "no_bypass");
+    const auto occupied = mesh.task(net, unrelated, load);
+    Route blocked{mesh.pin(busy_source, output_local, true),
+                  mesh.jump(busy_source, busy_relay, output_local, 70, 1, true),
+                  mesh.jump(busy_relay, next_sink, 70, 41, 1),
+                  mesh.jump(next_sink, busy_sink, 41, 72, 1)};
+    mesh.ground(blocked, busy_sink, 72);
+    mesh.arc(next_sink, CB_NODE_DST, 41, CB_NODE_LOCAL, secondary_local);
+
     auto jump = mesh.jump(other_source, next_sink, output_local, 42, 0, true);
     Route expected{mesh.pin(other_source, output_local, true), jump};
     mesh.ground(expected, next_sink, 42, secondary_local);
@@ -137,6 +150,7 @@ static void checkSinkInputTransit(bool free_alternative, bool move_other = false
         mesh.ground(expected, free_sink, 43, secondary_local);
     }
     mesh.finalize();
+    mesh.store(occupied, blocked);
     mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
     mesh.router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     mesh.router.route_preemption_enabled = true;
@@ -148,6 +162,7 @@ static void checkSinkInputTransit(bool free_alternative, bool move_other = false
     require(other.coord == other_site, "the second pass skipped the site with a free Landing");
     expectPath(mesh.route(task), trigger);
     expectPath(mesh.route(input), expected);
+    expectPath(mesh.route(occupied), blocked);
     expectPath(mesh.route(transit.task), free_alternative ? transit.original : transit.bypass);
     require(mesh.router.pending_route_todo.empty(), "sink input preemption left unfinished work");
     mesh.audit();
