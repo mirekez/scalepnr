@@ -852,7 +852,8 @@ struct RouteDesign
                               const RouteTask *trigger_task, std::string *fail_reason,
                               bool replay_failed_candidates, bool *already_complete,
                               MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
-                              std::pair<fpga::Coord, int> search_origin, bool allow_child_moves = false);
+                              std::pair<fpga::Coord, int> search_origin, bool allow_child_moves = false,
+                              bool *skipped_sink_transit = nullptr);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -1015,7 +1016,7 @@ struct RouteDesign
         const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
         const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement,
-        std::pair<fpga::Coord, int> search_origin);
+        std::pair<fpga::Coord, int> search_origin, bool *skipped_transit);
 
     enum class DriverPlacementSearch
     {

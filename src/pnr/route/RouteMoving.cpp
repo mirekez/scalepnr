@@ -6260,7 +6260,7 @@ static bool placementInputsCanGround(
         // Called by the compact and typed searches for each complete local path.
         // Each node kind has its own masks for reservations and failed suffixes.
 
-        const bool can_cut = allow_transit_cuts && !input.constant;
+        const bool can_cut = allow_transit_cuts && !skipped_transit && !input.constant;
         const auto try_paths = [&](int pin, bool occupied)
         {
             const auto available_in_pass = [&](const LocalSearchNode &node)
@@ -6721,7 +6721,7 @@ bool RouteDesign::moveSinkAndReconnect(
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
     MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
-    std::pair<Coord, int> origin, bool allow_child_moves)
+    std::pair<Coord, int> origin, bool allow_child_moves, bool *skipped_sink_transit)
 {
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
@@ -6829,8 +6829,18 @@ bool RouteDesign::moveSinkAndReconnect(
     };
     // Finish the incident routes or release this branch to try another placement for its inputs or outputs.
     // Called by sinkMoving() before advancing from the reached placement.
+    bool skipped_transit = false;
     bool completed = sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
-                                already_complete, recursive_connection_failure, finish_placement, origin);
+                                already_complete, recursive_connection_failure, finish_placement, origin,
+                                held_neighbors ? &skipped_transit : nullptr);
+    if (!completed && skipped_transit)
+    {
+        // The parent can still try a driver placement before allowing sink input cuts.
+        if (skipped_sink_transit)
+            *skipped_sink_transit = true;
+        else
+            needs_child_moves = true;
+    }
     if (!completed && needs_child_moves && !routeStageSearchCancelled())
     {
         if (parent_needs_child_moves)
@@ -6846,7 +6856,7 @@ bool RouteDesign::moveSinkAndReconnect(
             held_neighbors = nullptr;
             logRouteTaskDecision("destination.placement.restart_allow_child_moves", task);
             completed = sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
-                                   already_complete, recursive_connection_failure, finish_placement, origin);
+                                   already_complete, recursive_connection_failure, finish_placement, origin, nullptr);
         }
     }
     if (completed)
@@ -6870,7 +6880,7 @@ bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
     const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement,
-    std::pair<Coord, int> search_origin)
+    std::pair<Coord, int> search_origin, bool *skipped_transit)
 {
     if (route_stage_failed)
         return false;
@@ -8423,7 +8433,8 @@ bool RouteDesign::sinkMoving(
                     ? std::span<const fpga::RouteCutNode>{takeoff->released} : std::span<const fpga::RouteCutNode>{};
                 if (!placementInputsCanGround(*this, *inst->tile, placements, *reached_tile,
                                                &used, &route_task, released, {}, nullptr,
-                                               /*allow_transit_cuts=*/moving_trunks_stage && route_preemption_enabled && canCutRoutes()))
+                                               /*allow_transit_cuts=*/moving_trunks_stage && route_preemption_enabled && canCutRoutes(),
+                                               skipped_transit))
                 {
                     placement_reject_reason = "candidate inputs cannot ground together";
                     ++move_reject_route;
@@ -12267,6 +12278,7 @@ bool RouteDesign::routeWithDriverMoving(
     // Called by the current-site probe and by the route rooted at each sink placement.
 
     bool traced_sink = false;
+    bool skipped_sink_transit = false;
     bool current_site_unreachable = false;
     const auto trace_sink = [&](RouteTask &trigger)
     {
@@ -12284,7 +12296,7 @@ bool RouteDesign::routeWithDriverMoving(
         {
             const bool connected = moveSinkAndReconnect(trigger, moved_tasks, &trigger, fail_reason, false, nullptr,
                 &input_failure, held_neighbors, sink_origin,
-                /*allow_child_moves=*/held_neighbors == nullptr);
+                /*allow_child_moves=*/held_neighbors == nullptr, &skipped_sink_transit);
             return connected;
         }
 
@@ -12465,7 +12477,7 @@ bool RouteDesign::routeWithDriverMoving(
     // Called by routeWithDriverMoving() with neighbors held and then, if needed, movable.
 
     bool completed = search_placements();
-    if (!completed && needs_child_moves && !fixed_endpoints && !routeStageSearchCancelled())
+    if (!completed && (needs_child_moves || skipped_sink_transit) && !fixed_endpoints && !routeStageSearchCancelled())
     {
         original.restore();
         repair.cuts.clear();

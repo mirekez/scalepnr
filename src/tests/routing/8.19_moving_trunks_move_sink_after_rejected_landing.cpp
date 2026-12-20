@@ -104,7 +104,7 @@ static void checkNearbySinkBeforeDeepDriverSearch()
 // Prove the reachable nearby sink before expending the deep driver search.
 // Called by case819() with a dense reverse component and an unconnected sink candidate.
 
-static void checkSinkInputTransit()
+static void checkSinkInputTransit(bool free_alternative)
 {
     using namespace fpga;
     Mesh mesh;
@@ -118,11 +118,20 @@ static void checkSinkInputTransit()
     auto &control = mesh.net(other, "O", sink, "I1", "control");
     auto task = mesh.task(signal, driver, sink);
     auto input = mesh.task(control, other, sink, "I1");
-    const auto trigger = mesh.line({source, next_sink});
+    auto trigger = mesh.line({source, next_sink});
     auto jump = mesh.jump(other_source, next_sink, output_local, 42, 0, true);
     Route expected{mesh.pin(other_source, output_local, true), jump};
     mesh.ground(expected, next_sink, 42, secondary_local);
     const auto transit = occupyJump(mesh, jump);
+    constexpr Coord free_sink{6, 5};
+    if (free_alternative)
+    {
+        mesh.packable(free_sink);
+        trigger = mesh.line({source, {4, 5}, free_sink});
+        expected = {mesh.pin(other_source, output_local, true),
+                    mesh.jump(other_source, free_sink, output_local, 43, 1, true)};
+        mesh.ground(expected, free_sink, 43, secondary_local);
+    }
     mesh.finalize();
     mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
     mesh.router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
@@ -130,10 +139,11 @@ static void checkSinkInputTransit()
     std::string reason;
     const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(completed, "could not move the two-input sink: " + reason);
-    require(sink.coord == next_sink, "sink placement rejected a replaceable transit on the second input");
+    require(sink.coord == (free_alternative ? free_sink : next_sink),
+            "Moving must prefer a free second input and still try transit when required");
     expectPath(mesh.route(task), trigger);
     expectPath(mesh.route(input), expected);
-    expectPath(mesh.route(transit.task), transit.bypass);
+    expectPath(mesh.route(transit.task), free_alternative ? transit.original : transit.bypass);
     require(mesh.router.pending_route_todo.empty(), "sink input preemption left unfinished work");
     mesh.audit();
 }
@@ -142,9 +152,10 @@ static void checkSinkInputTransit()
 
 void case819()
 {
-    checkSinkInputTransit();
     checkRejectedLanding();
     checkNearbySinkBeforeDeepDriverSearch();
+    checkSinkInputTransit(false);
+    checkSinkInputTransit(true);
 }
 // Check nearby sink placement and preemption of transit routes for its inputs.
 // Called by runRoutingEngineRegression() for 8.19_moving_trunks_move_sink_after_rejected_landing.

@@ -2979,13 +2979,16 @@ for future searches.
 ## 14.8. Transit candidates and Landing leases
 
     During Moving Trunks, check a moved sink's other inputs as well as
-    a moved driver's inputs. Prefer a free Landing. An eligible transit DST
-    can be a candidate when the input has no compatible free path.
+    a moved driver's inputs. While neighbors are held, try sink sites
+    with free input Landings. If an input could use a transit DST, remember
+    that possibility in the current call. Give the driver search its turn
+    before admitting those sink sites in the pass with child moves enabled.
+    Both passes share the original connection deadline.
+
     After installing the placement and its triggering route, finish local
-    Const inputs and select compatible Landing paths from the live
-    Crossbar state for the remaining
-    inputs. Claim their DST, JOINT and LOCAL nodes and pin leases together before
-    reconnecting any of these inputs.
+    Const inputs and select compatible Landing paths from the live Crossbar
+    state for the remaining inputs. Claim their DST, JOINT and LOCAL nodes
+    and pin leases together before reconnecting any of these inputs.
 
 ### 14.8.1. Prove replacements before claiming a transit DST
 
