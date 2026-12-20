@@ -13418,6 +13418,7 @@ bool RouteDesign::driverMoving(
             int source_pos = -1;
             int endpoint_pos = -1;
             std::vector<fpga::ElementPackingChoice> placements;
+            bool original_placement = false;
             std::unique_ptr<DriverInputRefusal> refusal{};
         };
 
@@ -13777,7 +13778,7 @@ bool RouteDesign::driverMoving(
                                     known->second.push_back(
                                         {candidate, source->pos,
                                          task.from->pos,
-                                         std::move(placements)});
+                                         std::move(placements), true});
                                 }
 
                             }
@@ -13905,6 +13906,20 @@ bool RouteDesign::driverMoving(
 
                     return known->second;
                 };
+                // Cache legal packings while the reverse trace explores different paths.
+                // Called by placement_probe(), try_local_driver() and trace_placements().
+
+                const auto position_available = [&](const CandidatePosition &position)
+                {
+                    // A rejected move can retire the original slot after this Tile was cached.
+                    // Offering it again would retry the same Takeoff without advancing the trace.
+                    return fixed_placement ||
+                        (!(position.original_placement && tried_current_site) &&
+                         !placementWasTried(move_tried_placements[source_cluster_key],
+                                            position.tile->coord, position.source_pos));
+                };
+                // Check a cached slot against rejections made since its packing preview.
+                // Called by placement_probe() and try_local_driver() before checking the route.
 
                 const BackwardTerminalIngress *projected_landing = nullptr;
                 const TrunkLanding *candidate_landing = nullptr;
@@ -13962,9 +13977,7 @@ bool RouteDesign::driverMoving(
                         if (!candidate_pos.tile ||
                             candidate_pos.source_pos < 0 ||
                             candidate_pos.endpoint_pos < 0 ||
-                            (!fixed_placement && placementWasTried(move_tried_placements[source_cluster_key],
-                                                                  candidate_pos.tile->coord,
-                                                                  candidate_pos.source_pos)))
+                            !position_available(candidate_pos))
                         {
                             continue;
                         }
@@ -14189,7 +14202,8 @@ bool RouteDesign::driverMoving(
                     }
                     return std::ranges::any_of(candidate_positions(*target_tile), [&](const CandidatePosition &candidate)
                     {
-                        return connect(candidate.tile, candidate.source_pos, candidate.endpoint_pos,
+                        return position_available(candidate) &&
+                               connect(candidate.tile, candidate.source_pos, candidate.endpoint_pos,
                                        candidate.placements);
                     });
                     // Check each legal cluster position that can map to the sink Crossbar.
@@ -16061,8 +16075,8 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Route a trunk and reconnect its inputs with separate occupied scans for the current site and fixed retrace.
-// Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding() and driverMoving() itself.
+// Trace a trunk to an eligible driver slot, retrace it at the fixed site and reconnect its inputs.
+// Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeMovingConnections() and

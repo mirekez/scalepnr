@@ -1006,6 +1006,11 @@ starts. Basic is called Generic routing in the implementation.
         Takeoff at another slot. During a fixed retrace, a refused Takeoff must
         advance to a different path because the driver cannot change slots.
 
+        A reverse trace can visit a Tile before and after a rejected move.
+        Recheck each cached slot before probing its Takeoff or local route.
+        Once the search excludes the original placement, restoring that placement
+        on rollback must leave it excluded. Other slots in that Tile remain eligible.
+
         For a rejected driver slot, MOVING_DRIVER_REJECT records the Tile,
         slot and whether installation or reconnection failed. When a child
         connection fails, MOVING_TRUNK_REJECT reports that connection's
