@@ -44,6 +44,8 @@ class MovingRollback
     const rtl::Net *net;
     const rtl::Inst *sink;
     const std::string sink_port;
+    std::vector<fpga::Tile::RoutedBinding> *const active_cuts;
+    const size_t original_cut_count;
     const size_t entry_depth = parent ? parent->depth : 0;
     size_t own_depth = entry_depth;
     size_t &depth;
@@ -129,15 +131,17 @@ class MovingRollback
     // Start the second trace at the enclosing move's depth, even after trying several slots.
     // Called by moveSinkAndReconnect() and routeWithDriverMoving().
 
-    MovingRollback(const rtl::Net *net, const rtl::Inst *sink, std::string_view port)
+    MovingRollback(const rtl::Net *net, const rtl::Inst *sink, std::string_view port,
+                   std::vector<fpga::Tile::RoutedBinding> *cuts = nullptr)
         : net(net), sink(sink), sink_port(port),
+          active_cuts(cuts), original_cut_count(cuts ? cuts->size() : 0),
           depth(parent && net == parent->net && sink == parent->sink && port == parent->sink_port
                     ? parent->depth : own_depth)
     {
         active = this;
     }
-    // Share depth when the same connection switches direction. A child inherits its own copy.
-    // Called by moveSinkAndReconnect() and routeWithDriverMoving().
+    // Save the active request’s cut boundary and share depth across directions of one connection.
+    // Called by moveSinkAndReconnect(), routeWithDriverMoving() and the rollback regressions.
 
     ~MovingRollback()
     {

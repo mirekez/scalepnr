@@ -155,8 +155,53 @@ static void checkSinkInputTransit(bool free_alternative, bool move_other = false
 // Check that a second input can use a DST whose transit route has a proved replacement.
 // Called by case819() to check the sink placement preview and final allocation together.
 
+static void checkRejectedSinkRollback(bool earlier_cut)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, old_sink{8, 4}, candidate{5, 4}, other_source{3, 2};
+    auto &driver = mesh.cell(source, "trigger_driver", {{"O", true}});
+    auto &other = mesh.cell(other_source, "other_driver", {{"O", true}});
+    auto &sink = mesh.cell(old_sink, "receiver", {{"I0", false}, {"I1", false}}, true);
+    driver.outline.fixed = other.outline.fixed = true;
+    mesh.packable(candidate);
+    auto &signal = mesh.net(driver, "O", sink, "I0", "trigger");
+    auto &control = mesh.net(other, "O", sink, "I1", "control");
+    auto task = mesh.task(signal, driver, sink);
+    auto input = mesh.task(control, other, sink, "I1");
+    mesh.line({source, candidate});
+    mesh.jump({5, 6}, candidate, output_local, 42, 0, true);
+    mesh.arc(candidate, CB_NODE_DST, 42, CB_NODE_LOCAL, secondary_local);
+    Route original{mesh.pin(other_source, output_local, true),
+                   mesh.jump(other_source, old_sink, output_local, 43, 1, true)};
+    mesh.ground(original, old_sink, 43, secondary_local);
+    const auto prior = connection(mesh, {2, 7}, {6, 7});
+    const auto prior_path = mesh.line({{2, 7}, {6, 7}});
+    mesh.finalize();
+    const auto prior_index = mesh.store(prior, prior_path);
+    mesh.store(input, original);
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest outer(router, task, true);
+    if (earlier_cut)
+        router.rememberCutRoute(*prior.net, prior_index);
+    std::string reason;
+    require(!router.moveUnfinishedTrunk(task, nullptr, &reason), "a disconnected input was accepted");
+    require(sink.coord == old_sink, "failed relocation did not restore the sink");
+    expectPath(mesh.route(input), original);
+    require(!router.routeWasCut(input), "the enclosing request still lists the restored input as displaced");
+    require(router.hasCutRoutes() == earlier_cut && router.routeWasCut(prior) == earlier_cut,
+            "rollback changed the enclosing request's previous cuts");
+    mesh.audit();
+}
+// Reject a reachable trial site when its second input cannot reconnect, then check the outer request.
+// Called by case819() to verify placement, route and displacement rollback together.
+
 void case819()
 {
+    checkRejectedSinkRollback(false);
+    checkRejectedSinkRollback(true);
     checkRejectedLanding();
     checkNearbySinkBeforeDeepDriverSearch();
     checkSinkInputTransit(false);

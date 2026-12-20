@@ -1068,6 +1068,9 @@ starts. Basic is called Generic routing in the implementation.
         of its parent. If reconnection fails, restore the original placements,
         route bindings, fragments, Tile registrations and leases before trying
         the next candidate. No unfinished connection goes to a queue.
+        Nested searches for the same connection share its active request.
+        Save the length of that request's cut list before each move.
+        On rollback, remove only entries appended by the rejected move.
 
         A Const net can serve many unrelated Tiles. Before moving a driver,
         save local paths on both the old and proposed resource Tiles and their

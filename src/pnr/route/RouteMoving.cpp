@@ -1079,6 +1079,10 @@ static void restoreInstPlacement(rtl::Inst &inst, Tile &tile, int pos)
 
 void pnr::MovingRollback::restore()
 {
+    // Nested searches for the same connection use the enclosing request.
+    // rememberCutRoute() only appends, so preserve cuts made before this trial.
+    if (active_cuts && active_cuts->size() > original_cut_count)
+        active_cuts->resize(original_cut_count);
     if (!dirty)
         return;
     // Restoration must not record itself as another edit of the enclosing pass.
@@ -6577,7 +6581,18 @@ public:
             // Bound that placement check even when one DST carries many fanouts.
             const RouteReplacementBudget landing_work(initial_moving_placement_states,
                                                          RouteReplacementBudget::Limit::cap);
-            if (!router.replacePreemptedRoutes(*requester, cuts, {}))
+            const bool replaced = router.replacePreemptedRoutes(*requester, cuts, {});
+            if (router.active_route_request &&
+                routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", router.active_route_request->request.net_name))
+            {
+                std::cout << "MOVING_INPUT_TRANSIT net=" << std::quoted(router.active_route_request->request.net_name)
+                          << " cuts=" << cuts.size() << " replaced=" << replaced
+                          << " budget_exhausted=" << RouteReplacementBudget::exhausted();
+                for (const auto &cut : cuts)
+                    std::cout << " (" << cut.tile.x << ',' << cut.tile.y << ")/DST_" << cut.node;
+                std::cout << '\n';
+            }
+            if (!replaced)
                 return false;
             reclaimShared();
         }
@@ -6733,7 +6748,7 @@ bool RouteDesign::moveSinkAndReconnect(
 {
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
-    MovingRollback original(task.net, task.to, task.to_port);
+    MovingRollback original(task.net, task.to, task.to_port, &active_route_request->cuts);
     MovingRollback::changing(task.net);
     MovingRollback::rememberStorage(task.to);
     if (!original.canMove(moving_depth_limit) && !routeTaskIsComplete(task))
@@ -6829,7 +6844,6 @@ bool RouteDesign::moveSinkAndReconnect(
         connection_failure.reason = std::move(current_failure.reason);
         connection_failure.published_move = false;
         displaced_outputs.clear();
-        repair.cuts.clear();
         original.restore();
         if (timing)
             timing->report("rollback");
@@ -6851,7 +6865,6 @@ bool RouteDesign::moveSinkAndReconnect(
         else
         {
             original.restore();
-            repair.cuts.clear();
             displaced_outputs.clear();
             tried.resize(earlier_choices);
             move_failed_scans[cluster_key] = earlier_failed_scans;
@@ -6868,7 +6881,6 @@ bool RouteDesign::moveSinkAndReconnect(
     if (!completed)
     {
         original.restore();
-        repair.cuts.clear();
         connection_failure.published_move = false;
         if (already_complete)
             *already_complete = false;
@@ -12166,7 +12178,7 @@ bool RouteDesign::routeWithDriverMoving(
     ActiveRouteRequest repair(*this, task, true);
     TaskCongestionDiagnostic diagnostic(*this, task, __func__);
     const bool placed_sink = task.to && task.to->tile.peer;
-    MovingRollback original(task.net, task.to, task.to_port);
+    MovingRollback original(task.net, task.to, task.to_port, &active_route_request->cuts);
     MovingRollback::changing(task.net);
     MovingRollback::rememberStorage(task.to);
     const auto sink_origin = placed_sink ? std::pair{task.to->tile->coord, task.to->pos}
@@ -12251,7 +12263,6 @@ bool RouteDesign::routeWithDriverMoving(
         input_failure.reason = std::move(current_failure.reason);
         stop_candidates = routeStageSearchCancelled();
         displaced_outputs.clear();
-        repair.cuts.clear();
         original.restore();
         if (timing)
             timing->report("rollback");
@@ -12493,7 +12504,6 @@ bool RouteDesign::routeWithDriverMoving(
     if (!completed && (needs_child_moves || sink_landing_order.skipped_transit) && !fixed_endpoints && !routeStageSearchCancelled())
     {
         original.restore();
-        repair.cuts.clear();
         *source_moved = false;
         input_failure = {};
         displaced_outputs.clear();
@@ -12526,7 +12536,6 @@ bool RouteDesign::routeWithDriverMoving(
     if (!completed)
     {
         original.restore();
-        repair.cuts.clear();
         *source_moved = false;
         input_failure.published_move = false;
         if (input_failure.task && !input_failure.reason.empty() && !depth_limited)
