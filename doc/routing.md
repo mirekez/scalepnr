@@ -2983,7 +2983,9 @@ for future searches.
     with free input Landings. If an input could use a transit DST, remember
     that possibility in the current call. Give the driver search its turn
     before admitting those sink sites in the pass with child moves enabled.
-    Both passes share the original connection deadline.
+    When child moves are enabled, revisit the sites reached with free
+    inputs before considering additional transit cuts. Keep only their
+    placement keys in the enclosing call. Both passes share its deadline.
 
     After installing the placement and its triggering route, finish local
     Const inputs and select compatible Landing paths from the live Crossbar

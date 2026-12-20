@@ -104,15 +104,16 @@ static void checkNearbySinkBeforeDeepDriverSearch()
 // Prove the reachable nearby sink before expending the deep driver search.
 // Called by case819() with a dense reverse component and an unconnected sink candidate.
 
-static void checkSinkInputTransit(bool free_alternative)
+static void checkSinkInputTransit(bool free_alternative, bool move_other = false)
 {
     using namespace fpga;
     Mesh mesh;
     constexpr Coord source{1, 4}, old_sink{8, 4}, next_sink{5, 4}, other_source{3, 2};
     auto &driver = mesh.cell(source, "driver", {{"O", true}});
-    auto &other = mesh.cell(other_source, "other_driver", {{"O", true}});
+    auto &other = mesh.cell(other_source, "other_driver", {{"O", true}}, move_other);
     auto &sink = mesh.cell(old_sink, "receiver", {{"I0", false}, {"I1", false}}, true);
-    driver.outline.fixed = other.outline.fixed = true;
+    driver.outline.fixed = true;
+    other.outline.fixed = !move_other;
     mesh.packable(next_sink);
     auto &signal = mesh.net(driver, "O", sink, "I0", "trigger");
     auto &control = mesh.net(other, "O", sink, "I1", "control");
@@ -124,12 +125,15 @@ static void checkSinkInputTransit(bool free_alternative)
     mesh.ground(expected, next_sink, 42, secondary_local);
     const auto transit = occupyJump(mesh, jump);
     constexpr Coord free_sink{6, 5};
+    const Coord other_site = move_other ? Coord{7, 6} : other_source;
+    if (move_other)
+        mesh.packable(other_site);
     if (free_alternative)
     {
         mesh.packable(free_sink);
         trigger = mesh.line({source, {4, 5}, free_sink});
-        expected = {mesh.pin(other_source, output_local, true),
-                    mesh.jump(other_source, free_sink, output_local, 43, 1, true)};
+        expected = {mesh.pin(other_site, output_local, true),
+                    mesh.jump(other_site, free_sink, output_local, 43, 1, true)};
         mesh.ground(expected, free_sink, 43, secondary_local);
     }
     mesh.finalize();
@@ -141,6 +145,7 @@ static void checkSinkInputTransit(bool free_alternative)
     require(completed, "could not move the two-input sink: " + reason);
     require(sink.coord == (free_alternative ? free_sink : next_sink),
             "Moving must prefer a free second input and still try transit when required");
+    require(other.coord == other_site, "the second pass skipped the site with a free Landing");
     expectPath(mesh.route(task), trigger);
     expectPath(mesh.route(input), expected);
     expectPath(mesh.route(transit.task), free_alternative ? transit.original : transit.bypass);
@@ -156,6 +161,7 @@ void case819()
     checkNearbySinkBeforeDeepDriverSearch();
     checkSinkInputTransit(false);
     checkSinkInputTransit(true);
+    checkSinkInputTransit(true, true);
 }
 // Check nearby sink placement and preemption of transit routes for its inputs.
 // Called by runRoutingEngineRegression() for 8.19_moving_trunks_move_sink_after_rejected_landing.

@@ -846,6 +846,7 @@ struct RouteDesign
                               bool *already_complete = nullptr,
                               MovingConnectionFailure *parent_failure = nullptr,
                               bool *parent_needs_child_moves = nullptr);
+    struct SinkLandingOrder;
     // Trace sink placements using the enclosing trunk's original sink heading.
     // Called by routeWithDriverMoving() and moveSinkAndReconnect().
     bool moveSinkAndReconnect(const RouteTask &task, std::vector<RouteTask> *moved_tasks,
@@ -853,7 +854,7 @@ struct RouteDesign
                               bool replay_failed_candidates, bool *already_complete,
                               MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
                               std::pair<fpga::Coord, int> search_origin, bool allow_child_moves = false,
-                              bool *skipped_sink_transit = nullptr);
+                              SinkLandingOrder *parent_landing_order = nullptr);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -1016,7 +1017,8 @@ struct RouteDesign
         const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
         const std::string &recursive_connection_failure, FinishSinkPlacement finish_placement,
-        std::pair<fpga::Coord, int> search_origin, bool *skipped_transit);
+        std::pair<fpga::Coord, int> search_origin, SinkLandingOrder &landing_order,
+        bool allow_child_moves);
 
     enum class DriverPlacementSearch
     {
