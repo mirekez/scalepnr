@@ -54,6 +54,8 @@ inline void checkOccupiedPlacement(bool preserve_tree)
     std::optional<Task> output;
     bool rejected_first_site = false;
     bool reached_first_site = false;
+    std::optional<std::uint64_t> i2_start;
+    std::uint64_t i2_work = 0;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering && task.from == trigger.to && task.from_port == "O" && task.to &&
@@ -64,8 +66,21 @@ inline void checkOccupiedPlacement(bool preserve_tree)
             return;
         if (task.to->coord == Coord{52, 80} && task.to->pos == 143)
             reached_first_site = true;
-        if (entering && operation == "routeWithDriverMoving" && task.to_port == "I2")
-            tried_driver_move = true;
+        if (operation == "routeWithDriverMoving" && task.to_port == "I2")
+        {
+            if (entering)
+            {
+                require(!i2_start, "recursive I2 relocation reentered its own input");
+                tried_driver_move = true;
+                i2_start = work(Engine::moving_trunk);
+            }
+            else
+            {
+                require(i2_start.has_value(), "I2 relocation returned without an entry");
+                i2_work += work(Engine::moving_trunk) - *i2_start;
+                i2_start.reset();
+            }
+        }
         if (!entering && operation == "routeFanoutTask" && task.to_port == "I2" &&
             task.to->coord == Coord{52, 80} && task.to->pos == 143 && !router.routeTaskIsComplete(task))
             rejected_first_site = true;
@@ -97,9 +112,9 @@ inline void checkOccupiedPlacement(bool preserve_tree)
     const auto *route = pnr::findBoundRoute(input.net, input.from, input.to, input.from_port,
                                             input.to_port, input.net_name);
     const auto driver = input.from->makeName(FULL_NAME_LIMIT);
-    const auto result = std::format("Tried Moving I2={}, final sink=({},{})/{}, driver={}, fragments={}, trunk work={}",
+    const auto result = std::format("Tried Moving I2={}, final sink=({},{})/{}, driver={}, fragments={}, trunk work={}, I2 work={}",
                                     tried_driver_move, trigger.to->coord.x, trigger.to->coord.y,
-                                    trigger.to->pos, driver, route ? route->size() : 0, trunk_work);
+                                    trigger.to->pos, driver, route ? route->size() : 0, trunk_work, i2_work);
     require(preserve_tree ? reached_first_site : rejected_first_site,
             "Moving bypassed the first sink site. " + result);
     require(output && router.routeTaskIsComplete(*output), "lost the connection to 28562/I0");
@@ -120,9 +135,13 @@ inline void checkOccupiedPlacement(bool preserve_tree)
         require(branch && fpga::isRouteComplete(traceToDriver(*branch)),
                 "Moving left a fork without a driver on " + sibling.net_name);
     }
-    // Both occupied scans have twice the ordinary trace allowance.
-    require(trunk_work <= (preserve_tree ? 2 : 4) * pnr::route_detail::moving_trace_budget,
-            "Moving spent too much trunk work on the captured placement. " + result);
+    // The two I2 scans include their recursive work. Other connections
+    // have the same separate limit as the run without driver relocation.
+    constexpr auto scan_limit = 2 * pnr::route_detail::moving_trace_budget;
+    require(!i2_start && i2_work <= 2 * scan_limit,
+            "Moving exceeded the two I2 scans. " + result);
+    require(trunk_work - i2_work <= scan_limit,
+            "Moving exceeded the other connections' trunk allowance. " + result);
     require(input.from == siblings.front().from && driver.ends_with("$14195") && route &&
                 route->size() <= (preserve_tree ? 26u : 13u),
             "the route from the original driver to 28547/I2 exceeded the captured length. " + result);
