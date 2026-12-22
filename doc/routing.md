@@ -1063,6 +1063,13 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.9. Occupied retrace exhaustion
 
+        When both endpoints can move and child moves are enabled, a driver
+        slot reached through an occupied Landing may spend up to 32,768
+        states of the shared occupied retrace budget. Keep the rest available
+        to the enclosing backward trace. Charge only the states actually used.
+        A refused replacement at one slot does not rule out another slot,
+        even in the same Tile, because its output can reach other SRCs.
+
         Check the remaining occupied retrace states both before entering a
         Landing scan and inside the trace after trying a driver. Once these
         states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
@@ -3102,13 +3109,14 @@ for future searches.
 
         When the driver has no existing output tree and a Landing replacement
         is refused, the sink may need a different position. This applies to sinks
-        in the active placement group and in completed groups. At the root of
-        Moving Trunks, unwind the backward trace and try tracing forward from
+        in the active placement group and in completed groups. On the first
+        pass of Moving Trunks, unwind the backward trace and try tracing forward from
         the placed driver to a movable sink once. Skip this attempt if the
         input comparison already selected a forward trace.
-        If the forward trace cannot install a placement, resume the backward
-        search with this option disabled. A successful move must finish all
-        affected connections before returning.
+        On the pass allowing child moves, continue the backward search after
+        a refusal. If it fails, a forward trace is still available unless
+        already tried in that pass. A successful move must finish all affected
+        connections before returning.
 
 ## 14.6. Nested driver inputs and held sources
 

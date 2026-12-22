@@ -13460,9 +13460,17 @@ bool RouteDesign::driverMoving(
             MovingRollback::trying(trunk.fragments);
             bool moved = false;
             std::string installation_reason;
+            // On the second pass a different driver slot can reach another
+            // occupied Landing. Keep the rest of the shared retrace budget
+            // for those slots and charge only the work this one consumes.
+            const bool continue_after_refusal = can_move_sink && landing && trial && finish_candidate->child_pass;
+            const size_t reserved = continue_after_refusal && fixed_scan.occupied > moving_trace_budget
+                ? fixed_scan.occupied - moving_trace_budget : 0;
+            fixed_scan.occupied -= reserved;
             const bool installed = driverMoving(task, &installation_reason, released_prefixes, &moved,
                 candidate_retryable, incident, false, placement_search, candidate_trace,
                 nullptr, nullptr, &candidate);
+            fixed_scan.occupied += reserved;
             if (!installed && fail_reason)
                 *fail_reason = installation_reason;
             if (profile_source)
@@ -13515,9 +13523,9 @@ bool RouteDesign::driverMoving(
                     if (probe_existing_site && candidate.replacement_refused)
                         last_placement_trace = trunk.fragments;
                 }
-                // A movable sink can use another Landing. Return to the forward
-                // trace before another driver repeats this replacement proof.
-                try_sink_after_refusal = can_move_sink && landing && candidate.replacement_refused &&
+                // Give the sink a chance on the first pass. With child moves
+                // enabled, let the active backward trace try the next slot.
+                try_sink_after_refusal = !continue_after_refusal && can_move_sink && landing && candidate.replacement_refused &&
                     (!task.to->outline.fixed || task.to->pnr_completed || task.to->pnr_reopened);
                 if (current_site && landing && candidate.replacement_refused)
                 {
