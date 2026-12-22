@@ -14653,9 +14653,12 @@ bool RouteDesign::driverMoving(
                     const bool nearby_held_driver = withinSearchWindow(placed_takeoffs.front().tile->coord,
                         target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
                     const std::array target_crossbars{target_tile};
-                    const bool remote_input = !nearby_held_driver && wider_held_anchor_seen &&
+                    // With equal bounds no JUMP can signal a wider corridor. The shallow probe
+                    // still misses longer typed paths from the placed driver to this held sink.
+                    const bool remote_input = !nearby_held_driver &&
+                        (wider_held_anchor_seen || route_overshoot_tiles == held_route_overshoot_tiles) &&
                         shortTakeoffCanReachLanding(*this, starts, target_crossbars, remote_held_suffix_hops + 1);
-                    retry_remote_held_arrivals = remote_input && held_trunk_input;
+                    retry_remote_held_arrivals = remote_input && wider_held_anchor_seen && held_trunk_input;
                     // In both Moving stages check the mapped driver in both directions
                     // before a placement callback can commit a new site farther from its inputs.
                     if (remote_input && (held_fanout_input || held_trunk_input) &&

@@ -1780,10 +1780,11 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.6.7. Placed Fanout retries
 
-        In Moving Fanouts, the first driver placement scan can move the driver
-        and disconnect its other inputs. When the same narrow check sees a
-        wider predecessor for a remote held input with a movable driver, first
-        trace a free route between the placed endpoints. Fixed drivers keep
+        In both Moving stages, moving the driver can disconnect its other inputs.
+        For a remote held input with a movable driver, try a free route between
+        the placed endpoints after the shallow arrival check fails. With equal
+        overshoot limits, a longer path can stay inside the same corridor.
+        With distinct limits, require a wider predecessor. Fixed drivers keep
         their direct Takeoff check. Charge up to 8,000 states across Landings
         to the shared free placement allowance. Give each direction half of the
         placed proof allowance and let Forward use any unspent Backward states. Submit
@@ -3280,12 +3281,12 @@ for future searches.
 ## 14.11. Retry allowances and displaced bindings
 
     A remote placed trunk without retained branches can use the same
-    first-arrival trace after its forward search fails. The seven-Tile
-    retry uses the remaining Landing allowance before occupied Takeoffs.
+    first-arrival trace after its forward search fails. Use the held-route
+    bounds and the remaining Landing allowance before occupied Takeoffs.
     Each terminal arrival receives at most one third of the full retry allowance.
     Allow eight detour JUMPs plus one JUMP per five Tiles of endpoint
     distance, rounded up, with a minimum of sixteen suffix JUMPs.
-    The state allowance and seven-Tile bounds remain unchanged.
+    The state allowance and Tile bounds remain unchanged.
 
 ### 14.11.1. Account for Moving work and dispatch displaced bindings
 
