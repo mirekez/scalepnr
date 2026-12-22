@@ -3286,7 +3286,10 @@ for future searches.
     Each terminal arrival receives at most one third of the full retry allowance.
     Allow eight detour JUMPs plus one JUMP per five Tiles of endpoint
     distance, rounded up, with a minimum of sixteen suffix JUMPs.
-    The state allowance and Tile bounds remain unchanged.
+    If this distance increases the suffix limit, a failed first-arrival
+    check can use up to 2,000 remaining Forward states to trace typed
+    edges from the placed output, including LOCAL relays before the first
+    SRC. Keep the same Tile bounds and the remaining Landing allowance.
 
 ### 14.11.1. Account for Moving work and dispatch displaced bindings
 

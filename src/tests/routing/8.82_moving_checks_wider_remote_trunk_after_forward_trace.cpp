@@ -1,16 +1,20 @@
 #include "Mesh.h"
 
 #include <algorithm>
-#include <vector>
 #include <optional>
+#include <vector>
 
 namespace routing_engines
 {
 
-static void checkWiderRemoteTrunk(bool displaced_output, bool long_route = false)
+enum class RemotePath { short_detour, long_detour, long_with_local_relay };
+
+static void checkWiderRemoteTrunk(bool displaced_output, RemotePath path = RemotePath::short_detour)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
+    const bool long_route = path != RemotePath::short_detour;
+    const bool typed_takeoff = path == RemotePath::long_with_local_relay;
     Mesh mesh(18, long_route ? 91 : 44);
     constexpr Coord driver{10, 3};
     const Coord sink{10, long_route ? 84 : 40};
@@ -36,6 +40,14 @@ static void checkWiderRemoteTrunk(bool displaced_output, bool long_route = false
     for (size_t hop = 1; hop < detour.size(); ++hop)
         expected.push_back(mesh.jump(detour[hop - 1], detour[hop], anchor_node));
     mesh.ground(expected, sink, anchor_node);
+    if (typed_takeoff)
+    {
+        constexpr int relay = 43;
+        const auto takeoff = expected[1].jump;
+        mesh.tile(driver).cb_type->local_src[output_local].nodes.clearBit(takeoff);
+        mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_LOCAL, relay);
+        mesh.arc(driver, CB_NODE_LOCAL, relay, CB_NODE_SRC, takeoff);
+    }
 
     const Coord decoy_end{10, sink.y - 1};
     constexpr int first_lane_dst = 80, lanes = 12;
@@ -80,10 +92,11 @@ static void checkWiderRemoteTrunk(bool displaced_output, bool long_route = false
     }
     if (enclosing_move)
         require(enclosing_move->finish(true), "the enclosing move lost its completed input");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    require(std::ranges::any_of(router.failure_decisions, [typed_takeoff](const auto &event)
     {
-        return event.contains("phase=source_remote_wider_arrivals") && event.contains("success=true");
-    }), "the remote trunk skipped the bounded first-arrival proof");
+        const auto phase = typed_takeoff ? "phase=source_remote_typed" : "phase=source_remote_wider_arrivals";
+        return event.contains(phase) && event.contains("success=true");
+    }), "the remote trunk skipped its bounded placed proof");
     require(request.from->coord == driver && request.to->coord == sink &&
             router.route_stats.preempt_success == 0,
             "the placed trunk moved an endpoint or displaced another route");
@@ -98,7 +111,8 @@ void case882()
 {
     checkWiderRemoteTrunk(false);
     checkWiderRemoteTrunk(true);
-    checkWiderRemoteTrunk(true, true);
+    checkWiderRemoteTrunk(true, RemotePath::long_detour);
+    checkWiderRemoteTrunk(true, RemotePath::long_with_local_relay);
 }
 // Verify the wider placed proof in both Moving stages, including a long displaced route.
 // Called by runRoutingEngineRegression() for 8.82_moving_checks_wider_remote_trunk_after_forward_trace.

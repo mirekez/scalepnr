@@ -5334,12 +5334,26 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             const size_t span_hops = (distance + direction_window - 1) / direction_window;
             const size_t suffix_hops = placed_takeoff_probe_depth +
                 std::max(placed_takeoff_probe_depth, span_hops);
-            auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
+            const auto pins = placed_input_pins(target);
+            auto route = tracePlacedTakeoffArrivals(source_starts, target, pins, reserved,
                 index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
                 suffix_hops, 3 * full_search_states_per_hop / 2, full_search_states_per_hop / 2);
             connection_event(std::format(
                 "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" suffix_hops={} states_used={} success={}",
                 task.net_name, suffix_hops, before - docking_expansions, route.success));
+            // A long free path may start through a LOCAL relay or end behind dense Landing entries.
+            // Charge its typed trace to the unused Forward work, leaving occupied Takeoffs their Landing work.
+            if (!route.success && span_hops > placed_takeoff_probe_depth && forward_expansions_left && !stop_trace())
+            {
+                const size_t allowance = std::min(forward_expansions_left, full_search_states_per_hop);
+                size_t remaining = allowance;
+                route = traceWiderHeldConnection(source_starts, *source_crossbar, target, pins,
+                    reserved, index, remaining, stop_trace, HeldConnectionDirection::forward);
+                forward_expansions_left -= allowance - remaining;
+                connection_event(std::format(
+                    "CONNECTION_END phase=source_remote_typed net=\"{}\" states_used={} success={}",
+                    task.net_name, allowance - remaining, route.success));
+            }
             finish_placed_takeoff(target, route);
         }
         if (!result.success && !result.timed_out && !stop_trace() &&
