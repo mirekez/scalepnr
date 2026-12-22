@@ -16,7 +16,7 @@ void checkConstRollback(Mesh &mesh, const Task &input, fpga::Coord crossbar, boo
     const auto index = net.findRouteBinding(input.from, input.to, input.from_port,
                                              input.to_port, input.net_name).index;
     const auto id = net.routeId(index);
-    pnr::MovingRollback move(&net, input.to, input.to_port);
+    pnr::MovingRollback move;
     if (full_save)
     {
         pnr::MovingRollback::changingLocalRoots(net, {0, 0}, {1, 0});

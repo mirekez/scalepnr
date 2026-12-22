@@ -47,7 +47,7 @@ void case876()
     require(std::ranges::any_of(router.failure_decisions, [](const auto &entry)
     {
         return entry.contains("phase=held_fixed_wider_takeoff") &&
-               entry.contains("placement_hops=2 success=true");
+               entry.contains("placement_depth=3 success=true");
     }), "the fixed driver missed the free four-JUMP route after the occupied placement proof");
     require(router.route_stats.preempt_success == 0, "the moved input displaced the incumbent");
     expectPath(mesh.route(request), free_route);

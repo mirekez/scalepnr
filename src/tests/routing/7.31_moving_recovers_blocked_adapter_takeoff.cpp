@@ -46,7 +46,7 @@ void case731()
     auto &router = mesh.router;
     router.moving_stage = true;
     require(signal.routes.empty(), "the task should have no earlier released binding");
-    require(router.routeTaskOrFail(task, "Moving destinations", 80, true, true),
+    require(router.routeTaskOrFail(task, "Moving destinations", true, true),
             "the adapter's physical source cluster could not move for a new Takeoff");
     require(driver.coord == selected && adapter.coord == selected && receiver.coord == sink,
             "the source relocation did not move the driver and its adapter together");

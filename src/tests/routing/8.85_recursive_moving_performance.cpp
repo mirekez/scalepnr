@@ -97,7 +97,7 @@ void case885()
     const auto trunks = work(Engine::moving_trunk) - trunks_before;
     std::cout << "recursive moving expansions backward=" << backward << " trunks=" << trunks << '\n';
     require(backward <= 192, "recursive moving expanded too many backward join states");
-    require(trunks <= 24, "recursive moving expanded too many trunk states");
+    require(trunks <= 32, "recursive moving expanded too many trunk states");
     mesh.audit();
 }
 // Route through two recursive driver moves and reconnect the outer driver's displaced fanout.

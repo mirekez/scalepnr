@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RoutePreemption.h"
+#include "RouteSearchBudget.h"
 #include "Device.h"
 #include "Tile.h"
 
@@ -41,14 +42,12 @@ class MovingRollback
     MovingRollback *parent = active;
     bool dirty = false;
     const int exceptions = std::uncaught_exceptions();
-    const rtl::Net *net;
-    const rtl::Inst *sink;
-    const std::string sink_port;
     std::vector<fpga::Tile::RoutedBinding> *const active_cuts;
     const size_t original_cut_count;
-    const size_t entry_depth = parent ? parent->depth : 0;
-    size_t own_depth = entry_depth;
-    size_t &depth;
+    // Placement trials belong to this search. A child saves changes in both
+    // checkpoints but never consumes the enclosing search's placement allowance.
+    size_t depth = 0;
+    bool *held_neighbors = nullptr;
 
     using LocalRoots = std::array<fpga::Coord, 4>;
     std::pair<size_t, size_t> save(rtl::Net &net, const LocalRoots *roots = nullptr)
@@ -107,6 +106,13 @@ class MovingRollback
     // Each variable-length route owns distinct storage and touches different Tiles.
 
   public:
+    bool outermost() const
+    {
+        return parent == nullptr;
+    }
+    // Only the outer move may restart the shared connection clock.
+    // Called by tryFirstMovingAttempt().
+
     static bool canMove(size_t limit)
     {
         return active && active->depth < limit;
@@ -124,23 +130,40 @@ class MovingRollback
     // Charge one reached slot before retracing it. Restoring its routes never refunds that step.
     // Called by finish_reached_sink() and finish_reached_position().
 
-    void restartWithChildMoves()
+    void holdNeighbors(bool *needs_child_moves)
     {
-        depth = entry_depth;
+        held_neighbors = needs_child_moves;
     }
-    // Start the second trace at the enclosing move's depth, even after trying several slots.
+    // Use the same child-move permission for preemption and incident connections.
     // Called by moveSinkAndReconnect() and routeWithDriverMoving().
 
-    MovingRollback(const rtl::Net *net, const rtl::Inst *sink, std::string_view port,
-                   std::vector<fpga::Tile::RoutedBinding> *cuts = nullptr)
-        : net(net), sink(sink), sink_port(port),
-          active_cuts(cuts), original_cut_count(cuts ? cuts->size() : 0),
-          depth(parent && net == parent->net && sink == parent->sink && port == parent->sink_port
-                    ? parent->depth : own_depth)
+    static bool requestChildMove()
+    {
+        if (!active)
+            return false;
+        if (active->held_neighbors)
+            *active->held_neighbors = true;
+        return !active->held_neighbors;
+    }
+    // Ask the enclosing search to enable child moves if its neighbors are still fixed.
+    // Called by preemptedEndpoint() when a completed endpoint blocks a proposed route.
+
+    void restartWithChildMoves()
+    {
+        depth = 0;
+        held_neighbors = nullptr;
+        if (outermost())
+            RouteSearchBudget::Connection::startChildMovePass();
+    }
+    // Reset placement trials for each restart and renew the deadline only for the outer move.
+    // Called by moveSinkAndReconnect() and routeWithDriverMoving().
+
+    explicit MovingRollback(std::vector<fpga::Tile::RoutedBinding> *cuts = nullptr)
+        : active_cuts(cuts), original_cut_count(cuts ? cuts->size() : 0)
     {
         active = this;
     }
-    // Save the active request’s cut boundary and share depth across directions of one connection.
+    // Start a new driver or sink search with its own placement depth and cut boundary.
     // Called by moveSinkAndReconnect(), routeWithDriverMoving() and the rollback regressions.
 
     ~MovingRollback()

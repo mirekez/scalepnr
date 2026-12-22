@@ -41,6 +41,7 @@ set(routing_engine_cases
     3.21_forward_checks_direct_landing_after_reverse_probe
     3.22_reverse_landing_checks_each_last_arrival_once
     3.23_landing_skips_equivalent_departure_bridges
+    3.24_local_search_shares_step_depth
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -189,6 +190,8 @@ set(routing_engine_cases
     7.112_moving_sink_restarts_placement_search
     7.113_moving_returns_between_held_endpoints
     7.114_moving_prefers_nearby_feedback
+    7.115_moving_returns_across_unplaceable_columns
+    7.116_moving_retries_sink_after_driver_input_failure
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption
@@ -370,6 +373,11 @@ set(routing_engine_cases
     8.180_moving_restarts_near_the_original_output_loads
     8.181_moving_reconnects_driver_inputs_after_sink_retry
     8.182_moving_preserves_the_first_fork
+    8.183_moving_tries_sink_after_last_driver_trial
+    8.184_moving_preempts_deep_landing
+    8.185_moving_relocates_preempted_endpoint
+    8.186_moving_keeps_driver_after_replacing_three_branches
+    8.187_moving_continues_driver_search_after_trunk_retrace
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -396,8 +404,11 @@ set_tests_properties(8.90_moving_proves_captured_shared_takeoff_replacements PRO
 set_tests_properties(8.91_moving_retraces_short_occupied_landing PROPERTIES TIMEOUT 90)
 set_tests_properties(8.92_very_high_fanout_driver_moving_reroute_must_be_successful PROPERTIES TIMEOUT 90)
 set_tests_properties(8.93_moving_retraces_two_occupied_endpoints PROPERTIES TIMEOUT 90)
+set_tests_properties(8.186_moving_keeps_driver_after_replacing_three_branches PROPERTIES TIMEOUT 90)
+set_tests_properties(8.187_moving_continues_driver_search_after_trunk_retrace PROPERTIES TIMEOUT 90)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
 set_tests_properties(8.181_moving_reconnects_driver_inputs_after_sink_retry PROPERTIES TIMEOUT 90)
+set_tests_properties(8.183_moving_tries_sink_after_last_driver_trial PROPERTIES TIMEOUT 90)
 set_tests_properties(8.180_moving_restarts_near_the_original_output_loads PROPERTIES TIMEOUT 90)
 set_tests_properties(8.179_moving_preserves_driver_with_multiple_routed_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.178_moving_detects_unrouted_feedback_on_a_packed_driver PROPERTIES TIMEOUT 90)

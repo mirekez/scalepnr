@@ -2,6 +2,8 @@
 #include "Mesh.h"
 #include "RouteFork.h"
 #include "MovedSourceTrunks.h"
+#include "FinishDriverPlacement.h"
+#include "MovingRollback.h"
 
 namespace routing_engines
 {
@@ -23,6 +25,68 @@ static void addReverseLanes(Mesh &mesh, fpga::Coord old, int exit_src)
 // Called by checkMovedFork() and checkSplitForkOrder().
 // Each lane needs its own JUMPs and Crossbar edges to the preceding lanes.
 
+static std::uint64_t outputReconnectionWork()
+{
+    return work(Engine::moving_trunk) + work(Engine::forward_join) + work(Engine::backward_join);
+}
+// Count the backward accessibility check and both directions of trunk routing.
+// Called by checkRepeatedOutputFailure(), checkMovedFork() and checkSplitForkOrder().
+
+static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
+{
+    using Router = pnr::RouteDesign;
+    auto &router = mesh.router;
+    Router::ActiveRouteRequest request(router, task, true);
+    pnr::MovingRollback original(&request.cuts);
+    pnr::MovingRollback::changing(task.net);
+    pnr::MovingRollback::rememberStorage(task.to);
+    const auto reconnect = [](Router::MovedRouteConnections &) -> bool
+    {
+        throw std::runtime_error("an unreachable output tree allowed incident routing");
+    };
+    // Reject any attempt to commit the disconnected driver.
+    // Called by driverMoving() only if it incorrectly accepts this placement.
+    Router::FinishDriverPlacement finish{reconnect, {}};
+    const auto trace = [&]
+    {
+        Router::MovedRouteConnections connections;
+        std::string reason;
+        Route path;
+        require(!router.driverMoving(task, &reason, nullptr, nullptr, nullptr, connections, false,
+                    Router::DriverPlacementSearch::relocation_allowed, path, nullptr, &finish),
+                "the new placement disconnected both sinks");
+    };
+    // Reach the same slot through the normal driver trace on both passes.
+    // Called by checkRepeatedOutputFailure() before and after enabling child moves.
+    const auto before = outputReconnectionWork();
+    trace();
+    const auto first_work = outputReconnectionWork() - before;
+    require(finish.rejected_outputs.size() == 1, "expected one failed output plan");
+    original.restore();
+    router.move_tried_placements.clear();
+    original.restartWithChildMoves();
+    finish.child_pass = true;
+    const auto &prior = finish.rejected_outputs.front();
+    auto other = prior.packing;
+    require(!other.empty(), "missing the driver packing");
+    ++other.front().pos;
+    require(!finish.rejected(prior.tile, other) &&
+            !finish.rejected(&mesh.tile(task.from->coord), prior.packing),
+            "rejected a different slot or Tile");
+    const auto restart = outputReconnectionWork();
+    trace();
+    const auto retry_work = outputReconnectionWork() - restart;
+    require(retry_work < first_work, "output checks took " + std::to_string(first_work) +
+            " states with neighbors held and " + std::to_string(retry_work) + " with child moves");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
+            { return decision.contains("existing output branch already failed"); }),
+            "the child pass repeated the same output plan");
+    original.restore();
+}
+// Reject the same driver packing twice while searching for its existing fork only once.
+// Called by checkMovedFork() with a blocked fork and a third unreachable load.
+// The decision history consists of individual events with their own diagnostic strings.
+
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
                            bool dense_reverse = false)
 {
@@ -32,7 +96,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     const int x = dense_reverse ? 16 : 2;
     const Coord old{x, 4}, placed = dense_reverse ? Coord{1, 4} : Coord{3, 3},
                 fork{x + 1, 4}, left{x + 1, 6}, right{x + 3, 4};
-    auto &driver = mesh.cell(old, "driver", {{"O", true}});
+    auto &driver = mesh.cell(old, "driver", {{"O", true}}, blocked && backward);
     auto &a = mesh.cell(left, "first", {{"I0", false}});
     auto &b = mesh.cell(right, "second", {{"I0", false}});
     auto &net = mesh.net(driver, "O", a, "I0", "shared");
@@ -63,6 +127,15 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         mesh.jump(placed, {4, 3}, output_local, 45, 0, true);
     else
         mesh.jump(placed, fork, output_local, anchor_node, 0, true);
+    Task trigger;
+    if (blocked && backward)
+    {
+        mesh.packable(placed);
+        auto &load = mesh.cell({4, 3}, "trigger", {{"I0", false}});
+        mesh.net(driver, "O", load, "I0", "shared");
+        trigger = mesh.task(net, driver, load);
+        mesh.arc({4, 3}, CB_NODE_DST, 45, CB_NODE_LOCAL, input_local);
+    }
     mesh.finalize();
     mesh.store(first, original);
     const auto &live = mesh.route(first);
@@ -83,16 +156,32 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     driver.coord = placed;
     driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(placed)));
     pnr::MovedSourceTrunks plan;
-    const auto before = work(Engine::moving_trunk);
-    const bool ready = plan.prepare(mesh.router, {&net}, {&driver}, backward);
+    const auto before = outputReconnectionWork();
+    const auto backward_before = work(Engine::backward_join);
+    const auto forward_before = work(Engine::forward_join);
+    const bool ready = plan.planReconnections(mesh.router, {&net}, {&driver}, backward);
+    if (blocked && backward)
+    {
+        require(work(Engine::forward_join) == forward_before,
+                "Moving searched from the driver after exhausting the incoming paths to the fork");
+        require(work(Engine::backward_join) > backward_before,
+                "Moving did not check the incoming paths to the retained DST");
+    }
     if (dense_reverse)
-        require(work(Engine::moving_trunk) - before >= moving_trace_budget * 3 / 4,
-                "the dead lanes did not fill the reverse allowance");
+    {
+        require(work(Engine::backward_join) - backward_before == fixed_trace_budget / 4 &&
+                work(Engine::forward_join) > forward_before,
+                "the bounded backward check must leave the reachable fork open for forward search");
+        require(outputReconnectionWork() - before < fixed_trace_budget,
+                "the driver could reach the fork directly but the search explored the dead lanes");
+    }
     require(ready != blocked, backward ? "backward trunk proof" : "forward trunk proof");
     if (blocked)
     {
         driver.coord = old;
         driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(old)));
+        if (backward)
+            checkRepeatedOutputFailure(mesh, trigger);
         expectPath(mesh.route(first), original);
         expectPath(mesh.route(second), follower);
         mesh.audit();
@@ -120,7 +209,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     driver.coord = old;
     driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(old)));
     pnr::MovedSourceTrunks again;
-    require(again.prepare(mesh.router, {&net}, {&driver}, backward) && again.retained.size() == 2,
+    require(again.planReconnections(mesh.router, {&net}, {&driver}, backward) && again.retained.size() == 2,
             "the next move must find the tree through its fork");
     again.install();
     require(mesh.route(first).front().from == old && mesh.route(second).size() == tail.size() + 1,
@@ -158,7 +247,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
             "only the moved sink should need routing");
     mesh.audit();
 }
-// Exercise both directions and both ownership roles at a shared fork.
+// Exercise shared fork ownership, including a failed driver placement across both Moving passes.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
@@ -215,11 +304,11 @@ static void checkSplitForkOrder(bool dense_reverse)
     driver.coord = placed;
     driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(placed)));
     pnr::MovedSourceTrunks plan;
-    const auto before = work(Engine::moving_trunk);
-    const bool proved = plan.prepare(mesh.router, {&net}, {&driver}, true);
+    const auto before = outputReconnectionWork();
+    const bool proved = plan.planReconnections(mesh.router, {&net}, {&driver}, true);
     if (dense_reverse)
-        require(work(Engine::moving_trunk) - before >= 3 * moving_trace_budget,
-                "the reverse search must consume its share before the forward search rules out the fork");
+        require(outputReconnectionWork() - before < full_search_states_per_hop,
+                "rejoining three branches spent more than a hop allowance in the reverse lanes");
     require(proved, "the isolated sink can only join after reconnecting the larger branch");
     require(plan.retained.size() == 3, "all three sinks must retain their terminal paths");
     plan.install();
@@ -233,7 +322,7 @@ static void checkSplitForkOrder(bool dense_reverse)
         require(mesh.router.routeTaskIsComplete(task), "disconnected sink after joining the retained tree");
     mesh.audit();
 }
-// Prove an isolated leaf through a JUMP that only the larger surviving tree can supply.
+// Reach the isolated leaf through the larger tree without exploring unrelated reverse lanes.
 // Called by case8182().
 // Each branch owns a different JUMP and terminates at a distinct input pin.
 

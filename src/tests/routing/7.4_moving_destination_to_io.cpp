@@ -33,7 +33,7 @@ void routeToIo(bool has_takeoff)
         bool threw = false;
         try
         {
-            m.router.routeTaskOrFail(task, "Moving destinations", 80, true, true);
+            m.router.routeTaskOrFail(task, "Moving destinations", true, true);
         }
         catch (const std::runtime_error &error)
         {

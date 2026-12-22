@@ -3,19 +3,21 @@
 
 namespace routing_engines
 {
-static void checkHeldReturn(bool inside)
+static void checkHeldReturn(int driver_column, int turn_column, bool expected)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(30, 20);
-    constexpr Coord driver{7, 16}, sink{25, 3}, parent_driver{26, 3};
+    constexpr Coord sink{25, 3}, parent_driver{26, 3};
+    const Coord driver{driver_column, 16};
     auto &source = mesh.cell(driver, "source", {{"O", true}});
     auto &held = mesh.cell(sink, "held", {{"I0", false}, {"I1", false}});
     auto &parent_source = mesh.cell(parent_driver, "parent", {{"O", true}});
     auto task = mesh.task(mesh.net(source, "O", held, "I0", "return"), source, held);
     auto parent = mesh.task(mesh.net(parent_source, "O", held, "I1", "parent"), parent_source, held, "I1");
-    const Coord turn{inside ? 7 : 6, 8};
-    const auto path = mesh.line({driver, {25, 12}, turn, {1, 8}, {7, 4}, {24, 3}, {24, 2}, sink});
+    const Coord turn{turn_column, 8};
+    const Coord next{driver_column == 7 ? 1 : 0, 8};
+    const auto path = mesh.line({driver, {25, 12}, turn, next, {7, 4}, {24, 3}, {24, 2}, sink});
     Route existing{mesh.pin(parent_driver, output_local, true),
                    mesh.jump(parent_driver, sink, output_local, 38, 1, true)};
     mesh.ground(existing, sink, 38, secondary_local);
@@ -29,8 +31,8 @@ static void checkHeldReturn(bool inside)
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
     const bool connected = router.reconnectPlacedConnection(task, MovingForwardProbe::protected_endpoint);
-    require(connected == inside, inside ? "missed the free return across the endpoint rectangle"
-                                        : "allowed a long return beyond the driver");
+    require(connected == expected, expected ? "missed an eligible free return to the held sink"
+                                           : "allowed an excessive return beyond the driver");
     if (connected)
         expectPath(mesh.route(task), path);
     require(enclosing.finish(true) && source.coord == driver && held.coord == sink &&
@@ -44,8 +46,10 @@ static void checkHeldReturn(bool inside)
 
 void case7113()
 {
-    checkHeldReturn(true);
-    checkHeldReturn(false);
+    checkHeldReturn(7, 7, true);
+    checkHeldReturn(7, 6, true);
+    checkHeldReturn(2, 2, true);
+    checkHeldReturn(2, 1, false);
 }
 // Distinguish an interior return from a JUMP that also goes beyond an endpoint.
 // Called by runRoutingEngineRegression() for 7.113_moving_returns_between_held_endpoints.

@@ -17,7 +17,7 @@ Verify the trigger grounds at the packed replacement position.
 
 Attempt the reset input before returning from the move.
 Report the actual unresolved reset in the failure reason.
-Preserve the new placement and shared prefix. Release the unworkable trigger suffix.
+Restore the original placement and both empty routes. Preserve the sibling trunk.
 Preserve the reset binding and keep its route unfinished.
 Check that the reset never becomes deferred routing work.
 Find the successful Landing SCAN in the decisions and the retry in the final snapshot.
@@ -29,4 +29,4 @@ Run the replay variant separately to check its exported reports.
 
 Verify the Reset leases and diagnostic trace after the failed suffix is released.
 Audit the unchanged physical owners before leaving the fixture.
-Separated the Reset driver when sibling Landing became reusable.
+Updated the rejected move to verify rollback and the failed Reset input together.

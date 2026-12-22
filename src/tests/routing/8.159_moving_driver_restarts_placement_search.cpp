@@ -7,7 +7,7 @@
 
 namespace routing_engines
 {
-static void checkDriverPlacementPasses(bool placed_input)
+static void checkDriverPlacementPasses(bool placed_input, bool expire_first_search = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -43,11 +43,19 @@ static void checkDriverPlacementPasses(bool placed_input)
         if (!entering || task.net != &input_net)
             return;
         if (operation == "routeNetTask")
+        {
             fixed_probes.push_back(driver.coord);
+            if (expire_first_search && fixed_probes.size() == 1)
+            {
+                pnr::RouteSearchBudget budget("held_driver_input");
+                pnr::RouteSearchBudget::enterSearch(&budget);
+                pnr::RouteSearchBudget::expiredAt(scalepnr::ElapsedClock::now() + std::chrono::seconds(1), &budget);
+            }
+        }
         if (operation == "routeWithDriverMoving")
             child_moves.push_back(driver.coord);
     };
-    // Observe placed input attempts and use of the recursive driver entry.
+    // Optionally expire the first input search after the new driver and its trunk are installed.
     // Called by TaskCongestionDiagnostic on entry to the corresponding route operation.
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
@@ -60,9 +68,19 @@ static void checkDriverPlacementPasses(bool placed_input)
     std::string reason;
     const bool complete = router.routeWithDriverMoving(trunk, nullptr, &reason);
     require(complete && !router.routeStageSearchCancelled(), reason);
-    require(!fixed_probes.empty() && fixed_probes.front() == first &&
-                std::ranges::find(fixed_probes, second) != fixed_probes.end(),
-            "the held input must be attempted at both parent sites");
+    if (expire_first_search)
+    {
+        require(fixed_probes.size() >= 2 && fixed_probes[0] == first && fixed_probes[1] == first,
+                "an expired held pass must restart at the first driver site");
+        require(std::ranges::count_if(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("MOVING_FIRST_ATTEMPT_TIMEOUT") && event.contains("timer=held_driver_input");
+        }) == 1 && !router.route_stage_failed, "the driver search timeout must cause one restart");
+    }
+    else
+        require(!fixed_probes.empty() && fixed_probes.front() == first &&
+                    std::ranges::find(fixed_probes, second) != fixed_probes.end(),
+                "the held input must be attempted at both parent sites");
     if (placed_input)
         require(driver.coord == second && child.coord == old_child && child_moves.empty(),
                 "a later position can route from the existing upstream driver");
@@ -73,7 +91,7 @@ static void checkDriverPlacementPasses(bool placed_input)
             "both the trunk and its input must be complete");
     mesh.audit();
 }
-// Check both outcomes of the driver placement trace with an incident input.
+// Check driver placement with a reachable input, a displaced input and an expired held search.
 // Called by case8159() with and without a fixed route to the later site.
 // Each position exposes its own Landing and is observed before any upstream placement changes.
 
@@ -81,7 +99,8 @@ void case8159()
 {
     checkDriverPlacementPasses(true);
     checkDriverPlacementPasses(false);
+    checkDriverPlacementPasses(false, true);
 }
-// Check the order of the held and recursive driver placement passes.
+// Check driver placement pass order and recovery after the first search timeout.
 // Called by runRoutingEngineRegression() for 8.159_moving_driver_restarts_placement_search.
 } // namespace routing_engines

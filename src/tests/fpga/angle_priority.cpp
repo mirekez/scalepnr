@@ -518,9 +518,11 @@ void testForwardBridgePriority()
     // Each callback supplies one stack path whose node IDs must be copied for comparison.
 
     require(collect({}, {}, {}) == std::vector<Choice>{
-                {east, {}}, {west, {west_joint}}, {west, {second_west_joint}},
-                {south_west, {south_local}}, {south_west, {relay_local, relay_joint, west_joint}}},
-            "forward transit skipped a ranked exit or repeated the cyclic chain");
+                {east, {}}, {west, {west_joint}}, {south_west, {south_local}}},
+            "forward transit retried a rejected SRC or skipped a different exit");
+    require(collect(bit(south_local), {}, bit(west)) == std::vector<Choice>{
+                {east, {}}, {south_west, {relay_local, relay_joint, west_joint}}},
+            "a fresh call failed to find the remaining LOCAL and JOINT chain");
     require(collect({}, bit(west_joint), {}) ==
                 std::vector<Choice>{{east, {}}, {west, {second_west_joint}}, {south_west, {south_local}}},
             "an occupied JOINT hid a free path to the same westward SRC");
@@ -572,10 +574,52 @@ void testForwardBridgePriority()
             return false;
         }, [] { return false; });
     require(reverse == std::vector<Choice>{
-                {direct_reverse_dst, {}}, {arrival, {west_joint, relay_joint, relay_local}},
-                {arrival, {south_local}}},
-            "reverse transit lost the longer internal chain or repeated a JOINT");
+                {direct_reverse_dst, {}}, {arrival, {south_local}}},
+            "reverse transit retried a rejected DST through another LOCAL");
+    unsigned offers = 0;
+    require(pnr::visitBackwardTransit(cb, reverse_masks, nullptr, {22, -6}, south_west,
+                bit(south_local), {}, [&](int dst, const pnr::CrossbarPath *path)
+        {
+            ++offers;
+            return dst == arrival && path && path->bridge.node == west_joint && path->depth == 3;
+        }, [] { return false; }) && offers == 2,
+            "a fresh reverse search lost the alternate LOCAL or repeated its rejected DST");
 }
+// Check one attempt per SRC and DST and independent paths on a fresh search.
+// Called by the angle priority regression runner.
+
+void testRejectedNodes()
+{
+    using namespace fpga;
+    constexpr int dst = 48, local = 81, first = 30, second = 31, shared = 32, other = 33;
+    const int src = encodeJump(1, 0, 0);
+    auto cb = makeCrossbar({src}, dst);
+    cb.dst_src[dst].nodes = {};
+    cb.dst_joint[dst].nodes = cb.local_joint[local].nodes = bit(first) | bit(second);
+    cb.joint_joint[first].nodes = bit(shared);
+    cb.joint_joint[second].nodes = bit(shared) | bit(other);
+    cb.joint_local[shared].nodes = cb.joint_local[other].nodes = bit(local);
+    cb.joint_src[shared].nodes = cb.joint_src[other].nodes = bit(src);
+    cb.rebuildOutgoingSrcs();
+    for (auto direction : {pnr::LocalSearchDirection::input, pnr::LocalSearchDirection::output})
+    {
+        std::vector<int> offered;
+        const bool found = pnr::localSearch(cb, direction, local,
+            direction == pnr::LocalSearchDirection::input ? dst : src, {},
+            [&](pnr::LocalPath path)
+            {
+                offered.push_back(path.joint);
+                return path.joint == other;
+            });
+        require(found && offered == std::vector<int>{shared, other},
+                "a refused JOINT was offered twice or blocked a different JOINT");
+    }
+    require(pnr::localInputPaths(cb, local, dst).size() == 3,
+            "a rejection changed the list of physical paths");
+}
+// Reject a JOINT reachable through two predecessors, then accept the remaining node.
+// Called by main().
+// Input and output searches use different Crossbar rows.
 
 // Check that dense SRC masks keep length and lane priority.
 // Used by the angle_priority executable.
@@ -710,11 +754,12 @@ static void testResolvedJumpOvershoot()
             "a long jump away from an aligned axis was accepted");
     require(!pnr::jumpOvershootsTarget({26, 88}, {50, 88}, {-1, -1}),
             "a trace without a target must allow its ordinary exits");
-    require(!pnr::jumpOvershootsTarget({26, 88}, {47, 105}, target) &&
-            pnr::jumpOvershootsTarget({26, 88}, {47, 106}, target),
-            "the default fifteen-Tile allowance must apply independently on each axis");
+    const auto edge = target + fpga::Coord{pnr::default_route_overshoot_tiles, pnr::default_route_overshoot_tiles};
+    require(!pnr::jumpOvershootsTarget({26, 88}, edge, target) &&
+            pnr::jumpOvershootsTarget({26, 88}, edge + fpga::Coord{0, 1}, target),
+            "the default allowance must apply independently on each axis");
 }
-// Check the explicit five-Tile limit and the default fifteen-Tile limit in both directions.
+// Check the explicit five-Tile limit and the configured default limit in both directions.
 // Called by main().
 
 static void testSingleIncomingDirection()
@@ -790,6 +835,7 @@ int main()
         // testRandomMasks();
         testTypedAvailabilityMasks();
         testForwardBridgePriority();
+        testRejectedNodes();
         testDenseColdPriority();
         testCompletePriorityOrderWithAndWithoutLoadedBuckets();
         testResolvedJumpOvershoot();

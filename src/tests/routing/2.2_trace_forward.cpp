@@ -372,7 +372,7 @@ void checkScheduledFanoutBranchLimit(bool closest_fork)
     router.fanout_stage = true;
     router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
     const auto searches = router.route_stats.route_searches;
-    const bool routed = router.routeTaskOrFail(fanout, "Fanouts routing", 1, false, false, true);
+    const bool routed = router.routeTaskOrFail(fanout, "Fanouts routing", false, false, true);
     if (closest_fork)
     {
         require(routed && router.route_stats.route_searches - searches == 1,

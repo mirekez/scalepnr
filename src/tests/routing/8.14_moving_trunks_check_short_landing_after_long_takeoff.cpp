@@ -42,7 +42,8 @@ void case814()
     const auto before = work(Engine::moving_destination);
     require(tracePlacedMovingFixture(router, task),
             "Moving Trunks missed the long Takeoff with a two-JUMP Landing");
-    require(work(Engine::moving_destination) - before <= 12,
+    // The final LOCAL adds one level, requiring the next depth pass.
+    require(work(Engine::moving_destination) - before <= 16,
             "Moving Trunks explored the corridor before checking the long Takeoff");
     expectPath(mesh.route(task), expected);
     mesh.audit();

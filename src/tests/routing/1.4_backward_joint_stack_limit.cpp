@@ -21,17 +21,21 @@ void case14()
     crossbar.joint_src[short_joint].nodes.setBit(src);
     const auto reverse = pnr::CrossbarTraversal::backwardMasks(crossbar);
 
+    CBState state;
     std::vector<int> arrivals;
     auto search = [&]
     {
         pnr::visitBackwardTransit(crossbar, reverse, nullptr, {1, 0}, src, {}, {},
-            [&](int dst, const pnr::CrossbarPath *)
+            [&](int dst, const pnr::CrossbarPath *path)
             {
-                arrivals.push_back(dst);
-                return false;
+                return pnr::withTransitLeases(state, path, [&]
+                {
+                    arrivals.push_back(dst);
+                    return false;
+                });
             }, [] { return false; });
     };
-    // Collect the arrivals in the actual reverse transit search order.
+    // Only count arrivals after the real recursive lease check reaches the end of the chain.
     // Called on the main thread and on the reduced-stack worker in case14().
     search();
     require(arrivals == std::vector<int>{deep_arrival, short_arrival},
@@ -54,6 +58,7 @@ void case14()
     pthread_attr_destroy(&attributes);
     require(started == 0, "could not start the reduced-stack worker");
     require(pthread_join(worker, nullptr) == 0, "could not join the reduced-stack worker");
+    require(state.joint_busy.nodes == NodeMask{}, "a refused arrival left a JOINT leased");
     require(std::ranges::find(arrivals, deep_arrival) == arrivals.end(),
             "the deep route fits on the worker stack and did not exercise the limit");
     require(arrivals == std::vector<int>{short_arrival},

@@ -118,7 +118,6 @@ struct RouteDesign
     int iteration_limit = 1;
     int move_attempt_limit = 16;
     int route_iteration_budget = 0;
-    int route_recursion_budget = 0;
     int route_suffix_depth_limit = 5;
     // A preliminary current-position check; failed relocation still gets the
     // normal full repair budget before this connection is declared failed.
@@ -530,7 +529,7 @@ struct RouteDesign
     // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
     // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
     // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
-    // RouteDesign::visitTakeoffJumps(), installRetainedFork(), repairFromRetainedFork(),
+    // installRetainedFork(), repairFromRetainedFork(),
     // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
     // destination_direct_move.cpp and moving_test.cpp,
     // also exercised by 2.3_trace_forward_moving_destination.cpp.
@@ -568,7 +567,7 @@ struct RouteDesign
     RouteBatchResult
     routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                    size_t task_limit = std::numeric_limits<size_t>::max(),
-                   int recursion_limit = 5, bool allow_source_move = false);
+                   bool allow_source_move = false);
     // Resolve the task's physical endpoints and prepare any required passthrough.
     // Called by RouteDesign::prepareFanoutBatchTask() and RouteDesign::routeNetTaskImpl().
     bool prepareRouteTaskEndpoints(RouteTask &task,
@@ -711,7 +710,7 @@ struct RouteDesign
     //
     // Basic and Fanouts can try Moving within the active connection before dispatch returns.
     bool routeTaskOrFail(RouteTask &task, std::string_view stage,
-                         int attempt_budget = 5, bool hard_failure = true,
+                         bool hard_failure = true,
                          bool allow_source_move = false,
                          bool allow_moving_fallback = false);
     bool complete_routes_only = false;
@@ -983,12 +982,6 @@ struct RouteDesign
         std::span<const fpga::Wire> requester = {},
         std::span<rtl::Inst *const> detached_source_cluster = {},
         std::vector<fpga::RouteCutNode> *planned_cuts = nullptr);
-    // Visit physical first jumps in angle order.
-    // Called by RouteDesign::sinkMoving(), RouteDesign::repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
-    static bool visitTakeoffJumps(
-        RouteDesign &router, fpga::Tile &tile, int node,
-        fpga::CBNodeNameType type, fpga::Coord aim,
-        absl::FunctionRef<bool(const fpga::Wire &, fpga::Tile &)> visit);
     // Trace a placed connection or advance its source-connected prefix.
     // Called by RouteDesign::routeNetTask().
     bool routeNetTaskImpl(RouteTask &task, int depth, route_detail::MovingForwardProbe probe,
@@ -1029,7 +1022,7 @@ struct RouteDesign
         held_endpoints
     };
     struct ReachedDriverPlacement;
-    using FinishDriverPlacement = absl::FunctionRef<bool(MovedRouteConnections &)>;
+    struct FinishDriverPlacement;
     // Trace backward to the mapped driver or a legal replacement placement.
     // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverLanding().
     bool driverMoving(
@@ -1039,7 +1032,7 @@ struct RouteDesign
         MovedRouteConnections &connections,
         bool can_trace_sink, DriverPlacementSearch placement_search,
         std::vector<fpga::Wire> &last_placement_trace, size_t *occupied_landing_probe_work = nullptr,
-        const FinishDriverPlacement *finish_candidate = nullptr,
+        FinishDriverPlacement *finish_candidate = nullptr,
         const ReachedDriverPlacement *reached = nullptr, std::optional<std::pair<fpga::Coord, int>> search_origin = std::nullopt);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.

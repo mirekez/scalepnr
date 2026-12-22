@@ -1,4 +1,6 @@
 #include "Mesh.h"
+#include "FastSearch.h"
+#include "Crossbar.h"
 
 namespace routing_engines
 {
@@ -28,6 +30,33 @@ void case12BridgeDepth()
     Route landing;
     mesh.ground(landing, sink, anchor_node);
     mesh.finalize();
+    const auto reverse = pnr::CrossbarTraversal::backwardMasks(*tile.cb_type);
+    const auto reject_exit = [&](bool backward)
+    {
+        int calls = 0, checks = 0;
+        constexpr int check_limit = 2 * layers * lanes + 16;
+        const auto stopped = [&] { return ++checks > check_limit; };
+        const auto reject = [&](int exit, const pnr::CrossbarPath *path)
+        {
+            ++calls;
+            require(exit == (backward ? anchor_node : onward.jump) && path && path->depth == layers,
+                    "the relay did not offer its shortest JOINT chain");
+            return false;
+        };
+        // Reject the only exit regardless of which of the six lanes reaches it.
+        // Called by both directions of the relay scan.
+        const bool accepted = backward
+            ? pnr::visitBackwardTransit(*tile.cb_type, reverse, nullptr, {-2, 0}, onward.jump,
+                                        {}, {}, reject, stopped)
+            : pnr::fastSearch(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
+                              {}, {}, tile.cb_type->dst_src.get(anchor_node).nodes, reject, stopped);
+        require(!accepted && calls == 1 && checks <= check_limit,
+                "a rejected exit caused repeated visits in the same Crossbar scan");
+    };
+    // Count attempts and bound traversal work independently for each direction.
+    // Called by case12BridgeDepth() before the full reverse trace.
+    reject_exit(false);
+    reject_exit(true);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         sink, index, [&](Tile &candidate, int src, pnr::BackwardTakeoffChoice &choice)

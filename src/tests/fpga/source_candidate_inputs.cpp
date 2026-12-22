@@ -443,11 +443,11 @@ void moving_source_generic_relocation_regression() {
         // explicitly; nested input batches retain the wire-only default.
         std::vector<pnr::RouteDesign::RouteTask> tasks{task};
         completed=router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
-                                        tasks,1,5,mode==5).completed==1;
+                                        tasks,1,mode==5).completed==1;
       } else {
         completed=mode==0 ? router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved)
-                          : mode==4 ? router.routeTaskOrFail(task,"Moving Trunks",5)
-                                    : router.routeTaskOrFail(task,"Moving Trunks",5,true,true);
+                          : mode==4 ? router.routeTaskOrFail(task,"Moving Trunks")
+                                    : router.routeTaskOrFail(task,"Moving Trunks",true,true);
       }
     } catch(const std::exception &e) {
       if(expect_success) throw;
@@ -528,9 +528,9 @@ void moving_destination_promoted_source_regression() {
         done=router.moveUnfinishedTrunk(task,nullptr,&reason);
       } else if(mode==2 || mode==3) {
         done=router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
-                                  tasks,1,5,mode==2).completed==1;
+                                  tasks,1,mode==2).completed==1;
       } else {
-        done=router.routeTaskOrFail(task,"Moving destinations",5,true,true);
+        done=router.routeTaskOrFail(task,"Moving destinations",true,true);
       }
     } catch(const std::exception &e) { reason=e.what(); }
     std::cout << "Promoted destination source: mode=" << mode << " complete=" << done
@@ -685,9 +685,9 @@ void moving_fixed_sink_task_relocation_regression() {
       if (mode == 1) {
         std::vector<pnr::RouteDesign::RouteTask> tasks{task};
         done = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
-                                     tasks, 1, 5, true).completed == 1;
+                                     tasks, 1, true).completed == 1;
       } else {
-        done = router.routeTaskOrFail(task, "Moving destinations", 5, true, mode != 2);
+        done = router.routeTaskOrFail(task, "Moving destinations", true, mode != 2);
       }
     } catch (const std::exception &error) {
       failure = error.what();
@@ -794,7 +794,7 @@ void moving_fixed_sink_source_relocation_regression() {
         "routing moved an old sink or leaked a stage change");
     pnr::RouteDesign::RouteTask replacement{f.source,sibling,f.signal,"Q","I0",sibling_name};
     replacement.fanout=replacement.endpoints_prepared=true;
-    require(router.routeTaskOrFail(replacement,"Moving destinations",5),
+    require(router.routeTaskOrFail(replacement,"Moving destinations"),
         "cannot repair sibling displaced by source relocation");
     for(auto *net:{f.enable,f.signal}) for(const auto &b:net->routes)
       if(b.owner && b.route_index<b.owner->wires.size() && !b.owner->wires[b.route_index].empty())

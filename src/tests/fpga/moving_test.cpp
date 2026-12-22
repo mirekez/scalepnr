@@ -1076,16 +1076,15 @@ void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
     router.route_suffix_depth_limit = 2;
     pnr::RouteDesign::RouteTask task{&driver, &sink, &net, "Q", "D", "suffix_101"};
     task.fanout = true;
-    auto step = [&]() {
-        router.route_recursion_budget = 1; // suspend at each scheduler boundary
-        return router.routeFanoutTask(task);
-    };
-    require(!step() && sink.wires[0].size() == 2, "DFS did not pop the dead leaf");
-    require(!step() && sink.wires[0].size() == 1, "DFS did not pop the exhausted parent");
+    // A fresh task can backtrack again even when the previous call spent its last level.
+    require(!router.routeNetTask(task, 15) && sink.wires[0].size() == 3,
+            "an exhausted task changed the retained branch");
+    require(!router.routeNetTask(task, 14) && sink.wires[0].size() == 2,
+            "the final task level must pop only the dead leaf");
     require(task.fanout_branch_offset == 0, "DFS rotated before exhausting the root");
-    bool done = step();
+    bool done = router.routeNetTask(task);
     if (alternative) {
-        for (int attempt = 0; !done && attempt < 8; ++attempt) done = step();
+        for (int attempt = 0; !done && attempt < 8; ++attempt) done = router.routeFanoutTask(task);
         require(done && fpga::isRouteComplete(sink.wires[0]),
                 "DFS failed to explore the root's alternate child");
         require(task.fanout_branch_offset == 0, "successful DFS unnecessarily changed roots");
@@ -1211,7 +1210,6 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
     bool done = false;
     for (int attempt = 0; attempt < 30 && !done; ++attempt)
     {
-        router.route_recursion_budget = fourth_visit ? 1 : 8;
         done = router.routeFanoutTask(task);
     }
 
@@ -2120,7 +2118,8 @@ void moving_forward_trace_never_restarts_depth() {
             require(!result.success && !result.cancelled &&
                         result.expanded == static_cast<size_t>(depth + 1) &&
                         probes == static_cast<size_t>(depth + from_dst),
-                    "recursive exhaustion lost a node or repeated a placement probe");
+                    std::format("forward exhaustion depth={} from_dst={} expanded={} probes={} cancelled={}",
+                                depth, from_dst, result.expanded, probes, result.cancelled));
             require(result.edge_checks == static_cast<size_t>(depth),
                     "depth restart repeated edge checks: depth=" + std::to_string(depth) +
                     " checks=" + std::to_string(result.edge_checks));
@@ -2838,10 +2837,13 @@ void moving_destination_commits_forward_landing(
     bool moved = router.moveSinkAndReconnect(move_task, &tasks, &task, &reason, replay,
                                            nullptr, support_blocked ? &parent_failure : nullptr);
     if (support_blocked)
-        require(!router.route_stage_failed && parent_failure.published_move && parent_failure.task &&
+        require(!router.route_stage_failed && !parent_failure.published_move && parent_failure.task &&
                     parent_failure.task->net == &parent.nets[1] && parent_failure.task->to == &sink &&
                     parent_failure.task->to_port == "R",
-                "enclosing move did not retain the failed Reset input");
+                std::format("failed Reset input missing after move={} published={} port={} reason={} child={}",
+                            moved, parent_failure.published_move,
+                            parent_failure.task ? parent_failure.task->to_port : "-",
+                            reason, parent_failure.reason));
     if (observer_mode != MovingObserverMode::unchecked)
     {
         require((router.route_stats.moving_observer_calls > 0) ==
@@ -2893,8 +2895,6 @@ void moving_destination_commits_forward_landing(
         {
             for (int x = 0; x < 5; ++x)
             {
-                if (support_blocked && (x == 1 || x == 2))
-                    continue;
                 for (auto kind : {fpga::CB_NODE_SRC, fpga::CB_NODE_DST,
                                   fpga::CB_NODE_JOINT, fpga::CB_NODE_LOCAL})
                     require(
@@ -3112,16 +3112,12 @@ void moving_destination_commits_forward_landing(
         {
             auto &reset = parent.nets[1];
             require(
-                sink.tile.peer == &mesh.tile(anchor) && sink.pos == 4 &&
-                    sink.wires.size() == 2 &&
-                    sink.wires[0].size() == 1 && sink.wires[0].front().type == fpga::Wire::WIRE_FORK &&
-                    sink.wires[0].front().from == fpga::Coord{1,0} &&
-                    sink.wires[0].front().to_node_type == fpga::CB_NODE_DST &&
-                    sink.wires[0].front().to_node == 7 && sink.wires[1].empty() &&
+                sink.tile.peer == &mesh.tile(4) && sink.pos == 0 &&
+                    sink.wires.size() == 2 && sink.wires[0].empty() && sink.wires[1].empty() &&
                     mesh.tile(anchor).cb.dst_busy.nodes == bit(82) &&
                     mesh.tile(anchor).cb.joint_busy.nodes == NodeMask{} &&
                     mesh.tile(anchor).pin_state.leased_nodes == NodeMask{},
-                "failed Reset input did not leave the placement, fork and protected lease intact");
+                "failed Reset input did not restore the original site, empty bindings and protected lease");
             require(
                 net.routes.size() == 2 && reset.routes.size() == 1 &&
                     std::count_if(net.routes.begin(), net.routes.end(),
@@ -3137,7 +3133,7 @@ void moving_destination_commits_forward_landing(
                     reset.routes[0].route_index == 1 &&
                     reset.routes[0].to_port == "R" &&
                     router.pending_route_todo.empty(),
-                "failed reset input lost its live binding or deferred its repair");
+                "failed reset input lost its live binding or left work queued");
             for (int x : {0, 1, 2})
             {
                 std::ostringstream out;
@@ -3182,15 +3178,15 @@ void moving_destination_commits_forward_landing(
                 reason.find("recursive input 'reset_route_47'") !=
                         std::string::npos && grounded_trigger &&
                     trace.find(
-                        "ORIGINAL_MEMBER name=load_cell tile=(2,0) pos=4") !=
+                        "ORIGINAL_MEMBER name=load_cell tile=(4,0) pos=0") !=
                         std::string::npos &&
                     trace.find("DST base=[82,]") != std::string::npos &&
                     trace.find("JOINT base=[]") != std::string::npos &&
                     trace.find("LOCAL base=[]") !=
                         std::string::npos &&
-                    trace.find("MOVING_FAILED no candidate old=(2,0)/4") !=
+                    trace.find("MOVING_FAILED no candidate old=(4,0)/0") !=
                         std::string::npos,
-                "failed reset diagnostic lost committed trigger ownership or "
+                "failed reset diagnostic lost the original site, protected lease or "
                 "retry exhaustion: " +
                     trace);
         }
@@ -3740,7 +3736,7 @@ void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
 
 // Moving can leave only a non-owning prefix after removing a local terminal.
 // Cleaning that replica is preparation, not a failed complete routing attempt.
-void moving_shared_prefix_cleanup_continues_search(bool incremental, int budget)
+void moving_shared_prefix_cleanup_continues_search(bool incremental)
 {
     ForwardMovingMesh mesh(4);
     fpga::TileType resource{"slots_801", 1};
@@ -3798,7 +3794,6 @@ void moving_shared_prefix_cleanup_continues_search(bool incremental, int budget)
     router.moving_focus_inst = &sink;
     router.complete_routes_only = !incremental;
     router.route_preemption_enabled = false;
-    router.route_recursion_budget = budget;
     router.indexSourceRoute(&net, &driver, "Q");
     pnr::RouteDesign::RouteTask task{&driver, &sink, &net, "Q", "D", "suffix_806"};
     task.fanout = true;
@@ -5577,8 +5572,7 @@ int main(int argc, char** argv)
             }
             else if (test == "shared_prefix_cleanup") {
                 for (bool incremental : {false, true})
-                    for (int budget : {1, 20})
-                        moving_shared_prefix_cleanup_continues_search(incremental, budget);
+                    moving_shared_prefix_cleanup_continues_search(incremental);
             }
             else if (test == "fanout_tile_visits") {
                 for (bool near : {false, true})
@@ -5656,8 +5650,7 @@ int main(int argc, char** argv)
         deadline_diagnostics_are_scoped_and_keep_the_deadline();
         moving_branch_point_regressions();
         for (bool incremental : {false, true})
-            for (int budget : {1, 20})
-                moving_shared_prefix_cleanup_continues_search(incremental, budget);
+            moving_shared_prefix_cleanup_continues_search(incremental);
         for (bool near : {false, true})
         {
             for (bool alternative : {false, true})

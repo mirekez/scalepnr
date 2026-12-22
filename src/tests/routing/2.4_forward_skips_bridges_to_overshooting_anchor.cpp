@@ -7,11 +7,11 @@ namespace routing_engines
 static void checkProductionOvershoot(int distance, bool reachable)
 {
     using namespace fpga;
-    Mesh mesh(22, 10);
+    Mesh mesh(30, 10);
     const Coord driver{4, 4}, sink{5, 4};
     auto task = connection(mesh, driver, sink);
-    const auto expected = mesh.line({driver, {11, 4}, {16, 4}, {sink.x + distance, 4},
-                                     {16, 5}, {11, 5}, sink});
+    const auto expected = mesh.line({driver, {11, 4}, {17, 4}, {23, 4},
+                                     {sink.x + distance, 4}, {23, 5}, {17, 5}, {11, 5}, sink});
     mesh.finalize();
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
@@ -20,15 +20,15 @@ static void checkProductionOvershoot(int distance, bool reachable)
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
-    // Accept only the dedicated sink arrival at the end of the six JUMPs.
+    // Accept only the dedicated sink arrival at the end of the eight JUMPs.
     // Called from TraceRouteForward::fastSearch().
     Tile *mapped[] = {&mesh.tile(sink)};
     endpoint.terminal_tiles = mapped;
     pnr::TraceRouteForward trace;
     trace.docking = &endpoint;
     trace.engine = Engine::moving_destination;
-    require(trace.overshoot.tiles == 15 && pnr::held_route_overshoot_tiles == 15,
-            "ordinary and held routes must have a fifteen-Tile overshoot limit");
+    require(trace.overshoot.tiles == 22 && pnr::held_route_overshoot_tiles == 22,
+            "ordinary and held routes must have a 22-Tile overshoot limit");
     require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink) == reachable,
             "incorrect overshoot decision at " + std::to_string(distance) + " Tiles");
     if (reachable)
@@ -40,12 +40,12 @@ static void checkProductionOvershoot(int distance, bool reachable)
     mesh.audit();
 }
 // Exercise the production limit with the only available path just inside or outside it.
-// Called by case24() at fifteen and sixteen Tiles past the target.
+// Called by case24() at 22 and 23 Tiles past the target.
 
 void case24()
 {
-    checkProductionOvershoot(15, true);
-    checkProductionOvershoot(16, false);
+    checkProductionOvershoot(22, true);
+    checkProductionOvershoot(23, false);
     using namespace fpga;
     Mesh mesh(14, 10);
     const Coord source{4, 4}, sink{5, 4}, relay{4, 5}, beyond{11, 4};
@@ -70,6 +70,8 @@ void case24()
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
+    // Accept the final JUMP only when it reaches the expected sink DST.
+    // Called by TraceRouteForward::fastSearch() in the five-Tile fixture.
     Tile *mapped[] = {&mesh.tile(sink)};
     endpoint.terminal_tiles = mapped;
     pnr::TraceRouteForward trace;
@@ -78,8 +80,9 @@ void case24()
     trace.overshoot.tiles = 5;
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
             "the overshooting SRC hid the next Takeoff");
-    require(trace.edge_checks == 3,
-            "the trace repeated JOINT chains for a SRC whose JUMP could not land");
+    // The first two levels reach the relay. The next STEP can also cross the final JUMP.
+    require(trace.edge_checks == 5,
+            "expected two departure checks then three after deepening, got " + std::to_string(trace.edge_checks));
     expectPath(trace.fragments, expected);
     trace.fragments.insert(trace.fragments.begin(), expected.front());
     mesh.store(task, std::move(trace.fragments));

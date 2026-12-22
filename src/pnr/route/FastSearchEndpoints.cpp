@@ -1,4 +1,5 @@
 #include "RouteEndpoints.h"
+#include "on_return.h"
 #include "FastSearch.h"
 #include "ActiveReversePath.h"
 #include "RouteDiagnostic.h"
@@ -19,6 +20,7 @@
 
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
+#include <absl/container/inlined_vector.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -139,7 +141,7 @@ struct EndpointNodeLease
     bool active = true;
 
     // Claim the node while preserving the existing owner of an approved occupied Takeoff.
-    // Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitBlockedJumps() and visitTypedLandingEntries().
+    // Called by ForwardJoinSearch::next(), ForwardJoinSearch::blockedStart() and visitTypedLandingEntries().
     EndpointNodeLease(NodeMask &occupied, int node)
         : occupied(occupied), node(node), was_busy(occupied.testBit(node))
     {
@@ -321,8 +323,8 @@ bool visitWithLandingLeases(const LocalNodePath &path,
 bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
                                 const ReverseJoinOptions &options, int &backward_pop_count,
                                 absl::FunctionRef<bool(const ReverseTraceHop &)> visit,
-                                uint8_t unleased_target_visits = 0,
-                                const NodeMask *exact_arrivals = nullptr)
+                                uint8_t unleased_target_visits,
+                                const NodeMask *exact_arrivals, LocalSearchDepth depth)
 {
     using namespace fpga;
     const auto enter = [&](const LocalNodePath &path)
@@ -345,7 +347,7 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
             endpoint.pos = ROUTE_POS_TRANSIT;
             endpoint.setPinDirection(TILE_PIN_INPUT);
             const ReverseTraceHop arrival{node.tile, node.node, dstName(*node.tile, node.node),
-                nullptr, {}, std::span<const Wire>{&endpoint, 1}, 0, &path};
+                nullptr, {}, std::span<const Wire>{&endpoint, 1}, static_cast<int>(path.size - 2), &path};
             return visitWithLandingLeases(*first, [&] { return visit(arrival); })
                        ? SearchStep::done : SearchStep::stop;
         }
@@ -368,6 +370,8 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
         options.inspect(owner.coord);
         if (node.type == CB_NODE_DST)
             return true;
+        if (!depth.allows(path.size))
+            return false;
         if (RouteEndpoints::terminalMask(owner, node.type).testBit(node.node))
             return false;
         if (node.type == CB_NODE_LOCAL)
@@ -535,6 +539,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Keep reverse Landing JUMPs inside the sink window or within the anchor's overshoot allowance.
     // Called by try_anchor() and the recursive Landing walk.
 
+    size_t hop_limit = 0;
+    bool depth_cutoff = false;
     const auto try_anchor = [&](const ReverseTraceHop &node,
                                 std::span<const BackwardSource> sources,
                                 bool blocked_terminal, bool busy_anchor = false,
@@ -568,7 +574,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     return false;
                 const int local = findLandingLocalRelay(anchor_tile, anchor_node, source.src,
                     [&](int relay) { return active_path.contains(anchor_tile, fpga::CB_NODE_LOCAL, relay); });
-                if (local < 0)
+                if (local < 0 || !LocalSearchDepth{hop_limit, &depth_cutoff}.allows(node.depth + 2))
                     return false;
                 const LocalSearchNode relay{&anchor_tile, fpga::CB_NODE_LOCAL, local};
                 const LocalSearchNode departure{&anchor_tile, fpga::CB_NODE_SRC, source.src};
@@ -579,14 +585,17 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 jump.route_jump = source.route_jump;
                 jump.dst_wire_name = node.dst_wire;
                 const ReverseTraceHop start{&anchor_tile, anchor_node, anchor_wire,
-                    &node, jump, internal, node.depth + 1};
+                    &node, jump, internal, node.depth + 2};
                 return finish(start, blocked_terminal);
             }
+            const int next_depth = node.depth + 1 + (joint >= 0) + (joint2 >= 0);
+            if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(next_depth))
+                return false;
             const int pos = options.source_local ? ROUTE_POS_SOURCE : ROUTE_POS_TRANSIT;
             const auto edge = reverseTraceEdge(source, node, anchor_node, joint, joint2,
                                           pos, anchor_wire);
             const ReverseTraceHop start{&anchor_tile, anchor_node, anchor_wire,
-                                   &node, edge, {}, node.depth + 1};
+                                   &node, edge, {}, next_depth};
             if (!busy_anchor && canUsePhysicalJump(anchor_tile.cb, anchor_node, source.src,
                                                     joint, joint2, true))
                 return finish(start, blocked_terminal);
@@ -605,7 +614,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             return false;
         ++result.backward_pop_count;
         countRouteSearchExpansion(RouteSearchEngine::backward_join);
-        if (node.depth == 0)
+        if (!node.toward_terminal)
         {
             const auto recent = recentSearchEntries(result.backward_frontier);
             if (std::none_of(recent.begin(), recent.end(), [&](const auto &item)
@@ -616,14 +625,12 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         return true;
     };
 
-    size_t hop_limit = 0;
-    bool depth_cutoff = false;
     const auto walk = [&](const auto &self, const ReverseTraceHop &node,
                           bool blocked_terminal) -> bool
     {
         if (!expand(node))
             return true;
-        if (node.depth == 0 && !options.source_local &&
+        if (!node.toward_terminal && !options.source_local &&
             node.tile == &anchor_tile && node.dst == anchor_node &&
             finish(node, blocked_terminal))
             return true;
@@ -703,7 +710,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
 
                 // With one JUMP left, only a physical departure from the anchor
                 // can join this DST. Keep deeper passes eligible for other paths.
-                if (static_cast<size_t>(node.depth + 2) == hop_limit)
+                const int next_depth = node.depth + 1 + (joint >= 0) + (joint2 >= 0);
+                if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(next_depth + 1))
+                    return false;
+                if (static_cast<size_t>(next_depth + 1) == hop_limit)
                 {
                     const auto incoming = sources_for(tile, dst);
                     if (!incoming)
@@ -719,7 +729,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 const auto name = dstName(tile, dst);
                 const auto edge = reverseTraceEdge(source, node, dst, joint, joint2,
                                               ROUTE_POS_TRANSIT, name);
-                const ReverseTraceHop next{&tile, dst, name, &node, edge, {}, node.depth + 1};
+                const ReverseTraceHop next{&tile, dst, name, &node, edge, {}, next_depth};
                 const ActiveReversePath::TileScope tile_path{active_path, tile};
                 const ActiveReversePath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, source.src};
                 const ActiveReversePath::NodeMark path_dst{active_path, tile, fpga::CB_NODE_DST, dst};
@@ -781,9 +791,12 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             entry.joint, entry.joint2, target_tile.cb.joint_busy.nodes);
         if ((busy_dst || busy_joint) != occupied_pass)
             return false;
+        const int landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
+        if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(landing_depth))
+            return false;
         const auto wires = terminalWires(target_tile, pin, entry);
         const ReverseTraceHop root{&target_tile, entry.dst, wires.front().dst_wire_name,
-                                   nullptr, {}, wires};
+                                   nullptr, {}, wires, landing_depth};
         if (busy_dst && !busy_joint && options.allow_takeoff_preemption)
             if (const auto incoming = sources_for(target_tile, entry.dst))
                 try_anchor(root, *incoming, false, true);
@@ -832,15 +845,21 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     return false;
                 return terminal(root, false);
             };
+            // A different Tile needs at least one JUMP before this local suffix.
+            const size_t required_jump = &anchor_tile != &target_tile || options.source_local;
+            if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(required_jump))
+                return false;
             return visitTypedLandingEntries(target_tile, pin, options, result.backward_pop_count,
-                visit_ingress, target_visit.tile ? 1 : 0, arrivals);
+                visit_ingress, target_visit.tile ? 1 : 0, arrivals,
+                {hop_limit - required_jump, &depth_cutoff});
         });
     };
     // Search free sink entries, leaving unrestricted typed chains to the deeper Takeoff pass.
     // Called by the short arrival checks and the iterative reverse join.
 
     constexpr int short_hop_limit = 2;
-    const bool bounded_short_proof = options.max_depth <= short_hop_limit;
+    // Two screened JUMPs can require an intermediate node at the sink.
+    const bool bounded_short_proof = options.max_depth <= short_hop_limit + 1;
     const bool complete_index = index.completeTopology() && index.jumpsStayOnRoutingTiles();
     constexpr int screen_diameter = 2 * switch_distance + 1;
     NodeMask last_departure_tiles;
@@ -1023,14 +1042,16 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Called before broad reverse Landing and recursively for short continuations.
     // A single SRC can resolve to several physical anchors with distinct leases.
 
+    NodeMask short_arrivals;
+    size_t screened_depth = 0;
     if (bounded_short_proof || anchor_in_sink_window)
     {
-        NodeMask short_arrivals;
         if (!options.source_local && &anchor_tile == &target_tile)
             short_arrivals.setBit(anchor_node);
         // Screen one additional relay before opening an unrestricted STEP pass.
         const size_t arrival_limit = short_hop_limit + (anchor_in_sink_window && !options.compact_pass);
         const size_t short_limit = std::min<size_t>(arrival_limit, options.max_depth);
+        screened_depth = short_limit;
         for (hop_limit = 0; hop_limit <= short_limit && !result.success && !options.stopped(); ++hop_limit)
         {
             if (hop_limit > short_hop_limit)
@@ -1046,10 +1067,15 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     const auto search_depth = [&](size_t limit, bool &cutoff)
     {
         hop_limit = limit;
-        // The short screen already covers compact paths within its depth.
-        const bool skip_compact = anchor_in_sink_window && limit <= short_hop_limit;
-        depth_cutoff = skip_compact;
-        visit_free_entries(nullptr, skip_compact);
+        // A short JUMP sequence can still need a deeper local Landing.
+        // Recheck its exact arrivals before opening disconnected alternatives.
+        depth_cutoff = false;
+        if (limit > screened_depth && short_arrivals != NodeMask{})
+            visit_free_entries(&short_arrivals);
+        const bool skip_compact = anchor_in_sink_window && limit <= screened_depth;
+        depth_cutoff |= skip_compact;
+        if (!result.success && !options.stopped())
+            visit_free_entries(nullptr, skip_compact);
         cutoff = depth_cutoff;
         return result.success;
     };
@@ -1103,10 +1129,10 @@ struct ForwardJoinSearch
                probe_timer.expired(net_budget) || (cancel && *cancel && (*cancel)());
     }
     // Sample the deadline between expansions while checking leases and cancellation on every probe.
-    // Called by blockedStart(), next(), visitBlockedJumps(), visitJumps() and fastSearchToTakeoffAnchor().
+    // Called by blockedStart(), next(), visitJumps() and fastSearchToTakeoffAnchor().
 
     // Match the exact traced DST, including its Tile and node namespace.
-    // Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitBlockedJumps() and ForwardJoinSearch::visitJumps().
+    // Called by ForwardJoinSearch::next(), ForwardJoinSearch::blockedStart() and ForwardJoinSearch::visitJumps().
     bool isAnchor(const fpga::Tile &tile, fpga::CBNodeNameType type, int node) const
     {
         return &tile == &anchor && type == fpga::CB_NODE_DST && node == anchor_dst;
@@ -1133,7 +1159,7 @@ struct ForwardJoinSearch
         return false;
     }
     // Keep a completed Takeoff prefix only when its caller accepts the route.
-    // Called by next() and visitBlockedJumps() when they reach the exact DST.
+    // Called by next() when they reach the exact DST.
 
     bool land(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
               const fpga::Tile &previous, size_t hops, const Path &path,
@@ -1157,7 +1183,7 @@ struct ForwardJoinSearch
         return next(tile, type, node, hops, &path, occupied_takeoff_anchor, leases ? &visit : nullptr);
     }
     // Record eligible arrivals beyond this depth for the next STEP pass.
-    // Called by ForwardJoinSearch::next(), visitBlockedJumps() and visitJumps().
+    // Called by ForwardJoinSearch::next(), blockedStart() and visitJumps().
 
     bool visitJumps(const LocalSearchNode &source, size_t hops, const Path *path, bool marked,
                     const TracePathLeases *leases, fpga::Device::JumpTargetCursor cursor = {})
@@ -1247,7 +1273,9 @@ struct ForwardJoinSearch
         const auto follow = [&](fpga::CBNodeNameType to, int id)
         {
             const Path edge{edge_to(tile, to, id), path};
-            return next(tile, to, id, hops, &edge, false, leases);
+            const size_t next_depth = hops + (to == fpga::CB_NODE_LOCAL || to == fpga::CB_NODE_JOINT);
+            return LocalSearchDepth{max_hops, &depth_cutoff}.allows(next_depth) &&
+                   next(tile, to, id, next_depth, &edge, false, leases);
         };
         FastSearchCursor cursor;
         const auto next_src = [&](const NodeMask &sources)
@@ -1264,131 +1292,75 @@ struct ForwardJoinSearch
                        return false;
                    const Path edge{edge_to(*target.tile, target.node_type, target.node), path};
                    return land(*target.tile, target.node_type, target.node, tile,
-                               hops + (target.tile != &tile), edge, false, leases);
+                               hops + (target.node_type == fpga::CB_NODE_LOCAL || target.node_type == fpga::CB_NODE_JOINT),
+                               edge, false, leases);
                });
     }
     // Follow typed arcs and physical JUMPs to the exact anchor after the occupied entry.
     // Called by ForwardJoinSearch::land() and recursively along typed Crossbar arcs.
 
-    // Check an occupied Takeoff's first arrival before tracing its suffix to the anchor.
-    // Called by ForwardJoinSearch::blockedStart() and ForwardJoinSearch::visitBlockedJumps().
-    bool visitBlockedJumps(int local, int src, LocalPath joints,
-                           const FixedTakeoffPreemptionProbe &eligible, const TracePathLeases *leases,
-                           fpga::Device::JumpTargetCursor cursor = {})
-    {
-        fpga::TileJumpTarget jump_target;
-        if (stopped(leases) || !fpga::Device::current().nextJumpTarget(
-                             driver, src, cursor, jump_target))
-            return false;
-
-        if (jump_target.tile && jump_target.dst_node >= 0 &&
-            !jumpOvershootsTarget(driver.coord, jump_target.tile->coord, anchor.coord, overshoot_tiles))
-        {
-            auto &target = *jump_target.tile;
-            const bool traced_anchor = isAnchor(target, fpga::CB_NODE_DST, jump_target.dst_node);
-            const bool busy_anchor = !traced_anchor &&
-                                      target.cb.dst_busy.nodes.testBit(jump_target.dst_node);
-            auto &sources = driver.cb.src_busy.nodes;
-            auto &busy_joints = driver.cb.joint_busy.nodes;
-            if ((traced_anchor || !driver.cb.src_deadend.nodes.testBit(src)) &&
-                (busy_anchor || sources.testBit(src) || busy_joints.testBit(joints.joint) ||
-                 busy_joints.testBit(joints.joint2)) &&
-                (traced_anchor || may_reach_anchor(target, jump_target.dst_node)))
-            {
-                if (!InputRepairBudget::expand())
-                    return false;
-                --expansions_left;
-                countRouteSearchExpansion(RouteSearchEngine::forward_join);
-                fpga::Wire takeoff;
-                takeoff.from = driver.coord;
-                takeoff.to = target.coord;
-                takeoff.local = local;
-                takeoff.jump = src;
-                takeoff.route_jump = jump_target.jump_node;
-                takeoff.dst = jump_target.dst_node;
-                takeoff.joint = joints.joint;
-                takeoff.joint2 = joints.joint2;
-                takeoff.pos = ROUTE_POS_SOURCE;
-                if (const auto *name = driver.cb_type->nodeName(fpga::CB_NODE_LOCAL, local))
-                    takeoff.from_wire_name = *name;
-                takeoff.src_wire_name = srcWireName(driver, fpga::CB_NODE_LOCAL, local,
-                                                    src, joints.joint, {});
-                takeoff.dst_wire_name = jump_target.dst_wire;
-                if (eligible(takeoff, traced_anchor))
-                {
-                    if (traced_anchor)
-                    {
-                        const size_t before = prefix.size();
-                        prefix.push_back(std::move(takeoff));
-                        if (acceptPath(before, leases))
-                            return true;
-                    }
-                    else
-                    {
-                        std::array first_hop{
-                            EndpointNodeLease{driver.cb.local_busy.nodes, local},
-                            EndpointNodeLease{sources, src},
-                            EndpointNodeLease{busy_joints, joints.joint2},
-                            EndpointNodeLease{busy_joints, joints.joint}};
-                        const auto release = [&]
-                        {
-                            for (auto &bit : first_hop)
-                                bit.release();
-                        };
-                        // Suspend the occupied Takeoff's temporary bits and preserve its incumbent owners.
-                        // Called by TracePathLeases before attempting to commit the joined route.
-                        const auto reacquire = [&]
-                        {
-                            if (!std::ranges::all_of(first_hop, &EndpointNodeLease::available))
-                                return false;
-                            for (auto &bit : first_hop)
-                                bit.restore();
-                            return true;
-                        };
-                        // Recover the first hop only if every bit still has its prior occupancy.
-                        // Called by TracePathLeases after rejection. Each bit may belong to a different mask.
-                        const TracePathLeases hop{leases, release, reacquire};
-                        const Path first{std::move(takeoff), nullptr};
-                        if (land(target, fpga::CB_NODE_DST, jump_target.dst_node, driver, 1, first,
-                                 busy_anchor, leases ? &hop : nullptr))
-                            return true;
-                    }
-                }
-
-            }
-
-        }
-
-        return visitBlockedJumps(local, src, joints, eligible, leases, cursor);
-    }
-    // Prove an occupied Takeoff to the anchor within the resolved overshoot allowance.
-    // Called by ForwardJoinSearch::blockedStart() and recursively for each candidate anchor.
-
-    // Enumerate the mapped LOCAL's exact short Takeoff paths for the occupied pass.
-    // Called by fastSearchToTakeoffAnchor().
     bool blockedStart(int local, const FixedTakeoffPreemptionProbe &eligible, const TracePathLeases *leases)
     {
         if (driver.isPinNodeLeased(local))
             return false;
-        const auto *sources = localSearchOutputs(*driver.cb_type, local);
-        if (!sources)
-            return false;
         const NodeMask reserved = fpga::packedInputJointReservations(driver);
-        bool joined = false;
-        visitSearchRange(0, sources->size(), [&](size_t i)
+        return pnr::fastSearch(driver, fpga::CB_NODE_LOCAL, local, anchor.coord,
+            [&] { return stopped(leases); }, [&](const fpga::Wire &takeoff, fpga::Tile &target)
         {
-            const int src = (*sources)[i];
-            return stopped(leases) || localSearch(*driver.cb_type, LocalSearchDirection::output,
-                local, src, reserved, [&](LocalPath joints)
-                {
-                    if (stopped(leases))
-                        return true;
-                    joined = visitBlockedJumps(local, src, joints, eligible, leases);
-                    return joined;
-                });
-        });
-        return joined;
+            const size_t takeoff_depth = 1 + (takeoff.joint >= 0) + (takeoff.joint2 >= 0);
+            if (!LocalSearchDepth{max_hops, &depth_cutoff}.allows(takeoff_depth))
+                return TakeoffDecision::skip;
+            const int src = takeoff.jump;
+            const bool traced_anchor = isAnchor(target, fpga::CB_NODE_DST, takeoff.dst);
+            const bool busy_anchor = !traced_anchor && target.cb.dst_busy.nodes.testBit(takeoff.dst);
+            auto &sources = driver.cb.src_busy.nodes;
+            auto &busy_joints = driver.cb.joint_busy.nodes;
+            if ((!traced_anchor && driver.cb.src_deadend.nodes.testBit(src)) ||
+                !(busy_anchor || sources.testBit(src) || busy_joints.testBit(takeoff.joint) ||
+                  busy_joints.testBit(takeoff.joint2)) ||
+                (!traced_anchor && !may_reach_anchor(target, takeoff.dst)) ||
+                !InputRepairBudget::expand())
+                return TakeoffDecision::skip;
+            --expansions_left;
+            countRouteSearchExpansion(RouteSearchEngine::forward_join);
+            if (!eligible(takeoff, traced_anchor))
+                return TakeoffDecision::skip;
+            if (traced_anchor)
+            {
+                const size_t before = prefix.size();
+                prefix.push_back(takeoff);
+                return acceptPath(before, leases) ? TakeoffDecision::accept : TakeoffDecision::reject;
+            }
+            std::array first_hop{
+                EndpointNodeLease{driver.cb.local_busy.nodes, local},
+                EndpointNodeLease{sources, src},
+                EndpointNodeLease{busy_joints, takeoff.joint2},
+                EndpointNodeLease{busy_joints, takeoff.joint}};
+            const auto release = [&]
+            {
+                for (auto &bit : first_hop)
+                    bit.release();
+            };
+            // Suspend the occupied Takeoff's temporary bits and preserve its incumbent owners.
+            // Called by TracePathLeases before attempting to commit the joined route.
+            const auto reacquire = [&]
+            {
+                if (!std::ranges::all_of(first_hop, &EndpointNodeLease::available))
+                    return false;
+                for (auto &bit : first_hop)
+                    bit.restore();
+                return true;
+            };
+            // Recover the first hop only if every bit still has its prior occupancy.
+            // Called by TracePathLeases after rejection. Each bit may belong to a different mask.
+            const TracePathLeases hop{leases, release, reacquire};
+            const Path first{takeoff, nullptr};
+            return land(target, fpga::CB_NODE_DST, takeoff.dst, driver, takeoff_depth, first,
+                        busy_anchor, leases ? &hop : nullptr) ? TakeoffDecision::accept : TakeoffDecision::skip;
+        }, reserved, overshoot_tiles);
     }
+    // Check a proposed occupied Takeoff and join the remaining path to the traced anchor.
+    // Called by fastSearchToTakeoffAnchor() for each output LOCAL.
 
 };
 
@@ -1583,10 +1555,14 @@ bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root
 bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
                              int node, bool root_dst, bool terminal_only,
                              std::vector<fpga::Wire> &path,
-                             RouteSearchBudget *parent_budget) const
+                             RouteSearchBudget *parent_budget, LocalSearchDepth depth) const
 {
     using namespace fpga;
     std::vector<fpga::Wire> terminal;
+    const auto saved = sink_depth ? std::exchange(*sink_depth, depth) : LocalSearchDepth{};
+    const on_return restore([&] { if (sink_depth) *sink_depth = saved; });
+    // Restore the enclosing placement depth after the callback finishes its own recursive work.
+    // Called by appendTerminal() on every return.
     if (type == CB_NODE_DST)
     {
         if (!canProbeSink(tile, parent_budget))
@@ -1598,6 +1574,8 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     else if (type != CB_NODE_LOCAL || !local_terminal ||
              tile.cb.local_busy.nodes.testBit(node) || tile.isPinNodeLeased(node) ||
              !local_terminal(tile, node, terminal))
+        return false;
+    if (!depth.allows(route_detail::routeSearchDepth(terminal)))
         return false;
     if (terminal_only)
         for (const auto &wire : terminal)
@@ -1966,7 +1944,7 @@ static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &out
     RouteEndpoints endpoint;
     endpoint.search_cancel = cancel;
     if (finish_prefix)
-        endpoint.commit_reached_sink = [&](std::span<const fpga::Wire> path, size_t, bool &)
+        endpoint.commit_reached_sink = [&](std::span<const fpga::Wire> path, size_t)
         {
             return finish_prefix(path);
         };
@@ -2022,7 +2000,7 @@ bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &ou
 namespace
 {
 // Walk predecessor arcs until the caller stops the proof or the component is exhausted.
-// Called by canReachFanoutStart(), fastSearchToTakeoffAnchor() and recursively for predecessors.
+// Called by fastSearchCanReachStart(), fastSearchToTakeoffAnchor() and recursively for predecessors.
 template<class Enter, class Follow>
 bool visitReverseComponent(BackwardResolveIndex &index, fpga::Tile &tile,
                            fpga::CBNodeNameType type, int node, const Enter &enter, const Follow &follow)
@@ -2055,10 +2033,10 @@ bool visitReverseComponent(BackwardResolveIndex &index, fpga::Tile &tile,
 }
 } // namespace
 
-// Return false only if all free paths from the sink to the retained starts have been ruled out.
-// Called by RouteDesign::routeFanoutConnection() before sharing work across branches.
-bool canReachFanoutStart(BackwardResolveIndex &index, fpga::Tile &sink, const NodeMask &pins,
-                const RouteStartNodes &starts, size_t &work_left, absl::FunctionRef<bool()> cancelled)
+bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
+                             fpga::CBNodeNameType target_type, const NodeMask &targets,
+                             const RouteStartNodes &starts, size_t &work_left,
+                             absl::FunctionRef<bool()> cancelled)
 {
     using namespace fpga;
     RouteEndpoints::prepareBackwardTrace(index);
@@ -2083,14 +2061,16 @@ bool canReachFanoutStart(BackwardResolveIndex &index, fpga::Tile &sink, const No
     corridor.maximum = corridor.maximum + Coord{overshoot, overshoot};
     absl::flat_hash_set<Node> visited;
     const size_t limit = std::min(work_left, route_detail::full_search_states_per_hop);
-    RouteSearchBudget budget{"fanoutReachability"};
+    RouteSearchBudget budget{"fastSearchCanReachStart"};
     const auto enter = [&](Tile &tile, CBNodeNameType type, int node)
     {
         const Node key{&tile, node, type};
         if (origins.contains(key))
             return SearchStep::done;
-        if (RouteEndpoints::terminalMask(tile, type).testBit(node) ||
-            (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(key))
+        const bool retained = target_type == CB_NODE_DST && &tile == &sink &&
+                              type == CB_NODE_DST && targets.testBit(node);
+        if (visited.contains(key) || (!retained && (RouteEndpoints::terminalMask(tile, type).testBit(node) ||
+            (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)))))
             return SearchStep::stop;
         if (visited.size() >= limit || cancelled() || !routeSearchHasStackRoom() ||
             !RouteSearchBudget::enterSearch(&budget))
@@ -2100,9 +2080,13 @@ bool canReachFanoutStart(BackwardResolveIndex &index, fpga::Tile &sink, const No
         return SearchStep::expand;
     };
     // Stop on any retained start or when the remaining budget cannot prove disconnection.
-    // Called by visitReverseComponent() for the fanout proof.
+    // Called by visitReverseComponent() for the reverse connectivity check.
     const auto follow = [&](Coord at, Coord to, CBNodeNameType before)
     {
+        // A moved output may use any mapped Takeoff. Avoid pruning its paths
+        // with a corridor aimed at a different driver Tile.
+        if (target_type == CB_NODE_DST)
+            return SearchStep::expand;
         // An external LOCAL can change the start of the return to this Crossbar.
         if (retained_return && before == CB_NODE_LOCAL && at != to)
             return SearchStep::done;
@@ -2112,13 +2096,15 @@ bool canReachFanoutStart(BackwardResolveIndex &index, fpga::Tile &sink, const No
     };
     // Restrict incoming JUMPs to the widest corridor available to these starts.
     // Called by visitReverseComponent() before changing Tiles.
-    const bool possible = pins.for_each_set_bit([&](int pin)
+    const bool possible = targets.for_each_set_bit([&](int node)
     {
-        return visitReverseComponent(index, sink, CB_NODE_LOCAL, pin, enter, follow);
+        return visitReverseComponent(index, sink, target_type, node, enter, follow);
     });
     work_left -= visited.size();
     return possible || cancelled() || RouteSearchBudget::expired(&budget);
 }
+// Rule out a free connection only after exhausting the incoming paths to every target.
+// Called by RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 
 // Join a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
 // Called by TraceRouteBackward::tryForwardJoin(), backwards_resolve.cpp and checkDirectionPriority().
@@ -2205,7 +2191,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
         return !component_closed || (component != reachable.end() && component->second[CB_NODE_DST].testBit(dst));
     };
     // Skip first arrivals outside a closed component and leave an incomplete measurement eligible.
-    // Called by ForwardJoinSearch::visitBlockedJumps() before previewing an occupied Takeoff.
+    // Called by ForwardJoinSearch::blockedStart() before previewing an occupied Takeoff.
     const size_t original_prefix_size = prefix.size();
     const auto stopped = [&]
     {
@@ -2379,6 +2365,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
     }
     RouteEndpoints::prepareBackwardTrace(*index);
 
+    size_t depth_limit = 0;
+    bool depth_cutoff = false;
     auto accept_takeoff = [&](const BackwardResolveSource &source,
                               const ReverseTraceHop &node,
                               const BackwardTakeoffProbe &selected_probe,
@@ -2432,6 +2420,10 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             ++result.probe_calls;
         }
 
+        const size_t takeoff_depth = takeoff.local_edges.empty()
+            ? size_t(takeoff.joint >= 0) + size_t(takeoff.joint2 >= 0) : takeoff.local_edges.size() - 1;
+        if (accepted && !LocalSearchDepth{depth_limit, &depth_cutoff}.allows(node.depth + 1 + takeoff_depth))
+            return false;
         if (!accepted || takeoff.local < 0 ||
             !canUsePhysicalJump(state(*source.tile), takeoff.local, source.src,
                                 takeoff.joint, takeoff.joint2, true))
@@ -2472,15 +2464,13 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
     };
 
     const bool anchors_only = anchors && !preferred_probe && !probe && !path_probe;
-    int shortest_anchor = std::numeric_limits<int>::max();
 
     // Extend an existing partial route only through its exact numeric anchor.
     // The anchor remains owned by the prefix; the new suffix leases its SRC.
     auto accept_anchor =
         [&](const BackwardResolveSource &source, const ReverseTraceHop &node)
     {
-        if (!anchors || !source.tile || !source.tile->cb_type ||
-            (anchors_only && node.depth + 1 >= shortest_anchor))
+        if (!anchors || !source.tile || !source.tile->cb_type)
         {
             return false;
         }
@@ -2516,6 +2506,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                     return false;
                 }
 
+                if (!LocalSearchDepth{depth_limit, &depth_cutoff}.allows(
+                        node.depth + 1 + (joint >= 0) + (joint2 >= 0)))
+                    return false;
                 fpga::Wire edge;
                 edge.from = source.tile->coord;
                 edge.to = node.tile->coord;
@@ -2542,13 +2535,12 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 }
 
                 result.fragments = std::move(candidate);
-                shortest_anchor = node.depth + 1;
                 result.source_tile = source.tile;
                 result.source_src = source.src;
                 result.anchor_id = found->second;
                 result.completed_from_anchor = true;
                 result.success = true;
-                return !anchors_only || shortest_anchor == 1;
+                return true;
             });
     };
 
@@ -2597,14 +2589,10 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         return accept_takeoff(source, node, probe, true);
     };
 
-    size_t depth_limit = 0;
-    bool depth_cutoff = false;
     const auto walk = [&](const auto &self, const ReverseTraceHop &node) -> bool
     {
         if (stopped_by_caller())
             return true;
-        if (anchors_only && node.depth + 1 >= shortest_anchor)
-            return false;
         if ((max_expansions && result.expanded >= max_expansions) ||
             !InputRepairBudget::expand())
         {
@@ -2723,8 +2711,10 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 const auto name = dstName(tile, dst);
                 const auto edge = reverseTraceEdge(source, node, dst, joint, joint2,
                                               ROUTE_POS_TRANSIT, name);
-                const ReverseTraceHop previous{&tile, dst, name, &node, edge, {},
-                                          node.depth + 1};
+                const int next_depth = node.depth + 1 + (joint >= 0) + (joint2 >= 0);
+                if (!LocalSearchDepth{depth_limit, &depth_cutoff}.allows(next_depth))
+                    return false;
+                const ReverseTraceHop previous{&tile, dst, name, &node, edge, {}, next_depth};
                 const auto &live = state(tile);
                 if (!canUsePhysicalJump(live, dst, source.src, joint, joint2))
                 {
@@ -2785,9 +2775,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                     {node.tile, fpga::CB_NODE_DST, node.dst});
                 const ReverseTraceHop previous{&tile, dst, dstName(tile, dst),
                                           &node, physical, internal_edges,
-                                          node.depth + 1};
+                                          node.depth + static_cast<int>(path.size) - 1};
                 return self(self, previous);
-            });
+            }, {depth_limit - node.depth - 1, &depth_cutoff});
         }));
     };
 
@@ -2817,8 +2807,11 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 !canUseLocalInput(state(target_tile), entry.dst, pin,
                                   {entry.joint, entry.joint2}))
                 return false;
+            const int landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
+            if (!LocalSearchDepth{depth_limit, &depth_cutoff}.allows(landing_depth))
+                return false;
             const ReverseTraceHop root{&target_tile, entry.dst, terminal[0].dst_wire_name,
-                                  nullptr, {}, terminal};
+                                       nullptr, {}, terminal, landing_depth};
             const ActiveReversePath::TileScope tile_path{active_path, target_tile};
             const ActiveReversePath::NodeMark path_dst{active_path, target_tile, fpga::CB_NODE_DST, entry.dst};
             return walk(walk, root);
@@ -2845,7 +2838,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 const bool found = walk(walk, arrival);
                 work_left = max_expansions - std::min(max_expansions, result.expanded);
                 return found;
-            });
+            }, 0, nullptr, {depth_limit, &depth_cutoff});
         result.expanded += ingress_expansions;
         return typed_finished;
     };
@@ -3038,7 +3031,7 @@ void RouteEndpoints::TerminalSearch::buildDepthBounds(
     };
     absl::flat_hash_map<BackwardRouteDepth::LandingNode, size_t> numbers;
     std::vector<Node> graph;
-    std::vector<size_t> reached_dsts;
+    std::map<size_t, std::vector<size_t>> reached;
     const auto &incoming = index.incomingLocals();
     bool complete = true;
     const auto inspect = [&](const auto &self, const LocalSearchNode &node,
@@ -3081,8 +3074,14 @@ void RouteEndpoints::TerminalSearch::buildDepthBounds(
                 const auto resolved = resolveBackwardSources(index, {at.x, at.y, node.node}, true);
                 if ((resolved && !resolved->empty()) || node.tile->incoming_dst_nodes.testBit(node.node))
                 {
-                    graph[id].distance = 0;
-                    reached_dsts.push_back(id);
+                    // A Landing cannot start before a JUMP reaches its DST. Include
+                    // unavoidable earlier JUMPs in the same lower bound as local depth.
+                    size_t minimum = 0;
+                    while (minimum < depth.limit &&
+                           !depth.within_driver_hops(*node.tile, minimum + 1))
+                        ++minimum;
+                    graph[id].distance = minimum;
+                    reached[minimum].push_back(id);
                     return SearchStep::stop;
                 }
             }
@@ -3125,21 +3124,27 @@ void RouteEndpoints::TerminalSearch::buildDepthBounds(
     if (!complete)
         return;
 
-    // Propagate minimum distances in layers, starting at all possible DST entries.
-    for (size_t i = 0; i < reached_dsts.size(); ++i)
+    // Process shorter prefixes first so a long detour cannot mark a shared node first.
+    while (!reached.empty())
     {
-        RouteSearchBudget::expired(depth.budget);
-        const auto &node = graph[reached_dsts[i]];
-        for (const size_t next : node.toward_sink)
-            if (graph[next].distance == unreachable)
-            {
-                graph[next].distance = node.distance + 1;
-                reached_dsts.push_back(next);
-            }
+        auto layer = reached.extract(reached.begin());
+        for (size_t id : layer.mapped())
+        {
+            RouteSearchBudget::expired(depth.budget);
+            const auto &node = graph[id];
+            if (node.distance != layer.key())
+                continue;
+            for (const size_t next : node.toward_sink)
+                if (graph[next].distance > node.distance + 1)
+                {
+                    graph[next].distance = node.distance + 1;
+                    reached[node.distance + 1].push_back(next);
+                }
+        }
     }
-    depth.distance_to_dst.reserve(numbers.size());
+    depth.minimum_depth.reserve(numbers.size());
     for (const auto &[node, id] : numbers)
-        depth.distance_to_dst.emplace(node, graph[id].distance);
+        depth.minimum_depth.emplace(node, graph[id].distance);
 }
 // Compute a lower bound for Landing length using free typed connectivity toward the mapped sink pins.
 // Called by visitBackwardTerminals() once per fixed-driver search.
@@ -3182,10 +3187,11 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
     {
         // The same Tile-distance bound used by the trace can rule out an external
         // ingress before we build its suffix and temporarily lease its nodes.
-        const size_t landing_fragments = path.size - 1;
+        // Neither the mapped input pin nor its incoming DST is an intermediate node.
+        const size_t landing_depth = path.size - 2;
         const bool fits_step = !depth || current.tile == &target ||
-            (landing_fragments < depth->fragments &&
-             depth->within_driver_hops(*current.tile, depth->fragments - landing_fragments));
+            (landing_depth < depth->limit &&
+             depth->within_driver_hops(*current.tile, depth->limit - landing_depth));
         if (fits_step)
         {
             BackwardTerminalIngress ingress{current.tile, current.node, pin};
@@ -3786,13 +3792,13 @@ void RouteEndpoints::visitBackwardTerminals(
     {
         if (depth)
         {
-            const auto &bounds = depth->distance_to_dst;
+            const auto &bounds = depth->minimum_depth;
             const auto minimum = bounds.find({&target, fpga::CB_NODE_LOCAL, pin});
             if (minimum != bounds.end())
             {
                 if (minimum->second == std::numeric_limits<size_t>::max())
                     return false;
-                if (minimum->second >= depth->fragments)
+                if (minimum->second > depth->limit)
                 {
                     depth->cutoff = true;
                     return false;

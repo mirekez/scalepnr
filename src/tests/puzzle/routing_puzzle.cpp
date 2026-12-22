@@ -1848,7 +1848,7 @@ void reroutePuzzle(GeneratedPuzzle& puzzle)
         printPassStart(stage, 1, basic.size(), fanouts.size());
         const auto started = scalepnr::ElapsedClock::now();
         const auto stats_before = router.route_stats;
-        const auto result = router.routeTaskBatch(mode, tasks, tasks.size(), 5);
+        const auto result = router.routeTaskBatch(mode, tasks, tasks.size());
         compactCompleted(tasks);
         printPassResult(stage, 1, result, stats_before, router.route_stats,
                         basic.size(), fanouts.size(), started);

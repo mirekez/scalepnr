@@ -33,7 +33,7 @@ void case712()
     bool failed = false;
     try
     {
-        router.routeTaskOrFail(task, "Moving destinations", 80, true, true);
+        router.routeTaskOrFail(task, "Moving destinations", true, true);
     }
     catch (const std::runtime_error &)
     {

@@ -15,6 +15,7 @@ namespace fpga
 struct Device;
 struct CBState;
 struct Tile;
+struct Wire;
 }
 
 namespace pnr
@@ -32,13 +33,15 @@ struct BackwardResolveSource
 using RouteStartNodes =
     std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
 
-// Check whether any retained start may reach a free pin. An incomplete proof keeps the starts eligible.
-// Called by RouteDesign::routeFanoutConnection() to budget the remaining fanout attempts.
-bool canReachFanoutStart(BackwardResolveIndex &index, fpga::Tile &sink, const NodeMask &pins,
-                const RouteStartNodes &starts, size_t &work_left, absl::FunctionRef<bool()> cancelled);
+// Check the incoming paths to sink LOCALs or to a retained output DST.
+// Called by RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
+bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
+                             fpga::CBNodeNameType target_type, const NodeMask &targets,
+                             const RouteStartNodes &starts, size_t &work_left,
+                             absl::FunctionRef<bool()> cancelled);
 
 // Check whether both coordinate offsets fit the square search radius.
-// Called by ForwardJoinSearch::land(), ForwardJoinSearch::visitBlockedJumps(),
+// Called by ForwardJoinSearch::land(),
 // TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
 // buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection().
@@ -85,7 +88,7 @@ struct BackwardIncomingCursor
 using DirectionMasks = fpga::CBType::StateTable;
 
 // Choose one angle-ranked exit from the filtered candidate mask.
-// Called by CrossbarTraversal::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
+// Called by CrossbarTraversal::orderedSrcNodes(),
 // TraceRouteForward::candidates() and fastSearch(), with calls in angle_priority.cpp.
 int fastSearch(const fpga::CBType &type, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed);
@@ -102,7 +105,7 @@ int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga:
 // Called by TraceRouteBackward::isDeadend(), next(), tryBlockedTakeoff() and angle_priority.cpp.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle);
-// Rank departures by angle and visit each eligible in-Tile path to a departure.
+// Rank departures by angle and offer each eligible SRC once.
 // Called by TraceRouteForward::fastSearch() and angle_priority.cpp.
 bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 fpga::CBNodeNameType arrival_type, int arrival,
@@ -111,17 +114,17 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                 absl::FunctionRef<bool()> stopped,
                 CrossbarTransit transit = CrossbarTransit::all,
-                absl::FunctionRef<bool()> retry_bridge = [] { return true; });
+                LocalSearchDepth depth = {});
 
 // Check physical continuations before constructing a bridged exit's internal path.
 // Called by proveReplacementSuffix().
 bool fastSearch(const fpga::CBType &type, fpga::Coord angle, fpga::CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,
-                CrossbarTransit transit, absl::FunctionRef<bool()> retry_bridge,
-                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit);
+                CrossbarTransit transit,
+                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth = {});
 
-// Rank reverse predecessors by angle and walk their free LOCAL and JOINT chains.
+// Rank reverse predecessors by angle and offer each eligible DST once.
 // Called by TraceRouteBackward::fastSearch(), with coverage in angle_priority.cpp.
 bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, fpga::Coord angle, int src,
@@ -129,7 +132,7 @@ bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks 
                           absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                           absl::FunctionRef<bool()> stopped,
                           CrossbarTransit transit = CrossbarTransit::all,
-                          absl::FunctionRef<bool()> retry_bridge = [] { return true; });
+                          LocalSearchDepth depth = {});
 
 // Compute the hop increment at the current Tile.
 // Called by both traces and iterativeFastSearch().
@@ -137,9 +140,24 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 
 // The router uses the same limit for both passes. Small synthetic fabrics
 // can select distinct limits to exercise a rejected JUMP and a wider retry.
-inline constexpr int default_route_overshoot_tiles = 15;
+inline constexpr int default_route_overshoot_tiles = 22;
 inline thread_local int route_overshoot_tiles = default_route_overshoot_tiles;
 inline thread_local int held_route_overshoot_tiles = default_route_overshoot_tiles;
+
+// Select compact Takeoffs by angle or by an exact required SRC.
+// Called by routeOutTry() and the physical JUMP overload of fastSearch().
+bool fastSearch(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, fpga::Coord angle,
+                const NodeMask &excluded_srcs, int required_src,
+                absl::FunctionRef<bool()> stopped,
+                absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
+                const NodeMask &reserved_joints = {});
+
+// Follow compact Takeoffs to their resolved JUMP targets for a replacement proof.
+// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and ForwardJoinSearch::blockedStart(), with calls in case42().
+bool fastSearch(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, fpga::Coord aim,
+                absl::FunctionRef<bool()> stopped,
+                absl::FunctionRef<TakeoffDecision(const fpga::Wire &, fpga::Tile &)> visit,
+                const NodeMask &reserved_joints = {}, int overshoot_tiles = route_overshoot_tiles);
 
 // Check a resolved JUMP against an overshoot allowance on each axis.
 // Called by both fast traces when following a JUMP in search order.

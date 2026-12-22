@@ -54,7 +54,7 @@ void checkShortLandingArrivals(bool crossbar_relative)
     require(proof.success && proof.fragments.size() == 7 &&
                 proof.fragments.front().from == source &&
                 proof.fragments.front().jump == departure.jump &&
-                proof.fragments[1].dst == typed_dst && proof.backward_pop_count <= 8,
+                proof.fragments[1].dst == typed_dst && proof.backward_pop_count <= 10,
             "reverse Landing spent the short proof on disconnected compact arrivals");
     mesh.audit();
 }

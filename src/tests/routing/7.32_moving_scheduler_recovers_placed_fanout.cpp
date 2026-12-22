@@ -53,7 +53,7 @@ static void recoversDemotedTrunkInActiveBatch()
     router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
     router.route_todo.push_back(task);
     const auto batch = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
-                                             router.route_todo, 1, 5);
+                                             router.route_todo, 1);
     require(!batch.failed && batch.attempted == 1 && batch.completed == 1 &&
                 router.route_todo.front().remove_after_pass && router.routeTaskIsComplete(task),
             "Fanout batch returned before completing its missing trunk");

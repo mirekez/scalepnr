@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "FinishDriverPlacement.h"
 #include "MovingLimits.h"
 #include "MovingRollback.h"
 #include "on_return.h"
@@ -365,7 +366,7 @@ void checkCachedDriverAfterRollback()
 
     auto &router = mesh.router;
     Router::ActiveRouteRequest request(router, task, true);
-    pnr::MovingRollback original(task.net, task.to, task.to_port, &router.active_route_request->cuts);
+    pnr::MovingRollback original(&router.active_route_request->cuts);
     pnr::MovingRollback::changing(task.net);
     pnr::MovingRollback::rememberStorage(task.to);
     std::vector<Coord> visited;
@@ -379,7 +380,7 @@ void checkCachedDriverAfterRollback()
     };
     // Restore the original placement when the first relocation cannot keep its inputs.
     // Called by driverMoving() after each complete trunk installation.
-    const Router::FinishDriverPlacement finish = reconnect;
+    Router::FinishDriverPlacement finish{reconnect, {}};
     Router::MovedRouteConnections connections;
     std::string reason;
     Route trace;

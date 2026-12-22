@@ -781,6 +781,8 @@ struct LandingTerminalPath
     int dst = -1;
     int joint = -1;
     int joint2 = -1;
+    // Exact DST-to-pin edges of a longer path. Borrowed from the active ingress.
+    std::span<const fpga::Wire> edges{};
 };
 
 // Return the occupied DST and JOINTs of one exact Landing path.
@@ -802,8 +804,17 @@ inline bool sameLandingTerminalPath(const LandingTerminalPath &lhs,
                                       const LandingTerminalPath &rhs)
 {
     return lhs.dst == rhs.dst && lhs.joint == rhs.joint &&
-           lhs.joint2 == rhs.joint2;
+           lhs.joint2 == rhs.joint2 && std::ranges::equal(lhs.edges, rhs.edges,
+               [](const fpga::Wire &a, const fpga::Wire &b)
+               {
+                   return a.from == b.from && a.to == b.to &&
+                          a.from_node_type == b.from_node_type && a.from_node == b.from_node &&
+                          a.to_node_type == b.to_node_type && a.to_node == b.to_node;
+               });
 }
+// Compare the full ordered path, including intermediate LOCALs and JOINTs.
+// Called by RouteDesign::preemptLandingTerminal() and landing_preemption.cpp.
+// Each directed edge must match its counterpart at the same position.
 
 // A successful landing preemption must claim the freed terminal path before the displaced victim can be routed again by the outer pass scheduler.
 // Used in landing_preemption.cpp.

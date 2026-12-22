@@ -136,7 +136,7 @@ void fanout_local_trunk_regression(bool blocked) {
       .net_name=f.remote_sink->conns[0].makeNetName(nullptr,1000000),
       .fanout=true,.endpoints_prepared=true};
   f.tech.route.fanout_stage=true;
-  try {f.tech.route.routeTaskOrFail(task,"Fanouts routing",200);}
+  try {f.tech.route.routeTaskOrFail(task,"Fanouts routing");}
   catch(const std::runtime_error &e) {failure=e.what();}
   auto *local=f.route(f.local_sink), *remote=f.route(f.remote_sink);
   require(local && fpga::isRouteComplete(*local) && local->size()==3,

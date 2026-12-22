@@ -61,7 +61,7 @@ static void checkDisplacedOutput(bool retained_trunk)
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("MOVING_SINK_RESUME" + trigger_label) &&
-               decision.ends_with("placement_hops=1");
+               decision.ends_with("placement_depth=1");
     }), "the rejected one-JUMP candidate did not return to its active Forward trace");
     // Find the return from the rejected one-JUMP placement.
     // Called by any_of() to inspect the Moving decisions.

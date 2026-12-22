@@ -181,13 +181,13 @@ void destination_input_preemption_regression(int mode) {
   install(f,*victim,vd,"Q",vs,"I0",std::move(crossing));f.auditAll();
   auto& r=f.tech.route;r.moving_stage=r.complete_routes_only=r.preserve_routes=true;
   r.route_preemption_enabled=true;
-  r.iteration_limit=r.route_suffix_depth_limit=r.route_recursion_budget=200;
+  r.iteration_limit=r.route_suffix_depth_limit=200;
   // The component cases enumerate 13 Tiles with eight slots each. Retain their explicit test depth.
   auto &placement_depth = pnr::route_detail::moving_depth_limit;
   const auto saved_depth = placement_depth;
   const on_return restore_depth([&] { placement_depth = saved_depth; });
   if (repeated)
-    placement_depth = r.route_recursion_budget;
+    placement_depth = 200;
   r.indexSourceRoute(other,tight,"O");r.indexSourceRoute(trigger,reg,"Q");
   pnr::RouteDesign::RouteTask task{reg,sink,trigger,"Q","I1",ti.makeNetName()};
   task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;

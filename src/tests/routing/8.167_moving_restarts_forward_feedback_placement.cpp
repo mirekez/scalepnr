@@ -44,6 +44,8 @@ void case8167()
     const auto site = std::pair{trigger.from->tile.peer, trigger.from->pos};
     const auto upstream_site = std::pair{upstream.from->tile.peer, upstream.from->pos};
 
+    // Keep the original site's occupied arrival from bypassing the forward placement search.
+    checkpoint.protectArrivalDrivers({32, 80}, {277});
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;

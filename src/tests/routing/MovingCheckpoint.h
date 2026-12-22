@@ -447,7 +447,7 @@ struct MovingCheckpoint
         }
     }
     // Preserve the captured drivers whose displacement would bypass the placement under test.
-    // Called by case889() and case894() before starting the Moving timers.
+    // Called by case889(), case894() and case8167() before starting the Moving timers.
     // Each arrival needs its own route binding to identify the protected driver and output port.
 
     // Restore the device and design from streamed records in dependency order.
@@ -524,7 +524,7 @@ struct MovingCheckpoint
                 router.iteration_limit = row[2].asInt();
                 router.move_attempt_limit = row[3].asInt();
                 router.route_iteration_budget = row[4].asInt();
-                router.route_recursion_budget = row[5].asInt();
+                // Older captures store the retired task attempt counter at index 5.
                 router.route_suffix_depth_limit = row[6].asInt();
                 router.fanout_stage = row[7].asBool();
                 router.fanout_preemption_enabled = row[8].asBool();

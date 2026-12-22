@@ -73,7 +73,7 @@ static void checkLandingThroughReconvergingCrossbar()
     std::string reason;
     require(mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason), reason);
     const auto expanded = work(Engine::backward_join) - before;
-    require(expanded > 2 * layers && expanded <= 96,
+    require(expanded > 0 && expanded < 2 * layers,
             "Landing visited " + std::to_string(expanded) + " nodes on the reconverging input");
     require(sink.coord == selected, "Moving lost the second anchor after the Landing rejection");
     expectPath(mesh.route(task), expected);

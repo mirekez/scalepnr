@@ -67,7 +67,6 @@ void moving_fixed_destination_regression() {
   f.device.rebuildIncomingDstMasks();
   auto &router=f.tech.route;
   router.moving_stage=router.complete_routes_only=true;
-  router.route_recursion_budget=16;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask task{f.source,load,f.signal,"Q","I0","fixed_logic_input"};

@@ -67,7 +67,6 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* from,const char* out
 bool traceAffected(pnr::RouteDesign& router,pnr::RouteDesign::RouteTask& task) {
   for(size_t pass=0;pass<4*fpga::Device::current().tile_grid.size();++pass) {
     router.route_progress=false;
-    router.route_recursion_budget=router.route_suffix_depth_limit;
     if(router.routeNetTask(task))return true;
     if(!router.route_progress) {
       std::cout<<"AFFECTED_TRACE_FAILED net="<<task.net_name<<" fanout="<<task.fanout
@@ -197,7 +196,7 @@ static void checkDestinationOutputIsland(int mode) {
   auto& router=f.tech.route;router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
   router.moving_focus_inst=moving;
   router.route_preemption_enabled=preempt;
-  router.iteration_limit=router.route_recursion_budget=router.route_suffix_depth_limit=200;
+  router.iteration_limit=router.route_suffix_depth_limit=200;
   router.indexSourceRoute(trigger,f.control,"O");router.indexSourceRoute(signal,endpoint,"O");
   f.auditAll();
   pnr::RouteDesign::RouteTask task{f.control,moving,trigger,"O","I4",SourceInputFixture::port(*moving,"I4").makeNetName()};

@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case796()
+static void checkHeldArrivalDepth(bool extra_jump)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -35,8 +35,14 @@ void case796()
         mesh.jump({4, 3}, {7, 4}, anchor_node), mesh.jump({7, 4}, {10, 4}, anchor_node),
         mesh.jump({10, 4}, relay, anchor_node),
         mesh.jump(relay, {16, 5}, relay_local, anchor_node, 2, true),
-        mesh.jump({16, 5}, {19, 6}, anchor_node), mesh.jump({19, 6}, {22, 6}, anchor_node),
-        mesh.jump({22, 6}, {26, 6}, anchor_node), mesh.jump({26, 6}, target, anchor_node)};
+        mesh.jump({16, 5}, {19, 6}, anchor_node), mesh.jump({19, 6}, {22, 6}, anchor_node)};
+    if (extra_jump)
+    {
+        expected.push_back(mesh.jump({22, 6}, {26, 6}, anchor_node));
+        expected.push_back(mesh.jump({26, 6}, target, anchor_node));
+    }
+    else
+        expected.push_back(mesh.jump({22, 6}, target, anchor_node));
     mesh.arc(relay, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, relay_local);
     mesh.ground(expected, target, anchor_node);
     mesh.finalize();
@@ -53,10 +59,19 @@ void case796()
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected && active.finish(connected), "the held partial Fanout missed its alternate mapped Takeoff");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    const auto recorded = [&](std::string_view phase, bool success)
     {
-        return event.contains("phase=source_held_arrivals") && event.contains("success=true");
-    }), "the bounded mapped-arrival trace did not replace the partial Fanout");
+        return std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+        {
+            return event.contains(phase) && event.contains(success ? "success=true" : "success=false");
+        });
+    };
+    // Match the outcome to its search phase after the whole connection finishes.
+    // Called by checkHeldArrivalDepth() to distinguish the two depth limits.
+    require(recorded("phase=source_held_arrivals", !extra_jump),
+            "the eight-level suffix pass ignored the intermediate LOCAL");
+    if (extra_jump)
+        require(recorded("phase=source_backward", true), "the deeper search missed the longer suffix");
     require(request.net->findRouteBinding(request.from, request.to, request.from_port, request.to_port,
                                          request.net_name).index == binding,
             "the alternate Takeoff lost the incomplete binding");
@@ -67,6 +82,15 @@ void case796()
     mesh.audit();
 }
 // Route a held partial Fanout from its free mapped output before deep tracing from unusable retained branches.
+// Called by case796() at and immediately above the suffix depth limit.
+
+// Include the intermediate LOCAL in the same depth as all the remaining JUMPs.
 // Called by runRoutingEngineRegression() for 7.96_moving_checks_mapped_arrivals_before_deep_partial_fanout.
+
+void case796()
+{
+    checkHeldArrivalDepth(false);
+    checkHeldArrivalDepth(true);
+}
 
 } // namespace routing_engines

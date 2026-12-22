@@ -556,11 +556,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // is not a legal way to reject a recursive Moving connection attempt.
     if (moving_stage || moving_trunks_stage || !moving_input_cells.empty())
         return traceMovingConnection(*this, task, true, probe);
-    if (route_recursion_budget <= 0)
-    {
-        return false;
-    }
-
     bool route_complete = false;
     if (!existing_route || existing_route->empty())
         task.search.clear();
@@ -600,7 +595,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         // failure.
         if (!complete_routes_only)
         {
-            --route_recursion_budget;
             return false;
         }
 
@@ -643,7 +637,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
             if (complete_routes_only && discarded)
                 break;
-            --route_recursion_budget;
             return false;
         }
 
@@ -715,7 +708,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
             }
 
-            --route_recursion_budget;
             return route_complete;
         }
 
@@ -761,8 +753,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                     // forward routing attempt.
                     if (complete_routes_only)
                         continue;
-                    if (!moving_stage)
-                        --route_recursion_budget;
                     return false;
                 }
 
@@ -784,7 +774,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
                 if (complete_routes_only && discarded)
                     break;
-                --route_recursion_budget;
                 return false;
             }
 
@@ -808,7 +797,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
         }
 
-        --route_recursion_budget;
         return false;
     }
 
@@ -875,7 +863,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         if (complete_routes_only)
             return routeNetTask(task, depth, probe);
         ++route_stats.failed;
-        --route_recursion_budget;
         return false;
     }
 
@@ -1421,7 +1408,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         route_complete = true;
         ++route_stats.completed;
         ++route_stats.new_completed;
-        --route_recursion_budget;
         return true;
     }
 
@@ -1500,13 +1486,14 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 if (branch.free_exits != 0 || branch.tile == &tile ||
                     !withinSearchWindow(branch.tile->coord, tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                     return false;
-                return visitTakeoffJumps(*this, *branch.tile, branch.local, fpga::CB_NODE_DST,
-                    tile.coord, [&](const Wire &takeoff, Tile &anchor)
+                return pnr::fastSearch(*branch.tile, fpga::CB_NODE_DST, branch.local, tile.coord,
+                    [&] { return routeStageSearchCancelled(); }, [&](const Wire &takeoff, Tile &anchor)
                     {
                         if (&anchor != &tile || !occupied_entries.testBit(takeoff.dst))
-                            return false;
+                            return TakeoffDecision::skip;
                         std::vector<fpga::RouteCutNode> released;
-                        return preemptTakeoff(this, takeoff, task, true, &released);
+                        return preemptTakeoff(this, takeoff, task, true, &released)
+                            ? TakeoffDecision::accept : TakeoffDecision::skip;
                     });
             });
             if (exact != branches.end())
@@ -1680,8 +1667,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         const size_t before = fanout_landing_budget;
         const auto &fabric = Device::current();
         auto index = backwardResolveIndex(sink_crossbar->coord, std::max(fabric.size_width, fabric.size_height));
-        const bool disconnected = !canReachFanoutStart(index, *sink_crossbar, pins, starts, fanout_landing_budget,
-                                               [&] { return routeStageSearchCancelled(); });
+        const bool disconnected = !fastSearchCanReachStart(index, *sink_crossbar, fpga::CB_NODE_LOCAL,
+            pins, starts, fanout_landing_budget, [&] { return routeStageSearchCancelled(); });
         const size_t component_work = before - fanout_landing_budget;
         if (disconnected)
         {
@@ -1811,7 +1798,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             return std::nullopt;
         }
 
-        --route_recursion_budget;
         return attempt_complete;
     };
     // Try one branch within its Landing allowance and publish a completed or permitted partial route.
@@ -1849,7 +1835,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     ++route_stats.new_failed;
     ++task.attempt;
     task.fanout_branch_offset += std::max(1, fanout_attempts_used);
-    --route_recursion_budget;
     return false;
 }
 // Route a Fanout from the connected tree, ranking ordinary starts by distance to the sink.

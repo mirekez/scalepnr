@@ -381,7 +381,7 @@ void nearby_source_routes_by_reverse_landing()
     router.fpga_width = 9;
     router.fpga_height = 5;
     auto result = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Generic,
-                                        tasks, tasks.size(), 5);
+                                        tasks, tasks.size());
     require(result.completed == 1 && router.route_stats.search_pops == 1 &&
                 router.route_stats.edge_trials == 0,
             "nearby source used forward routing instead of immediate Landing");
@@ -451,7 +451,7 @@ void routing_retries_parent_after_blocked_docking_endpoint()
         std::vector<std::string> retry_log;
         for (int pass = 0; pass < 8 && !tasks.empty(); ++pass) {
             pnr::RouteDesign::RouteBatchResult result =
-                router.routeTaskBatch(mode, tasks, tasks.size(), 5);
+                router.routeTaskBatch(mode, tasks, tasks.size());
             tasks.erase(std::remove_if(tasks.begin(), tasks.end(),
                 [](const pnr::RouteDesign::RouteTask& task) {
                     return task.remove_after_pass;
@@ -586,7 +586,6 @@ std::string fanout_spreads_over_connected_tiles()
         // Pass boundaries and preemption invalidate this acceleration index;
         // rebuilding it must not forget where completed suffixes branched.
         if (i % 2 == 0) router.fanout_branch_indexes.clear();
-        router.route_recursion_budget = 30;
         require(router.routeFanoutTask(task), "spread suffix failed to route");
         const auto& route = sink->wires.front();
         for (const auto& edge : route) {
@@ -723,7 +722,6 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
         .from = source, .to = sink, .net = net,
         .from_port = "O", .to_port = "I0", .net_name = net->name,
         .fanout = true};
-    router.route_recursion_budget = 5;
     require(router.routeFanoutTask(task),
         "Fanout discarded the reachable low-capacity fork because a three-exit fork existed");
     require(sink->wires.size() == 1 && fpga::isRouteComplete(sink->wires.front()),
@@ -814,7 +812,7 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
         }
         pnr::RouteDesign router;
         router.fpga = &device; router.fpga_width = router.fpga_height = 7;
-        router.iteration_limit = router.route_recursion_budget = 5;
+        router.iteration_limit = 5;
         router.fanout_stage = router.complete_routes_only = true;
         router.route_preemption_enabled = false;
         router.indexSourceRoute(net, source, "O");
@@ -936,7 +934,6 @@ void failed_uncommitted_hop_reports_downstream_congestion()
     router.fpga_width = width;
     router.fpga_height = height;
     router.iteration_limit = 5;
-    router.route_recursion_budget = 5;
     router.route_preemption_enabled = false;
 
     router.moving_stage = true;
@@ -963,7 +960,6 @@ void failed_uncommitted_hop_reports_downstream_congestion()
         "failure diagnostics modified route fragments or occupancy");
 
     blocked_tile->cb.src_busy.nodes = {};
-    router.route_recursion_budget = 5;
     router.routeNetTask(task);
     // A later successful suffix must discard the preceding attempt's blocker.
     require(route.size() > 2 && router.route_stats.exhausted_coord.x < 0
@@ -1069,7 +1065,6 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
     router.fpga_width = width;
     router.fpga_height = height;
     router.iteration_limit = 5;
-    router.route_recursion_budget = 5;
     pnr::RouteDesign::RouteTask task{
         .from = driver, .to = sink, .net = net, .from_port = "O", .to_port = "I0",
         .net_name = net->name, .endpoints_prepared = true};
@@ -1126,7 +1121,7 @@ void generic_arena_routes_reference_load()
     for (int pass = 1; pass <= 120 && !tasks.empty(); ++pass) {
         router.route_stats.clear();
         pnr::RouteDesign::RouteBatchResult result =
-            router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Generic, tasks, tasks.size(), 5);
+            router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Generic, tasks, tasks.size());
         tasks.erase(std::remove_if(tasks.begin(), tasks.end(),
             [](const pnr::RouteDesign::RouteTask& task) {
                 return task.remove_after_pass;
@@ -1210,7 +1205,6 @@ void target_deadend_blocks_final_hop()
             router.fpga_width = 7;
             router.fpga_height = 5;
             router.iteration_limit = 5;
-            router.route_recursion_budget = 5;
 
             router.route_preemption_enabled = false;
             router.complete_routes_only = true;
@@ -1410,7 +1404,7 @@ void docking_preserves_occupied_transit()
 
         pnr::RouteDesign router;
         router.fpga = &device; router.fpga_width = 20; router.fpga_height = 17;
-        router.iteration_limit = router.route_recursion_budget = 5;
+        router.iteration_limit = 5;
         router.complete_routes_only = true;
         router.fanout_stage = true;
         if (shared_mode == 2) {
@@ -1518,7 +1512,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
         tasks.front().fanout = tasks.back().fanout = stage == 2 || stage == 6;
         bool failed = false;
         try {
-            router.routeTaskBatch(mode, tasks, tasks.size(), 1);
+            router.routeTaskBatch(mode, tasks, tasks.size());
         } catch (const std::runtime_error& error) {
             failed = std::string(error.what()).find("current connection did not finish") != std::string::npos;
             if (!failed) throw;
@@ -1586,7 +1580,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
             const auto stats = router.route_stats;
             std::vector<rtl::Net*> net_order;
             for (const auto& task : queued) net_order.push_back(task.net);
-            const auto result = router.routeTaskBatch(mode, queued, queued.size(), 1);
+            const auto result = router.routeTaskBatch(mode, queued, queued.size());
             require(result.failed && result.attempted == 0 && result.completed == 0 &&
                         result.advanced == 0 && result.changed == 0,
                     std::format("failed stage retried {} in mode {}: attempted={}",
@@ -1618,7 +1612,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
             router.pending_route_todo = {tasks.back(), tasks.front(), tasks.front()};
             expect_failed_stage(router.pending_route_todo, "reordered pending queue");
             const auto stats = router.route_stats;
-            require(!router.routeTaskOrFail(tasks.back(), "failed-stage direct task", 1, false) &&
+            require(!router.routeTaskOrFail(tasks.back(), "failed-stage direct task", false) &&
                         !router.routeNetTask(tasks.back()) && next_sink->wires.empty() &&
                         router.route_stats.route_searches == stats.route_searches &&
                         router.route_stats.edge_accepted == stats.edge_accepted,
@@ -1627,7 +1621,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
         router.resetRouteProgressWatchdog(stage_id + 1, "fixture next stage", 1, 30, 10);
         require(!router.route_stage_failed, "explicit stage transition kept the failure latch");
         std::vector<Router::RouteTask> next_stage{tasks.back()};
-        const auto next_stage_probe = router.routeTaskBatch(mode, next_stage, 0, 1);
+        const auto next_stage_probe = router.routeTaskBatch(mode, next_stage, 0);
         require(!next_stage_probe.failed && next_stage_probe.attempted == 0 &&
                     next_sink->wires.empty(),
                 "explicit stage transition could not admit a fresh queue");
@@ -1641,7 +1635,7 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
         control.route_suffix_depth_limit = 1;
         control.preserve_routes = true;
         control.route_preemption_enabled = false;
-        control.routeTaskOrFail(tasks.back(), "positive control", 1);
+        control.routeTaskOrFail(tasks.back(), "positive control");
         require(!next_sink->wires.empty() &&
                 next_sink->wires.back().back().type == fpga::Wire::WIRE_TILE_PIN,
                 "whole-task search stopped at a scheduler slice boundary");

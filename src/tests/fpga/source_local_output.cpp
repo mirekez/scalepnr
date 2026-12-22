@@ -289,7 +289,7 @@ void moving_source_local_output_regression() {
     LocalOutputFixture f(occupied);auto& router=f.tech.route;
     router.moving_stage=router.moving_trunks_stage=true;router.complete_routes_only=true;
     router.route_preemption_enabled=occupied;
-    router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
+    router.iteration_limit=router.route_suffix_depth_limit=200;
     if (occupied) {
       auto index=router.backwardResolveIndex(f.sink->coord,100);
       NodeMask pin;pin.setBit(80);
@@ -341,7 +341,7 @@ void moving_source_local_output_regression() {
     f.victim->route_protected=!broken;
     router.moving_stage=router.moving_trunks_stage=true;router.complete_routes_only=true;
     router.route_preemption_enabled=true;
-    router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
+    router.iteration_limit=router.route_suffix_depth_limit=200;
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",
         SourceInputFixture::port(*f.sink,"I0").makeNetName()};
     task.endpoints_prepared=true;bool moved=false,retryable=false;std::string reason;
@@ -368,7 +368,7 @@ void moving_source_local_output_frontier_regression() {
   LocalOutputFixture f(true,true,257);auto& router=f.tech.route;
   router.moving_stage=router.moving_trunks_stage=true;router.complete_routes_only=true;
   router.route_preemption_enabled=true;
-  router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
+  router.iteration_limit=router.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",
       SourceInputFixture::port(*f.sink,"I0").makeNetName()};
   task.endpoints_prepared=true;bool moved=false,retryable=false;std::string reason;

@@ -100,7 +100,8 @@ static void checkEquivalentBridges()
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
                                           mesh.tile(anchor), anchor_node, prefix, remaining),
             "retries of a dead physical departure exhausted the state allowance");
-    require(remaining == 0, "the short dead departure must be examined once");
+    require(remaining == 1, "the depth-two pass must skip the dead departure, remaining=" +
+            std::to_string(remaining));
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
     expectPath(prefix, expected);
     mesh.audit();
@@ -169,11 +170,12 @@ static void checkDisconnectedIngressSources()
     const auto before = work(Engine::forward_join);
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
-        nullptr, nullptr, 12, {}, Engine::trace_backward, {}, {&fixed, 1});
+        nullptr, nullptr, 16, {}, Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && result.used_fixed_takeoff,
             "a resolved JUMP from an isolated SRC consumed the held driver's Takeoff allowance");
     const auto expansions = work(Engine::forward_join) - before;
-    require(expansions > 0 && expansions <= 3,
+    // The two intermediate LOCALs require a deeper Takeoff pass.
+    require(expansions > 0 && expansions <= 9,
             "isolated SRCs caused unnecessary Takeoff searches: " + std::to_string(expansions) + " states");
     expectPath(result.fragments, expected);
     mesh.audit();

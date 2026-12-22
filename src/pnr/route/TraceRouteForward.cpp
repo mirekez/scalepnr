@@ -1,4 +1,5 @@
 #include "FastSearch.h"
+#include "JumpDistance.h"
 #include "InputRepairBudget.h"
 #include "TraceRouteForward.h"
 #include "RouteDiagnostic.h"
@@ -161,83 +162,13 @@ void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
         exhausted_hop = {coord, type, node, depth};
 }
 
-struct TraceRouteForward::TakeoffDistances
+struct TraceRouteForward::TakeoffPruning
 {
-    absl::flat_hash_map<BackwardResolveKey, size_t, BackwardResolveKeyHash> hops;
-    size_t covered = 0;
-    bool exhausted = false;
-
-    size_t minimum(BackwardResolveKey arrival) const
-    {
-        const auto found = hops.find(arrival);
-        if (found != hops.end())
-            return found->second;
-        return exhausted ? std::numeric_limits<size_t>::max() : covered + 1;
-    }
-    // Read the shortest possible remaining JUMP count, including for an arrival outside the explored layers.
-    // Called by TraceRouteForward::fastSearch() to skip continuations that cannot fit the current depth.
-
-    void measure(BackwardResolveIndex &index, BackwardResolveKey anchor,
-                 const fpga::Tile &driver, int output,
-                 size_t hop_limit, size_t exam_limit, size_t &examined,
-                 const RouteOvershoot &overshoot, absl::FunctionRef<bool()> stopped)
-    {
-        using namespace fpga;
-        const Coord finish{anchor.x, anchor.y};
-        std::vector<BackwardResolveKey> layer{anchor}, next_layer;
-        absl::flat_hash_map<Tile *, std::array<NodeMask, CB_NODE_DST + 1>> seen;
-        hops.emplace(anchor, 0);
-        while (!layer.empty() && covered < hop_limit)
-        {
-            const size_t distance = covered + 1;
-            for (const auto &arrival : layer)
-            {
-                if (examined == exam_limit || stopped() || !InputRepairBudget::expand())
-                    return;
-                ++examined;
-                countRouteSearchExpansion(RouteSearchEngine::forward_join);
-                const auto sources = resolveBackwardSources(index, arrival, true);
-                if (!sources)
-                    continue;
-                const Coord reached{arrival.x, arrival.y};
-                for (const auto &source : *sources)
-                {
-                    if (!source.tile || !source.tile->cb_type ||
-                        overshoot.rejects(driver.coord, driver.coord, source.tile->coord, finish) ||
-                        overshoot.rejects(driver.coord, source.tile->coord, reached, finish))
-                        continue;
-                    auto &tile = *source.tile;
-                    auto &seen_nodes = seen[&tile];
-                    const auto predecessors = [&](CBNodeNameType kind, int node)
-                    {
-                        if (stopped() || (kind == CB_NODE_LOCAL && &tile == &driver && node == output))
-                            return SearchStep::done;
-                        if (seen_nodes[kind].testBit(node) || congestionNodeMask(tile.cb, kind).testBit(node))
-                            return SearchStep::stop;
-                        seen_nodes[kind].setBit(node);
-                        if (kind == CB_NODE_DST)
-                        {
-                            const BackwardResolveKey key{tile.coord.x, tile.coord.y, node};
-                            if (hops.emplace(key, distance).second)
-                                next_layer.push_back(key);
-                            return SearchStep::stop;
-                        }
-                        return SearchStep::expand;
-                    };
-                    // Record every distinct free arrival feeding the current SRC.
-                    // Called by localSearch() for each incoming JUMP in this distance layer.
-                    if (localSearch(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, predecessors))
-                        return;
-                }
-            }
-            ++covered;
-            layer.swap(next_layer);
-            next_layer.clear();
-        }
-        exhausted = layer.empty();
-    }
-    // Measure the remaining JUMPs through the free graph until reaching the mapped driver output.
-    // Called by TraceRouteForward::run() after the short exact Takeoff fails.
+    JumpDistance distance;
+    size_t last_jump;
+    // The remaining depth already searched at this DST is valid only for this fixed Takeoff.
+    absl::flat_hash_map<BackwardResolveKey, size_t, BackwardResolveKeyHash> failed;
+    size_t path_dependencies = 0;
 };
 
 struct TraceRouteForward::FirstJumpWork
@@ -312,8 +243,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     const size_t hop_step = fastSearchStep(tile->coord, depth_target);
     const size_t limit = std::min(max_hops, 10 * hop_step);
     assert(!share_arrival_visit || RouteTileVisit::visits(*tile) != 0);
-    TakeoffDistances distances;
-    const TakeoffDistances *takeoff_distances = nullptr;
+    std::optional<TakeoffPruning> pruning;
     const auto trace_root = [&](size_t depth_limit, bool &reached_limit, size_t expansion_end = 0)
     {
         return fastSearch(forward_origin ? *forward_origin : tile->coord,
@@ -321,7 +251,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                     share_arrival_visit ? 2 : 1, &budget, depth_limit,
                     expansion_end ? expansion_end : max_expansions,
                     reached_limit, false, first_jumps.limit ? &first_jumps : nullptr,
-                    placement_bounds, takeoff_distances);
+                    placement_bounds, pruning ? &*pruning : nullptr);
     };
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
@@ -333,21 +263,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
          overshoot.tiles == held_route_overshoot_tiles);
     const bool short_placed_takeoff = takeoff_landing && limit > short_takeoff_hops;
     const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
-    constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
-    const bool short_placement = placement_bounds &&
-        engine == RouteSearchEngine::moving_destination &&
-        max_expansions > route_detail::initial_moving_placement_states &&
-        std::min(limit, hop_step) > short_placement_hops;
-    // Find a close placement before a detour can consume the first anchor's allowance.
     if (short_takeoff_pass)
         trace_root(short_takeoff_hops, cutoff);
-    else if (short_placement)
-    {
-        constexpr size_t nearby_placement_hops = 3;
-        trace_root(nearby_placement_hops, cutoff);
-        if (!success && cutoff && !cancelled)
-            trace_root(short_placement_hops, cutoff);
-    }
     if (short_placed_takeoff && cutoff && !success && !cancelled && first_jumps.limit != 0)
     {
         // Check short routes from every driver anchor before a deep pass on the first one.
@@ -355,7 +272,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         const size_t full_anchor_work = first_jumps.limit;
         const size_t short_anchor_work = std::min(full_anchor_work, route_detail::fixed_trace_budget);
         constexpr size_t first_placed_hops = 4;
-        const size_t short_depth = std::min(limit, short_placement_hops);
+        const size_t short_depth = std::min(limit, hop_step);
         first_jumps.limit = short_depth > first_placed_hops
             ? std::max<size_t>(1, short_anchor_work / 2) : short_anchor_work;
         first_jumps.share_arrival_work = true;
@@ -372,20 +289,15 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
         join_incoming->completeTopology())
     {
-        const size_t remaining = max_expansions - expansions_used;
-        size_t examined = 0;
-        // Leave part of the current state allowance for validating the path forward.
-        RouteSearchBudget::ProbeTimer timer;
-        distances.measure(*join_incoming, {join_tile->coord.x, join_tile->coord.y, join_dst},
-                          *tile, node, limit, remaining - remaining / 8, examined,
-                          overshoot,
-                          [&] { return timer.expired(&budget); });
-        expansions_used += examined;
-        if (examined != 0)
-            takeoff_distances = &distances;
-        if (diagnostic && diagnostic->decisions)
-            *diagnostic->decisions << "TAKEOFF_DISTANCES examined=" << examined
-                                   << " complete_hops=" << distances.covered << '\n';
+        const bool measured = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
+            fpga::Device::current().routeTile(*tile) == tile;
+        constexpr int unlimited = std::numeric_limits<int>::max();
+        // A unique incoming JUMP requires reaching its SRC before crossing to the exact DST.
+        const auto &incoming = join_tile->cb_type->src_by_dst.get(join_dst);
+        const bool unique = measured && incoming.size() == 1;
+        const auto goal = unique ? join_tile->coord + incoming.front().delta : join_tile->coord;
+        const auto span = measured ? device.maximum_jump_span : fpga::Coord{unlimited, unlimited};
+        pruning.emplace(JumpDistance{goal, span}, unique ? 1u : 0u);
     }
     constexpr size_t three_jump_takeoff = 3;
     if (short_takeoff && std::min(hop_step, limit) > three_jump_takeoff &&
@@ -414,8 +326,15 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         };
         // Reuse the completed two-JUMP check and run each broader depth once.
         // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
-        iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper,
-            [&] { return cancelled || RouteSearchBudget::expired(&budget); });
+        const auto stop_depths = [&] { return cancelled || RouteSearchBudget::expired(&budget); };
+        // Keep one timer across all STEP passes for this start.
+        // Called by both placement and fixed endpoint searches in run().
+        if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
+            max_expansions > route_detail::initial_moving_placement_states &&
+            !withinSearchWindow(tile->coord, depth_target, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+            route_detail::searchPlacementByStep(tile->coord, depth_target, limit, trace_deeper, stop_depths);
+        else
+            iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths);
     }
     if (!success && !cancelled && expansions_used >= max_expansions)
         budget_exhausted = cancelled = true;
@@ -441,7 +360,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Step a forward root's hop limit and resume Moving retries at the carried placement depth.
+// Share the forward deadline and state budget across the Takeoff estimate and STEP passes.
 // Called by searchFreeTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 
 
@@ -452,8 +371,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                              RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
                              bool &cutoff, bool terminal_only, FirstJumpWork *first_jump_work,
                              const RoutePlacementBounds *placement_bounds,
-                             const TakeoffDistances *takeoff_distances, bool share_direct_work,
-                             bool *different_bridge_may_help, const TracePathLeases *trace_leases)
+                             TakeoffPruning *pruning, bool share_direct_work,
+                             const TracePathLeases *trace_leases)
 {
     if (!routeSearchHasStackRoom())
         return false;
@@ -520,9 +439,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             const auto finish_join = [&]
             {
                 const RouteSearchBudget::Pause pause{net_budget};
-                bool retry_position = false;
                 return !RouteSearchBudget::expired(net_budget) &&
-                    docking->commit_reached_sink(fragments, anchor, retry_position);
+                    docking->commit_reached_sink(fragments, anchor);
             };
             // Complete a fixed Takeoff with the forward and backward temporary leases suspended.
             // Called at the exact join between the two traces.
@@ -547,17 +465,19 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     // A mapped input cannot Ground directly on a transit Tile. Avoid
     // suspending the search timer for a callback that would return immediately.
     const bool mapped = docking->sink_probe_mode == RouteEndpoints::SinkProbeMode::mapped_landing;
-    const bool probe_terminal = terminal_within_bounds &&
+    // Exact Takeoffs finish at joins_suffix above. They have no sink callback to time.
+    const bool probe_terminal = !join_tile && terminal_within_bounds &&
         (!mapped || std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
     bool lost_arrival = false;
-    const auto try_terminal = [&](bool &retry_position)
+    const auto try_terminal = [&]()
     {
         if (diagnostic &&
             ((type == fpga::CB_NODE_DST && docking->canProbeSink(tile, net_budget)) ||
              (type == fpga::CB_NODE_LOCAL && docking->hasLocalTerminal() &&
               !tile.cb.local_busy.nodes.testBit(arrival))))
             diagnostic->before_probe(type, docking->hasLocalTerminal());
-        if (!docking->appendTerminal(tile, type, arrival, fork, terminal_only, fragments, net_budget) ||
+        if (!docking->appendTerminal(tile, type, arrival, fork, terminal_only, fragments, net_budget,
+                                     {depth_limit - (depth - 1), &cutoff}) ||
             RouteSearchBudget::expired(net_budget))
             return false;
 
@@ -569,7 +489,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 return false;
             if (diagnostic && diagnostic->decisions)
                 *diagnostic->decisions << "FORWARD_FOLD_SINK state=" << cursor << " anchor=" << anchor << '\n';
-            return docking->commit_reached_sink(fragments, anchor, retry_position);
+            return docking->commit_reached_sink(fragments, anchor);
         };
         // Publish the reached placement and complete its connections against live leases.
         // Called by the active lease scopes once a Forward terminal has been reached.
@@ -589,16 +509,15 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             node_mask(tile, type).testBit(arrival) != arrival_was_leased)
         {
             lost_arrival = true;
-            retry_position = false;
             return false;
         }
         return false;
     };
-    // Try a placement and undo its terminal fragments before another slot uses this arrival.
-    // Called by localSearch() on the current fastSearch() path.
+    // Offer this terminal once and undo its fragments on rejection.
+    // Called by fastSearch() before continuing through the next node.
     if (probe_terminal)
     {
-        if (localSearch(try_terminal))
+        if (try_terminal())
             return true;
         if (cancelled || (trace_leases && !trace_leases->available) || lost_arrival)
             return false;
@@ -627,9 +546,6 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         !docking->terminal_tiles.empty();
     if (approach != RouteEndpoints::ApproachResult::continue_trace && !only_mapped_anchor)
     {
-        if (different_bridge_may_help &&
-            approach == RouteEndpoints::ApproachResult::failed_without_departure)
-            *different_bridge_may_help = false;
         rememberExhaustion(tile.coord, type, arrival, depth);
         budget_exhausted = approach == RouteEndpoints::ApproachResult::anchor_budget_exhausted;
         cancelled = budget_exhausted || approach == RouteEndpoints::ApproachResult::budget_exhausted;
@@ -648,7 +564,9 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         return false;
     if (depth - 1 >= depth_limit)
     {
-        cutoff = true;
+        // This arrival has already tried its terminal. Deepening cannot help a
+        // Tile with no outgoing JUMPs unless a local terminal still needs a turn.
+        cutoff |= docking->hasLocalTerminal() || !tile.cb_type->dst_by_src.values.empty();
         rememberExhaustion(tile.coord, type, arrival, depth);
         if (partial_prefix && type == fpga::CB_NODE_DST &&
             !fragments.empty() && fragments.back().from != tile.coord)
@@ -691,9 +609,9 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
     auto *placement_budget = docking->sink_probe_mode == RouteEndpoints::SinkProbeMode::simple ? nullptr : net_budget;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
-                                 size_t branch_end, bool exact_join_only = false,
-                                 bool *retry_bridge = nullptr)
+                                 size_t branch_end, bool exact_join_only = false)
     {
+        const size_t jump_depth = depth + (path ? path->depth : 0);
         const bool marked = markedForTransit(tile, src);
         if (marked && !canFinishJump(tile, src, aim, placement_budget))
         {
@@ -727,7 +645,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         fpga::Device::JumpTargetCursor anchors;
         fpga::TileJumpTarget target;
         const bool needs_mapped_anchor =
-            only_mapped_anchor || (docking->require_mapped_last_anchor && depth == limit);
+            only_mapped_anchor || (docking->require_mapped_last_anchor && jump_depth == limit);
         while (!stopped() && (branch_end == expansion_end || expansions_used < branch_end) &&
                fpga::Device::current().nextJumpTarget(tile, src, anchors, target))
         {
@@ -735,23 +653,29 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             if (trace_leases && tile.cb.src_busy.nodes.testBit(src))
                 break;
             const bool joins_exact = target.tile == join_tile && target.dst_node == join_dst;
-            if (exact_join_only && !joins_exact)
+            // The first direct pass already offered exact targets. Keep other
+            // destinations of the same SRC available in the ordinary pass.
+            if (root && join_tile && !path && type != fpga::CB_NODE_SRC && joins_exact != exact_join_only)
                 continue;
             if ((terminal_only && target.tile != &tile) ||
                 (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination)) ||
                 (marked && !canGroundMarkedAnchor(*docking, *target.tile, aim, placement_budget)))
                 continue;
-            if (takeoff_distances)
+            const size_t remaining = limit - jump_depth;
+            const BackwardResolveKey key{target.tile->coord.x, target.tile->coord.y, target.dst_node};
+            if (pruning && !joins_exact)
             {
-                const auto remaining = takeoff_distances->minimum(
-                    {target.tile->coord.x, target.tile->coord.y, target.dst_node});
-                // An arrival outside the entire free component cannot become
-                // reachable at a larger STEP. A partial measurement can.
-                if (remaining == std::numeric_limits<size_t>::max())
-                    continue;
-                if (remaining > limit - depth)
+                if (remaining < pruning->last_jump ||
+                    pruning->distance.minDistance(target.tile->coord) > remaining - pruning->last_jump)
                 {
                     pass_cutoff = true;
+                    continue;
+                }
+                const auto prior = pruning->failed.find(key);
+                if (prior != pruning->failed.end() && prior->second >= remaining)
+                {
+                    ++failure_cache_hits;
+                    pass_cutoff |= prior->second != std::numeric_limits<size_t>::max();
                     continue;
                 }
             }
@@ -774,8 +698,12 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                     continue;
                 }
             }
-            if (join_tile && RouteTileVisit::visits(*target.tile))
+            const bool revisiting = join_tile && RouteTileVisit::visits(*target.tile);
+            if (revisiting)
                 ++reentries[target.tile];
+            // A refused exact join still depends on its path after removing internal revisits.
+            if (pruning)
+                pruning->path_dependencies += size_t(revisiting) + size_t(joins_exact);
             if (diagnostic)
                 diagnostic->target(cursor, src, target);
             if (target.tile->cb.dst_busy.nodes.testBit(target.dst_node) && !joins_exact)
@@ -789,7 +717,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             if (type == fpga::CB_NODE_DST && target.tile == &tile &&
                 target.dst_node == arrival)
                 continue;
-            if (join_tile && depth == limit && !joins_exact)
+            if (join_tile && jump_depth == limit && !joins_exact)
             {
                 // Only the exact DST can finish this pass. Keep the exit eligible at a larger depth.
                 pass_cutoff = true;
@@ -872,8 +800,16 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 ? jump_start + std::min(first_jump_work->limit - anchor_work->expanded,
                                         branch_end - jump_start)
                 : branch_end;
+            const auto dependencies = pruning ? pruning->path_dependencies : 0;
+            const auto returns_here = [&]() -> size_t
+            {
+                const auto it = reentries.find(target.tile);
+                return it == reentries.end() ? 0 : it->second;
+            };
+            // Count returns to this arrival while its descendants are on the stack.
+            // Called by follow_jump() around a fixed Takeoff continuation.
+            const size_t prior_returns = pruning && !revisiting ? returns_here() : 0;
             bool jump_cutoff = false;
-            bool retry_target = true;
             const size_t before_target = queued;
             // Alternative JOINT chains to the same anchor use the same Landing allowance.
             if (landing)
@@ -882,19 +818,16 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             {
                 if (root && accept_first_jump && !(*accept_first_jump)(fragments))
                 {
-                    // A different internal path to this exit can leave the displaced route more options.
-                    if (retry_bridge && path)
-                        *retry_bridge = true;
                     return false;
                 }
                 return fastSearch(start, aim, destination, queued, reentries, *target.tile, target.dst_node,
-                            fpga::CB_NODE_DST, cursor, depth + 1,
+                            fpga::CB_NODE_DST, cursor, jump_depth + 1,
                             target.tile == &tile ? same_tile_depth + 1 : 1,
                             net_budget, limit, jump_end, jump_cutoff,
                             terminal_only || marked || only_mapped_anchor,
-                            nullptr, placement_bounds ? &anchor_bounds : nullptr, takeoff_distances,
+                            nullptr, placement_bounds ? &anchor_bounds : nullptr, pruning,
                             first_jump_work && first_jump_work->share_arrival_work,
-                            retry_bridge ? &retry_target : nullptr, active_leases);
+                            active_leases);
             };
             // Check an occupied Takeoff continuation before testing any placements beyond it.
             // Called for direct and bridged JUMPs by follow_bridge() and withTransitLeases().
@@ -926,14 +859,20 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             const TracePathLeases hop{trace_leases, release, reacquire};
             const bool joined = trace_leases ? follow_bridge(follow_bridge, path, &hop)
                 : withTransitLeases(tile, path, [&] { return advance(nullptr); });
-            if (retry_bridge && retry_target && queued != before_target)
-                *retry_bridge = true;
             if (landing)
                 landing->remaining = nullptr;
             if (anchor_work)
                 anchor_work->expanded += expansions_used - jump_start;
             if (joined)
                 return true;
+            // Returns to the first visit of this Tile depend only on the suffix just searched.
+            if (pruning && !revisiting && dependencies != pruning->path_dependencies)
+                pruning->path_dependencies -= returns_here() - prior_returns;
+            // Never reuse a refusal by a path callback or a search affected by earlier leases.
+            if (pruning && !joins_exact && !revisiting && !marked && !cancelled &&
+                queued != before_target && expansions_used < jump_end &&
+                dependencies == pruning->path_dependencies)
+                pruning->failed[key] = jump_cutoff ? remaining : std::numeric_limits<size_t>::max();
             // A JUMP that spent its state allowance cannot justify increasing depth.
             const bool jump_exhausted = anchor_work && anchor_work->expanded >= first_jump_work->limit;
             pass_cutoff |= jump_cutoff && !jump_exhausted;
@@ -948,7 +887,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             recordDeadend(tile, src, depth, cursor);
         return stopped();
     };
-    // Follow physical exits and record whether another bridge can change an arrival's result.
+    // Try each resolved destination once within this depth pass.
     // Called by the SRC, ordered direct, and bridged phases of fastSearch().
 
     if (type == fpga::CB_NODE_SRC)
@@ -960,8 +899,9 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     {
         // Keep both direct passes in this frame to avoid an extra frame at every JUMP.
         const bool exact_first = root && join_tile;
-        for (bool exact_join_only = exact_first;; exact_join_only = false)
+        for (int pass = exact_first ? 0 : 1; pass < 2; ++pass)
         {
+            const bool exact_join_only = pass == 0;
             FastSearchCursor direct;
             const auto sources = masks.sources & ~tile.cb.src_busy.nodes &
                                  ~(root ? root_exclusions : empty_mask);
@@ -984,8 +924,6 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 if (follow_jump(src, nullptr, depth_limit, cutoff, branch_end, exact_join_only))
                     return success;
             }
-            if (!exact_join_only)
-                break;
         }
     }
     if (only_mapped_anchor)
@@ -999,32 +937,29 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             [&](int local)
             {
                 return stopped() || ((type != fpga::CB_NODE_LOCAL || arrival != local) &&
-                    tryLocalTerminal(tile, type, arrival, local, terminal_only, cursor, net_budget));
+                    tryLocalTerminal(tile, type, arrival, local, terminal_only, cursor, net_budget,
+                                     {depth_limit - depth, &cutoff}));
             }))
         return success;
 
+    // Local terminals have already had their turn. With no resolved JUMP
+    // a further LOCAL chain cannot lead to another Tile at any STEP.
+    if (tile.cb_type->dst_by_src.values.empty())
+    {
+        rememberExhaustion(tile.coord, type, arrival, depth);
+        return false;
+    }
+
     const auto follow_bridged = [&](size_t limit, bool &pass_cutoff)
     {
-        const auto reentries_here = [&]
-        {
-            const auto found = reentries.find(&tile);
-            return found == reentries.end() ? size_t{0} : found->second;
-        };
-        bool retry_bridge = true;
         return pnr::fastSearch(*tile.cb_type, angle, type, arrival,
             blockedTransitLocals(tile), tile.cb.joint_busy.nodes | fpga::packedInputJointReservations(tile),
             tile.cb.src_busy.nodes | (root ? root_exclusions : empty_mask),
             [&](int src, const CrossbarPath *path)
             {
-                const size_t reentries_before_jump = join_tile ? reentries_here() : 0;
-                retry_bridge = false;
-                const bool finished = follow_jump(src, path, limit, pass_cutoff, expansion_end,
-                                                  false, &retry_bridge);
-                // A different bridge only changes LOCAL and JOINT leases in this Tile.
-                // Preserve alternate paths if the suffix could have observed those leases.
-                retry_bridge &= !join_tile || reentries_here() != reentries_before_jump;
-                return finished;
-            }, stopped, CrossbarTransit::bridged, [&] { return retry_bridge; });
+                return follow_jump(src, path, limit, pass_cutoff, expansion_end);
+            }, stopped, CrossbarTransit::bridged,
+            LocalSearchDepth{limit - depth, &pass_cutoff});
     };
     // Enumerate internal paths only after exhausting the direct departures.
     // Called by the bridge phase with or without an aim coordinate.
@@ -1087,7 +1022,8 @@ RouteEndpoints::ApproachResult TraceRouteForward::finishApproach(
 bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
                                          fpga::CBNodeNameType arrival_type,
                                          int arrival, int local,
-                                         bool terminal_only, size_t cursor, RouteSearchBudget *budget)
+                                         bool terminal_only, size_t cursor, RouteSearchBudget *budget,
+                                         LocalSearchDepth depth)
 {
     if (!docking->hasLocalTerminal())
         return false;
@@ -1102,7 +1038,7 @@ bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
     if (diagnostic && !tile.cb.local_busy.nodes.testBit(local))
         diagnostic->before_probe(fpga::CB_NODE_LOCAL, true);
     if (docking->appendTerminal(tile, fpga::CB_NODE_LOCAL, local, false,
-                                terminal_only, fragments) && !RouteSearchBudget::expired(budget))
+                                terminal_only, fragments, budget, depth) && !RouteSearchBudget::expired(budget))
     {
         success = true;
         if (diagnostic)

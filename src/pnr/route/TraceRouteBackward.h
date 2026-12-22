@@ -244,7 +244,7 @@ struct TraceRouteBackward
               const TracePathLeases *trace_leases = nullptr);
 
     bool acceptReachedDriver(const BackwardTakeoffRoute &route, RouteSearchBudget *budget,
-                             const TracePathLeases *trace_leases, bool &retry_position);
+                             const TracePathLeases *trace_leases);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::fastSearch().
@@ -256,7 +256,8 @@ struct TraceRouteBackward
                            RouteSearchBudget *probe_parent_budget,
                            const RoutePlacementBounds *placement_bounds,
                            const BackwardResolveSource *known_source = nullptr,
-                           const TracePathLeases *trace_leases = nullptr);
+                           const TracePathLeases *trace_leases = nullptr,
+                           LocalSearchDepth depth = {});
 
     // Bind the attempt context once at RouteEndpoints's ingress boundary.
     struct IngressVisitor

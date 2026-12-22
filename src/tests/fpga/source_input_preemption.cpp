@@ -36,14 +36,14 @@ void source_input_preemption_regression(int mode) {
   auto& router=f.tech.route;router.moving_stage=router.moving_trunks_stage=!control_only;
   router.complete_routes_only=router.preserve_routes=true;
   router.route_preemption_enabled=true;
-  router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=200;
+  router.iteration_limit=router.route_suffix_depth_limit=200;
   if(control_only) {
     auto* probe=f.cell("control_input_probe_59","FDRE",{{"CE",false}},{1,0});
     auto& input=SourceInputFixture::port(*probe,"CE");
     input.port_ref->designator=SourceInputFixture::port(*f.control,"O").port_ref->designator;
     input.set(&rtl::Conn::fromBase(SourceInputFixture::port(*f.control,"O")));
     pnr::RouteDesign::RouteTask task{f.control,probe,f.enable,"O","CE","control_landing_reference"};
-    require(router.routeTaskOrFail(task,"control landing reference",200),
+    require(router.routeTaskOrFail(task,"control landing reference"),
         "ordinary routing cannot preempt the CE transit in the reference");
   } else {
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","register_output_61"};

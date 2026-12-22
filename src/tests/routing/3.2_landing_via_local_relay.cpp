@@ -355,7 +355,8 @@ void checkCompetingLocalPaths()
     };
     // Keep the first path's JOINT unavailable while searching for the sibling's entry.
     // Called by localSearch() at each node along an input path.
-    const LocalPathSearch input{tile.coord, 0, nullptr, try_input, free, exhausted, false};
+    LocalPathSearch input{tile.coord, 0, nullptr, try_input, free, exhausted, false};
+    input.assign_sibling_inputs = true;
     // Run both assignments so exactly one needs backtracking, regardless of adjacency order.
     for (int choice : {shared, other})
     {
@@ -366,6 +367,7 @@ void checkCompetingLocalPaths()
     require(attempts == 3, "expected one rejected and two accepted input paths");
 
     NodeMask choices;
+    int takeoffs = 0;
     const auto takeoff = [&](const LocalNodePath &path)
     {
         if (path.node.type != CB_NODE_SRC)
@@ -373,15 +375,19 @@ void checkCompetingLocalPaths()
         require(path.node.node == src && path.size == 6, "output search followed a cycle");
         const int choice = selected_joint(path);
         require(choice == shared || choice == other, "output path missed both JOINTs");
+        ++takeoffs;
         choices.setBit(choice);
         return SearchStep::stop;
     };
     const LocalPathSearch forward{tile.coord, 0, nullptr, takeoff, free, exhausted, false,
                                   LocalSearchDirection::output};
     require(!localSearch(forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}) &&
-            choices.testBit(shared) && choices.testBit(other),
-            "output search skipped an alternative path to the same SRC");
+            takeoffs == 1 && choices.testBit(shared) != choices.testBit(other),
+            "a rejected SRC was retried through a different JOINT");
 }
+// Distinguish sibling input assignment from an ordinary rejected Takeoff.
+// Called by case32().
+// The two signal assignments exercise different held JOINTs and recursive callbacks.
 
 // Verify candidate order, live occupancy and cycle detection in both mask widths.
 // Called by case32() for compact and wide Crossbar types.
@@ -429,8 +435,8 @@ void checkTypedSearchNodeBanks(bool wide)
     };
     const pnr::LocalPathSearch search{tile.coord, 0, nullptr, enter,
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
-    require(!pnr::localSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
-            "a node visited on one sibling path remained marked on the next path");
+    require(!pnr::localSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 1,
+            "a rejected typed DST was offered again via a second JOINT");
     require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == (wide ? 270 : 0) &&
                 type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0) &&
                 type.bankNodeNumber(CB_NODE_SRC, first_src) == (wide ? 271 : 1),
@@ -465,6 +471,8 @@ void checkTypedSearchNodeBanks(bool wide)
         }) && visited == std::vector<int>{first_src, second_src},
         "numeric enumeration did not stop at the accepted SRC");
 }
+// Check that rejected nodes stay consumed in each bank width.
+// Called by case32() for small and large Crossbars.
 
 } // namespace
 

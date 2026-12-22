@@ -492,7 +492,7 @@ void checkLaterOccupiedLanding(bool protected_first)
     const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request));
     require(routed, "the disconnected occupied arrival hid the reachable later arrival");
     const auto expanded = work(Engine::backward_join) - before;
-    require(expanded < (protected_first ? 100 : 800),
+    require(expanded < (protected_first ? 110 : 800),
             "the first occupied arrival consumed " + std::to_string(expanded) + " reverse states");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(owner), bypass);

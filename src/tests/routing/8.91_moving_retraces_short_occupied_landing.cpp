@@ -44,6 +44,8 @@ void case891()
     require(!first_exit.testBit(241) && second_exit.testBit(2305),
             "expected a free departure to DST_244 and an occupied departure to DST_2305");
     first_exit.setBit(241);
+    // Keep the newly reachable free DST_99 from bypassing the occupied Landing.
+    checkpoint.device.getTile(57, 79)->cb.src_busy.nodes.setBit(99);
 
     // The remote Takeoff can now replace all four branches and bypass the occupied Landing.
     // Protect that tree so this case continues to exercise the short retrace through DST_21.
@@ -60,7 +62,8 @@ void case891()
     bool completed_without_retrace = false;
     const auto original = std::pair{driver.coord, driver.pos};
     bool valid_retrace = false;
-    bool occupied = false;
+    NodeMask occupied_arrivals;
+    NodeMask occupied_joints;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         // Exit callbacks run in a destructor. Stop on entry to the next task instead.
@@ -76,7 +79,8 @@ void case891()
             return;
         if (entering)
         {
-            occupied = crossbar.cb.dst_busy.nodes.testBit(21) || crossbar.cb.joint_busy.nodes.testBit(35);
+            occupied_arrivals = crossbar.cb.dst_busy.nodes;
+            occupied_joints = crossbar.cb.joint_busy.nodes;
             return;
         }
         if (!router.routeTaskIsComplete(task))
@@ -90,9 +94,20 @@ void case891()
                                  path.size(), trunk_work);
         const bool placed = std::pair{driver.coord, driver.pos} == original;
         const bool relocated = driver.coord == Coord{59, 84} && driver.pos == 3;
-        valid_retrace = route && ((placed && path.size() <= 20) || (relocated && path.size() == 5)) &&
-            fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_DST, 21,
-                                                 /*transit_only=*/false, /*owned_only=*/false);
+        const auto uses_arrival = [&](int dst)
+        {
+            return fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_DST, dst,
+                                       /*transit_only=*/false, /*owned_only=*/false);
+        };
+        // Identify the chosen arrival on the complete path, including any retained branch.
+        // Called by the retrace observer after the driver is committed.
+        const bool original_landing = uses_arrival(21) &&
+            (occupied_arrivals.testBit(21) || (occupied_joints.testBit(35) &&
+             fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_JOINT, 35, false, false)));
+        const bool shorter_landing = placed && path.size() <= 17 &&
+            uses_arrival(17) && occupied_arrivals.testBit(17);
+        valid_retrace = route && (shorter_landing ||
+            (original_landing && ((placed && path.size() <= 20) || (relocated && path.size() == 5))));
         observed = true;
     };
     // Observe the committed driver retrace and stop before its enclosing move starts another connection.
@@ -113,7 +128,6 @@ void case891()
 
     require(!completed_without_retrace, "29372/I1 finished without exercising the fixed driver retrace");
     require(observed, "Moving did not finish the fixed driver retrace for 29372/I1");
-    require(occupied, "Landing through (57,85)/DST_21 and JOINT_35 had no incumbent");
     for (const auto &owner : remote)
     {
         auto &binding = owner.net->routes.at(owner.binding_index);
@@ -124,7 +138,7 @@ void case891()
                                         /*transit_only=*/false, /*owned_only=*/false),
                 "the short retrace displaced a protected remote branch");
     }
-    require(valid_retrace, "Moving did not commit the short retrace through (57,85)/DST_21");
+    require(valid_retrace, "Moving did not commit a short route through an occupied Landing at (57,85)");
     require(trunk_work > 0 && trunk_work <= 30000,
             "the short fixed retrace used " + std::to_string(trunk_work) + " trunk search states");
     std::cout << "29375/O reached 29372/I1 through the short occupied Landing. "

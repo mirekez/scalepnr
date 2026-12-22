@@ -160,7 +160,7 @@ void checkPlacedEndpoints(bool protected_landing, RecoveryEntry entry)
     else if (entry == RecoveryEntry::active_task)
     {
         router.moving_focus_inst = task.to;
-        require(router.routeTaskOrFail(task, "Moving destinations", 5, true, true, false),
+        require(router.routeTaskOrFail(task, "Moving destinations", true, true, false),
                 "the active Fanout exhausted before the backward proof");
         require(router.moving_focus_inst == task.to, "placed recovery changed the active focus");
         router.moving_focus_inst = nullptr;

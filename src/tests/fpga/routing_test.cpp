@@ -3824,15 +3824,6 @@ void basic_scheduler_reserves_sources_before_prefixes()
             && tasks[3].id == 0 && tasks[4].id == 3,
         "Basic scheduler did not prioritize source reservations stably");
 
-    // Check: the first Generic pass reserves exactly one source exit before
-    // longer routes can consume transit capacity around later source tiles.
-    require(pnr::routeTaskAttemptBudget(true, true, 5) == 1,
-        "Basic takeoff sweep used more than one bounded attempt");
-    // Check: later Basic passes retain five retries for failed search/backstep
-    // handling; RouteDesign stops after the first successfully committed suffix.
-    require(pnr::routeTaskAttemptBudget(true, false, 5) == 5
-            && pnr::routeTaskAttemptBudget(false, false, 5) == 5,
-        "Basic routing lost its bounded same-pass suffix budget");
     // Check: only takeoff reservation is one hop; continuation remains the
     // normal five-hop incremental suffix search.
     require(pnr::routeSuffixDepthForPass(true, 1, 5) == 1

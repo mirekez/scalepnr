@@ -17,7 +17,7 @@ void case729()
     router.moving_stage = router.route_preemption_enabled = true;
     require(!task.fanout && !router.movingSourceNeedsRelocation(task),
             "fixture must have a Generic task with a free but disconnected departure");
-    require(router.routeTaskOrFail(task, "Moving destinations", 80, true, true),
+    require(router.routeTaskOrFail(task, "Moving destinations", true, true),
             "Moving lost the Generic Takeoff after exhausting destination placements");
     require(task.from->coord == source && task.to->coord == sink,
             "placed recovery relocated an endpoint");

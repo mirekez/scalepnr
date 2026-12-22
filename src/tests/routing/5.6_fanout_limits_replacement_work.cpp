@@ -25,9 +25,13 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
     Route replacement;
     if (moving_trunk)
     {
-        // Nine JUMPs keep this earlier branch out of the short passes through the dense corridor.
+        // Thirteen JUMPs keep this earlier branch beyond the twelve-level replacement pass.
         replacement = {original[0], original[1],
-                       mesh.jump(retained, {7, 4}, anchor_node),
+                       mesh.jump(retained, {6, 3}, anchor_node),
+                       mesh.jump({6, 3}, {5, 3}, anchor_node),
+                       mesh.jump({5, 3}, {5, 4}, anchor_node),
+                       mesh.jump({5, 4}, {6, 4}, anchor_node),
+                       mesh.jump({6, 4}, {7, 4}, anchor_node),
                        mesh.jump({7, 4}, {8, 4}, anchor_node),
                        mesh.jump({8, 4}, {8, 6}, anchor_node),
                        mesh.jump({8, 6}, {8, 7}, anchor_node),

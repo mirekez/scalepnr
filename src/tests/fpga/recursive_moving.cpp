@@ -214,7 +214,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   // Inputs queued before recursion must now reference complete live bindings.
   check(router.routeTaskIsComplete(root) && router.routeTaskIsComplete(ab) && router.routeTaskIsComplete(bc),
         "move returned with incomplete recursive inputs");
-  auto result=router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,queued,10,0);
+  auto result=router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,queued,10);
   check(result.attempted==0 && result.completed==queued.size() &&
         std::all_of(queued.begin(),queued.end(),[](const Task &task){return task.remove_after_pass;}),
         "completed queued input was traced again");
@@ -227,7 +227,6 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
         fpga::unrouteNetRoute(*root.net,binding.index),"cannot invalidate completed seed for dispatch control");
   root.fanout=root.endpoints_prepared=true;
   router.complete_routes_only=true;
-  router.route_recursion_budget=1;
   check(router.routeNetTask(root) && !root.fanout && router.routeTaskIsComplete(root),
         "missing-seed promotion returned failure without attempting Generic routing");
   } else {

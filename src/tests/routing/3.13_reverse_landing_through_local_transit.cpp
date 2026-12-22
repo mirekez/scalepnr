@@ -48,7 +48,7 @@ void checkLandingLocalTransit(bool farther_anchor)
     {
         size_t allowance = 128;
         return pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_dst, {}, target, pins,
-            farther_anchor ? 3 : 1, ROUTE_DIAGNOSTIC_RADIUS, false, reservations, &index,
+            farther_anchor ? 7 : 5, ROUTE_DIAGNOSTIC_RADIUS, false, reservations, &index,
             false, false, &allowance, false, farther_anchor ? &source : nullptr);
     };
     // Check Landing with the same hop bound, live relay leases and packed reservations.

@@ -348,10 +348,8 @@ bool TraceRouteBackward::HopLeases::reacquire()
 
 bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
                                             RouteSearchBudget *budget,
-                                            const TracePathLeases *trace_leases,
-                                            bool &retry_position)
+                                            const TracePathLeases *trace_leases)
 {
-    retry_position = false;
     if (accept_route && !(*accept_route)(route.fragments))
         return false;
     if (!try_reached_driver)
@@ -360,10 +358,6 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
     if (RouteSearchBudget::expired(budget))
         return false;
     const bool accepted = trace_leases->withLiveLeases([&] { return (*try_reached_driver)(route); });
-    // Only an open placement search can offer another slot for this Takeoff.
-    // A fixed retrace must advance to the next path after a rejected lease.
-    retry_position = !accepted && !fixed_driver_retrace && trace_leases->available &&
-                     !docking->searchStopped();
     if (!accepted && !fixed_driver_retrace)
     {
         // An attempted placement can move the driver away from its original Takeoff.
@@ -373,7 +367,7 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
 
     return accepted;
 }
-// Offer the reached path once at a fixed site or retry another slot during open placement.
+// Offer the reached Takeoff once and keep fixed placement information after refusal.
 // Called by fastSearch() and tryBlockedTakeoff().
 
 // A fixed retrace can probe only the routing Tiles that expose the chosen driver.
@@ -388,15 +382,28 @@ static bool mayProbeDriverTile(const TraceRouteBackward &trace, const fpga::Tile
            });
 }
 
+// Check the intermediate Takeoff nodes after reserving one step for the JUMP.
+// Called by fastSearch() and tryBlockedTakeoff() for free and occupied Takeoffs.
+static bool takeoffFits(const BackwardTakeoffChoice &takeoff, LocalSearchDepth depth)
+{
+    return depth.allows(takeoff.local_edges.empty()
+        ? size_t(takeoff.joint >= 0) + size_t(takeoff.joint2 >= 0)
+        : takeoff.local_edges.size() - 1);
+}
+
+// Try each occupied Takeoff that fits the remaining depth of this route.
+// Called by TraceRouteBackward::fastSearch() before and after trying a predecessor.
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
     const TerminalIngress &ingress, RouteSearchBudget *probe_parent_budget,
     const RoutePlacementBounds *placement_bounds,
-    const BackwardResolveSource *known_source, const TracePathLeases *trace_leases)
+    const BackwardResolveSource *known_source, const TracePathLeases *trace_leases,
+    LocalSearchDepth depth)
 {
-    if (!docking->blocked_driver_probe)
+    if (!docking->blocked_driver_probe || !depth.allows(1))
         return false;
+    --depth.remaining;
     auto incoming = incomingCursor(index, arrival_tile, arrival_dst);
     auto source = known_source ? known_source : pnr::fastSearch(incoming, source_hint - arrival_tile.coord);
     for (; source && !docking->searchStopped() && (!trace_leases || trace_leases->available);
@@ -421,14 +428,14 @@ bool TraceRouteBackward::tryBlockedTakeoff(
 
         if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             continue;
-        const auto try_occupied_slot = [&](bool &retry_position)
+        const auto try_occupied_slot = [&]()
         {
             BackwardTakeoffChoice takeoff;
             {
                 const RouteSearchBudget::Pause pause{probe_parent_budget};
                 if ((!known_source && !docking->canPlaceIn(tile)) ||
                     !docking->blocked_driver_probe(tile, source->src, arrival_tile,
-                                                  arrival_dst, takeoff))
+                                                  arrival_dst, takeoff) || !takeoffFits(takeoff, depth))
                     return false;
             }
 
@@ -438,7 +445,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
             result.source_src = source->src;
             result.takeoff = takeoff;
             result.takeoff_needs_preemption = true;
-            if (!acceptReachedDriver(result, probe_parent_budget, trace_leases, retry_position))
+            if (!acceptReachedDriver(result, probe_parent_budget, trace_leases))
             {
                 result.fragments.clear();
                 result.takeoff_needs_preemption = false;
@@ -447,9 +454,9 @@ bool TraceRouteBackward::tryBlockedTakeoff(
             result.success = true;
             return true;
         };
-        // Offer another slot on the same occupied Takeoff before advancing the incoming JUMP.
-        // Called by localSearch() in tryBlockedTakeoff().
-        if (localSearch(try_occupied_slot))
+        // Offer this occupied Takeoff once before advancing the incoming JUMP.
+        // Called by tryBlockedTakeoff() for each eligible source.
+        if (try_occupied_slot())
             return true;
     }
 
@@ -759,7 +766,11 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
     if (trace_leases)
         trace_leases = &visited;
 
-    stopped = docking->searchStopped() || remaining_expansions == 0;
+    const bool fixed_takeoffs_only = !fixed_driver_tiles.empty() && !docking->hasDriver() &&
+        !docking->blocked_driver_probe && !docking->placement_allowed;
+    // With no placement work, poll stage cancellation at the same interval as enterExpansion().
+    const bool poll_stage = !fixed_takeoffs_only || depth == 0 || (result.expanded & 15u) == 0;
+    stopped = remaining_expansions == 0 || (poll_stage && docking->searchStopped());
     if (stopped || !RouteSearchBudget::enterExpansion(root_budget, depth == 0, result.expanded))
     {
         result.expansion_limit_reached = remaining_expansions == 0;
@@ -997,7 +1008,8 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
 
             bool placement_allowed = false;
-            if (direct && (!src_busy || docking->blocked_driver_probe || result.blocked_reverse_cut.empty()))
+            if (direct && !fixed_takeoffs_only &&
+                (!src_busy || docking->blocked_driver_probe || result.blocked_reverse_cut.empty()))
             {
                 // Charge bounds checks to the trace. Only a Moving placement
                 // callback can suspend the parent timer inside canPlaceIn().
@@ -1011,7 +1023,8 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 if (placement_allowed)
                 {
                     if (tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
-                                          index, result, ingress, probe_parent_budget, nullptr, source, trace_leases))
+                                          index, result, ingress, probe_parent_budget, nullptr, source, trace_leases,
+                                          {limit - depth, &pass_cutoff}))
                         return true;
                     docking->recordBackwardSourceBlock(result, tile,
                                                        source->src);
@@ -1042,7 +1055,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
             }
 
-            const auto try_free_slot = [&](bool &retry_position)
+            const auto try_free_slot = [&]()
             {
                 BackwardTakeoffChoice takeoff;
                 bool accepted = false;
@@ -1065,6 +1078,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 }
 
                 if (accepted && takeoff.local >= 0 &&
+                    takeoffFits(takeoff, {limit - depth - 1, &pass_cutoff}) &&
                     canUsePhysicalJump(state, takeoff.local, source->src,
                                        takeoff.joint, takeoff.joint2, true))
                 {
@@ -1073,27 +1087,26 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                     result.source_tile = &tile;
                     result.source_src = source->src;
                     result.takeoff = takeoff;
-                    if (acceptReachedDriver(result, probe_parent_budget, trace_leases, retry_position))
+                    if (acceptReachedDriver(result, probe_parent_budget, trace_leases))
                     {
                         result.success = true;
                         return true;
                     }
                     result.fragments.clear();
-                    if (search_stopped())
-                        retry_position = false;
                 }
                 return false;
             };
             // Complete one free Takeoff with the current reverse path held on the stack.
-            // Called by localSearch() in backward fastSearch().
-            if (localSearch(try_free_slot))
+            // Called by backward fastSearch() once per eligible incoming SRC.
+            if (placement_allowed && try_free_slot())
                 return true;
             if (search_stopped())
                 return false;
 
             if (placement_allowed &&
                 tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
-                                  index, result, ingress, probe_parent_budget, nullptr, source, trace_leases))
+                                  index, result, ingress, probe_parent_budget, nullptr, source, trace_leases,
+                                  {limit - depth, &pass_cutoff}))
                 return true;
 
             if (marked && !retained_anchors)
@@ -1131,14 +1144,13 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 fixed_driver_tiles.size() == 1 && nearFixedDriver(tile);
             int bridge_dst = -1;
             BridgeTakeoffWork approach_work{0, 0};
-            bool tried_continuation = false;
             const bool remote_retained = direct && retained_anchors &&
                 !withinSearchWindow(ingress.tile->coord, predecessor_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
             auto untried_direct_arrivals = remote_retained
                 ? direct_arrivals & ~state.dst_busy.nodes : NodeMask{};
             const auto visit_predecessor = [&](int dst, const CrossbarPath *path)
             {
-                tried_continuation = false;
+                const size_t next_depth = depth + 1 + (path ? path->depth : 0);
                 if (share_bridge_work && dst != bridge_dst)
                 {
                     bridge_dst = dst;
@@ -1154,15 +1166,18 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 // Both anchor checks may invoke the Moving packing callback.
                 if (occupied_dst && !retained_dst && !docking->blocked_driver_probe)
                 {
-                    const RouteSearchBudget::Pause pause{probe_parent_budget};
-                    docking->recordBackwardDstBlock(result, tile, dst, index);
+                    if (!fixed_takeoffs_only && result.blocked_reverse_cut.empty())
+                    {
+                        const RouteSearchBudget::Pause pause{probe_parent_budget};
+                        docking->recordBackwardDstBlock(result, tile, dst, index);
+                    }
                     return false;
                 }
                 if (!retained_anchors && tile.cb.dst_deadend.nodes.testBit(dst) &&
                     !nearFixedDriver(tile))
                 {
-                    const RouteSearchBudget::Pause pause{probe_parent_budget};
-                    if (!docking->canPlaceAtReverseAnchor(tile, dst, index))
+                    const RouteSearchBudget::Pause pause{fixed_takeoffs_only ? nullptr : probe_parent_budget};
+                    if (fixed_takeoffs_only || !docking->canPlaceAtReverseAnchor(tile, dst, index))
                     {
                         ++result.failure_cache_hits;
                         return false;
@@ -1170,7 +1185,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 }
 
                 if ((placement_bounds || (retained_anchors && fixed_driver_tiles.empty())) &&
-                    depth + 1 == limit &&
+                    next_depth == limit &&
                     !occupied_dst && !retained_dst)
                 {
                     // A new Takeoff from this DST needs another JUMP. A retained arrival can join here.
@@ -1179,9 +1194,6 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                     return false;
                 }
 
-                // At the hop limit only an endpoint check can use a different bridge.
-                tried_continuation = depth + 1 < limit || occupied_dst || retained_dst ||
-                    nearFixedDriver(tile);
                 const size_t path_size = reverse_edges.size();
                 const on_return restore_reverse_path([&] { reverse_edges.resize(path_size); });
                 HopLeases leases;
@@ -1220,7 +1232,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 }
 
                 untried_direct_arrivals.clearBit(dst);
-                const size_t hops_left = limit - depth;
+                const size_t hops_left = limit - next_depth + 1;
                 // Reserve work for later predecessors on large branches. Once the active branch
                 // has only one short trace left, let deeper forks spend it without subdividing again.
                 const bool share_retained_work =
@@ -1237,10 +1249,10 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress,
                                             probe_parent_budget,
                                             placement_bounds ? &predecessor_placement : nullptr,
-                                            nullptr, leases)
+                                            nullptr, leases, {limit - next_depth, &pass_cutoff})
                         : fastSearch(tile, dst, predecessor_hint, index, decisions, result,
                                share_retained_work ? branch_stopped : stopped,
-                               ingress, depth + 1, &tile != &arrival_tile, root_budget,
+                               ingress, next_depth, &tile != &arrival_tile, root_budget,
                                share_retained_work ? branch_work : remaining_expansions,
                                limit, root_hop_limit, pass_cutoff, takeoff_work_left,
                                retained_bounds ? &predecessor_bounds : nullptr,
@@ -1304,12 +1316,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                 [&](int dst, const CrossbarPath *path)
                 {
                     return dst != preferred && visit_predecessor(dst, path);
-                }, search_stopped, transit, [&]
-            {
-                // A different chain can change the suffix leases, but it cannot reopen an ineligible DST.
-                return tried_continuation && (!share_bridge_work || approach_work.free ||
-                    (docking->fixed_takeoff_preemption && approach_work.occupied));
-            });
+                }, search_stopped, transit, {limit - depth - 1, &pass_cutoff});
             if (joined)
                 return true;
             if (transit == CrossbarTransit::direct)
@@ -1378,15 +1385,10 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     bool cutoff = false;
     const auto destination = trace.fixed_driver_position.value_or(source_hint);
     const size_t step = fastSearchStep(ingress.tile->coord, destination);
-    const size_t landing_fragments = ingress.suffix.empty() ? 0 : ingress.suffix.size() - 1;
-    if (route_depth && landing_fragments >= route_depth->fragments)
-    {
-        route_depth->cutoff = true;
-        return false;
-    }
-    const size_t jump_limit = std::min(10 * step, hop_limit);
-    const size_t depth_limit = route_depth
-        ? std::min(jump_limit, route_depth->fragments - landing_fragments) : jump_limit;
+    const size_t landing_depth = route_detail::routeSearchDepth(ingress.suffix);
+    // An external Landing has already spent part of the root STEP getting to this DST.
+    // Its distance to the driver cannot bound the portion already traced from the pin.
+    const size_t depth_limit = std::min(hop_limit, route_depth ? route_depth->limit : 10 * step);
     const auto &device = fpga::Device::current();
     const bool scan_placements = trace.engine == RouteSearchEngine::moving_trunk &&
         trace.docking->placement_allowed && !trace.retained_anchors &&
@@ -1415,78 +1417,34 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         }
     const auto trace_ingress = [&](size_t hops, size_t &work_remaining, bool &pass_cutoff)
     {
+        // An open driver trace still needs a JUMP from its SRC to this DST.
+        // A retained branch may end at the DST itself.
+        if (landing_depth > hops || (scan_placements && landing_depth == hops))
+        {
+            pass_cutoff = true;
+            return false;
+        }
         auto *distance_bound = route_depth && !ingress.suffix.empty() &&
             ingress.suffix.back().from != ingress.tile->coord ? route_depth : nullptr;
         return trace.fastSearch(*ingress.tile, ingress.dst, source_hint, index, decisions,
                           result, stopped, ingress, 0,
                           RouteTileVisit::visits(*ingress.tile) == 0,
                           route_depth ? route_depth->budget : &budget,
-                          work_remaining, hops, depth_limit, pass_cutoff, takeoff_work_left,
+                          work_remaining, hops - landing_depth, depth_limit - landing_depth, pass_cutoff, takeoff_work_left,
                           trace.retained_anchors ? &retained_bounds : nullptr,
                           scan_placements ? &all_placements : nullptr, nearby_takeoff_limit,
                           path_states, false, nullptr, distance_bound, ingress.trace_leases);
     };
     // Start a bounded pass from the same Landing ingress with the same root timer.
     // Called by IngressVisitor::operator() for shallow passes and deeper Landing and placement traces.
-    constexpr size_t near_placement_hops = 4;
-    const bool nearby_driver = step <= route_detail::initial_moving_placement_hops;
-    const bool remote_retained = trace.retained_anchors &&
-        !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
-        depth_limit > route_detail::initial_moving_placement_hops;
-    const size_t short_hops = std::min(depth_limit, scan_placements && nearby_driver ? near_placement_hops
-                                            : route_detail::initial_moving_placement_hops);
-    const size_t short_states = remote_retained
-        ? std::min(route_detail::fixed_trace_budget, ingress_limit / 2)
-        : nearby_driver ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
-                        : route_detail::initial_moving_placement_states;
-    const bool bounded_relocation = prefer_shallow_placement && scan_placements && !nearby_driver &&
-        ingress_limit != 0 && ingress_limit <= short_states &&
-        hop_limit == std::numeric_limits<size_t>::max();
     const size_t initial_depth = trace.docking->initial_moving_depth;
-    const bool check_short = !initial_depth && (scan_placements || remote_retained) && short_states &&
-        (bounded_relocation || ingress_limit > short_states);
     bool joined = false;
     if (route_depth)
     {
         joined = trace_ingress(depth_limit, remaining_expansions, cutoff);
-        route_depth->cutoff |= !joined && (cutoff || depth_limit < jump_limit);
+        route_depth->cutoff |= !joined && cutoff && depth_limit < hop_limit;
     }
-    else if (check_short)
-    {
-        const size_t short_budget = std::min(ingress_limit, short_states);
-        size_t short_work_left = short_budget;
-        if (bounded_relocation)
-        {
-            const auto try_placement_depth = [&](size_t hops, bool &pass_cutoff)
-            {
-                const bool success = trace_ingress(hops, short_work_left, pass_cutoff);
-                cutoff = pass_cutoff;
-                return success;
-            };
-            // Try each depth without spending more than the current placement allowance.
-            // Called by iterativeFastSearch() while opening remote placement candidates.
-            const auto stop_placement_depths = [&]
-            {
-                return stopped || short_work_left == 0 || RouteSearchBudget::expired(&budget);
-            };
-            // Stop reopening the Landing ingress when the same attempt has no work left.
-            // Called by iterativeFastSearch() between relocation depths.
-            // A movable driver has no fixed target distance. Start at one JUMP and keep the old heading.
-            joined = iterativeFastSearch(ingress.tile->coord, ingress.tile->coord, short_hops,
-                                         try_placement_depth, stop_placement_depths);
-        }
-        else
-            joined = trace_ingress(short_hops, short_work_left, cutoff);
-        remaining_expansions -= short_budget - short_work_left;
-        if (result.expansion_limit_reached && !trace.docking->searchStopped())
-        {
-            result.expansion_limit_reached = false;
-            stopped = false;
-            joined = false;
-            cutoff = true;
-        }
-    }
-    if (!route_depth && !joined && (trace.retained_anchors || !check_short || cutoff))
+    else
     {
         // Try other arrivals at the current depth before following a long detour.
         const auto try_depth = [&](size_t hops, bool &pass_cutoff)
@@ -1501,8 +1459,42 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         };
         // Stop reopening the ingress after the root allowance expires.
         // Called by iterativeFastSearch() between all backward passes.
-        joined = iterativeFastSearch(ingress.tile->coord, destination, depth_limit,
-                                     try_depth, stop_depths, initial_depth);
+        const bool distant_heading = !withinSearchWindow(ingress.tile->coord, destination,
+                                                           fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        if (scan_placements && (prefer_shallow_placement || ingress_limit > route_detail::fixed_trace_budget))
+        {
+            // The nearest nonlocal driver can be one Tile away. Its first STEP
+            // includes a direct departure and a turn toward a held input.
+            joined = route_detail::searchPlacementByStep(ingress.tile->coord, destination, depth_limit,
+                                                         try_depth, stop_depths, initial_depth,
+                                                         prefer_shallow_placement ? 1 : 2);
+        }
+        else
+        {
+            // A retained tree can have an earlier branch than its source hint.
+            // Reserve at least half the states for tracing to the hint itself.
+            const size_t probe_budget = std::min(route_detail::fixed_trace_budget, ingress_limit / 2);
+            // A fixed branch probe ends at the depth of a STEP across the
+            // direction switch region. Skip it when the caller already supplied
+            // a shorter bound, and leave the normal STEP sequence unchanged.
+            const size_t branch_depth = fastSearchStep({0, 0}, {fpga::ROUTE_DIRECTION_SWITCH_DISTANCE, 0});
+            if (trace.retained_anchors && !initial_depth && probe_budget && distant_heading &&
+                depth_limit > branch_depth)
+            {
+                size_t left = probe_budget;
+                joined = trace_ingress(branch_depth, left, cutoff);
+                remaining_expansions -= probe_budget - left;
+                if (result.expansion_limit_reached && !trace.docking->searchStopped())
+                {
+                    result.expansion_limit_reached = false;
+                    stopped = false;
+                    joined = false;
+                }
+            }
+            if (!joined)
+                joined = iterativeFastSearch(ingress.tile->coord, destination, depth_limit,
+                                             try_depth, stop_depths, initial_depth);
+        }
     }
     const size_t used = ingress_limit - remaining_expansions;
     result.expansions_used += used;
@@ -1623,12 +1615,12 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     };
     // Bypass a repeated external Landing path before leasing it if this STEP spent the DST's allowance.
     // Called by RouteEndpoints::TerminalSearch::enter().
-    BackwardRouteDepth depth{.fragments = step, .budget = &depth_budget,
+    BackwardRouteDepth depth{.limit = step, .budget = &depth_budget,
                             .ingress_has_work = ingress_has_work,
                             .within_driver_hops = within_driver_hops};
     const TakeoffPathAccept accept_at_depth = [&](std::span<const fpga::Wire> route)
     {
-        if (route.size() - 1 > depth.fragments)
+        if (route_detail::routeSearchDepth(route) > depth.limit)
         {
             depth.cutoff = true;
             return false;
@@ -1710,7 +1702,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             depth.cutoff = false;
             step_ingress_work.clear();
             if (decisions && search_by_length)
-                *decisions << "BACKWARD_ROUTE_STEP fragments=" << depth.fragments << '\n';
+                *decisions << "BACKWARD_ROUTE_STEP depth=" << depth.limit << '\n';
             docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
                                            result, stopped, landing_expansions,
                                            reserved_terminal_joints, visit,
@@ -1723,8 +1715,29 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             if (result.success || stopped || !depth.cutoff || !depth_work ||
                 docking->searchStopped() || RouteSearchBudget::expired(&depth_budget) || before == 0)
                 break;
+            if (depth.limit >= hop_limit)
+                break;
             depth.first_pass = false;
-            depth.fragments += step;
+            // Once the external Landing bounds are available, try every feasible
+            // depth. A full STEP increment can hide a shorter Takeoff to the same DST.
+            if (depth.minimum_depth.empty())
+                depth.limit += step;
+            else
+            {
+                size_t minimum = std::numeric_limits<size_t>::max();
+                pins.for_each_set_bit([&](int pin)
+                {
+                    const auto bound = depth.minimum_depth.find({&target, fpga::CB_NODE_LOCAL, pin});
+                    minimum = std::min(minimum, bound == depth.minimum_depth.end() ? 0 : bound->second);
+                    return minimum == 0;
+                });
+                // Each mapped input may have a different lower bound.
+                // Called once per pin before deepening the fixed-driver search.
+                ++depth.limit;
+                if (minimum != std::numeric_limits<size_t>::max())
+                    depth.limit = std::max(depth.limit, minimum);
+            }
+            depth.limit = std::min(depth.limit, hop_limit);
         }
         while (landing_expansions != 0);
     }

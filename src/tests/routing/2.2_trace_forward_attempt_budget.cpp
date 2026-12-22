@@ -41,6 +41,25 @@ void case22AttemptBudget()
     alternate_path.insert(alternate_path.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
+    // The occupied Takeoff can finish a child move while committing the requester.
+    auto &busy = mesh.tile(source).cb.src_busy.nodes;
+    busy.setBit(expected[1].jump);
+    Route prefix;
+    size_t takeoff_work = 32;
+    const auto finish_child = [&](std::span<const Wire>)
+    {
+        wait_past_deadline();
+        return true;
+    };
+    // Simulate a child that completes under the enclosing connection deadline.
+    // Called by ForwardJoinSearch::acceptPath() after releasing its temporary leases.
+    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(source), NodeMask{0, 1} << output_local,
+        mesh.tile(relay), anchor_node, prefix, takeoff_work, nullptr,
+        [&](const Wire &jump, bool) { return jump.jump == expected[1].jump; },
+        {}, nullptr, {}, 1, finish_child) && prefix.size() == 1,
+        "the occupied Takeoff charged its child move to the LOCAL search");
+    busy.clearBit(expected[1].jump);
+
     pnr::RouteEndpoints docking;
     size_t sink_probes = 0;
     bool delay_relay = true, delay_landing = false;
@@ -86,10 +105,37 @@ void case22AttemptBudget()
     trace.docking = &docking;
     const auto run = [&] { return trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0); };
     {
+        using Budget = pnr::RouteSearchBudget;
+        const auto allowance = std::chrono::seconds(Budget::Connection::timeoutSeconds());
+        Budget::Connection connection_timer([](void *) {}, nullptr);
+        const auto initial_deadline = Budget::Clock::now() + allowance;
+        std::this_thread::sleep_for(1ms);
+        delay_relay = false;
+        require(run() && !Budget::expiredAt(initial_deadline),
+                "the forward root inherited the connection's original deadline");
+        const auto forward_deadline = Budget::Clock::now() + allowance;
+        std::this_thread::sleep_for(1ms);
+        require(pnr::localSearch(*mesh.tile(sink).cb_type, pnr::LocalSearchDirection::input,
+                    input_local, anchor_node).has_value() && !Budget::expiredAt(forward_deadline),
+                "the LOCAL root inherited the forward root's connection deadline");
+
+        Budget backward("fastSearchBackward");
+        Budget::enterExpansion(&backward, true, 0);
+        const auto backward_deadline = Budget::Clock::now() + allowance;
+        std::this_thread::sleep_for(1ms);
+        Budget::enterExpansion(&backward, false, 16);
+        Budget::enterExpansion(&backward, true, 32);
+        require(expect_timeout([&] { Budget::expiredAt(backward_deadline); },
+                               "routing failed: connection timeout"),
+                "a recursive expansion or STEP retry extended the connection deadline");
+        sink_probes = 0;
+        delay_relay = true;
+    }
+    {
         pnr::RouteDesign::ActiveRouteRequest attempt(mesh.router, requester, true);
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
-        wait_past_deadline(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeout_seconds));
+        wait_past_deadline(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeoutSeconds()));
         require(expect_timeout(run, "routing failed: connection timeout") && sink_probes == 0 &&
                     mesh.router.route_stage_failed,
                 "the expired connection reached a sink probe or failed without aborting");
@@ -190,7 +236,7 @@ void case22AttemptBudget()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify independent search timeouts and attribution when the enclosing connection expires.
+// Check renewal at search roots, independent search timeouts and attribution of connection failures.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 
 } // namespace routing_engines

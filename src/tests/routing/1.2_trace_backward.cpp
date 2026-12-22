@@ -183,23 +183,23 @@ static void checkRejectedTakeoffKeepsFixedDriver()
             "rejecting the fixed driver's replacement discarded its placement and corridor");
 
     unsigned placement_attempts = 0;
-    const auto try_next_slot = [&](const pnr::BackwardTakeoffRoute &)
+    const auto accept_second_offer = [&](const pnr::BackwardTakeoffRoute &)
     {
         return ++placement_attempts == 2;
     };
-    // Model an open placement with a rejected slot followed by a legal one.
+    // A duplicate offer of this same Takeoff would turn rejection into success.
     // Called by acceptReachedDriver() through the open Takeoff callback.
-    const pnr::TraceRouteBackward::ReachedDriver open_driver{try_next_slot};
+    const pnr::TraceRouteBackward::ReachedDriver open_driver{accept_second_offer};
     trace.fixed_driver_retrace = false;
     trace.try_reached_driver = &open_driver;
-    require(trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
-                                    ingress, nullptr, nullptr, &incoming.front(), &leases) &&
-                placement_attempts == 2,
-            "a rejected slot suppressed the second placement in the open driver search");
+    require(!trace.tryBlockedTakeoff(mesh.tile(sink), anchor_node, driver, index, result,
+                                     ingress, nullptr, nullptr, &incoming.front(), &leases) &&
+                placement_attempts == 1,
+            "the open search retried a rejected Takeoff at another slot");
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Keep the mapped driver after refusal and retry a slot only during open placement.
+// Keep the mapped driver after refusal and offer each Takeoff once during either search.
 // Called by case12() after the reverse transit cases.
 
 // Verify angle-ranked ingress and bounded handling of busy reverse arrivals.

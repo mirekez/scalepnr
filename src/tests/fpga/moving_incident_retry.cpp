@@ -34,7 +34,7 @@ void moving_incident_retry_regression() {
     require(f.tile({2,0}).tryAddAt(f.source, 0) == 0, "first move is not packable");
     pnr::RouteDesign::RouteTask output{f.source, f.sink, f.signal, "Q", "I0", "pattern_output_71"};
     output.endpoints_prepared = true;
-    require(router.routeTaskOrFail(output, "Moving destinations", 5, true, false),
+    require(router.routeTaskOrFail(output, "Moving destinations", true, false),
         "post-move output must be routed before testing the remaining input");
     pnr::RouteDesign::RouteTask input{f.control, f.source, f.enable, "O", "CE", "control_tree"};
     input.endpoints_prepared = true;
@@ -58,9 +58,9 @@ void moving_incident_retry_regression() {
       if (mode == 1) {
         std::vector<pnr::RouteDesign::RouteTask> tasks{input};
         done = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
-                                     tasks, 1, 5, true).completed == 1;
+                                     tasks, 1, true).completed == 1;
       } else {
-        done = router.routeTaskOrFail(input, "Moving destinations", 5, true, mode != 2);
+        done = router.routeTaskOrFail(input, "Moving destinations", true, mode != 2);
       }
     } catch (const std::exception& error) { failure = error.what(); }
     std::cout << "incident retry mode=" << mode << " done=" << done

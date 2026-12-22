@@ -31,7 +31,7 @@ void case312()
     const NodeMask pins = NodeMask{0, 1} << input_local;
     size_t allowance = 12;
     const auto proof = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-        target, pins, 2, radius, false, reservations, &index, false, false,
+        target, pins, 3, radius, false, reservations, &index, false, false,
         &allowance);
     require(proof.success && allowance != 0,
             "short Landing exhausted its allowance before reaching the sink LOCAL");

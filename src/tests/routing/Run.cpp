@@ -49,6 +49,7 @@ void case320();
 void case321();
 void case322();
 void case323();
+void case324();
 void case41();
 void case42();
 void case43();
@@ -197,6 +198,8 @@ void case7110OccupiedTakeoff();
 void case7112();
 void case7113();
 void case7114();
+void case7115();
+void case7116();
 void case81();
 void case82();
 void case83();
@@ -377,6 +380,11 @@ void case8179();
 void case8180();
 void case8181();
 void case8182();
+void case8183();
+void case8184();
+void case8185();
+void case8186();
+void case8187();
 void case8100();
 void case91();
 void case92();
@@ -443,6 +451,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.21_forward_checks_direct_landing_after_reverse_probe", case321},
         Test{"3.22_reverse_landing_checks_each_last_arrival_once", case322},
         Test{"3.23_landing_skips_equivalent_departure_bridges", case323},
+        Test{"3.24_local_search_shares_step_depth", case324},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -591,6 +600,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.112_moving_sink_restarts_placement_search", case7112},
         Test{"7.113_moving_returns_between_held_endpoints", case7113},
         Test{"7.114_moving_prefers_nearby_feedback", case7114},
+        Test{"7.115_moving_returns_across_unplaceable_columns", case7115},
+        Test{"7.116_moving_retries_sink_after_driver_input_failure", case7116},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_landing_preemption", case83},
@@ -772,6 +783,11 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.180_moving_restarts_near_the_original_output_loads", case8180},
         Test{"8.181_moving_reconnects_driver_inputs_after_sink_retry", case8181},
         Test{"8.182_moving_preserves_the_first_fork", case8182},
+        Test{"8.183_moving_tries_sink_after_last_driver_trial", case8183, Bounds::five_and_seven},
+        Test{"8.184_moving_preempts_deep_landing", case8184},
+        Test{"8.185_moving_relocates_preempted_endpoint", case8185},
+        Test{"8.186_moving_keeps_driver_after_replacing_three_branches", case8186, Bounds::twelve},
+        Test{"8.187_moving_continues_driver_search_after_trunk_retrace", case8187},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

@@ -14,6 +14,60 @@ namespace pnr
 
 namespace route_detail
 {
+// Recover the recursive depth of a route when it must be retraced from scratch.
+// Called by Moving placement retraces and the endpoint checks in both directions.
+// Compact wires can represent multiple intermediate nodes and typed arcs can stay in one Tile.
+inline size_t routeSearchDepth(std::span<const fpga::Wire> path)
+{
+    using namespace fpga;
+    size_t depth = 0;
+    for (size_t i = 0; i < path.size(); ++i)
+    {
+        const auto &wire = path[i];
+        if (wire.type == Wire::WIRE_CROSSBAR)
+            depth += (wire.jump >= 0) + (wire.joint >= 0) + (wire.joint2 >= 0);
+        else if (wire.type == Wire::WIRE_ROUTE_EDGE)
+        {
+            if (wire.from_node_type == CB_NODE_SRC && wire.to_node_type == CB_NODE_DST)
+                ++depth;
+            else if (wire.to_node_type == CB_NODE_JOINT ||
+                     (wire.to_node_type == CB_NODE_LOCAL && i + 1 < path.size() &&
+                      path[i + 1].type == Wire::WIRE_ROUTE_EDGE))
+                ++depth;
+        }
+    }
+    return depth;
+}
+
+// A movable cell can be placed at the starting Tile. Its former position
+// guides the angle, but the shortest possible placement has STEP one.
+inline bool searchPlacementByStep(fpga::Coord from, fpga::Coord heading, size_t limit,
+                                  absl::FunctionRef<bool(size_t, bool &)> attempt,
+                                  absl::FunctionRef<bool()> stopped, size_t initial_depth = 0,
+                                  size_t first_nearby_depth = 1)
+{
+    const size_t step = fastSearchStep(from, heading);
+    if (!initial_depth && step > 1 && limit >= step)
+    {
+        bool cutoff = false;
+        const auto try_nearby = [&](size_t depth, bool &more)
+        {
+            const bool found = attempt(depth, more);
+            cutoff = more;
+            return found;
+        };
+        // Forward the cutoff from the last placement depth to the ordinary heading search.
+        // Called by iterativeFastSearch() while any nearby placement is still possible.
+        if (iterativeFastSearch(from, from, step - 1, try_nearby, stopped, first_nearby_depth))
+            return true;
+        if (!cutoff || stopped())
+            return false;
+    }
+    return iterativeFastSearch(from, heading, limit, attempt, stopped, initial_depth);
+}
+// Try the nearest possible placement first and retain the full range toward the old position.
+// Called by TraceRouteForward::run() and TraceRouteBackward::IngressVisitor::operator().
+
 // Expansion allowance for an angle-guided fixed-position trace.
 inline constexpr std::size_t fixed_trace_budget = 200;
 // States per hop in a bounded full Landing or Takeoff search.
@@ -22,8 +76,6 @@ inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budge
 inline constexpr std::size_t initial_moving_placement_states = 2 * full_search_states_per_hop;
 // States for a Moving trace or a Moving Trunks proof shared by several bindings.
 inline constexpr std::size_t moving_trace_budget = 32768;
-// Physical JUMPs allowed in the first placement scan.
-inline constexpr std::size_t initial_moving_placement_hops = 8;
 }
 
 struct RoutePlacementBounds
@@ -118,8 +170,8 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 }
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
-// Called by ReverseTraceHop::appendSuffix(), ForwardJoinSearch::visitBlockedJumps(),
-// RouteDesign::visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::fastSearch() and
+// Called by ReverseTraceHop::appendSuffix(),
+// fastSearch(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::fastSearch() and
 // routeBackwardToTakeoff().
 inline fpga::InternedString srcWireName(const fpga::Tile &tile,
                                         fpga::CBNodeNameType from_type,

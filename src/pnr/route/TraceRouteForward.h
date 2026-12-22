@@ -259,7 +259,7 @@ struct TraceRouteForward
     // Called by TraceRouteForward::fastSearch().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
                           int arrival, int local, bool terminal_only,
-                          size_t cursor, RouteSearchBudget *budget);
+                          size_t cursor, RouteSearchBudget *budget, LocalSearchDepth depth);
 
     // Ask the caller for bounded Landing from a reached endpoint-window candidate.
     // Called by TraceRouteForward::fastSearch().
@@ -268,7 +268,7 @@ struct TraceRouteForward
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
-    struct TakeoffDistances;
+    struct TakeoffPruning;
     struct FirstJumpWork;
     // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::fastSearch() and TraceRouteForward::run().
@@ -279,8 +279,8 @@ struct TraceRouteForward
               RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
               bool &cutoff, bool terminal_only = false, FirstJumpWork *first_jump_work = nullptr,
               const RoutePlacementBounds *placement_bounds = nullptr,
-              const TakeoffDistances *takeoff_distances = nullptr,
-              bool share_direct_work = false, bool *different_bridge_may_help = nullptr,
+              TakeoffPruning *pruning = nullptr,
+              bool share_direct_work = false,
               const TracePathLeases *trace_leases = nullptr);
 };
 

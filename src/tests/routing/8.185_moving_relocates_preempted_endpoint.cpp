@@ -1,0 +1,128 @@
+#include "Mesh.h"
+#include "MovingLimits.h"
+#include "MovingRollback.h"
+#include "RouteHelpers.h"
+
+namespace routing_engines
+{
+static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_request,
+                                      bool trace_request = false)
+{
+    using namespace fpga;
+    Mesh mesh;
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    const Coord start{1, 3}, relay{4, 3}, end{7, 3}, alternate{4, 6};
+    const Coord other{4, 1};
+    auto &source = mesh.cell(start, "owner_source", {{"O", true}}, output);
+    auto &load = mesh.cell(end, "owner_input", {{"I0", false}}, !output);
+    auto &net = mesh.net(source, "O", load, "I0", "owner");
+    auto owner = mesh.task(net, source, load);
+    auto original = mesh.line({start, relay, end});
+    mesh.packable(alternate);
+    Route replacement;
+    if (reachable)
+        replacement = output ? mesh.line({alternate, end}, output_local, input_local, 1)
+                             : mesh.line({start, alternate}, output_local, input_local, 1);
+
+    const Coord old_driver{1, 1};
+    auto &from = mesh.cell(trace_request ? old_driver : output ? start : other,
+                           "request_source", {{"O", true}}, trace_request);
+    if (trace_request)
+        mesh.packable(other);
+    auto &to = mesh.cell(output ? other : end, "request_input", {{"I1", false}});
+    auto &request_net = mesh.net(from, "O", to, "I1", "request");
+    auto request = mesh.task(request_net, from, to, "I1");
+    constexpr int second_output = 11;
+    auto &tile = mesh.tile(start);
+    tile.tile_type->pin_map.output_nodes[tile.getNodeNum("LUT6", "O", 3)].setBit(second_output);
+    tile.cb_type->local_output_nodes.setBit(second_output);
+    constexpr int other_dst = 42;
+    Route path;
+    if (output)
+        path = mesh.line({start, relay, other}, second_output, secondary_local);
+    else
+    {
+        path = {mesh.pin(other, output_local, true),
+                mesh.jump(other, relay, output_local, other_dst, 0, true),
+                mesh.jump(relay, end, other_dst)};
+        mesh.ground(path, end, anchor_node, secondary_local);
+    }
+    mesh.finalize();
+    mesh.store(owner, original);
+    if (trace_request)
+    {
+        std::string why;
+        pnr::RouteDesign::MovingConnectionFailure failure;
+        const bool done = router.routeWithDriverMoving(request, nullptr, &why, nullptr, nullptr, nullptr, &failure);
+        require(done, "driver trace failed to displace the occupied sink: " + why);
+        require(from.coord == other && load.coord == alternate && router.routeTaskIsComplete(request) &&
+                router.routeTaskIsComplete(owner), "nested relocation left an incomplete connection");
+        expectPath(mesh.route(request), path);
+        expectPath(mesh.route(owner), replacement);
+        mesh.audit();
+        return;
+    }
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    pnr::MovingRollback enclosing(&active.cuts);
+    const auto &jump = path[output ? 1 : 2];
+    const RouteCutNode incoming{jump.from, CB_NODE_SRC, jump.jump};
+    NodeMask arrivals;
+    arrivals.setBit(jump.dst);
+    const auto preempt = [&](std::vector<RouteCutNode> *released)
+    {
+        if (output)
+            return pnr::RouteDesign::preemptTakeoff(&router, jump, request, true, released, false, false, path);
+        return router.preemptLandingTerminal(mesh.tile(end), secondary_local, arrivals, {}, request,
+            {jump.dst}, released, true, path, &incoming).dst == jump.dst;
+    };
+    // Run exactly the same contested JUMP through preview and publication.
+    // Called by relocatePreemptedEndpoint() in both Moving passes.
+    std::vector<RouteCutNode> releases;
+    bool needs_children = false;
+    enclosing.holdNeighbors(&needs_children);
+    require(!preempt(&releases) && needs_children, "held search must request a child pass");
+    enclosing.restartWithChildMoves();
+    require(preempt(&releases), "occupied endpoint was hidden during preview");
+    require(pnr::commitPreparedRouteWithPreemption(path, releases), "the preview did not free the whole path");
+    expectPath(mesh.route(owner), original);
+    require(source.coord == start && load.coord == end, "preview moved an owner");
+    require(preempt(nullptr) == reachable, "unexpected endpoint replacement result");
+    if (reachable)
+    {
+        require(source.coord == (output ? alternate : start) && load.coord == (output ? end : alternate),
+                "wrong endpoint moved");
+        expectPath(mesh.route(owner), replacement);
+        if (reject_request)
+            enclosing.restore();
+        else
+        {
+            mesh.store(request, path);
+            require(router.routeTaskIsComplete(request), "requester never took the released JUMP");
+        }
+    }
+    if (!reachable || reject_request)
+    {
+        require(source.coord == start && load.coord == end, "failed attempt changed placement");
+        expectPath(mesh.route(owner), original);
+    }
+    require(router.routeTaskIsComplete(owner), "lost the displaced connection");
+    mesh.audit();
+}
+// Exercise child relocation, failed relocation and a later rejection by the parent.
+// Called by case8185() for both ends of the occupied route.
+
+void case8185()
+{
+    relocatePreemptedEndpoint(false, true, false, true);
+    for (bool output : {false, true})
+    {
+        relocatePreemptedEndpoint(output, true, false);
+        relocatePreemptedEndpoint(output, false, false);
+        relocatePreemptedEndpoint(output, true, true);
+    }
+}
+// Check recursive replacement at the owner's Landing and Takeoff.
+// Called by runRoutingEngineRegression() for 8.185_moving_relocates_preempted_endpoint.
+// The two orientations have different placement and routing callbacks.
+} // namespace routing_engines

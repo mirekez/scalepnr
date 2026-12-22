@@ -18,17 +18,18 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
         Coord{6, 5}, Coord{7, 5}, Coord{8, 5}, Coord{8, 6}, Coord{7, 6},
         Coord{6, 6}, Coord{6, 7}, Coord{7, 7}, Coord{8, 7}, Coord{9, 7},
     };
-    for (int lane = 0; lane < 4; ++lane)
+    constexpr int lanes = 15;
+    for (int lane = 0; lane < lanes; ++lane)
         mesh.jump(driver, lane_path.front(), output_local, 70 + lane, lane, true);
     for (size_t hop = 1; hop < lane_path.size(); ++hop)
-        for (int from = 0; from < 4; ++from)
-            for (int to = 0; to < 4; ++to)
+        for (int from = 0; from < lanes; ++from)
+            for (int to = 0; to < lanes; ++to)
                 mesh.jump(lane_path[hop - 1], lane_path[hop], 70 + from, 70 + to, to);
     // Every lane reaches the same Crossbar four times before it can enter a Landing route.
     constexpr Coord repeated{10, 7};
     constexpr std::array turns{Coord{10, 8}, Coord{11, 7}, Coord{10, 6}};
     constexpr int first_visit = 90;
-    for (int lane = 0; lane < 4; ++lane)
+    for (int lane = 0; lane < lanes; ++lane)
         mesh.jump(lane_path.back(), repeated, 70 + lane, first_visit);
     for (size_t visit = 0; visit < turns.size(); ++visit)
     {
@@ -38,11 +39,12 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
     }
     constexpr int fourth_visit = first_visit + static_cast<int>(2 * turns.size());
 
-    for (int row : {5, 6})
-        for (int lane = 0; lane < (has_later_takeoff ? (row == 5 ? 10 : 0) : 12); ++lane)
+    const int first_row = has_later_takeoff ? 5 : 4;
+    for (int row = first_row; row <= 6; ++row)
+        for (int lane = 0; lane < 12; ++lane)
         {
             const int anchor_dst = 100 + lane;
-            const int terminal_dst = anchor_dst + (row - 5) * 12;
+            const int terminal_dst = anchor_dst + (row - 4) * 12;
             mesh.jump(driver, {9, row}, unmapped_output, anchor_dst, lane, true);
             mesh.jump(repeated, {9, row}, fourth_visit, anchor_dst, lane);
             mesh.jump({9, row}, {14, row}, anchor_dst, anchor_dst, lane);
@@ -88,7 +90,7 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
             "the failed held proof changed endpoint placements or queued work");
     mesh.audit();
 }
-// Check the work limit with Landing that exceeds the Tile visit limit and with a later free Takeoff.
+// Exercise the held Takeoff budget after repeated failed continuations are skipped.
 // Called by case821() for the two endpoint fixtures.
 // The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
 

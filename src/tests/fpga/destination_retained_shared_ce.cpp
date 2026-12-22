@@ -147,7 +147,7 @@ void destination_retained_shared_ce_regression(bool foreign) {
   f.auditAll();auto& r=f.tech.route;
   r.moving_stage=r.complete_routes_only=r.preserve_routes=true;
   r.moving_focus_inst=sink;r.route_preemption_enabled=false;
-  r.iteration_limit=r.route_suffix_depth_limit=r.route_recursion_budget=200;
+  r.iteration_limit=r.route_suffix_depth_limit=200;
   r.indexSourceRoute(net,driver,"O");
   pnr::RouteDesign::RouteTask task{driver,sink,net,"O","CE",in.makeNetName()};
   task.fanout=true;task.endpoints_prepared=true;

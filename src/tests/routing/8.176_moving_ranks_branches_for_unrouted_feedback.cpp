@@ -30,6 +30,7 @@ void case8176()
     // Each port has a different binding.
 
     const auto site = std::pair{trigger.from->tile.peer, trigger.from->pos};
+    const auto original_sink = std::pair{trigger.to->tile.peer, trigger.to->pos};
     const auto feedback = input(*trigger.from, "D");
     require(!router.routeTaskIsComplete(feedback) && pnr::route_detail::movingSourcePlacementOwner(feedback.from) == trigger.to,
             "expected the missing return route to 13617/D");
@@ -46,10 +47,13 @@ void case8176()
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;
-    const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason);
+    // The fixed-site probe can reach I0 with overshoot 22. Exercise the sink
+    // placement search directly so the test still checks feedback branch order.
+    const bool connected = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(outer.finish(connected) && !router.routeStageSearchCancelled() && router.routeTaskIsComplete(trigger),
             "Moving did not connect 13617/Q to 37369/I0. " + reason);
     require(site == std::pair{trigger.from->tile.peer, trigger.from->pos}, "displaced the feedback receiver");
+    require(original_sink != std::pair{trigger.to->tile.peer, trigger.to->pos}, "expected 37369 to move");
     require(router.routeTaskIsComplete(input(*trigger.from, "D")), "missing return route to 13617/D");
     for (const auto port : {"I0", "I1", "I3", "I4"})
         require(router.routeTaskIsComplete(input(*trigger.to, port)), "unfinished input on " + std::string(port));

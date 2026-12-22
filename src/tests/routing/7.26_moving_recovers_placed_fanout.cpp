@@ -27,7 +27,7 @@ void case726()
     mesh.router.moving_stage = true;
     mesh.router.route_preemption_enabled = true;
     require(!mesh.router.movingSourceNeedsRelocation(task), "fixture needs a completed Fanout seed");
-    require(mesh.router.routeTaskOrFail(task, "Moving destinations", 80, true, true),
+    require(mesh.router.routeTaskOrFail(task, "Moving destinations", true, true),
             "Moving lost the occupied Takeoff after exhausting destination placements");
     require(driver.coord == source && target.coord == sink, "recovery moved an endpoint");
     expectPath(mesh.route(task), expected);

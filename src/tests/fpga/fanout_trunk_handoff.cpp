@@ -229,7 +229,7 @@ static void check_missing_trunk_recovery()
       .from_port = "O", .to_port = "I0", .net_name = name, .fanout = true}};
 
   const auto result = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
-                                             tasks, 1, 4);
+                                             tasks, 1);
   require(!result.failed && result.attempted == 1 && result.completed == 1 &&
               tasks.front().remove_after_pass && router.routeTaskIsComplete(tasks.front()),
           "the active Fanout batch did not complete the missing trunk");

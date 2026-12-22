@@ -4,7 +4,7 @@ namespace routing_engines
 {
 void case894()
 {
-    checkOccupiedPlacement(false);
+    checkOccupiedPlacement(InputPlacementCase::protect_landing);
 }
 // Check occupied driver placement with five completed sibling routes.
 // Called by runRoutingEngineRegression() for 8.94_moving_skips_exhausted_occupied_placements.

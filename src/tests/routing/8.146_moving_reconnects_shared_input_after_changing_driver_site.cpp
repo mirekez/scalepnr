@@ -34,9 +34,15 @@ void case8146()
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;
-    const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason);
+    // Hold 30712 as the parent move would, so relocating the sink cannot bypass 15986/D.
+    const auto sink_site = std::pair{trigger.to->tile.peer, trigger.to->pos};
+    pnr::RouteDesign::MovingConnectionFailure parent_failure;
+    const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr,
+                                                        nullptr, &parent_failure);
     require(outer.finish(connected) && !router.routeStageSearchCancelled() && router.routeTaskIsComplete(trigger),
             "Moving could not finish 15986/Q to 30712/I3. " + reason);
+    require(sink_site == std::pair{trigger.to->tile.peer, trigger.to->pos} && trigger.from->coord != Coord{10, 100},
+            "the fixed sink did not exercise driver relocation");
     const auto inputs = router.movingInputTasks(*trigger.from, trigger.net);
     const auto data = std::ranges::find_if(inputs, [](const Task &input)
     {
@@ -52,7 +58,7 @@ void case8146()
         require(router.routeTaskIsComplete(branch), "lost a sibling branch while moving 10065");
     }
 }
-// Finish the trunk, the shared input and its two previously routed sibling branches in one call.
+// Hold the sink and reconnect the relocated driver, its shared input and both sibling branches.
 // Called by runRoutingEngineRegression() for 8.146_moving_reconnects_shared_input_after_changing_driver_site.
 // Each sibling has separate route storage and either endpoint may move during recursion.
 } // namespace routing_engines

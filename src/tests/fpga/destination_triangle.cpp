@@ -218,7 +218,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   f.auditAll();
   auto& router=f.tech.route;
   router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
-  router.moving_trunks_stage=source_moving;router.route_recursion_budget=200;
+  router.moving_trunks_stage=source_moving;
   // The nested input scan selects its production allowance by stage index.
   router.route_progress_stage = source_moving ? pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX
                                              : pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;

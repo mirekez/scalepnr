@@ -821,7 +821,7 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 
 // Count each expansion in the corresponding routing engine.
 // Called by RouteEndpoints::TerminalSearch::trace(), ForwardJoinSearch::next(),
-// ForwardJoinSearch::visitBlockedJumps(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver(),
+// ForwardJoinSearch::blockedStart(),
 // TraceRouteBackward::fastSearch(), TraceRouteForward::fastSearch(),
 // reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
 // and visitTypedLandingEntries(), ReplacementDistances::measure() and proveReplacementSuffix().

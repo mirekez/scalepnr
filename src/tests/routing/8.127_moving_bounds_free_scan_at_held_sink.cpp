@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-void case8127()
+static void checkHeldSinkScan(bool hold_driver)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -27,6 +27,8 @@ void case8127()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(&sink);
+    if (hold_driver)
+        router.moving_input_cells.insert(&driver);
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
     const auto start = work(Engine::moving_trunk);
@@ -38,10 +40,21 @@ void case8127()
     require(expanded > full_search_states_per_hop && expanded <= moving_trace_budget,
             "unexpected work across the free Landings: " + std::to_string(expanded));
     require(driver.coord == source && sink.coord == target, "an endpoint moved without a route");
+    require(router.moving_input_cells.contains(&driver) == hold_driver &&
+            router.moving_input_cells.contains(&sink), "the nested search changed its parent's held cells");
+    router.moving_input_cells.erase(&driver);
     router.moving_input_cells.erase(&sink);
     mesh.audit();
 }
 // Exercise the total free placement allowance across several Landings at one held sink.
-// Called by runRoutingEngineRegression() for 8.127_moving_bounds_free_scan_at_held_sink.
+// Called by case8127() for a movable driver and an active feedback driver.
 // Each layer needs actual JUMPs and switch connections to exercise the backward trace.
+
+void case8127()
+{
+    checkHeldSinkScan(false);
+    checkHeldSinkScan(true);
+}
+// Bound the reverse scan whether or not the caller also holds the driver.
+// Called by runRoutingEngineRegression() for 8.127_moving_bounds_free_scan_at_held_sink.
 } // namespace routing_engines

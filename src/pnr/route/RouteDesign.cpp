@@ -5319,10 +5319,30 @@ bool RouteDesign::routeTaskIsComplete(const RouteTask &task) const
 // recursive_moving.cpp and source_candidate_inputs.cpp.
 bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
-    return routeNetTask(task, depth, probe, nullptr, nullptr);
+    constexpr int non_moving_task_depth_limit = 15;
+    if (moving_stage || moving_trunks_stage)
+        return routeNetTask(task, depth, probe, nullptr, nullptr);
+    if (depth >= non_moving_task_depth_limit)
+        return false;
+
+    const auto fragment_count = [&]() -> size_t
+    {
+        const auto *route = findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                           task.to_port, task.net_name);
+        return route ? route->size() : 0;
+    };
+    // Measure the retained branch without keeping a pointer across route changes.
+    // Called before and after a non-Moving Fanout attempt in routeNetTask().
+    const size_t before = task.fanout ? fragment_count() : 0;
+    if (routeNetTask(task, depth, probe, nullptr, nullptr))
+        return true;
+    if (!before || !task.fanout || routeStageSearchCancelled() || fragment_count() >= before)
+        return false;
+
+    return routeNetTask(task, depth + 1, probe);
 }
-// Route a placed task and report a hard failure if a displaced endpoint connection cannot be restored.
-// Called by ordinary routing dispatch, endpoint repair, and the routing regressions.
+// Resume a shortened Fanout on the same stack for at most 15 non-Moving task levels.
+// Called by routeTaskOrFail(), routeFanoutConnection(), routing tests and this recursion.
 
 bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe probe,
                                MovingConnectionFailure *placement_failure, bool *needs_child_moves)
@@ -5492,12 +5512,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         return true;
     }
 
-    if (route_recursion_budget <= 0)
-    {
-        rememberRouteTaskFailure(task, existing_route);
-        return false;
-    }
-
     bool route_complete = false;
     if (existing_route && !existing_route->empty())
     {
@@ -5511,7 +5525,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                     return true;
                 ++route_stats.cont_no_advance;
                 ++task.attempt;
-                --route_recursion_budget;
                 rememberRouteTaskFailure(task, existing_route);
                 return false;
             }
@@ -5588,16 +5601,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                 ++route_stats.cont_no_advance;
             }
 
-            // Commit at most one Generic suffix per scheduler turn. Letting a
-            // long route claim several suffixes before its peers increases
-            // displacement churn under congestion; failed attempts still retain
-            // their retry budget.
-            if (!route_complete && !fanout_stage && !moving_stage)
-            {
-                route_recursion_budget = 1;
-            }
-
-            --route_recursion_budget;
             if (route_complete)
             {
                 return true;
@@ -5742,7 +5745,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         }
 
         ++task.attempt;
-        --route_recursion_budget;
         rememberRouteTaskFailure(task, existing_route);
         return false;
     }
@@ -5811,14 +5813,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
             ++route_stats.new_empty;
         }
 
-        // Starting a Generic prefix is one forward commit; do not spend the
-        // deadend-cleanup budget extending it again in the same pass.
-        if (!route_complete && !fanout_stage && !moving_stage)
-        {
-            route_recursion_budget = 1;
-        }
-
-        --route_recursion_budget;
         if (route_complete)
         {
             return true;
@@ -5847,7 +5841,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     ++route_stats.failed;
     ++route_stats.new_failed;
     ++task.attempt;
-    --route_recursion_budget;
     rememberRouteTaskFailure(task);
     return false;
 }
@@ -5974,7 +5967,7 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
     outer.router.rememberRouteTaskFailure(failed);
     outer.router.failRouting(&failed,
         std::format("connection timeout after {} seconds (outer connection '{}')",
-                    RouteSearchBudget::Connection::timeout_seconds, outer.request.net_name),
+                    RouteSearchBudget::Connection::timeoutSeconds(), outer.request.net_name),
         fpga::CB_NODE_LOCAL, -1, true, false, true);
 }
 // Record the outer deadline's wall and CPU time and the active calls before aborting routing.
@@ -5988,7 +5981,7 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
 // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
-// RouteDesign::visitTakeoffJumps(), installRetainedFork(), repairFromRetainedFork(),
+// installRetainedFork(), repairFromRetainedFork(),
 // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
 // destination_direct_move.cpp and moving_test.cpp,
 // also exercised by 2.3_trace_forward_moving_destination.cpp.
@@ -6229,7 +6222,7 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
     MovedSourceTrunks local;
     if (!trunks)
     {
-        if (!local.prepare(*this, {&seed_net}, {from}, true, from_port))
+        if (!local.planReconnections(*this, {&seed_net}, {from}, true, from_port))
             return 0;
         local.install();
         trunks = &local;
@@ -6589,7 +6582,7 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 }
 
 bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
-                                  int attempt_budget, bool hard_failure,
+                                  bool hard_failure,
                                   bool allow_source_move, bool allow_moving_fallback)
 {
     if (route_stage_failed)
@@ -6628,7 +6621,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         });
         if (seed != route_todo.end())
         {
-            if (!routeTaskOrFail(*seed, stage, attempt_budget, hard_failure, allow_source_move))
+            if (!routeTaskOrFail(*seed, stage, hard_failure, allow_source_move))
                 return false;
             if (routeTaskIsComplete(task))
                 return repair.finish(true);
@@ -6653,7 +6646,6 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     } scope{complete_routes_only, complete_routes_only};
 
     complete_routes_only = true;
-    route_recursion_budget = std::max(1, attempt_budget);
     route_changed = false;
     route_progress = false;
     if (routeStageSearchCancelled())
@@ -6694,43 +6686,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                        target->pnr_reopened)
                 ? MovingForwardProbe::before_endpoint_relocation
                 : MovingForwardProbe::normal;
-        bool resume_fanout_backtracking = false;
-        do
-        {
-            const auto *before =
-                findBoundRoute(task.net, task.from, task.to, task.from_port,
-                               task.to_port, task.net_name);
-            const size_t before_size = before ? before->size() : 0;
-            const bool was_fanout = task.fanout;
-            const int before_budget = route_recursion_budget;
-            const auto before_backsteps = route_stats.backstep_success;
-            task_complete = routeNetTask(task, 0, placed_probe);
-            if (task_complete)
-                break;
-
-            const auto *after =
-                findBoundRoute(task.net, task.from, task.to, task.from_port,
-                               task.to_port, task.net_name);
-            const size_t after_size = after ? after->size() : 0;
-            // Each continuation removes fragments from the retained branch.
-            // Moving can pop a known-exhausted level without spending a retry.
-            const bool popped_dead_level =
-                moving_stage &&
-                route_stats.backstep_success > before_backsteps &&
-                route_recursion_budget == before_budget;
-            resume_fanout_backtracking = was_fanout && task.fanout && after_size < before_size &&
-                route_recursion_budget > 0 && (route_recursion_budget < before_budget || popped_dead_level) &&
-                !routeStageSearchCancelled();
-            if (resume_fanout_backtracking)
-            {
-                PNR_LOG1("ROUT",
-                         "Whole task resumes fanout backtracking: net='{}', "
-                         "fragments={}->{}, budget_remaining={}",
-                         task.net_name, before_size, after_size,
-                         route_recursion_budget);
-            }
-        } while (resume_fanout_backtracking);
-
+        task_complete = routeNetTask(task, 0, placed_probe);
     }
 
     // Search backward from Landing for a released trunk, blocked Takeoff or fixed sink.
@@ -6764,7 +6720,6 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         bool retryable = false, source_moved = false;
         size_t prefixes_released = 0;
         std::string reason;
-        route_recursion_budget = std::max(1, attempt_budget);
         task_complete = routeWithDriverMoving(
             task, nullptr, &reason, &prefixes_released, &source_moved,
             &retryable);
@@ -6799,7 +6754,6 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         if (target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports))
         {
             std::string reason;
-            route_recursion_budget = std::max(1, attempt_budget);
             task_complete = routeWithSinkMoving(task, nullptr, &reason, false);
             PNR_LOG1(
                 "ROUT",
@@ -6898,7 +6852,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         logRouteTaskDecision("task.moving_fallback", task,
             missing_fanout_trunk ? "source has no completed trunk" : "placed search exhausted");
         task_complete = repair.finish(routeTaskOrFail(
-            task, route_progress_stage_name, route_suffix_depth_limit, true, true));
+            task, route_progress_stage_name, true, true));
         return task_complete;
     }
 
@@ -6925,7 +6879,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 : std::numeric_limits<size_t>::max();
         PNR_LOG("ROUT",
                 "Unfinished task state: net='{}', fanout={}, attempt={}, "
-                "branch_attempt={}, branch_offset={}, budget_remaining={}, "
+                "branch_attempt={}, branch_offset={}, "
                 "changed={}, progress={}, binding_index={}, "
                 "storage_present={}, retained={}, "
                 "source_placed={}, source_pending={}, sink_placed={}, "
@@ -6934,7 +6888,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 "sink_completed={}",
                 task.net_name, task.fanout, task.attempt,
                 task.fanout_branch_attempt, task.fanout_branch_offset,
-                route_recursion_budget, route_changed, route_progress,
+                route_changed, route_progress,
                 binding_index, retained != nullptr,
                 retained ? retained->size() : 0,
                 task.from && task.from->tile.peer,
@@ -6987,7 +6941,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 // Used by routeDesign(), Moving, and routing regression tests.
 RouteDesign::RouteBatchResult
 RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
-                            size_t task_limit, int recursion_limit,
+                            size_t task_limit,
                             bool allow_source_move)
 {
     RouteBatchResult result;
@@ -7185,10 +7139,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                 it->fanout, it->attempt);
         }
 
-        const int task_attempt_budget = pnr::routeTaskAttemptBudget(
-            mode == RouteTaskMode::Generic || mode == RouteTaskMode::Constant,
-            route_suffix_depth_limit == 1, recursion_limit);
-        route_recursion_budget = task_attempt_budget;
         bool task_complete = false;
         bool task_progress = false;
         bool task_changed = false;
@@ -7227,7 +7177,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         debug_active_route_task = *it;
         debug_active_route_task_valid = true;
         task_complete = repair.finish(routeTaskOrFail(
-            *it, mode_name(), task_attempt_budget, hard_failure, allow_source_move,
+            *it, mode_name(), hard_failure, allow_source_move,
             allow_moving_fallback));
         if (!task_complete)
         {
@@ -7357,12 +7307,12 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                 "ROUT",
                 "routeDesign moving debug: route task result complete={} "
                 "progress={} "
-                "changed={} recursions={} net='{}' from='{}'/'{}' to='{}'/'{}' "
+                "changed={} net='{}' from='{}'/'{}' to='{}'/'{}' "
                 "fanout={} route(size {}->{}, xbars {}->{}) change(failed={}, "
                 "busy={}, busy_src={}, busy_dst={}, no_src={}, searches={}, "
                 "pops={})",
                 task_complete, task_progress, task_changed,
-                task_attempt_budget - route_recursion_budget, it->net_name,
+                it->net_name,
                 it->from ? it->from->makeName(FULL_NAME_LIMIT) : std::string{},
                 it->from_port,
                 it->to ? it->to->makeName(FULL_NAME_LIMIT) : std::string{},
@@ -7448,7 +7398,7 @@ bool RouteDesign::routeInstTask(rtl::Inst &inst, int depth)
                        conn.port_ref->makeName(),
                        conn.makeNetName(nullptr, FULL_NAME_LIMIT)};
         task.endpoints_prepared = true;
-        routeTaskOrFail(task, "Instance routing", route_recursion_budget);
+        routeTaskOrFail(task, "Instance routing");
     }
 
     (void)depth;
@@ -8647,7 +8597,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     aspect_x = (float)fpga_width / mesh_width;
     aspect_y = (float)fpga_height / mesh_height;
 
-    int route_recursion_limit = 5;
     route_suffix_depth_limit = 5;
     int max_route_passes = std::max(1, design_cells * 20);
     route_todo.clear();
@@ -9128,7 +9077,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             route_stats.clear();
             RouteBatchResult batch =
                 routeTaskBatch(RouteTaskMode::Constant, constant_work,
-                               constant_work.size(), route_recursion_limit);
+                               constant_work.size());
             std::erase_if(constant_work, [](const RouteTask &task)
                           { return task.remove_after_pass; });
             updateRouteProgressRemaining(constant_work.size());
@@ -9369,7 +9318,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         {
             const RouteTaskMode mode = fanout_stage ? RouteTaskMode::Fanout : RouteTaskMode::Generic;
             RouteBatchResult batch =
-                routeTaskBatch(mode, route_todo, task_limit_this_pass, route_recursion_limit);
+                routeTaskBatch(mode, route_todo, task_limit_this_pass);
 
             attempted_this_pass = batch.attempted;
             task_failed_this_pass = batch.failed;
@@ -9512,10 +9461,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     heartbeat_sample && existing_route_before &&
                     routeIsComplete(*existing_route_before);
                 RouteStats stats_before = route_stats;
-                const int task_attempt_budget = pnr::routeTaskAttemptBudget(
-                    !fanout_stage && !moving_stage,
-                    route_suffix_depth_limit == 1, route_recursion_limit);
-                route_recursion_budget = task_attempt_budget;
                 bool task_complete = false;
                 bool task_progress = false;
                 bool task_changed = false;
@@ -9552,7 +9497,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         ? (moving_trunks_stage ? "Moving Trunks"
                                                 : "Moving destinations")
                         : (pass_stage_index == FANOUT_STAGE_INDEX ? "Fanouts routing" : "Basic routing"),
-                    task_attempt_budget, moving_stage, moving_stage,
+                    moving_stage, moving_stage,
                     pass_stage_index == BASIC_STAGE_INDEX || pass_stage_index == FANOUT_STAGE_INDEX);
                 task_progress = task_complete || route_progress;
                 task_changed = task_complete || route_changed;
@@ -9640,8 +9585,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         "fanout={}, "
                         "attempt={}, before(size={},xbars={},complete={}), "
                         "after(size={},xbars={},complete={}), "
-                        "result(complete={},progress={},changed={},recursions={"
-                        "}), "
+                        "result(complete={},progress={},changed={}), "
                         "pass_progress(done={},advanced={},changed={}), "
                         "stats(tasks={},edge_trials={},edge_ok={},reject_busy={"
                         "},reject_"
@@ -9671,7 +9615,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         route_size_after, route_xbars_after,
                         route_complete_after, task_complete, task_progress,
                         task_changed,
-                        task_attempt_budget - route_recursion_budget,
                         completed_this_pass, advanced_this_pass,
                         changed_this_pass, route_stats.task_attempts,
                         route_stats.edge_trials, route_stats.edge_accepted,

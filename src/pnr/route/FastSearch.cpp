@@ -1,6 +1,9 @@
 #include "FastSearch.h"
 #include "JumpEncoding.h"
 #include "Tile.h"
+#ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+#include "TraceRouteCommon.h"
+#endif
 
 #include <algorithm>
 #include <numeric>
@@ -136,8 +139,72 @@ int nextSource(const fpga::CBType &type, fpga::Coord angle, FastSearchCursor &cu
 
 } // namespace
 
+bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
+                const NodeMask &excluded_srcs, int required_src,
+                absl::FunctionRef<bool()> stopped,
+                absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
+                const NodeMask &reserved_joints)
+{
+    FastSearchCursor exits;
+    return localSearch(tile, kind, node, excluded_srcs, [&](const NodeMask &remaining)
+    {
+        if (stopped())
+            return -1;
+        if (required_src >= 0)
+            return remaining.testBit(required_src) ? required_src : -1;
+        return fastSearch(*tile.cb_type, angle, exits, remaining);
+    }, visit, reserved_joints);
+}
+// Rank available departures while localSearch owns the paths and rejection masks.
+// Called by routeOutTry() and the physical JUMP overload of fastSearch().
+
+#ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
+                absl::FunctionRef<bool()> stopped,
+                absl::FunctionRef<TakeoffDecision(const Wire &, Tile &)> visit,
+                const NodeMask &reserved_joints, int overshoot_tiles)
+{
+    const Coord angle = aim.x >= 0 && aim.y >= 0 ? aim - tile.coord : Coord{0, 0};
+    return fastSearch(tile, kind, node, angle, {}, -1, stopped, [&](int src, LocalPath path)
+    {
+        fpga::Device::JumpTargetCursor anchors;
+        fpga::TileJumpTarget target;
+        while (!stopped() && fpga::Device::current().nextJumpTarget(tile, src, anchors, target))
+        {
+            if (!target.tile || !target.tile->cb_type || target.dst_node < 0 ||
+                jumpOvershootsTarget(tile.coord, target.tile->coord, aim, overshoot_tiles) ||
+                (kind == fpga::CB_NODE_DST && target.tile == &tile && target.dst_node == node))
+                continue;
+            Wire takeoff;
+            takeoff.from = tile.coord;
+            takeoff.to = target.tile->coord;
+            takeoff.local = node;
+            takeoff.jump = src;
+            takeoff.route_jump = target.jump_node;
+            takeoff.dst = target.dst_node;
+            takeoff.joint = path.joint;
+            takeoff.joint2 = path.joint2;
+            takeoff.pos = kind == fpga::CB_NODE_DST ? route_detail::ROUTE_POS_FORK : route_detail::ROUTE_POS_SOURCE;
+            takeoff.owns_dst = kind != fpga::CB_NODE_DST;
+            if (const auto *name = tile.cb_type->nodeName(kind, node))
+                takeoff.from_wire_name = *name;
+            takeoff.src_wire_name = srcWireName(tile, kind, node, src, path.joint,
+                                                std::string(takeoff.from_wire_name));
+            takeoff.dst_wire_name = target.dst_wire;
+            const auto decision = visit(takeoff, *target.tile);
+            if (decision != TakeoffDecision::skip)
+                return decision;
+        }
+        return TakeoffDecision::skip;
+    }, reserved_joints);
+}
+// Resolve each Takeoff in angle order until the caller accepts a route or cancels.
+// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and ForwardJoinSearch::blockedStart(), with calls in case42().
+// One SRC can have several Tile targets with different reachability and occupancy.
+#endif
+
 // Select one available SRC in angle order from the caller's live mask.
-// Called by CrossbarTraversal::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
+// Called by CrossbarTraversal::orderedSrcNodes(),
 // TraceRouteForward::candidates() and fastSearch(), with calls in angle_priority.cpp.
 int fastSearch(const fpga::CBType &type, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed)
@@ -323,27 +390,30 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
                 const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                 absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                absl::FunctionRef<bool()> retry_bridge,
-                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit)
+                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
 {
     std::array<FastSearchCursor, 2> order;
     return localSearch(type, nullptr, arrival_type, arrival, blocked_locals, blocked_joints,
         [&](const NodeMask &endpoints, bool bridged)
         {
             return fastSearch(type, angle, order[bridged], endpoints & ~blocked_sources);
-        }, visit, stopped, transit, retry_bridge, allow_bridged_exit);
+        }, visit, stopped, transit, allow_bridged_exit, depth);
 }
+// Offer each forward SRC once in angle order after filtering blocked exits.
+// Called by proveReplacementSuffix(), fastSearch() below and the transit regressions.
 
 // Visit angle-ranked departures through free internal nodes.
 // Called by TraceRouteForward::fastSearch() and angle_priority.cpp.
 bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,
-                CrossbarTransit transit, absl::FunctionRef<bool()> retry_bridge)
+                CrossbarTransit transit, LocalSearchDepth depth)
 {
     return fastSearch(type, angle, arrival_type, arrival, blocked_locals, blocked_joints, blocked_sources,
-                      visit, stopped, transit, retry_bridge, std::nullopt);
+                      visit, stopped, transit, std::nullopt, depth);
 }
+// Delegate forward departure selection without an additional eligibility filter.
+// Called by TraceRouteForward::fastSearch() and the angle priority tests.
 
 // Visit exact routes to reverse DSTs ordered by their incoming directions.
 // Called by TraceRouteBackward::fastSearch(), with coverage in angle_priority.cpp.
@@ -352,15 +422,17 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                           absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                           absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                          absl::FunctionRef<bool()> retry_bridge)
+                          LocalSearchDepth depth)
 {
     std::array<BackwardDstCursor, 2> order;
     return localSearch(type, &masks, CB_NODE_SRC, src, blocked_locals, blocked_joints,
         [&](const NodeMask &endpoints, bool bridged)
         {
             return fastSearch(type, directions, angle, order[bridged], endpoints);
-        }, visit, stopped, transit, retry_bridge);
+        }, visit, stopped, transit, std::nullopt, depth);
 }
+// Offer each incoming DST once in angle order.
+// Called by TraceRouteBackward::fastSearch() and the reverse transit regressions.
 
 // Estimate the hop increment from the current Tile to the target.
 // Called by both trace roots and iterativeFastSearch().
@@ -430,7 +502,7 @@ bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_d
 }
 
 // Check whether both coordinate offsets fit the square search radius.
-// Called by ForwardJoinSearch::land(), ForwardJoinSearch::visitBlockedJumps(),
+// Called by ForwardJoinSearch::land(),
 // TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
 // buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinEndpointSearchStart().

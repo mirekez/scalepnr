@@ -551,7 +551,7 @@ struct RouteEndpoints
     static void prepareBackwardTrace(BackwardResolveIndex &index);
 
     // RouteEndpoints owns access to vector enumeration; repair uses these entrypoints.
-    // Called by RouteDesign::routeFanoutConnection(), RouteDesign::visitTakeoffJumps(),
+    // Called by RouteDesign::routeFanoutConnection(),
     // RouteDiagnostic::enter(), countAvailableForkExits(), dumpContinuationOptionsLog() and
     // hasRoutableExitFromDst(), with calls in conn_names_test.cpp, fanout_gap_replay.cpp,
     // moving_incident_retry.cpp, moving_test.cpp, routing_test.cpp and source_order_collision.cpp.
@@ -646,7 +646,7 @@ struct RouteEndpoints
     // Start a retried Moving search at a deeper pass with the same search limits.
     size_t initial_moving_depth = 0;
     // A reached sink path can finish its whole move before the Forward search unwinds.
-    std::function<bool(std::span<const fpga::Wire>, size_t, bool &)> commit_reached_sink;
+    std::function<bool(std::span<const fpga::Wire>, size_t)> commit_reached_sink;
     bool commit_reached_driver = false;
     // The Moving reporter classifies every reached candidate and checks
     // placement eligibility before trying to pack it.
@@ -687,7 +687,7 @@ struct RouteEndpoints
     bool appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                         bool root_dst, bool terminal_only,
                         std::vector<fpga::Wire> &path,
-                        RouteSearchBudget *parent_budget = nullptr) const;
+                        RouteSearchBudget *parent_budget = nullptr, LocalSearchDepth depth = {}) const;
 
     // Preserve a blocked anchor for the caller's later targeted cut attempt.
     // Called by TraceRouteForward::fastSearch().
@@ -708,6 +708,9 @@ struct RouteEndpoints
     // Read the driver's saved Crossbar state when present, otherwise the live Tile state.
     // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and RouteEndpoints::visitBackwardTerminals().
     const fpga::CBState &driverState(fpga::Tile &tile) const;
+    // Borrow the current pass only while the sink placement callback runs.
+    LocalSearchDepth *sink_depth = nullptr;
+
 };
 
 // Moving Trunks probes eligible anchors as it reaches them.

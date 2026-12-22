@@ -23,9 +23,9 @@ struct MovedSourceTrunks
     std::vector<Trunk> trunks;
     std::set<std::pair<rtl::Net *, size_t>> retained;
 
-    bool prepare(RouteDesign &router, const std::vector<rtl::Net *> &nets,
-                 const std::unordered_set<rtl::Inst *> &moving,
-                 bool backward = false, const std::string &only_port = {});
+    bool planReconnections(RouteDesign &router, const std::vector<rtl::Net *> &nets,
+                           const std::unordered_set<rtl::Inst *> &moving,
+                           bool backward = false, const std::string &only_port = {});
     void install();
 };
 }

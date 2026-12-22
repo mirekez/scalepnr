@@ -1,6 +1,8 @@
 #include "ElapsedClock.h"
 #include "Mesh.h"
+#include "MovingLimits.h"
 #include "RegBunch.h"
+#include "RouteTaskObserver.h"
 #include "RouteTaskTiming.h"
 #include "on_return.h"
 
@@ -112,10 +114,11 @@ private:
     }
 };
 
-// Expire Moving destinations after the sink and one of its drivers publish new placements.
-// Called by case713() to check cancellation inside recursive Moving Trunks.
-void checkDeadlineAfterPublishedMove()
+enum class HeldPassOutcome { stage_cancelled, connection_expired, no_route };
+
+void checkDeadlineAfterPublishedMove(HeldPassOutcome outcome)
 {
+    const bool restart = outcome != HeldPassOutcome::stage_cancelled;
     Mesh mesh;
     const Coord source{0, 3}, old{9, 3}, selected{4, 3};
     const Coord upstream{0, 7}, driver_old{1, 6}, driver_new{4, 4};
@@ -139,8 +142,58 @@ void checkDeadlineAfterPublishedMove()
     Route other{mesh.pin(driver_new, output_local, true),
                 mesh.jump(driver_new, selected, output_local, 45, 1, true)};
     mesh.ground(other, selected, 45, secondary_local);
-    mesh.line({{2, 7}, driver_new});
+    mesh.line({restart ? upstream : Coord{2, 7}, driver_new});
     mesh.finalize();
+
+    if (restart)
+    {
+        using pnr::route_detail::RouteTaskObserver;
+        using Budget = pnr::RouteSearchBudget;
+        auto &router = mesh.router;
+        router.moving_stage = true;
+        startMovingStageTimers(router);
+        int probes = 0;
+        Budget::Clock::time_point held_deadline_probe{};
+        bool checked_restart = false;
+        const auto observe = [&](const Task &task, std::string_view operation, bool entering)
+        {
+            if (!entering || task.net != &input || operation != "routeNetTask")
+                return;
+            require(sink.coord == selected && router.routeTaskIsComplete(trigger_task),
+                    "the timeout probe must see the newly placed sink and its trigger");
+            if (++probes == 1)
+            {
+                held_deadline_probe = Budget::Clock::now() + std::chrono::seconds(Budget::Connection::timeoutSeconds());
+                if (outcome == HeldPassOutcome::connection_expired)
+                    Budget::expiredAt(held_deadline_probe);
+            }
+            else if (Budget::moving_timeout == Budget::MovingTimeoutPolicy::hard)
+            {
+                checked_restart = true;
+                require(!Budget::expiredAt(held_deadline_probe),
+                        "the child-enabled sink pass inherited the held deadline");
+                require(!Budget::Connection::startChildMovePass(),
+                        "a second renewal extended the outer connection");
+            }
+        };
+        // Probe just past the original deadline in the restarted pass after either held outcome.
+        // Called by TaskCongestionDiagnostic at routing call boundaries.
+        const RouteTaskObserver::Callback callback(observe);
+        const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
+        const on_return restore([&] { RouteTaskObserver::current = previous; });
+        std::string reason;
+        require(router.moveSinkAndReconnect(trigger_task, nullptr, &trigger_task, &reason), reason);
+        require(checked_restart && probes >= 2 && !router.route_stage_failed && sink.coord == selected && driver.coord == driver_new &&
+                    router.routeTaskIsComplete(trigger_task) && router.routeTaskIsComplete(driver_task) &&
+                    router.routeTaskIsComplete(nested_task), "the sink restart must finish all three connections");
+        require(std::ranges::count_if(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("MOVING_FIRST_ATTEMPT_TIMEOUT") && event.contains("timer=connection");
+        }) == (outcome == HeldPassOutcome::connection_expired ? 1 : 0),
+                "only the expired held pass should report a connection timeout");
+        mesh.audit();
+        return;
+    }
 
     constexpr const char *profile = "SCALEPNR_PROFILE_TASK_NET";
     std::optional<std::string> previous;
@@ -171,8 +224,8 @@ void checkDeadlineAfterPublishedMove()
     require(!router.routeTaskIsComplete(nested_task), "the expired input was marked complete");
     mesh.audit();
 }
-// Check the cancelled input identity and rollback of both trial routes.
-// Called by case713() for cancellation during the nested placed probe.
+// Check cancellation and a single fresh deadline after normal rejection or a held sink timeout.
+// Called by case713() after the moved sink has a route to the stationary driver.
 
 void checkDeadlineOnNestedOutput()
 {
@@ -411,7 +464,7 @@ void checkFanoutDeadlineBeforeDispatch()
 
 void checkConnectionDeadlineInNestedSearch()
 {
-    constexpr std::chrono::seconds connection_timeout{pnr::RouteSearchBudget::Connection::timeout_seconds};
+    const std::chrono::seconds connection_timeout{pnr::RouteSearchBudget::Connection::timeoutSeconds()};
     constexpr auto early_check = std::chrono::seconds(3);
     constexpr auto deadline_margin = std::chrono::milliseconds(100);
     Mesh mesh;
@@ -470,7 +523,9 @@ void checkConnectionDeadlineInNestedSearch()
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 void case713()
 {
-    checkDeadlineAfterPublishedMove();
+    checkDeadlineAfterPublishedMove(HeldPassOutcome::stage_cancelled);
+    checkDeadlineAfterPublishedMove(HeldPassOutcome::connection_expired);
+    checkDeadlineAfterPublishedMove(HeldPassOutcome::no_route);
     checkDeadlineBeforePlacement();
     checkDeadlineOnNestedOutput();
     checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger::placement_anchor);
@@ -478,7 +533,7 @@ void case713()
     checkFanoutDeadlineBeforeDispatch();
     checkConnectionDeadlineInNestedSearch();
 }
-// Check cancellation at both the stage deadline and the enclosing connection deadline.
+// Check first-pass recovery, stage cancellation and hard connection timeouts.
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 
 } // namespace routing_engines

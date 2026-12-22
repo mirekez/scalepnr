@@ -171,10 +171,9 @@ Mesh::Mesh(int width, int height, bool populate_background)
     {
         // The synthetic background routes are occupancy fixtures.
         router.iteration_limit = pnr::route_detail::iterationLimitFromCells(0);
-        router.route_recursion_budget = router.route_suffix_depth_limit;
     }
     else
-        router.route_recursion_budget = router.iteration_limit = router.route_suffix_depth_limit = 80;
+        router.iteration_limit = router.route_suffix_depth_limit = 80;
 
     if (!populate_background)
         return;

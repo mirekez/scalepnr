@@ -14,8 +14,11 @@
 
 namespace routing_engines
 {
-inline void checkOccupiedPlacement(bool preserve_tree)
+enum class InputPlacementCase { protect_landing, keep_siblings, replace_landing };
+
+inline void checkOccupiedPlacement(InputPlacementCase scenario)
 {
+    const bool preserve_tree = scenario == InputPlacementCase::keep_siblings;
     using pnr::route_detail::FULL_NAME_LIMIT;
     moving_checkpoint::MovingCheckpoint checkpoint;
     checkpoint.load(std::filesystem::path(__FILE__).parent_path() /
@@ -46,6 +49,15 @@ inline void checkOccupiedPlacement(bool preserve_tree)
                 siblings.push_back(std::move(sibling));
         }
     require(siblings.size() == (preserve_tree ? 8 : 5), "wrong initial I2 tree size");
+    const std::vector<fpga::RouteCutNode> cuts{
+        {{53, 80}, fpga::CB_NODE_DST, 2305}, {{62, 80}, fpga::CB_NODE_SRC, 2305}};
+    const auto displaced = fpga::findNetRouteCutVictims(cuts);
+    if (!preserve_tree)
+        require(displaced.size() == 3, "the occupied I2 alternative must have three affected routes");
+    // Exercise relocation separately from replacing the three branches in place.
+    if (scenario == InputPlacementCase::protect_landing)
+        for (const auto &owner : displaced)
+            owner.net->route_protected = true;
     const auto slot = siblings.front().from->pos;
     std::array<std::optional<Task>, 5> inputs;
     inputs[1] = trigger;
@@ -123,6 +135,27 @@ inline void checkOccupiedPlacement(bool preserve_tree)
                     trigger.to->coord != Coord{52, 80} &&
                     input.from->coord == Coord{64, 77} && input.from->pos == slot,
                 "Moving must retain the shared driver and retry the sink. " + result);
+    else if (scenario == InputPlacementCase::replace_landing)
+    {
+        require(tried_driver_move && input.from->coord == Coord{64, 77} && input.from->pos == slot &&
+                    trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143 &&
+                    route && route->size() <= 10 && fpga::isRouteComplete(traceToDriver(*route)),
+                "Moving lost the short I2 route at the original driver. " + result);
+        for (const auto &owner : displaced)
+        {
+            const auto *live = fpga::routeBindingStorage(owner.net->routes[owner.binding_index]);
+            require(live && fpga::isRouteComplete(traceToDriver(*live)),
+                    "a displaced route lost its connection to its driver");
+        }
+        for (const auto &cut : cuts)
+        {
+            auto &tile = *checkpoint.device.getTile(cut.tile.x, cut.tile.y);
+            const auto owners = fpga::findNetOwnersByNode(tile, cut.type, cut.node);
+            require(owners.size() == 1 && owners.front().net == input.net &&
+                        fpga::routeBindingStorage(input.net->routes[owners.front().binding_index]) == route,
+                    "I2 did not take ownership of the occupied JUMP");
+        }
+    }
     else
         require(tried_driver_move && input.from->coord != Coord{64, 77} &&
                     trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143,
@@ -147,6 +180,6 @@ inline void checkOccupiedPlacement(bool preserve_tree)
             "the route from the original driver to 28547/I2 exceeded the captured length. " + result);
 }
 // Check both sink retry and occupied driver placement with the captured I2 connections.
-// Called by case894() and case8141().
+// Called by case894(), case8141() and case8186().
 // The input and sibling routes have independent bindings that require live completion checks.
 } // namespace routing_engines

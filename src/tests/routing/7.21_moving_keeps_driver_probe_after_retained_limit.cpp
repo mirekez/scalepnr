@@ -58,7 +58,7 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
     const auto before = work(Engine::moving_destination);
     if (relocate)
     {
-        require(router.routeTaskOrFail(branch, "Moving destinations", 80, true, true),
+        require(router.routeTaskOrFail(branch, "Moving destinations", true, true),
                 "the retained search kept the destination from relocating");
         require(waiting.coord == alternate, "Moving selected the wrong destination");
         require(waiting.pnr_reopened == admitted && !waiting.pnr_completed,

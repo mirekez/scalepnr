@@ -2,8 +2,10 @@
 
 #include "ElapsedClock.h"
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -23,22 +25,48 @@ struct RouteSearchBudget
     using TimeoutHandler = void (*)(std::string_view);
     inline static thread_local TimeoutHandler report_timeout = nullptr;
 
+    // Only a placement pass that holds its neighbors can return to a pass with child moves.
+    enum class MovingTimeoutPolicy { hard, retry_search, retry_search_and_connection };
+    inline static thread_local MovingTimeoutPolicy moving_timeout = MovingTimeoutPolicy::hard;
+    struct FirstMovingAttemptTimeout : RouteSearchTimeout
+    {
+        using RouteSearchTimeout::RouteSearchTimeout;
+    };
+
     class Connection
     {
     public:
         using TimeoutHandler = void (*)(void *);
-        static constexpr unsigned timeout_seconds = 20;
+        static constexpr unsigned default_timeout_seconds = 20;
+
+        static unsigned timeoutSeconds()
+        {
+            static const unsigned seconds = []
+            {
+                const char *raw = std::getenv("SCALEPNR_ROUTE_CONNECTION_TIMEOUT");
+                if (!raw)
+                    return default_timeout_seconds;
+                const std::string_view input(raw);
+                unsigned value = 0;
+                const auto end = raw + input.size();
+                const auto parsed = std::from_chars(raw, end, value);
+                return parsed.ec == std::errc{} && parsed.ptr == end && value > 0 ? value : default_timeout_seconds;
+            }();
+            return seconds;
+        }
+        // Read the connection deadline once per process. Invalid values keep the production default.
+        // Called by Connection(), startChildMovePass(), enterSearch(), checkConnection() and ActiveRouteRequest::failConnectionTimeout().
 
         Connection(TimeoutHandler report, void *request)
             : report(report), request(request)
         {
             if (!active)
             {
-                deadline = Clock::now() + std::chrono::seconds(timeout_seconds);
+                deadline = Clock::now() + std::chrono::seconds(timeoutSeconds());
                 active = this;
             }
         }
-        // Start one wall-clock deadline for the outer connection and all of its nested work.
+        // Start the connection timer before the first search root takes over.
         // Called by RouteDesign::ActiveRouteRequest().
 
         Connection(const Connection &) = delete;
@@ -59,6 +87,17 @@ struct RouteSearchBudget
         }
         // Stop charging elapsed time once routing has entered failure reporting.
         // Called by RouteDesign::failRouting().
+
+        static bool startChildMovePass()
+        {
+            if (!active || active->deadline == Clock::time_point{} || active->child_pass_started)
+                return false;
+            active->child_pass_started = true;
+            active->deadline = Clock::now() + std::chrono::seconds(timeoutSeconds());
+            return true;
+        }
+        // Give the outer move one fresh deadline whether the held pass failed or expired.
+        // Called by MovingRollback::restartWithChildMoves() and RouteSearchBudget::checkConnection().
 
         template <typename Write>
         static void writeDiagnosticSnapshot(Write write)
@@ -86,6 +125,7 @@ struct RouteSearchBudget
         TimeoutHandler report;
         void *request;
         Clock::time_point deadline{};
+        bool child_pass_started = false;
     };
 
     explicit RouteSearchBudget(std::string_view engine)
@@ -93,22 +133,22 @@ struct RouteSearchBudget
     {
     }
     // Name the search before its first expansion starts the clock.
-    // Called by fast, full and local search roots.
+    // Called by fastSearch() and localSearch() roots, including nested searches.
 
-    // Start on the first recursive expansion and report whether search may continue.
-    // Called by the fast traces, RouteEndpoints and Repair.
     static bool enterSearch(RouteSearchBudget *budget)
     {
         if (!budget || budget->started)
             return !expired(budget);
         const auto now = Clock::now();
         checkConnection(now);
+        if (auto *connection = Connection::active; connection && connection->deadline != Clock::time_point{})
+            connection->deadline = now + std::chrono::seconds(Connection::timeoutSeconds());
         budget->start = now;
         budget->started = true;
         return true;
     }
-    // Start the individual search clock and check the enclosing connection deadline.
-    // Called by the recursive search engines at an expansion.
+    // Renew a live connection once per search root. Recursive expansions and STEP retries reuse its budget.
+    // Called by enterExpansion(), FastSearchEndpoints, localSearch(), TraceRouteBackward and Moving searches.
 
     static bool enterExpansion(RouteSearchBudget *budget, bool root, size_t expanded)
     {
@@ -177,6 +217,8 @@ private:
             budget->timed_out = search_now - budget->start >= std::chrono::seconds(1);
             if (budget->timed_out)
             {
+                if (moving_timeout != MovingTimeoutPolicy::hard)
+                    throw FirstMovingAttemptTimeout(std::string(budget->engine));
                 std::fprintf(stderr, "ROUTE_SEARCH_TIMEOUT engine=%.*s limit_ms=1000\n",
                              static_cast<int>(budget->engine.size()), budget->engine.data());
                 if (report_timeout)
@@ -188,7 +230,7 @@ private:
 
         return budget->timed_out;
     }
-    // Report the first expiration of an individual search, excluding paused time.
+    // End a held placement pass or report a hard search timeout, excluding paused time.
     // Called by expired() and expiredAt().
 
 public:
@@ -243,12 +285,15 @@ private:
         auto *connection = Connection::active;
         if (!connection || connection->deadline == Clock::time_point{} || now < connection->deadline)
             return;
+        if (moving_timeout == MovingTimeoutPolicy::retry_search_and_connection &&
+            Connection::startChildMovePass())
+            throw FirstMovingAttemptTimeout("connection");
         connection->deadline = {};
         connection->report(connection->request);
         throw RouteSearchTimeout("routing failed: connection timeout after " +
-                                 std::to_string(Connection::timeout_seconds) + " seconds");
+                                 std::to_string(Connection::timeoutSeconds()) + " seconds");
     }
-    // Report the expired connection once, before failure diagnostics run their own searches.
+    // Give an expired outer held pass one fresh deadline for child moves, otherwise report the failure.
     // Called by enterSearch() and expiredAt().
 
     bool started = false;

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingRollback.h"
 #include "RouteMoving.h"
 #include "RouteTaskTiming.h"
 #include "on_return.h"
@@ -87,7 +88,7 @@ private:
             {
                 std::clog << "STENCIL_MOVING three driver sites hit the same held Landing; "
                              "waiting for the outer connection deadline\n";
-                std::this_thread::sleep_for(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeout_seconds));
+                std::this_thread::sleep_for(std::chrono::seconds(pnr::RouteSearchBudget::Connection::timeoutSeconds()));
             }
         }
         line.clear();
@@ -250,24 +251,15 @@ void routeStencilHeldInput(bool reject_first_position, int depth_limit)
     pnr::RouteDesign::MovingConnectionFailure failure;
     const bool complete = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason,
                                                       false, nullptr, &failure);
-    if (depth_limit <= 4)
+    if (reject_first_position && depth_limit == 1)
     {
-        require(!complete && observe.moves == (depth_limit == 4 ? 1u : 0u), "Moving exceeded the placement depth limit");
-        const bool blocked_sink = depth_limit == 2;
-        const auto &blocked = blocked_sink ? first_fanout : nested_trigger;
+        require(!complete && observe.moves == 1, "the nested driver must get exactly one placement");
         require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
         {
-            return decision.contains(blocked.net_name) && decision.contains(blocked_sink
-                ? "sink move reached the placement depth limit"
-                : "driver move reached the placement depth limit");
-        }), "the expected endpoint did not report its placement limit");
-        if (depth_limit == 4)
-            require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
-            {
-                return decision.contains("MOVING_TRUNK_REJECT net=\"" + nested_trigger.net_name + "\"") &&
-                       decision.contains(guard_input->net_name) &&
-                       decision.contains("search_stop=\"driver move reached the placement depth limit\"");
-            }), "the nested rejection must identify both the failed Fanout and the placement limit");
+            return decision.contains("MOVING_TRUNK_REJECT net=\"" + nested_trigger.net_name + "\"") &&
+                   decision.contains(guard_input->net_name) &&
+                   decision.contains("search_stop=\"driver move reached the placement depth limit\"");
+        }), "the nested rejection must identify both the failed Fanout and the placement limit");
         require(held.coord == old_held_site && first.coord == old_first_site &&
                 fanout.coord == old_fanout_site && nested.coord == old_nested_site,
                 "a rejected recursive placement left a cell at a trial site");
@@ -318,13 +310,36 @@ void routeStencilHeldInput(bool reject_first_position, int depth_limit)
 
 void case896()
 {
-    routeStencilHeldInput(false, 5);
-    routeStencilHeldInput(true, 5);
-    routeStencilHeldInput(true, 4);
-    routeStencilHeldInput(true, 3);
+    // Exercise the production count as well as the small limits used in the Mesh.
+    const auto consume_search = []
+    {
+        const auto limit = pnr::route_detail::moving_depth_limit;
+        require(limit == 15, "unexpected default placement limit");
+        for (size_t trial = 0; trial < limit; ++trial)
+            require(pnr::MovingRollback::beginPlacement(limit), "a search inherited spent trials");
+        require(!pnr::MovingRollback::beginPlacement(limit), "a search accepted a sixteenth placement");
+    };
+    // Use every placement trial in the active search and check its boundary.
+    // Called by case896() for the parent, nested search and restart.
+    // Each call advances the counter and must independently report whether the trial is allowed.
+    {
+        pnr::MovingRollback parent;
+        consume_search();
+        {
+            pnr::MovingRollback child;
+            consume_search();
+            child.restartWithChildMoves();
+            consume_search();
+        }
+        require(!pnr::MovingRollback::canMove(pnr::route_detail::moving_depth_limit),
+                "returning from a child reset the parent search");
+    }
+
+    routeStencilHeldInput(false, 1);
+    routeStencilHeldInput(true, 1);
     routeStencilHeldInput(true, 2);
 }
-// Check inherited depth at both endpoints and charge a retry at the deepest driver.
+// Each nested connection gets a fresh limit, and two placements on one trace still cost two.
 // Called by runRoutingEngineRegression() for 8.96_moving_finishes_stencil_held_input.
 
 } // namespace routing_engines

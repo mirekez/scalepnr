@@ -26,7 +26,6 @@ void source_failure_keeps_blocked_fixed_sink_placed()
     router.moving_stage = router.moving_trunks_stage = true;
     router.complete_routes_only = true;
     router.route_preemption_enabled = false;
-    router.route_recursion_budget = 100;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
     auto &old_sink = f.tile({0, 0});
     auto &new_sink = f.tile({5, 0});
@@ -94,7 +93,6 @@ void source_exhausted_budget_retry_regression() {
     auto& router = f.tech.route;
     router.moving_stage = router.moving_trunks_stage = true;
     router.complete_routes_only = true;
-    router.route_recursion_budget = 100;
     router.route_preemption_enabled = false;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
 

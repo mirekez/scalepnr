@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "FastSearch.h"
 
 #include <optional>
 
@@ -198,14 +199,14 @@ void checkTakeoffJointChoice()
     const auto chosen_joint = [&]
     {
         int choice = -2;
-        const bool found = pnr::RouteDesign::visitTakeoffJumps(
-            mesh.router, source, output_local, CB_NODE_LOCAL, target,
+        const bool found = pnr::fastSearch(
+            source, CB_NODE_LOCAL, output_local, target, [] { return false; },
             [&](const Wire &candidate, Tile &arrival)
             {
                 if (candidate.jump != jump.jump || &arrival != &mesh.tile(target))
-                    return false;
+                    return pnr::TakeoffDecision::skip;
                 choice = candidate.joint;
-                return true;
+                return pnr::TakeoffDecision::accept;
             });
         require(found, "the occupied JUMP must remain available for a replacement proof");
         return choice;
@@ -223,11 +224,72 @@ void checkTakeoffJointChoice()
 // Keep an unrelated JOINT owner out of an occupied JUMP replacement whenever a free arc exists.
 // Called by case42().
 
+void checkSharedTakeoffRejection()
+{
+    using namespace fpga;
+    using pnr::TakeoffDecision;
+    Mesh mesh(6, 6);
+    constexpr Coord driver{2, 2}, near{3, 2}, far{4, 2};
+    constexpr int shared = 2, alternate = 3;
+    const auto first = mesh.jump(driver, near, output_local, anchor_node, 0, true, shared);
+    const auto second = mesh.jump(driver, far, output_local, anchor_node, 0, true, shared);
+    mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, alternate);
+    mesh.arc(driver, CB_NODE_JOINT, alternate, CB_NODE_SRC, second.jump);
+    mesh.arc(near, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
+    mesh.arc(far, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    auto &source = mesh.tile(driver);
+    source.cb.joint_busy.nodes.setBit(shared);
+    source.cb.joint_busy.nodes.setBit(alternate);
+    // Mesh::jump also connects the LOCAL to the protected background lane.
+    const int background = jumpIndexForDelta(1, 0, 15);
+    const auto check = [&](TakeoffDecision first_result, int expected)
+    {
+        int attempts = 0;
+        const bool accepted = pnr::fastSearch(source, CB_NODE_LOCAL, output_local, far,
+            [] { return false; }, [&](const Wire &wire, Tile &)
+            {
+                if (wire.jump == background)
+                    return TakeoffDecision::skip;
+                if (++attempts == 1)
+                {
+                    require(wire.jump == first.jump && wire.joint == shared,
+                            std::format("expected SRC_{} through JOINT_{}, got SRC_{} through JOINT_{}",
+                                        first.jump, shared, wire.jump, wire.joint));
+                    return first_result;
+                }
+                require(wire.jump == second.jump && wire.joint == expected,
+                        "the second JUMP used the wrong JOINT after the first decision");
+                return TakeoffDecision::accept;
+            });
+        require(accepted && attempts == 2, std::format(
+            "expected two SRCs, got {} after first result {}", attempts, int(first_result)));
+    };
+    // Check the second path after rejecting or skipping the first JUMP.
+    // Called by checkSharedTakeoffRejection() with fresh search state each time.
+    check(TakeoffDecision::reject, alternate);
+    check(TakeoffDecision::skip, shared);
+    NodeMask reserved;
+    reserved.setBit(shared);
+    require(pnr::fastSearch(source, CB_NODE_LOCAL, output_local, far, [] { return false; },
+        [&](const Wire &wire, Tile &)
+        {
+            if (wire.jump == background)
+                return TakeoffDecision::skip;
+            require(wire.jump == second.jump && wire.joint == alternate,
+                    "a JOINT reserved for a packed input cannot be offered for preemption");
+            return TakeoffDecision::accept;
+        }, reserved), "excluding the reserved JOINT lost the independent path");
+}
+// Reproduce the shared occupied JOINT in the Example 1 search for 31332.A[0].
+// Called by case42().
+
 } // namespace
 
 void case42()
 {
     checkTakeoffJointChoice();
+    checkSharedTakeoffRejection();
     checkOccupiedTakeoffOvershoot();
     checkDriverPreemption(TakeoffBlocker::src);
     checkDriverPreemption(TakeoffBlocker::joint);

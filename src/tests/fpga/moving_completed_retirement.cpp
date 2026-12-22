@@ -43,7 +43,7 @@ void rollbackRetargetsOriginalBinding(bool extend_chain) {
   install(f.source, 220, 620);
   const auto id = net.routes.front().route_id;
   {
-    pnr::MovingRollback move(&net, &sink, "I0");
+    pnr::MovingRollback move;
     require(fpga::unrouteNetRoute(net, 0), "original path was not released");
     f.connect(*f.source, "Q", *first, "D");
     require(fpga::retargetNetRouteSourceBindings(net, f.source, "Q", first, "Q") == 1,

@@ -153,7 +153,7 @@ void basic_transit_local_regression(int mode) {
     std::ofstream clear("basic_local_audit.log",std::ios::trunc);
   }
   std::string failure;
-  try {f.tech.route.routeTaskOrFail(task,"Basic routing",200);}
+  try {f.tech.route.routeTaskOrFail(task,"Basic routing");}
   catch(const std::runtime_error &e) {failure=e.what();}
   f.audit();
   require(!f.tech.route.route_stage_deadline_expired&&!f.tech.route.route_stage_watchdog_expired,

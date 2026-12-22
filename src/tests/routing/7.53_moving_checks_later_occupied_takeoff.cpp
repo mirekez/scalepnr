@@ -80,6 +80,46 @@ void checkPlacementAfterOccupiedTakeoff()
 // Called by case753() before the fixed-endpoint proof.
 // Six physical lanes per Tile create more suffix states than one anchor can spend.
 
+void checkFixedSinkAfterRefusedPath()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{1, 4}, departure{3, 4}, shared{5, 4}, detour{4, 6};
+    constexpr Coord destination{7, 4}, load{5, 2};
+    auto task = connection(mesh, driver, {9, 4});
+    task.from->outline.fixed = true;
+    mesh.packable(destination);
+    const auto takeoff = mesh.jump(driver, departure, output_local, 55, 0, true);
+    auto owner = occupyTakeoff(mesh, takeoff, {1, 2}, load, 70, "owner", false);
+    const auto contested = mesh.jump(departure, shared, 55, 60);
+    mesh.jump(shared, destination, 60, 61);
+    mesh.arc(destination, CB_NODE_DST, 61, CB_NODE_LOCAL, input_local);
+
+    // The incumbent can avoid the contested Takeoff only by using the straight path.
+    owner.bypass = {owner.original[0], owner.original[1],
+                    mesh.jump(driver, departure, 70, 56, 1),
+                    mesh.jump(departure, shared, 56, 60, contested.jump & 15),
+                    mesh.jump(shared, load, 60, 153, 8)};
+    mesh.ground(owner.bypass, load, 153);
+    Route expected{mesh.pin(driver, output_local, true), takeoff,
+                   mesh.jump(departure, detour, 55, 62), mesh.jump(detour, destination, 62, 63)};
+    mesh.ground(expected, destination, 63);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    std::string reason;
+    const bool moved = router.moveSinkAndReconnect(task, nullptr, &task, &reason);
+    require(moved, "the fixed retrace missed the alternative after preemption failed: " + reason);
+    require(task.to->coord == destination && router.routeTaskIsComplete(task) &&
+            router.routeTaskIsComplete(owner.task), "both routes must finish at the chosen placement");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(owner.task), owner.bypass);
+    mesh.audit();
+}
+// Keep the occupied Takeoff and change the next JUMP when the first path blocks its owner.
+// Called by case753() for a fixed retrace with two paths to the same sink.
+
 void checkUnreplaceableTakeoff()
 {
     using namespace fpga;
@@ -260,6 +300,7 @@ void checkOccupiedPlacementBounds()
 
 void case753()
 {
+    checkFixedSinkAfterRefusedPath();
     checkPlacementAfterOccupiedTakeoff();
     checkUnreplaceableTakeoff();
     checkRepeatedReplacementProofs();

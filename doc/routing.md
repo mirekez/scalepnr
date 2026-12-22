@@ -227,14 +227,14 @@ starts. Basic is called Generic routing in the implementation.
             At a reached Crossbar, fastSearch() uses localSearch() to check the
             local path and invoke the packing callback. The callback retraces
             the route with the proposed position fixed and reconnects the
-            affected inputs and outputs. A refusal returns to the same path
-            to try another slot or another JUMP. Success ends the search.
+            affected inputs and outputs. A refusal consumes the current choice.
+            The trace advances to a different node. Success ends the search.
 
             First hold neighboring cells fixed. If an incident connection
             needs a neighbor to move, restore the original state and trace
-            once more with recursive moves enabled. Both passes share the
-            connection deadline. The existing fastSearch() and localSearch()
-            bounds control the path search. Each slot submitted for fixed
+            once more with recursive moves enabled. Each fastSearch() and
+            localSearch() root renews the connection timer and starts its
+            own search timer. Each slot submitted for fixed
             retracing counts toward the placement limit, even on the same Tile.
 
 #### 2.4.2.2. Follow incoming JUMPs
@@ -254,11 +254,10 @@ starts. Basic is called Generic routing in the implementation.
             and try the sink once from the existing output. If the sink cannot
             move and no placement was published, resume the backward search in
             the same call with input replacement allowed.
-            When that forward choice is unavailable and the free trunk reaches a
-            site needing input replacement, look up to eight JUMPs for a site
-            with free input Landing before trying the original depth with cuts.
-            The backward passes share the scan allowance. The connection deadline
-            covers both directions. The placed driver still has to lease every
+            When that forward choice is unavailable, use the ordinary STEP
+            sequence to seek a site with free input Landing before allowing cuts.
+            The backward passes share the scan allowance. Search roots in either
+            direction renew the connection timer. The placed driver still has to lease every
             input and prove each replacement.
 
 ##### 2.4.2.3.1. Recheck Landing freed by a rejected placement
@@ -371,27 +370,20 @@ starts. Basic is called Generic routing in the implementation.
         Select the placement attempt before routing its other inputs. When a
         driver moves, keep every branch beyond the first fork of each shared
         trunk. The last JUMP before that fork identifies the exact Tile and DST
-        where the replacement trunk must connect. Try a backward search from
-        that anchor to the new driver. Reserve a quarter of the remaining
-        states for a forward search from the new driver's mapped output
-        LOCALs to the same DST if the backward search reaches its limit.
-        Both directions see the same occupied nodes, released trunk and
-        retained branches. Other trunks on the same output can connect to a
-        branch already reached by the new driver.
-        If the search exhausts all paths to a fork with states left,
-        try the next JUMP on each surviving branch. Reconnect the largest
-        remaining subtree first so that smaller branches can join its
-        retained JUMPs. Keep every previously proved trunk in place.
-        A reverse state limit alone cannot justify splitting a fork.
-        If the forward search then exhausts the paths from every mapped
-        output with states left, use that result to try the downstream
-        branches. Keep the fork if the forward search also hits a limit.
-        A moved output has 131,072 states for the placement. Advancing
-        to another JUMP or splitting the tree shares the remaining states
-        across all paths from the same output.
-        When the search has checked every free predecessor of the target,
-        an absent arrival is unreachable. Only an incomplete distance scan
-        needs to treat an absent arrival as a possible path at greater depth.
+        where the replacement trunk must connect. Other trunks on the same
+        output can first try to join a branch already reached by the new driver.
+        For a direct connection, search forward from the new driver's output
+        LOCALs to the fork with up to a quarter of the remaining states.
+        If the forward search reaches a state or depth limit, try backward
+        from the fork with the remaining states. Both directions see the
+        same occupied nodes, released trunk and retained branches.
+
+        If all driver exits fail before the limit, skip the backward search.
+        When the fork is unreachable, try the next JUMP on each surviving
+        branch. Reconnect the largest remaining subtree first so that smaller
+        branches can join its retained JUMPs. Keep every proved trunk in place.
+        A cutoff alone does not justify splitting the tree. A moved output
+        shares 131,072 states across all of its forks for that placement.
         Prove all replacements before publishing any of them. If a proof
         fails, reject the attempted placement and keep the old tree intact.
 
@@ -590,7 +582,7 @@ starts. Basic is called Generic routing in the implementation.
         a free placement proof, it tries free approaches before occupied Takeoffs.
         When the initial probe exhausts its work and the driver has a free first JUMP
         within seven Tiles, check for a one-JUMP relocation. If that check fails,
-        retry the placed driver in that corridor with at most eight JUMPs and 8,000
+        retry the placed driver in that corridor using STEP and up to 8,000
         states from the placement scan allowance.
 
 
@@ -666,8 +658,8 @@ starts. Basic is called Generic routing in the implementation.
 
 # 3. Routing engines. They can use each other. Dont break numbers here! Dont make chapters too long!
 
-    The ordinary and held-route overshoot limits are both 15 Tiles per axis.
-    A JUMP more than 15 Tiles beyond the start or target on either axis is
+    The ordinary and held-route overshoot limits are both 22 Tiles per axis.
+    A JUMP more than 22 Tiles beyond the start or target on either axis is
     rejected. The five- and seven-Tile overshoot limits described in older
     search examples were the previous settings. With equal limits, a wider
     retry cannot admit any extra JUMPs. The five-Tile distance for switching
@@ -678,7 +670,7 @@ starts. Basic is called Generic routing in the implementation.
     Captures 8.88, 8.89, 8.162 and 8.167 reproduce the search choices
     made with the earlier limits. A different width can finish the trigger
     without exercising its recursive move. Test 2.4 checks the production boundary with a route
-    that turns fifteen Tiles past the sink and another that turns sixteen
+    that turns 22 Tiles past the sink and another that turns 23
     Tiles past it. These settings leave all timers and state budgets intact.
 
     A fixed-driver search passes its overshoot limit to the Forward search
@@ -752,7 +744,7 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.1.6. Overshoot and bounded driver probes
 
-        Use the same 15-Tile overshoot limit for a held connection and for
+        Use the same 22-Tile overshoot limit for a held connection and for
         an ordinary connection. A free JUMP within that limit is eligible
         on the first pass, including the first JUMP from a placed driver.
 
@@ -850,8 +842,9 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.3.6. Deepening the retained ingress search
 
-        Try paths of up to eight JUMPs from the selected ingress before deepening,
-        within the same ingress timer and search allowance.
+        A retained branch may be closer than its source. Try the nearest
+        branch first, within 200 states and half the ingress allowance.
+        Continue toward the source hint with the remaining states and timer.
         At the hop limit, skip a Crossbar without a retained DST before tracing
         its internal paths. If the Crossbar has a retained DST, skip arrivals
         that cannot end the route there. A deeper pass can still use those
@@ -911,7 +904,10 @@ starts. Basic is called Generic routing in the implementation.
 
         `replacePreemptedRoutes()` explicitly allows up to 4,000 states for a
         single binding displaced by a proposed route. A placed input set
-        inherits its placement allowance even for a single binding. For
+        inherits its placement allowance even for a single binding.
+        MovingInputLandings::allocate shares one trace allowance of
+        32,768 states across an outer Moving Trunk placement's input
+        combinations. A nested placement uses 4,000 states. For
         multiple bindings in Moving Trunks the router inherits the enclosing
         allowance or provides 32,768 states when none is active.
         Charge the enclosing move only for consumed states.
@@ -924,7 +920,7 @@ starts. Basic is called Generic routing in the implementation.
         fixed retrace checks that arrival and input pin against the live placement.
         If one JUMP connects the driver directly to that Landing and both ends
         belong to the same transit, check its exact SRC and DST together. Otherwise
-        try a free Takeoff within the placement trace's JUMP depth. If the placement
+        try a free Takeoff within the placement trace's STEP depth. If the placement
         needed independent replacements at both ends, give other Landings their
         bounded chance to use a free Takeoff. A failed replacement at another
         Landing leaves the original arrival and pin available for this driver
@@ -980,9 +976,37 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.4.6.1. Prove a replacement for occupied Landing
 
+            Moving Trunks checks the compact Landing entries first. When those
+            fail, localSearch() walks backward from each mapped input through
+            JOINTs and intermediate LOCALs in increasing depth order. Each
+            intermediate node consumes one level of the enclosing trace's
+            current depth. The trace can try longer Landings when STEP grows.
+            The occupied search budget and the search deadline still apply.
+            The two JOINT fields in a compact fragment only describe its encoding.
+
+            For a longer Landing, the placement trace and fixed retrace retain
+            each directed edge from the DST to the input. Check the owners of
+            all occupied nodes along that path and recheck pin reservations
+            before committing the replacement. A rejected attempt must restore
+            the occupancy view for every node it temporarily cleared.
+
             When a request has its own free arrival, it can use an occupied Landing
             JOINT after proving a replacement to the owner's existing input LOCAL on
             the same Crossbar. The owner's mandatory pin reservations still apply.
+
+            For both Landing and Takeoff, try to reroute the owner at its
+            current placement first. When that fails at an endpoint, the
+            first Moving pass may request a second pass with child moves.
+            A conflict on the owner's input can call moveSinkAndReconnect().
+            A conflict on its output can call routeWithDriverMoving().
+            Protect cells already held by an enclosing move.
+
+            Keep the proposed route reserved while reconnecting the owner.
+            The recursive call must finish the displaced connection and the
+            other connections affected by the placement. Restore the old
+            placement, paths and leases if any connection fails. The parent
+            can still roll back a successful child if it rejects the route.
+            All of this work stays on the current call stack.
 
 #### 3.4.6.2. Resume Takeoff after rejecting a replacement
 
@@ -1002,9 +1026,11 @@ starts. Basic is called Generic routing in the implementation.
         proves occupied endpoint replacements while its own search is active. A
         refused replacement returns to another path within that allowance. If the
         fixed retrace exhausts its paths, the enclosing trace resumes at its reached
-        driver candidate. Only an open placement search may retry the same
-        Takeoff at another slot. During a fixed retrace, a refused Takeoff must
-        advance to a different path because the driver cannot change slots.
+        driver candidate. An open search and a fixed retrace both advance
+        to the next Takeoff after a callback refuses the current one.
+        During one fixed placement, a failed occupied Landing excludes its DST.
+        A failed occupied Takeoff with a free Landing excludes its SRC.
+        These exclusions stay local to that placement.
 
         A reverse trace can visit a Tile before and after a rejected move.
         Recheck each cached slot before probing its Takeoff or local route.
@@ -1065,31 +1091,37 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.12. Small unpacked driver groups
 
-        For an unpacked driver with fewer than 16 sinks on each nonglobal
-        output, limit this occupied probe to eight JUMPs. Prefer relocation
-        over a longer detour in this case. Retain the normal depth for packed
-        groups and large Fanouts, whose relocation can disrupt many routes.
+        The backward trace uses STEP for both small and large driver groups.
         Keep the free scan and the individual replacement proofs at 4,000 states.
         A fixed or held group still gets only the initial scan allowances.
         If the proof fails, start the full driver search.
 
 ### 3.4.13. Moving depth and rollback
 
-        A trace starts at its caller's placement depth. Each proposed driver
-        or sink slot consumes one step before fixed retracing. A rejection
-        restores the routes but keeps that step spent. Switching endpoints
-        on the same connection shares the count. At depth 15 only routing
-        between fixed endpoints remains available.
+        Each new driver or sink search starts with 15 placement trials.
+        Each proposed slot consumes one trial before fixed retracing. Restoring
+        the routes after rejection leaves that trial spent. After 15 trials
+        the search can still route between fixed endpoints.
 
-        A child connection inherits the depth reached by its caller. Its
-        trials stay local to that child. If the first pass requires moving
-        neighbors, the second pass starts at the original inherited depth.
+        A child starts with all 15 trials even if its parent just spent the last
+        one. When the child returns, the parent resumes with its own remaining
+        count. Restarting the search with child moves enabled gives the new pass
+        all 15 trials. The outer move can renew the connection timer once
+        when it enables child moves, independently of search roots (section 7).
+        STEP controls path length separately from the placement count.
 
         The enclosing move saves each affected route and placement before
         its first change. A nested move protects its own entry state and that
         of its parent. If reconnection fails, restore the original placements,
         route bindings, fragments, Tile registrations and leases before trying
         the next candidate. No unfinished connection goes to a queue.
+        In both passes, a rejected driver placement can leave the original
+        driver in place while Moving traces the sink. A failed driver input
+        alone does not rule out that direction. The sink starts with all
+        its trials even when the driver spent its last one. Test 7.116
+        repeats the move with one trial per search and requires the sink
+        and its other input source to move in the second pass.
+
         Nested searches for the same connection share its active request.
         Save the length of that request's cut list before each move.
         On rollback, remove only entries appended by the rejected move.
@@ -1165,8 +1197,12 @@ starts. Basic is called Generic routing in the implementation.
         scan share two such allowances. When one JUMP exhausts its allowance, the scan
         can try another while shared work remains. Direct Landing and the
         fixed-placement retrace keep their own proof budgets.
-        It checks the Takeoff again at the fixed placement and tries the next candidate
-        if the replacement cannot be made.
+        During the fixed retrace, fastSearch checks the complete path before
+        returning success. If that path prevents the owner from rerouting, the
+        same search can try another path from the same Takeoff to the fixed sink.
+        These alternatives share a fresh replacement budget with the same
+        per-JUMP and per-scan limits as the placement search. Regression 7.53
+        checks that the owner can use the straight path while the sink takes a detour.
 
 #### 3.4.17.1. Reserve budget for a second Takeoff at the placed driver
 
@@ -1264,20 +1300,26 @@ starts. Basic is called Generic routing in the implementation.
 
         During Moving, the placed trace returns to its parent frame when Landing
         fails within five Tiles of every mapped sink.
-        After the direction switch, reverse Landing keeps the five-Tile overshoot
+        After the direction switch, reverse Landing keeps the configured overshoot
         bounds from the original Forward start to the mapped sink. The same limit
         applies to each JUMP in the suffix.
 
 ### 3.4.25. Destination placement and retrace budgets
 
         The Moving destination placement scan and the fresh forward search to a
-        packed destination bound JUMPs by STEP and increase the depth only after
-        checking the exits at that limit. The placement scan computes STEP from
-        the old placement. The fresh search uses the mapped Crossbar for the target
+        packed destination share the same depth rule and deepen only after
+        checking the exits at that limit. If the old sink is far away, an
+        open placement can still succeed nearby. Check nearby depths with
+        STEP one before the first STEP based on the old distance. The old
+        position still guides the angle throughout the trace. For a nearby
+        sink use its ordinary STEP sequence directly.
+        The fixed search uses the mapped Crossbar for the target
         when there is a single mapping. Retrying the old heading changes exit order
         within the fixed sink's hop and overshoot bounds. Each JUMP in the placement
-        scan narrows the range of destinations allowed by the same five-Tile
-        overshoot bounds.
+        scan narrows the range of destinations allowed by the fixed search's
+        overshoot bounds. The production limit is 22 Tiles on each axis.
+        Test 7.115 checks a path that crosses 18 columns to the west, then
+        returns 18 columns east to the only reachable sink placement.
 
 #### 3.4.25.1. Prune destinations before deepening
 
@@ -1290,7 +1332,7 @@ starts. Basic is called Generic routing in the implementation.
 
         During open placement and the fixed retrace, each first anchor can spend
         one hop's search allowance before the trace tries another exit from the same
-        branch point or driver. Increase the pass depth only when a anchor reaches
+        branch point or driver. Increase the pass depth only when an anchor reaches
         the depth limit with search states remaining.
         For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
         two more physical JUMPs from an arrival six to ten Tiles from the sink.
@@ -1356,6 +1398,10 @@ starts. Basic is called Generic routing in the implementation.
             If the feedback driver is already active, leave its input Landings
             with the enclosing call. When installing an occupied Takeoff recursively,
             only the search that registered the driver may remove that registration.
+            A recursive request to relocate that driver can only use its current site.
+            Share 32,768 free states and 65,536 occupied states across its Landings
+            before returning to the enclosing placement search. Regression 8.127
+            checks the free scan with either the sink or both endpoints held.
 
 ### 3.4.32. Displaced inputs and outputs
 
@@ -1443,7 +1489,7 @@ starts. Basic is called Generic routing in the implementation.
 #### 3.5.1.1. Shallow replacement search and reachability
 
             Try up to eight JUMPs from each retained origin before deepening the
-            replacement search under the same deadline. Use the physical JUMP spans
+            replacement search within its remaining state budget. Use the physical JUMP spans
             to skip origins that cannot reach the sink within that depth.
             For ordinary Fanouts, measure reverse reachability within the active
             retained origin's JUMP bounds. Origins with the same bounds can share
@@ -1460,11 +1506,11 @@ starts. Basic is called Generic routing in the implementation.
 
         A retained DST on a different Tile from the input may retry within seven
         Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
-        Both corridors share the replacement deadline.
+        Both corridors use the enclosing connection and stage timers.
         Before constructing a LOCAL or JOINT path to a bridged SRC, check
         whether a JUMP from it can continue within the remaining depth and leases.
-        Try another LOCAL or JOINT chain to the same SRC only when the failed
-        continuation entered that Crossbar again within its visit limit.
+        A rejected SRC consumes that departure for this scan. Continue with
+        the next eligible SRC in angle order.
 
 ### 3.5.3. Single-victim and paired Landing
 
@@ -1584,10 +1630,17 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.5.8. Retained origins and replacement depths
 
         Try retained origins, previously proved replacements and surviving sibling
-        branches with limits of two, four and eight JUMPs before the full STEP
-        search. Resume each origin at its first unsearched depth when the bounds
-        and projected leases are unchanged. All passes share the replacement
-        budget and deadline.
+        branches at STEP depth limits of two, six and twelve before the full
+        search. Each intermediate LOCAL or JOINT uses one level, as does each
+        JUMP. For a remote origin, add the minimum Landing depth under the
+        projected leases to the lower bound on the remaining JUMPs.
+
+        At depth twelve share the available states across the origins tried
+        at depth six. Otherwise an early origin can leave the remaining
+        branches untested, as in regression 8.131. Keep an interrupted depth
+        eligible for the full search. Resume at the next depth only after a
+        completed pass under the same bounds and leases. All passes share
+        the replacement state budget.
 
 ### 3.5.9. Arrival pruning and exact local repair
 
@@ -1605,7 +1658,7 @@ starts. Basic is called Generic routing in the implementation.
         inputs when they share the same physical input, driver and preceding route.
         A victim with a different input can also branch from the proved replacement
         when its retained route shares the earlier prefix from the same driver.
-        Before searching those branches, try up to two JUMPs from the victim's own
+        Before searching those branches, try depth two from the victim's own
         retained route. Resume at the next unsearched depth if a longer search is needed.
 
 ### 3.5.11. Publishing replacements and held endpoints
@@ -1633,6 +1686,13 @@ starts. Basic is called Generic routing in the implementation.
 ## 3.6. Fanout seed and branch management (test family 6)
 
     `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
+
+    Each non-Moving connection starts with 15 task levels. When a Fanout
+    attempt shortens the retained branch, the same task can continue from
+    its new end one level deeper. The first attempt counts as level one.
+    A new child connection starts with all 15 levels. Its return leaves the
+    enclosing count unchanged. STEP limits the path within each attempt.
+    The three-visit rule counts entries into one Tile on the active path.
 
     When a retained DST is already on the sink Crossbar, Fanouts can check
     for a free return before preemption. It does this when immediate Landing
@@ -1840,8 +1900,9 @@ starts. Basic is called Generic routing in the implementation.
 
             During Moving Trunks, a sink may also drive an unrouted input
             of its own source. If the original pair is within the direction
-            switch distance, first try sites within the configured overshoot
-            distance of that receiver on each axis. Measure at the packing
+            switch distance, first try sites within that same distance of
+            the receiver on each axis. JUMPs retain the full overshoot
+            allowance during this search. Measure at the packing
             Tile. Apply this preference to free departures, newly connected
             branches and paths after occupied Takeoffs. The first probes
             after occupied Takeoffs use up to 4,000 states from the existing
@@ -1849,10 +1910,9 @@ starts. Basic is called Generic routing in the implementation.
             no nearby site can complete the move.
 
             When retracing to a fixed sink, check the one-JUMP options at
-            every start first. Keep the usual distance order if the start
-            that reached the placement is among the first eight. Otherwise
-            searching up to and including that start at 4,000 states each
-            could cost more than 32,768 states. Try that start first.
+            every start first. Keep the usual distance order with up to
+            eight starts. With more starts, give the branch that found the
+            placement a 4,000-state search before probing the alternatives.
             Aim at the fixed sink, then try the preferred heading if it
             differs. Both searches must reach the same fixed input within
             the JUMP count of the placement trace. If neither succeeds,
@@ -1956,8 +2016,8 @@ starts. Basic is called Generic routing in the implementation.
         placement for the next Takeoff probe.
         In the second pass, try each incident connection at its placed endpoints
         before recursively moving its upstream driver or downstream sink.
-        Each pass has the ordinary search limits and both use the original
-        connection deadline. Finish all affected connections inside the active call.
+        Each pass has the ordinary search limits. Section 7 describes how a
+        first-pass timeout starts the second pass inside the active call.
 
 ### 3.8.5. Incomplete placements and failed Takeoffs
 
@@ -2042,8 +2102,7 @@ starts. Basic is called Generic routing in the implementation.
         JUMP requires both SRC and DST, allow 16,384 states for its first
         full-depth check. All attempts consume the same occupied allowance.
         Verify the replacement routes before transferring the JUMP.
-        Within the direction-switch distance, limit the backward trace to
-        eight JUMPs so that a nearby sink does not take a long detour.
+        Use STEP to deepen the backward trace within the direction-switch distance.
         After the move reconnects a sibling of the same physical output, this
         probe can still prove Landing replacements. Leave occupied Takeoff
         replacements to ordinary Fanout routing and Moving.
@@ -2108,7 +2167,7 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.8.14. Relocated-driver scan bounds
 
         When Moving destinations holds a sink whose input needs a relocated
-        driver, try up to eight JUMPs within seven Tiles of overshoot after
+        driver, use STEP within seven Tiles of overshoot after
         the initial free placement scan.
         Use up to 4,000 states from the same scan allowance.
         Limit candidate placements with those bounds and retrace the selected
@@ -2118,11 +2177,13 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.8.15. Initial and occupied driver placement passes
 
-        When Moving Trunks holds an input's sink and searches for a new position
-        for its distant driver with no requested hop limit, check one JUMP at a
-        time up to eight within the initial allowance. Each depth keeps the original
-        angle order so later departures can reach short placements before deepening.
-        A distant retry starts with up to eight JUMPs and 4,000 states.
+        When Moving Trunks holds a sink and searches for a new driver site,
+        try nearby depths before the first STEP toward the old position.
+        The ordinary backward scan starts with room for a JUMP and a turn.
+        A one-JUMP probe can still request just the direct route. The same
+        state allowance and deadline cover all depths within that scan.
+        The separate short Takeoff probe for an already placed driver
+        checks up to eight levels before the deeper fixed search.
         For occupied Landing with a movable driver, try up to two JUMPs and
         32 states at each eligible entry before the ordinary per-entry search.
         When rechecking a selected driver position, the same first pass checks
@@ -2135,6 +2196,23 @@ starts. Basic is called Generic routing in the implementation.
         probe found no path, enabling child moves cannot change that result
         at the restored placement. Repeat the probe only when it reached a
         placement whose incident connections needed a neighbor to move.
+
+        A relocated driver has to reconnect its existing output trees before
+        Moving can change any neighbors. Keep failed output checks only for
+        this call. After restoring the initial placement and routes, the pass
+        with child moves can reuse a failure at the same Tile with every
+        cluster member in the same slot. The trial still counts toward depth.
+        Retry interrupted checks and failures during incident routing.
+
+        When a retained fork still needs a path from the moved output,
+        `fastSearchCanReachStart()` checks the exact DST backward first.
+        It follows incoming JUMPs and uses `localSearch()` inside each Tile.
+        It sees the old trunk released and the retained branches reserved.
+        The check examines up to 50 nodes within the output's state budget.
+        If all incoming paths end before reaching any mapped output LOCAL,
+        skip the forward attempt for this fork. If the check reaches a LOCAL
+        of the driver, runs out of states or lacks complete reverse topology,
+        let the ordinary forward search choose the path.
 
         For a remote input with a held sink, Moving Trunks and Moving
         Fanouts can both try the current driver before relocating it.
@@ -2162,14 +2240,16 @@ starts. Basic is called Generic routing in the implementation.
         inside the same wider corridor. Use at most half the wider pass's
         allowance on this first scan and give the rest to the full reverse scan.
 
-### 3.8.18. Landing fragment and Tile-hop bounds
+### 3.8.18. Shared STEP depth for Landing and Takeoff
 
-        Count the Landing fragments before tracing JUMPs, and give the Takeoff
-        only the remaining depth. Inspect the other Landing entries at that
-        depth before increasing it. Keep the per-ingress JUMP ceiling and share
+        Subtract each intermediate Landing LOCAL or JOINT from the current
+        depth before tracing JUMPs. The Takeoff can use whatever depth remains.
+        Inspect the other Landing entries before increasing the depth. Share
         one fixed-search root time and work allowance across the STEP passes.
-        Reuse the minimum Landing length to a DST and the minimum Tile hops
-        from the driver to skip branches that cannot fit. The Tile-distance search
+        For an external Landing, combine the minimum number of JUMPs from
+        the fixed driver with the minimum local depth to each mapped input.
+        Skip impossible depths. Once this bound is known, advance by one
+        level at a time so a longer Takeoff cannot hide a shorter one. The Tile-distance search
         reads the ordered neighbor lists built from resolved JUMPs and LOCAL links
         during topology loading. External Landing paths that enter the same DST
         share its JUMP work within a STEP.
@@ -2214,7 +2294,7 @@ starts. Basic is called Generic routing in the implementation.
             For an input of a held Moving destinations cell, also check the mapped
             driver when a narrow occupied Landing trace excludes a wider JUMP or
             reaches 2,000 states before finding a Takeoff. Use the seven-Tile corridor
-            and at most eight JUMPs from the same occupied scan allowance before
+            and STEP with the same occupied scan allowance before
             deepening the driver placement search.
             Typed Landing and physical JUMPs use the same remaining scan work, so
             the last entry can spend only the work that remains after earlier entries.
@@ -2466,9 +2546,30 @@ starts. Basic is called Generic routing in the implementation.
         Each recursive Tile call tries its direct JUMPs before searching internal
         LOCAL or JOINT routes. Both groups use angle order. On the internal fallback,
         the call computes `STEP = max(1, ceil(1.5 × square_distance))` using its
-        own Tile and the destination. It tries bridged paths within STEP physical
-        hops. A branch cut off by that bound can be tried again under 2 × STEP,
-        3 × STEP, and up to 10 × STEP, within the enclosing hop limit.
+        own Tile and the destination. Each JUMP and each intermediate JOINT or
+        LOCAL consumes one level of the same depth. Direct Takeoff and Landing
+        at the mapped pins add no intermediate nodes. Compact wires count the
+        same as the corresponding sequence of individual arcs.
+
+        A one-JUMP probe can therefore finish through a direct DST to LOCAL.
+        If reaching the pin requires two JOINTs, the route needs depth three.
+        The same rule applies in reverse from the input to the driver.
+        A branch cut off by that bound can be tried again under 2 × STEP,
+        3 × STEP, and up to 10 × STEP, within the enclosing depth limit.
+
+        For a mapped pin, localSearch checks every reachable node at one
+        depth before descending to the next. A longer path cannot claim a
+        shared node before a shorter one. Placement and fixed retrace both
+        charge the intermediate nodes on the selected path. A search wholly
+        within a Crossbar has STEP one. Each recursive layer checks the paths
+        at that depth before opening the next one. See test 3.24.
+
+        The STEP depth is the route length limit. Stored fragment counts
+        are diagnostics because one compact fragment can encode two JOINTs
+        and a JUMP. A retrace that must improve a route uses a smaller depth
+        limit before searching. Replacement proofs during preemption follow
+        the same rule for transit nodes, Takeoff and Landing. Angle order
+        and the existing direct JUMP priority apply within a pass.
 
 ### 3.10.3. Direction-specific depth passes
 
@@ -2478,7 +2579,7 @@ starts. Basic is called Generic routing in the implementation.
         only when a branch reached the current depth limit. The same schedule applies
         to Takeoff and Landing after a direction switch. All passes share the root
         timer and state allowance. A backward root charges each forward Takeoff join
-        against that allowance. The Takeoff can use only the JUMPs left after counting
+        against that allowance. The Takeoff can use only the depth left after counting
         the backward suffix in the current STEP. An exact Forward join requests a
         deeper backward STEP when it reaches that remaining hop limit. A held remote
         Fanout reserves wider Takeoff work for a later JUMP that needs the wider corridor.
@@ -2490,17 +2591,27 @@ starts. Basic is called Generic routing in the implementation.
         all joins against the same backward allowance so that later arrivals
         remain eligible. Endpoint checks and the active Tile visit limit still apply.
 
-#### 3.10.4.1. Exact Takeoffs and reverse distance guides
+#### 3.10.4.1. Exact Takeoffs
 
             Check short routes first for exact Takeoffs, including a Landing DST on
             the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
             the exact DST. Leave other arrivals eligible when the search deepens.
-            If the short attempt fails,
-            the reverse distance guide rules out arrivals that cannot reach the exact
-            DST within the remaining JUMPs. This applies when a wider held route
-            switches direction before the held sink. Stop measuring when the reverse
-            guide reaches the mapped output. The forward trace uses the completed
-            distance layers to check the path within the same allowance.
+
+            For a longer Takeoff, minDistance() estimates the fewest remaining
+            JUMPs from the Tile coordinates. Divide each axis distance by the
+            largest JUMP span on that axis and round up. Use the larger answer
+            because a diagonal JUMP can advance on both axes. The device records
+            these spans when it builds the reverse topology. The calculation
+            reads no clock and visits no routing nodes. If the target DST has
+            just one incoming JUMP, estimate the distance to its SRC Tile
+            and count the final JUMP separately.
+
+            Skip a departure if its minimum exceeds the depth left in this STEP.
+            Within one fixed Takeoff, remember failed continuations by Tile and
+            DST. Reuse a failure only at depths already covered, unless the
+            search exhausted all continuations. A refusal by the caller, an
+            earlier path lease or an interrupted search cannot prove failure
+            for a different path.
 
 ### 3.10.5. Using work left after a wider pass
 
@@ -2512,6 +2623,20 @@ starts. Basic is called Generic routing in the implementation.
         unconnected first arrivals before their occupied leases are evaluated.
 
 ### 3.10.6. Local and compact endpoint searches
+
+        For each Crossbar transit pass, try direct exits first. For the remaining
+        exits, localSearch() visits each available LOCAL and JOINT at most once.
+        It expands one layer per recursive call and records the first path to
+        each exit. A layer with no new nodes ends the recursion. Cycles and
+        converging chains cannot multiply the number of node visits.
+
+        fastSearch() selects exits in angle order. The scan removes a choice
+        before invoking the callback. Each SRC in forward transit and each DST
+        in reverse transit can reach that callback once per pass. The bound
+        applies separately to each Crossbar scan. A deeper STEP can start a
+        new scan after a depth cutoff. A fresh search reads the current leases.
+        When a chain reaches a possible exit, check eligibility before signaling
+        that the path to that exit would need another STEP.
 
         `localSearch()` follows directed arcs inside a Crossbar without filtering
         them by angle. Takeoff starts at the output LOCAL and follows successors
@@ -2526,8 +2651,10 @@ starts. Basic is called Generic routing in the implementation.
         A reachability check can visit each node once while occupancy stays fixed.
         When assigning several inputs together, the search marks nodes on the
         current path and clears those marks on return. If one input blocks another,
-        it can try a different path to the same DST. Test 3.2 checks this case
-        and two distinct Takeoff paths to the same SRC.
+        it can try a different JOINT assignment to the same DST. Only the
+        placement check with remaining sibling inputs enables this behavior.
+        Test 3.2 also checks that ordinary searches offer a rejected SRC or
+        DST once when two internal paths reach it.
 
 ### 3.10.7. Shared fanout branch selection
 
@@ -2579,7 +2706,7 @@ starts. Basic is called Generic routing in the implementation.
         only the new arcs and input pin. If a lease fails, the sibling keeps its route.
 
         When several fanout branches compete for search time,
-        `canReachFanoutStart()` walks backward from the mapped sink pins to
+        `fastSearchCanReachStart()` walks backward from the mapped sink pins to
         check whether any branch can reach them through free nodes. It shares
         the predecessor traversal with the occupied Takeoff check. Only an
         exhaustive result can rule out every free connection. Hitting a limit
@@ -2639,27 +2766,60 @@ Forward and backward transit, endpoint joins and replacement proofs sample
 the clock every 64 node probes. This includes the proof that reconnects
 a retained tail. Moving checks the same interval when scanning a route
 prefix or probing driver and sink candidates, including the wider search
-for held endpoints. Every probe still checks cancellation flags. Other Crossbar scans,
-Takeoff distance measurements and Moving route snapshots sample every
-16 probes. State limits, stack
-bounds and leases still apply on every probe.
+for held endpoints. Every probe still checks cancellation flags. Other
+Crossbar scans and Moving route snapshots sample every 16 probes.
+An exact Takeoff has no sink to probe on transit Tiles. It checks its
+target DST directly and uses the normal expansion and node timers.
+The coordinate estimate itself never reads the clock. State limits,
+stack bounds and leases still apply on every probe.
 
 ## 6.1. Deadlines and nested search timers
 
-    Search roots check their
-    deadline before returning and preemption checks again before publishing
-    any replacements. The caller
-    suspends its timer while a nested search or placement probe is active.
+    Search roots check their deadline before returning. Preemption has no
+    separate timer. It checks for cancellation during replacement proofs
+    and before publishing them. The connection and stage deadlines, stack
+    checks and replacement state budget still apply.
+    The caller suspends its search timer while a nested search or placement probe is active.
     This includes the packing eligibility check at a reached or marked anchor.
+    When a moved cell's input reaches a DST, its localSearch timer pauses
+    while Moving assigns the remaining inputs and proves any transit
+    replacements. Those searches keep their own timers. The connection
+    deadline and the shared input state budget remain active.
     When retracing a fixed driver with known output Tiles, skip placement
     probes outside those Tiles. Other Tiles can still carry transit JUMPs.
 
 # 7. Connection deadline
 
-The outer routing request also has twenty seconds of elapsed time for the entire
-connection. Nested searches, placement attempts, and routing displaced
-connections all consume that time. Expiration immediately raises a hard
-routing failure and records the active net and its enclosing request.
+The outer routing request starts a connection timer of twenty seconds by default.
+Set `SCALEPNR_ROUTE_CONNECTION_TIMEOUT` before startup to select a positive
+whole number of seconds. Empty, zero and invalid values keep the default.
+Each new fastSearch() or localSearch() root first checks the current
+connection deadline. If it is still live, the root gives the connection
+the full configured interval from this point. This includes nested roots
+in Moving and preemption. Returning to the caller keeps the latest deadline.
+Recursive expansions and STEP retries using the same search budget leave
+it unchanged. A connection with many roots can exceed the configured
+interval in total. The stage deadline stays fixed.
+
+Individual search roots still have one second each. The parent search
+timer pauses during nested work.
+Hard timeouts record the active net and its enclosing request.
+
+`TIMEOUT_CONTROL_IGNORE_IN_FIRST_MOVING_ATTEMPT=1` is the default for both
+driver and sink Moving. While neighboring cells are held, a one-second
+search timeout ends the pass immediately. Moving records
+`MOVING_FIRST_ATTEMPT_TIMEOUT`, restores the original placement and routing,
+then starts one pass with child moves enabled and all 15 trials available.
+This stays in the same call.
+
+The outer move gets the full configured time when it switches to child moves.
+This applies when held placement fails normally or hits a search or connection
+timeout. An expired connection starts that deadline as it unwinds. The restart
+cannot grant it twice. Nested moves share the same connection timer.
+The second pass enforces hard timeouts. Stage deadlines
+and watchdog cancellation remain in force throughout. Set the environment
+variable to `0` to make first-pass timeouts hard failures too.
+
 Moving checks the deadline while reading affected bindings and between
 releasing routes, placing the driver and tracing from the new placement.
 
@@ -2753,9 +2913,10 @@ for future searches.
 
 ## 12.2. Connection and stage limits
 
-    The outer ordinary connection has twenty seconds of wall time. Its placed search,
-    Moving fallback, nested routing, and replacement proofs all use that same
-    deadline. On expiration, routing reports both the outer connection and the
+    The ordinary connection, Moving fallback, nested routing and replacement
+    proofs share one connection timer. Each search root renews it as described
+    in section 7.
+    On a hard timeout, routing reports both the outer connection and the
     connection active at the cutoff, then terminates the request.
 
     A terminal failure in any stage stops dispatch. A cancellation returns to the
@@ -2838,8 +2999,9 @@ for future searches.
     Elapsed microseconds and Moving destination states include nested work.
     A deep search for a new site allows 32,768 states per starting point.
     The fixed retrace gives each alternative 32,768 divided by the number
-    of starting points, with a minimum of 4,000 states. Unused states do
-    not carry over. Every start keeps its own timer and state counter.
+    of starting points, with a minimum of 200 states. Each starting point
+    has an independent timer and state counter. The branch that found the
+    placement also gets the initial search described in section 3.7.8.1.
     MOVING_INPUT_CHECK records input checks taking at least one millisecond
     or exhausting their allowance. It includes the slot, Takeoff, states
     tested, elapsed microseconds and remote blockers retained for reuse.
@@ -3010,7 +3172,7 @@ for future searches.
     before admitting those sink sites in the pass with child moves enabled.
     When child moves are enabled, revisit the sites reached with free
     inputs before considering additional transit cuts. Keep only their
-    placement keys in the enclosing call. Both passes share its deadline.
+    placement keys in the enclosing call. Section 7 defines the shared deadline.
 
     After installing the placement and its triggering route, finish local
     Const inputs and select compatible Landing paths from the live Crossbar
@@ -3052,17 +3214,29 @@ for future searches.
     ordinary time, depth, state and visit limits.
 
     When a movable sink needs an occupied Takeoff with one displaced route,
-    Moving checks whether the next JUMP already prevents a replacement.
-    All next JUMPs in this Takeoff trace share 4,000 preliminary search states.
+    check the common departure once if it belongs to the other driver's Tile.
+    Failure there rejects the Takeoff before exploring any continuations.
+    For a transit owner, check whether the next JUMP prevents replacement.
+    These checks share 4,000 preliminary search states.
     After those states run out, Moving can still trace a path to a sink.
     A complete candidate must prove every affected replacement before the
     router can change the occupied routes.
 
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
-        When fixed Takeoff fails after a JUMP, it skips other chains to the same
-        SRC if that attempt never returned to the departure Crossbar. In that case
-        changing the chain cannot affect the rest of the route.
+        For compact Takeoffs, `fastSearch()` orders SRCs by angle and resolves
+        their JUMP targets. `localSearch()` chooses the Crossbar path to each
+        SRC, preferring free JOINTs and excluding reserved JOINTs.
+        Moving and Fanouts check placement, leases and replacement routes
+        in callbacks. Skipping an ineligible target leaves its JOINTs available.
+
+        A selected departure can lead to several continuations. One may
+        block the displaced route while another leaves its bypass free.
+        Explore these within the same callback. If the callback rejects
+        the departure after trying replacements, consume the SRC and
+        exclude its occupied JOINTs for the rest of this call.
+        Another SRC can still use a different path. A fresh search starts
+        with the current leases and reservations.
 
         **Finish each connection within its active request.**
         If the placed Basic search exhausts, try Moving Trunks from the same call.
@@ -3106,7 +3280,7 @@ for future searches.
 
 ### 14.11.2. Stop dispatch on terminal failure
 
-        A deadline, watchdog cancellation, or exhausted Moving search terminates
+        A hard timeout, stage deadline, watchdog cancellation or exhausted Moving search terminates
         dispatch. Rejected placements can be retried within the active request.
         Unfinished work stays with its owning call until that call completes or fails.
 

@@ -167,7 +167,7 @@ void source_input_branch_preemption_regression(int mode) {
   router.moving_stage=router.moving_trunks_stage=!control_only;
   router.complete_routes_only=router.preserve_routes=true;
   router.route_preemption_enabled=true;
-  router.iteration_limit=router.route_suffix_depth_limit=router.route_recursion_budget=200;
+  router.iteration_limit=router.route_suffix_depth_limit=200;
   if(control_only) {
     auto* probe=f.cell("branch_control_probe_79","FDRE",{{"CE",false}},{1,0});
     auto& input=SourceInputFixture::port(*probe,"CE");
@@ -175,7 +175,7 @@ void source_input_branch_preemption_regression(int mode) {
     input.set(&rtl::Conn::fromBase(SourceInputFixture::port(*f.control,"O")));
     pnr::RouteDesign::RouteTask task{f.control,probe,f.enable,"O","CE","branch_control_reference"};
     task.fanout=true;
-    require(router.routeTaskOrFail(task,"CE branch reference",200),
+    require(router.routeTaskOrFail(task,"CE branch reference"),
         "ordinary CE branching cannot use the transit-preemptible reference");
   } else {
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","branch_register_output_83"};

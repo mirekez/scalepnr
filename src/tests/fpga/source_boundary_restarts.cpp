@@ -140,7 +140,6 @@ struct RestartFixture {
         auto& router = f.tech.route;
         router.moving_stage = router.moving_trunks_stage = true;
         router.complete_routes_only = router.preserve_routes = true;
-        router.route_recursion_budget = 100;
         router.route_preemption_enabled = true;
 
         router.iteration_limit = router.route_suffix_depth_limit = 200;

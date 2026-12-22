@@ -30,7 +30,7 @@ void case36()
     {
         size_t allowance = 2000;
         return pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {}, target, pins,
-                                  1, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, &index,
+                                  4, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, &index,
                                   false, false, &allowance);
     };
     // Check full Landing from the physical anchor using the same one-hop allowance.

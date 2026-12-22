@@ -32,7 +32,7 @@ void case510()
     router.route_preemption_enabled = true;
     router.route_progress_stage = pnr::route_detail::BASIC_STAGE_INDEX;
     const auto before = work(Engine::preemption_replacement);
-    require(router.routeTaskOrFail(requester, "Basic routing", 80, false, false, true),
+    require(router.routeTaskOrFail(requester, "Basic routing", false, false, true),
             "Basic and Moving failed to complete the connection");
     const auto expanded = work(Engine::preemption_replacement) - before;
     constexpr size_t allowance = 2 * pnr::route_detail::full_search_states_per_hop;

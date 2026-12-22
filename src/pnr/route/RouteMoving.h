@@ -1600,7 +1600,7 @@ size_t preserveExternalPreemptionTasks(std::vector<Task> &tasks,
 namespace pnr::route_detail
 {
 
-// Limit successive placement trials on a trace, including the depth inherited from its caller.
+// Limit placement trials per driver or sink search. Every child starts at depth zero.
 inline thread_local size_t moving_depth_limit = 15;
 
 // Build distinct placement orders for the members of a Moving cluster.

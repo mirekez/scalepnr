@@ -27,19 +27,26 @@ void case8165()
     // Called by case8165() before the trigger can change any placements.
     require(sibling != checkpoint.insts.end() && (*sibling)->coord == Coord{33, 98}, "missing the other sink 31350");
     const auto slot = (*sibling)->pos;
+    const auto sink = std::pair{trigger.to->tile.peer, trigger.to->pos};
 
     const UnstartedInputs unstarted(router, *trigger.from, router.fanout_route_todo);
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     std::string reason;
-    const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason);
+    // An enclosing move holds the receiving cell. The independent request
+    // can instead move the sink while preserving the original driver inputs.
+    pnr::RouteDesign::MovingConnectionFailure input_failure;
+    const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr,
+                                                        nullptr, &input_failure);
     require(outer.finish(connected) && !router.routeStageSearchCancelled() && router.routeTaskIsComplete(trigger),
             "Moving failed to finish 31372/I1. " + reason);
+    const bool moved_sink = sink != std::pair{trigger.to->tile.peer, trigger.to->pos};
+    require(!moved_sink, "Moving displaced the held sink");
     const auto inputs = router.movingInputTasks(*trigger.from, trigger.net);
     require(inputs.size() == 6, "expected six inputs on 31356");
     for (const auto &input : inputs)
         require(router.routeTaskIsComplete(input) ||
-                    (input.to_port != "I4" && unstarted.unchanged(input)),
+                    ((input.to_port != "I4") && unstarted.unchanged(input)),
                 "lost or unfinished input on 31356/" + input.to_port);
     require((*sibling)->coord == Coord{33, 98} && (*sibling)->pos == slot, "Moving displaced 31350");
     const auto branches = router.movingInputTasks(**sibling);

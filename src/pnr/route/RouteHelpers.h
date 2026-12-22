@@ -418,22 +418,6 @@ inline bool failedBasicRootNeedsBackstep(bool fanout_stage, bool moving_stage,
     return !fanout_stage && !moving_stage && root_blocked;
 }
 
-// Pass one reserves one takeoff.
-// Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch(), with calls in routing_test.cpp.
-//
-// Later passes retain a bounded retry budget; the caller stops the current turn after its first successful
-// Generic suffix.
-inline int routeTaskAttemptBudget(bool generic_stage, bool takeoff_sweep,
-                                  int configured_budget)
-{
-    if (generic_stage)
-    {
-        return takeoff_sweep ? 1 : std::max(1, configured_budget);
-    }
-
-    return std::max(1, configured_budget);
-}
-
 // Only the initial takeoff reservation is one hop; all continuation passes retain the normal bounded five-hop incremental search.
 // Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
 inline int routeSuffixDepthForPass(bool generic_stage, int stage_pass,
