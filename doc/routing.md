@@ -373,7 +373,8 @@ starts. Basic is called Generic routing in the implementation.
         where the replacement trunk must connect. Other trunks on the same
         output can first try to join a branch already reached by the new driver.
         For a direct connection, search forward from the new driver's output
-        LOCALs to the fork with up to a quarter of the remaining states.
+        LOCALs to the fork with up to a quarter of the remaining states,
+        capped at the initial placement search budget (4,000 states).
         If the forward search reaches a state or depth limit, try backward
         from the fork with the remaining states. Both directions see the
         same occupied nodes, released trunk and retained branches.
@@ -382,7 +383,11 @@ starts. Basic is called Generic routing in the implementation.
         When the fork is unreachable, try the next JUMP on each surviving
         branch. Reconnect the largest remaining subtree first so that smaller
         branches can join its retained JUMPs. Keep every proved trunk in place.
-        A cutoff alone does not justify splitting the tree. A moved output
+        If the last DST of a private branch is unreachable, keep a sibling
+        tree of the same output and route the private sink through a new
+        Landing during this move. If no tree survives or the sink cannot
+        reconnect, roll back the move. A cutoff alone does not justify
+        splitting the tree or releasing a private branch. A moved output
         shares 131,072 states across all of its forks for that placement.
         Prove all replacements before publishing any of them. If a proof
         fails, reject the attempted placement and keep the old tree intact.

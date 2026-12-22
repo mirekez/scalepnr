@@ -6342,8 +6342,27 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             head.keep_from = next + 1;
             return true;
         }
-        if (branches.size() < 2)
-            return false;
+        if (branches.size() == 1)
+        {
+            // The last DST of a private branch is unreachable. Let the enclosing
+            // move route that input through a different Landing, but never drop
+            // the last remaining tree of the output.
+            const auto &binding = head.ref.net->routes[head.ref.binding_index];
+            const auto same_output = [&](const Trunk &other)
+            {
+                if (&other == &trunks[index])
+                    return false;
+                const auto &ref = other.branches.front().ref;
+                const auto &root = ref.net->routes[ref.binding_index];
+                return samePhysicalSource(binding.from, binding.from_port, root.from, root.from_port);
+            };
+            // Identify a surviving tree belonging to this output, including its aliases.
+            // Called by advance_anchor() after exhausting a private branch.
+            if (std::ranges::none_of(trunks, same_output))
+                return false;
+            trunks.erase(trunks.begin() + index);
+            return true;
+        }
         std::vector<Trunk> parts;
         std::vector<std::pair<size_t, size_t>> location(branches.size());
         size_t released = 0;
@@ -6585,7 +6604,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                                              possible, allowance - left);
                 if (possible)
                 {
-                    const size_t forward_share = work / 4;
+                    const size_t forward_share = std::min(work / 4, initial_moving_placement_states);
                     size_t forward_work = forward_share;
                     const BackwardTakeoffCancel cancel = stop;
                     for (const auto &[tile, pins] : takeoffs)

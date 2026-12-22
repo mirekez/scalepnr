@@ -385,6 +385,7 @@ void case8184();
 void case8185();
 void case8186();
 void case8187();
+void case8188();
 void case8100();
 void case91();
 void case92();
@@ -788,6 +789,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.185_moving_relocates_preempted_endpoint", case8185},
         Test{"8.186_moving_keeps_driver_after_replacing_three_branches", case8186, Bounds::twelve},
         Test{"8.187_moving_continues_driver_search_after_trunk_retrace", case8187},
+        Test{"8.188_moving_reroutes_private_leaf_after_fork_split", case8188},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
