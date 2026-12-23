@@ -6153,7 +6153,10 @@ enum class PreemptedEndpoint { none, driver, sink };
 static PreemptedEndpoint preemptedEndpoint(RouteDesign &router, const NetRouteRef &owner,
                                            std::span<const RouteCutNode> cuts)
 {
-    if (!router.canCutRoutes() || !owner.net || owner.net->distributed_source ||
+    // A child move inherits this allowance. With no states left it cannot
+    // prove a replacement for any route displaced by its own placement.
+    if (route_detail::RouteReplacementBudget::exhausted() ||
+        !router.canCutRoutes() || !owner.net || owner.net->distributed_source ||
         !owner.net->routeCanBePreempted() || owner.binding_index >= owner.net->routes.size())
         return PreemptedEndpoint::none;
     auto &binding = owner.net->routes[owner.binding_index];
@@ -6184,8 +6187,8 @@ static PreemptedEndpoint preemptedEndpoint(RouteDesign &router, const NetRouteRe
     }
     return PreemptedEndpoint::none;
 }
-// Identify the displaced input or output while protecting every enclosing placement.
-// Called by preemptTakeoff(), preemptLandingTerminal() and movePreemptedEndpoints().
+// Identify a movable endpoint while respecting replacement work and enclosing placements.
+// Called by preemptTakeoff(), preemptLandingTerminal(), movePreemptedEndpoints() and canExtendPreemptingTakeoff().
 // A paired JUMP spans two Tiles and nested requests can hold different cells.
 
 static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRouteRef> &victims,

@@ -2,6 +2,7 @@
 #include "MovingLimits.h"
 #include "MovingRollback.h"
 #include "RouteHelpers.h"
+#include "RouteReplacementBudget.h"
 
 namespace routing_engines
 {
@@ -87,6 +88,17 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     require(pnr::commitPreparedRouteWithPreemption(path, releases), "the preview did not free the whole path");
     expectPath(mesh.route(owner), original);
     require(source.coord == start && load.coord == end, "preview moved an owner");
+    if (reachable)
+    {
+        using pnr::route_detail::RouteReplacementBudget;
+        const RouteReplacementBudget budget(1);
+        size_t unscoped = 0;
+        RouteReplacementBudget::workLeft(unscoped) = 0;
+        require(!preempt(nullptr), "exhausted replacement search started a recursive endpoint move");
+        require(source.coord == start && load.coord == end, "exhaustion moved an owner");
+        expectPath(mesh.route(owner), original);
+        mesh.audit();
+    }
     require(preempt(nullptr) == reachable, "unexpected endpoint replacement result");
     if (reachable)
     {
