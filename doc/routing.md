@@ -1358,10 +1358,12 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.26. First-anchor and nearby Takeoff proofs
 
-        During open placement and the fixed retrace, each first anchor can spend
-        one hop's search allowance before the trace tries another exit from the same
-        branch point or driver. Increase the pass depth only when an anchor reaches
-        the depth limit with search states remaining.
+        Shallow placement and retrace probes bound the work at each first anchor
+        before trying another exit from the same branch point or driver.
+        The deep placement search and the deep packed-sink retrace each use one
+        allowance per trace root, shared across its first JUMPs and STEP passes.
+        Increase the pass depth when an eligible branch reaches the depth limit
+        with search states remaining.
         For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
         two more physical JUMPs from an arrival six to ten Tiles from the sink.
         The first JUMP can exceed the usual five-Tile margin for this short proof.

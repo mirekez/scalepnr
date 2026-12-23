@@ -9471,12 +9471,12 @@ bool RouteDesign::sinkMoving(
                     nearby = std::move(bounded);
                 }
 
-                // Each alternative starts a fresh search with the same allowance.
-                auto deeper = run(hop_limit, aim, deep_limit);
+                // The deep placement scan and retrace share the root allowance across first JUMPs.
+                auto deeper = run(hop_limit, aim, deep_limit, 0);
                 // The original heading can reorder exits within the placed sink's bounds.
                 if (fixed_sink && !deeper.success && !deeper.cancelled && search_origin.first != aim)
                 {
-                    auto alternate = run(hop_limit, search_origin.first, deep_limit);
+                    auto alternate = run(hop_limit, search_origin.first, deep_limit, 0);
                     count_work(alternate, deeper);
                     deeper = std::move(alternate);
                 }
