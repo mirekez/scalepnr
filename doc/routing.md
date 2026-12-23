@@ -872,6 +872,9 @@ starts. Basic is called Generic routing in the implementation.
         Backward typed Landing can also follow a marked JOINT in the sink
         Crossbar when it is reachable from a free physical DST through available
         nodes. The trace preserves the mark and checks the exact incoming JUMP.
+        Occupied Landing also checks the exact DST-to-LOCAL path against live
+        leases and packing reservations. A learned JOINT mark leaves that path
+        eligible when every required cut has a proved replacement.
 
 ### 3.3.8. Typed Landing active paths
 

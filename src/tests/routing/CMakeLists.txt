@@ -384,6 +384,7 @@ set(routing_engine_cases
     8.190_moving_keeps_remote_driver_with_routed_input
     8.191_moving_reuses_failed_sink_output_proof
     8.192_moving_prefers_sites_with_connected_inputs
+    8.193_moving_checks_marked_joint_at_occupied_landing
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

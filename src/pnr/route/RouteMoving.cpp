@@ -12751,8 +12751,9 @@ static bool visitTrunkLanding(
     absl::FunctionRef<bool(int)> eligible_arrival = [](int) { return true; })
 {
     const NodeMask incoming = incomingDstMaskForRouteTile(target);
-    const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port) |
-                              target.cb.joint_dst_deadend.nodes;
+    // An exact Landing through an occupied DST can use a formerly blocked
+    // JOINT. Check the current packing reservations and prove the replacement.
+    const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
     const auto stopped = [&] { return !work || cancelled() || router.routeStageSearchCancelled(); };
     // Stop the local walk when the enclosing occupied scan has no work left.
     // Called by visitTrunkLanding() and localSearch().
@@ -12864,6 +12865,7 @@ static bool visitTrunkLanding(
                 .target = target.coord, .radius = 0, .incoming = nullptr, .enter = enter,
                 .available = available, .exhausted = [](const LocalNodePath &) {},
                 .count_root = false, .stopped = stopped, .root_reserved_joints = &reserved,
+                .check_joint_deadends = false,
                 .dst_callback_runs_nested_search = true, .depth = &depth};
             return localSearch(search, {{&target, CB_NODE_LOCAL, pin}, nullptr});
         });
@@ -12875,8 +12877,8 @@ static bool visitTrunkLanding(
     }
     return false;
 }
-// Find preemptible paths into held inputs, preserving all LOCAL and JOINT edges.
-// Called by RouteDesign::driverMoving() for driver placement and fixed retracing.
+// Prove an exact occupied Landing and its eligible cuts without clearing learned JOINT marks.
+// Called by search_trunk() in driverMoving() for placed, paired and relocated Landing attempts.
 
 static PlacementLandingNodes trunkRouteNodesOnTile(std::span<const Wire> route, Coord tile)
 {

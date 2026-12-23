@@ -7488,8 +7488,7 @@ static bool validLandingEdges(const Tile &tile, int pin, const LandingTerminalPa
         if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.from != tile.coord || edge.to != tile.coord ||
             edge.from_node_type != type || edge.from_node != node || !numericRouteEdgeExists(edge))
             return false;
-        if (type == fpga::CB_NODE_JOINT &&
-            (reserved.testBit(node) || tile.cb.joint_dst_deadend.nodes.testBit(node)))
+        if (type == fpga::CB_NODE_JOINT && reserved.testBit(node))
             return false;
         if (type == fpga::CB_NODE_LOCAL &&
             (node == pin || tile.isPinNodeLeased(node) || tile.input_local_reservations.contains(node)))
@@ -7501,7 +7500,7 @@ static bool validLandingEdges(const Tile &tile, int pin, const LandingTerminalPa
     }
     return type == fpga::CB_NODE_LOCAL && node == pin;
 }
-// Recheck the exact localSearch path against current reservations before cutting an owner.
+// Recheck the exact Landing edges and current reservations before cutting an owner.
 // Called by RouteDesign::preemptLandingTerminal() for a typed Landing.
 // Ordered arcs must be contiguous and valid even when two paths use the same node masks.
 
