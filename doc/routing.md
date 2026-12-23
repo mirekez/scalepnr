@@ -1154,7 +1154,10 @@ starts. Basic is called Generic routing in the implementation.
         coordinates. If a later edit needs the full net, add the remaining
         paths without overwriting the ones saved before the first trial.
 
-        Generated source passthroughs can survive a rejected placement. A
+        Generated source passthroughs can survive a rejected placement.
+        Save the previous source lookup in each enclosing move before changing
+        it. On rollback, restore that lookup along with the bindings and remove
+        entries first created during the rejected move. A
         restored binding can therefore name the original output while the
         next task names a passthrough. When replacing that output, use
         `rtl::sameRouteSource()` for both unrouting and retargeting. Keep the
@@ -3256,9 +3259,12 @@ for future searches.
     ordinary time, depth, state and visit limits.
 
     When a movable sink needs an occupied Takeoff with one displaced route,
-    check the common departure once if it belongs to the other driver's Tile.
-    Failure there rejects the Takeoff before exploring any continuations.
+    check the common departure once if it belongs to the other driver’s Tile.
     For a transit owner, check whether the next JUMP prevents replacement.
+    Try replacement with the endpoints fixed. If that fails and an endpoint
+    can move, keep tracing the requester. Wait until it reaches a candidate
+    sink before recursively relocating the owner. A partial route can end
+    without reaching any placement, even when the owner could move.
     These checks share 4,000 preliminary search states.
     After those states run out, Moving can still trace a path to a sink.
     A complete candidate must prove every affected replacement before the
