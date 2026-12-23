@@ -2947,6 +2947,7 @@ void moving_destination_commits_forward_landing(
             if (replay_bound)
             {
                 // The live search visits both candidates even when the replay limits its frames.
+                // The one-hop pass skips the unpackable root. The full trace probes both Tiles.
                 require(index.find("normal_candidates=2\n") != std::string::npos &&
                             index.find("replayed_candidates=" +
                                        std::to_string(replay_bound)) !=
@@ -2972,10 +2973,11 @@ void moving_destination_commits_forward_landing(
 
             else
             {
+                // The one-hop pass skips the unpackable root. The full trace probes both Tiles.
                 require(index.find("normal_candidates=2\n") != std::string::npos &&
                             index.find("replayed_candidates=2\n") != std::string::npos &&
-                            (!support_blocked || index.find("normal_candidate_probes=4\n") !=
-                                                     std::string::npos) &&
+                            (!support_blocked || (index.contains("normal_reached=4\n") &&
+                                                  index.contains("normal_candidate_probes=3\n"))) &&
                             index.find("completed=1\n") != std::string::npos &&
                             index.find("truncated=0\n") != std::string::npos,
                         "replay did not visit every failed candidate exactly "
@@ -3282,7 +3284,7 @@ void moving_destination_commits_forward_landing(
     }
 
 }
-// Check that a blocked Reset leaves the trigger at the leased sibling DST.
+// Check forward Landing, recursive Reset rollback and distinct candidate reports against live probe counts.
 // Called by the Moving destination and Landing regressions.
 
 
