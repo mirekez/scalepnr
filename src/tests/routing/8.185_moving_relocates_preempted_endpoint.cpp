@@ -3,6 +3,8 @@
 #include "MovingRollback.h"
 #include "RouteHelpers.h"
 #include "RouteReplacementBudget.h"
+#include "RouteTaskObserver.h"
+#include "on_return.h"
 
 namespace routing_engines
 {
@@ -99,7 +101,28 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
         expectPath(mesh.route(owner), original);
         mesh.audit();
     }
+    using namespace pnr::route_detail;
+    bool observed_child = false;
+    const auto observe = [&](const Task &task, std::string_view, bool entering)
+    {
+        if (!entering || task.net != &net || observed_child)
+            return;
+        observed_child = true;
+        const RouteReplacementBudget child(17);
+        size_t unused = 0;
+        require(RouteReplacementBudget::workLeft(unused) == 17,
+                "child relocation inherited the requester's replacement allowance");
+    };
+    // Check the first child search before it starts its own replacement proofs.
+    // Called by RouteTaskObserver during preemption of the owner.
+    const RouteTaskObserver::Callback callback = observe;
+    const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
+    const RouteReplacementBudget parent(1);
     require(preempt(nullptr) == reachable, "unexpected endpoint replacement result");
+    size_t unused = 2;
+    require(observed_child && RouteReplacementBudget::workLeft(unused) <= 1,
+            "the endpoint move did not restore its caller's remaining work");
     if (reachable)
     {
         require(source.coord == (output ? alternate : start) && load.coord == (output ? end : alternate),

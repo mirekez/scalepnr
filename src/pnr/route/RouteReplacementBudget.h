@@ -10,6 +10,20 @@ class RouteReplacementBudget
 public:
     enum class Limit { inherit, cap };
 
+    class ChildMove
+    {
+        size_t *saved = current;
+    public:
+        ChildMove() { current = nullptr; }
+        // Let a displaced endpoint establish its own normal replacement budgets.
+        // Called by movePreemptedEndpoints() after attempting to replace the owner's route.
+        ~ChildMove() { current = saved; }
+        // Resume the caller's proof with exactly its remaining states.
+        // Called on return from movePreemptedEndpoints(), including failures and previews.
+        ChildMove(const ChildMove &) = delete;
+        ChildMove &operator=(const ChildMove &) = delete;
+    };
+
     explicit RouteReplacementBudget(size_t work, Limit limit = Limit::inherit)
         : parent(current), remaining(work)
     {

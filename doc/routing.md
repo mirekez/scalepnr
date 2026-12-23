@@ -932,11 +932,12 @@ starts. Basic is called Generic routing in the implementation.
         multiple bindings in Moving Trunks the router inherits the enclosing
         allowance or provides 32,768 states when none is active.
         Charge the enclosing move only for consumed states.
-        When the replacement allowance runs out, reject the contested
-        path before moving the owner. A nested move would inherit zero
-        states for replacing routes displaced by that move. Check the
-        allowance again after a failed proof, even if the preview passed.
-        A subsequent search with work available can still move the owner.
+        A contested path needs replacement work available at entry, even
+        if an earlier preview succeeded. Try to replace the owner's route
+        first. If that proof fails, an eligible owner can still move.
+        Each displaced endpoint then uses its own normal replacement
+        budgets. On return, the caller keeps exactly the states left
+        after its proof, including zero. The stage deadline never resets.
         A refused candidate leaves its owners in place and the next candidate
         keeps the enclosing connection deadline.
 

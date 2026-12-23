@@ -6153,10 +6153,7 @@ enum class PreemptedEndpoint { none, driver, sink };
 static PreemptedEndpoint preemptedEndpoint(RouteDesign &router, const NetRouteRef &owner,
                                            std::span<const RouteCutNode> cuts)
 {
-    // A child move inherits this allowance. With no states left it cannot
-    // prove a replacement for any route displaced by its own placement.
-    if (route_detail::RouteReplacementBudget::exhausted() ||
-        !router.canCutRoutes() || !owner.net || owner.net->distributed_source ||
+    if (!router.canCutRoutes() || !owner.net || owner.net->distributed_source ||
         !owner.net->routeCanBePreempted() || owner.binding_index >= owner.net->routes.size())
         return PreemptedEndpoint::none;
     auto &binding = owner.net->routes[owner.binding_index];
@@ -6187,7 +6184,7 @@ static PreemptedEndpoint preemptedEndpoint(RouteDesign &router, const NetRouteRe
     }
     return PreemptedEndpoint::none;
 }
-// Identify a movable endpoint while respecting replacement work and enclosing placements.
+// Identify the displaced input or output while protecting every enclosing placement.
 // Called by preemptTakeoff(), preemptLandingTerminal(), movePreemptedEndpoints() and canExtendPreemptingTakeoff().
 // A paired JUMP spans two Tiles and nested requests can hold different cells.
 
@@ -6273,6 +6270,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
         const auto *cell = endpoint == PreemptedEndpoint::sink ? movingPlacementTarget(task.to)
             : route_detail::movingSourcePlacementOwner(task.from);
         const auto original = cell->coord;
+        const route_detail::RouteReplacementBudget::ChildMove child_budget;
         const bool connected = endpoint == PreemptedEndpoint::sink
             ? router.moveSinkAndReconnect(task, nullptr, &task, nullptr, false, nullptr, &failure)
             : router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr, nullptr, &failure);
@@ -6953,7 +6951,7 @@ bool canExtendPreemptingTakeoff(RouteDesign &router,
         return true;
     // This prefix may end before it reaches any placement. A movable owner
     // keeps the exit eligible. Only a complete candidate can request a move.
-    return !router.routeStageSearchCancelled() &&
+    return !router.routeStageSearchCancelled() && !route_detail::RouteReplacementBudget::exhausted() &&
            preemptedEndpoint(router, victims.front(), cuts) != PreemptedEndpoint::none;
 }
 // Check a single owner's replacement or eligibility for a later move without relocating it.
@@ -6963,6 +6961,8 @@ bool provePreemptionReplacements(RouteDesign &router,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester,
     bool diagnose)
 {
+    if (route_detail::RouteReplacementBudget::exhausted())
+        return false;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
     return !victims.empty() && (replacePreemptionVictims(victims, cuts, requester,
         [&] { return router.routeStageSearchCancelled(); }, diagnose, false) ||
@@ -6976,6 +6976,8 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
 {
     if (cuts.empty())
         return true;
+    if (route_detail::RouteReplacementBudget::exhausted())
+        return false;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
     const bool trace_requester = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
     const bool diagnose = watchdog_diagnostics.watchdog_detected || trace_requester;
@@ -7773,6 +7775,8 @@ LandingTerminalPath RouteDesign::preemptLandingTerminal(
             if (!incoming_cut && !requester.empty() && allow_complete_victim && active_route_request &&
                 preemptLocalConstBranch(tile, cuts, requester, preview_releases, planned_cuts))
                 return true;
+            if (route_detail::RouteReplacementBudget::exhausted())
+                return false;
 
             // A free or retained arrival can contend solely for internal JOINTs.
             const bool may_replace_landing_here = allow_complete_victim &&
