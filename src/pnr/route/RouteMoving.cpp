@@ -9336,7 +9336,8 @@ bool RouteDesign::sinkMoving(
                             const auto us = std::chrono::duration_cast<std::chrono::microseconds>(now - started).count();
                             std::cerr << std::format(
                                 "MOVING_PLACEMENT_ROOT net='{}' fixed={} aim=({},{}) start={}/{} tile=({},{}) "
-                                "kind={} node={} hops={} limit={} states={} probes={} elapsed_us={}\n",
+                                "kind={} node={} hops={} root_state_limit={} states_including_nested={} "
+                                "probes={} elapsed_us_including_nested={}\n",
                                 route_task.net_name, fixed_sink, trace_aim.x, trace_aim.y, running, starts.size(),
                                 tile->coord.x, tile->coord.y, int(kind), node, hops, expansion_limit,
                                 states - previous_states, move_candidates - previous_probes, us);

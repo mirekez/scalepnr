@@ -3052,8 +3052,10 @@ for future searches.
 
     Moving writes a MOVING_PLACEMENT_ROOT record for each starting point
     searched during open placement and the fixed retrace. It identifies
-    the Tile, node, target, state allowance and number of placement probes.
-    Elapsed microseconds and Moving destination states include nested work.
+    the Tile, node, target, root_state_limit and number of placement probes.
+    The states_including_nested field counts Moving destination states
+    across the attempt and its incident routes. The elapsed_us_including_nested
+    field measures their combined wall time in microseconds.
     A deep search for a new site allows 32,768 states per starting point.
     The fixed retrace gives each alternative 32,768 divided by the number
     of starting points, with a minimum of 200 states. Each starting point
