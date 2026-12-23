@@ -6826,16 +6826,37 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     if (cuts.empty())
         return true;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
-    const bool diagnose = watchdog_diagnostics.watchdog_detected ||
-                          routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
+    const bool trace_requester = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
+    const bool diagnose = watchdog_diagnostics.watchdog_detected || trace_requester;
     if (diagnose)
     {
         std::string nodes;
         for (const auto &cut : cuts)
             nodes += std::format(" ({},{})/{}:{}", cut.tile.x, cut.tile.y,
                                  static_cast<int>(cut.type), cut.node);
-        PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} cuts={}",
-                 task.net_name, victims.size(), nodes);
+        PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} attempt={} revision={} "
+                         "fragments={} cuts={}",
+                 task.net_name, victims.size(), active_failure_attempt, fpga::routeMutationRevision(),
+                 requester.size(), nodes);
+    }
+
+    if (trace_requester)
+    {
+        RouteMasksByTile claims;
+        addRouteNodes(claims, requester);
+        std::string nodes;
+        for (const auto &[coord, masks] : claims)
+            for (auto type : {CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST})
+                masks[type].for_each_set_bit([&](int node)
+                {
+                    nodes += std::format(" ({},{})/{}:{}", coord.x, coord.y,
+                                         static_cast<int>(type), node);
+                    return false;
+                });
+        // Emit each physical node that the requesting route would reserve.
+        // Called by for_each_set_bit() for the selected replacement diagnostic.
+        PNR_LOG1("ROUT", "PREEMPTION_REQUESTER_NODES route='{}' attempt={} nodes={}",
+                 task.net_name, active_failure_attempt, nodes);
     }
     const bool shared_moving_proof = moving_trunks_stage && victims.size() > 1;
     using Budget = route_detail::RouteReplacementBudget;
@@ -6869,7 +6890,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Charge simultaneous input replacements to the placement and cap individual candidate routes.
+// Prove replacements for a cut and report the requester's reserved nodes when selected.
 // Called by commitHeldRouteReplacement(), driverMoving(), MovingInputLandings::allocate() and replacement regressions.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
