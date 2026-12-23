@@ -9351,7 +9351,7 @@ bool RouteDesign::sinkMoving(
                     const auto &remaining = RouteReplacementBudget::workLeft(preview_left);
                     const size_t before = remaining;
                     ++preview_count;
-                    const bool possible = canExtendPreemptingTakeoff(*this, departure_cuts, prefix);
+                    const bool possible = canTryPreemptingTakeoff(*this, departure_cuts, prefix, false);
                     preview_left -= before - remaining;
                     return possible || RouteReplacementBudget::exhausted();
                 };
@@ -9466,7 +9466,7 @@ bool RouteDesign::sinkMoving(
                                 markGraphArrivals(route);
                                 const auto accept_takeoff = [&]
                                 {
-                                    const auto prove_replacements = [&]
+                                    const auto check_takeoff = [&]
                                     {
                                         if (fixed_sink)
                                             return commitPreparedRouteWithPreemption(route, released,
@@ -9476,15 +9476,15 @@ bool RouteDesign::sinkMoving(
                                         return preemptTakeoff(this, takeoff, route_task, true, &released,
                                                    false, false, route, {}, &cuts) &&
                                                commitPreparedRouteWithPreemption(route, released) &&
-                                               provePreemptionReplacements(*this, cuts, route, decisions != nullptr);
+                                               canTryPreemptingTakeoff(*this, cuts, route, decisions != nullptr);
                                     };
-                                    // Check the exact requester path and prove replacements for its cut owners.
+                                    // Check placement eligibility first. Only the fixed retrace can move owners.
                                     // Called by accept_takeoff() for each candidate sink route.
                                     size_t allowance = std::min(anchor_work_left, takeoff_replacement_work_left);
                                     const RouteReplacementBudget budget(allowance, RouteReplacementBudget::Limit::cap);
                                     const auto &available = RouteReplacementBudget::workLeft(allowance);
                                     const size_t before = available;
-                                    const bool accepted = prove_replacements();
+                                    const bool accepted = check_takeoff();
                                     const size_t used = before - available;
                                     takeoff_replacement_work_left -= used;
                                     anchor_work_left -= used;

@@ -1240,8 +1240,14 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.4.17. Proving occupied Takeoffs
 
-        When a sink placement requires an occupied Takeoff, Moving proves the complete
-        request and every affected owner's replacement before selecting that placement.
+        When a sink placement requires an occupied Takeoff, Moving checks the
+        requester path and tries to reconnect its owners at their current sites.
+        If that fails, the placement is still worth trying when every owner can
+        be considered for a child move. The placement search discards its path,
+        so it leaves all owners in place. Only the fixed retrace can move them.
+        It must reconnect every displaced owner before accepting the route.
+        A failed move restores the owners and their routes. Regression 8.185
+        checks both rollback and the number of child moves on success.
         Speculative suffixes from the same physical Takeoff JUMP share one Moving trace
         allowance for replacement expansions. All speculative suffixes in the placement
         scan share two such allowances. When one JUMP exhausts its allowance, the scan

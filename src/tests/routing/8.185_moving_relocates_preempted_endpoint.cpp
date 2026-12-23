@@ -221,8 +221,74 @@ static void relocateWhileJoiningRetainedBranch()
 // Check that a successful child move cannot invalidate a retained branch point.
 // Called by case8185() for a Landing that needs an occupied final JUMP.
 
+static void placeSinkWithOccupiedTakeoff(bool reachable)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+    constexpr Coord start{1, 3}, relay{4, 3}, end{7, 3}, alternate{4, 6}, old{7, 1};
+    auto &owner = mesh.cell(start, "owner", {{"O", true}}, true);
+    auto &load = mesh.cell(end, "load", {{"I0", false}});
+    auto &net = mesh.net(owner, "O", load, "I0", "owner_net");
+    auto victim = mesh.task(net, owner, load);
+    const auto original = mesh.line({start, relay, end});
+    mesh.packable(alternate);
+    Route replacement;
+    if (reachable)
+        replacement = mesh.line({alternate, end}, output_local, input_local, 1);
+
+    auto &driver = mesh.cell(start, "request_driver", {{"O", true}}, false, "LUT6", 11);
+    auto &sink = mesh.cell(old, "request_sink", {{"I0", false}}, true);
+    auto &request_net = mesh.net(driver, "O", sink, "I0", "request");
+    auto request = mesh.task(request_net, driver, sink);
+    constexpr int other_output = 11;
+    auto &tile = mesh.tile(start);
+    tile.tile_type->pin_map.output_nodes[tile.getNodeNum("LUT6", "O", 11)].setBit(other_output);
+    tile.cb_type->local_output_nodes.setBit(other_output);
+    mesh.packable(relay);
+    const auto expected = mesh.line({start, relay}, other_output);
+    mesh.finalize();
+    mesh.store(victim, original);
+    size_t moves = 0;
+    const auto observe = [&](const Task &task, std::string_view operation, bool entering)
+    {
+        if (entering && task.net == &net && operation == "routeWithDriverMoving")
+            ++moves;
+    };
+    // Count every child driver move, including any discarded during placement.
+    // Called by RouteTaskObserver inside moveSinkAndReconnect().
+    const RouteTaskObserver::Callback callback = observe;
+    const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore([&] { RouteTaskObserver::current = previous; });
+    std::string reason;
+    const bool done = router.moveSinkAndReconnect(request, nullptr, &request, &reason);
+    if (!reachable)
+    {
+        require(moves && !done && !router.routeTaskIsComplete(request),
+                "a failed child move must reject the requested route");
+        require(sink.coord == old && owner.coord == start,
+                "the fixed retrace failed to restore both placements");
+        expectPath(mesh.route(victim), original);
+        mesh.audit();
+        return;
+    }
+    require(done && sink.coord == relay && owner.coord == alternate,
+            "failed to place sink through occupied Takeoff: " + reason + " moves=" + std::to_string(moves));
+    require(moves == 1, "duplicate Takeoff owner moves: " + std::to_string(moves));
+    expectPath(mesh.route(victim), replacement);
+    expectPath(mesh.route(request), expected);
+    mesh.audit();
+}
+// Exercise an occupied Takeoff during the placement search and fixed retrace.
+// Called by case8185() with and without a route for the displaced driver.
+
 void case8185()
 {
+    placeSinkWithOccupiedTakeoff(true);
+    placeSinkWithOccupiedTakeoff(false);
     relocateWhileJoiningRetainedBranch();
     relocatePreemptedEndpoint(false, true, false, true);
     for (bool output : {false, true})
@@ -232,7 +298,7 @@ void case8185()
         relocatePreemptedEndpoint(output, true, true);
     }
 }
-// Check recursive replacement at the owner's Landing and Takeoff and the resulting fork.
+// Check recursive endpoint replacement, the fixed retrace and the resulting fork.
 // Called by runRoutingEngineRegression() for 8.185_moving_relocates_preempted_endpoint.
 // The two orientations have different placement and routing callbacks.
 } // namespace routing_engines
