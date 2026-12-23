@@ -11653,15 +11653,16 @@ RouteDesign::movingInputTasks(rtl::Inst &inst, rtl::Net *physical_net)
                         conn.port_ref->makeName(),
                         conn.makeNetName(nullptr, FULL_NAME_LIMIT)};
         canonicalizeRouteTaskSource(input);
-        // A designator can resolve to a logical Net alias while the physical
-        // Net owns this connection. The bound source and input port identify
-        // the same pin lease regardless of which alias names it.
+        // A generated source chain can extend past the output that owns the
+        // route. Keep that binding when the logical connection resolves to
+        // the same driver pin, or Moving will ask for the occupied input twice.
         const auto bound = std::ranges::find_if(inputs, [&](const RouteTask &candidate)
         {
-            return candidate.from == input.from &&
-                   candidate.from_port == input.from_port &&
-                   candidate.to_port == input.to_port;
+            return candidate.to_port == input.to_port &&
+                   samePhysicalSource(candidate.from, candidate.from_port, input.from, input.from_port);
         });
+        // Match one sink port to its existing binding across generated source adapters.
+        // Called by movingInputTasks() when reading a logical input.
         if (bound != inputs.end())
         {
             if (bound->net != net && routeTaskDebugMatches(input))
@@ -11678,7 +11679,7 @@ RouteDesign::movingInputTasks(rtl::Inst &inst, rtl::Net *physical_net)
     return inputs;
 }
 // Reconstruct moved inputs from physical bindings and the remaining logical connections.
-// Called by RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedTrunk() and RouteDesign::driverMoving(), with calls in destination_input_order.cpp, destination_triangle.cpp, source_local_input.cpp and src/tests/pnr/pnr.cpp.
+// Called by sinkMoving(), moveUnfinishedTrunk(), driverMoving() and the Moving and PnR regressions.
 
 // Capture the failed input's terminal owners and test free reachability.
 // Called by RouteDesign::moveInputSources().
