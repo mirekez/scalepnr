@@ -496,32 +496,24 @@ const std::vector<uint16_t> *CrossbarTraversal::srcNodes(const CBType &type,
     return it == type.outgoing_srcs.end() ? nullptr : &it->second;
 }
 
-// Dedicated input relays need not have an incoming DST in the endpoint CB.
-// Called by routeTileHasIncomingForLocalNodes() and supportsLocalNodes().
-// Each sparse LOCAL adjacency row has its own reachable ingress or JOINT nodes.
-//
-// Only recognize an actual LOCAL entry here; an isolated JOINT is insufficient.
 bool hasLocalInputEntry(const fpga::CBType &cb, int pin)
 {
-    for (const auto &[local, row] : cb.local_local.values)
-        if (row.nodes.testBit(pin))
-            return true;
-    const NodeMask last = cb.local_reachable_joints.get(pin).nodes;
-    for (const auto &[local, row] : cb.local_joint.values)
-    {
-        if ((row.nodes & last) != NodeMask{})
-            return true;
-        if (row.nodes.for_each_set_bit(
-                [&](int joint)
-                {
-                    return (cb.joint_joint.get(joint).nodes & last) !=
-                           NodeMask{};
-                }))
-            return true;
-    }
-
-    return false;
+    NodeMask visited_joints;
+    return localSearch(cb, LocalSearchDirection::input, LocalArcPath{CB_NODE_LOCAL, pin},
+        [&](const LocalArcPath &path)
+        {
+            if (!path.parent)
+                return SearchStep::expand;
+            if (path.type == CB_NODE_LOCAL && path.node != pin)
+                return SearchStep::done;
+            if (path.type != CB_NODE_JOINT || visited_joints.testBit(path.node))
+                return SearchStep::stop;
+            visited_joints.setBit(path.node);
+            return SearchStep::expand;
+        });
 }
+// Find a distinct LOCAL predecessor through a directed chain of JOINTs, visiting each JOINT once.
+// Called by routeTileHasIncomingForLocalNodes(), supportsLocalNodes() and checkLocalFanoutChain().
 
 // Check input reachability from resolved DSTs and optionally collect one path's JOINTs.
 // Called by mandatoryInputJoints() to shortlist and verify reservations.

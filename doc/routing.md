@@ -3213,6 +3213,11 @@ for future searches.
 
 ### 14.7.1. Follow incoming dedicated LOCAL links
 
+        A mapped input can also have a LOCAL predecessor on its own
+        Crossbar without an incoming JUMP. Check backward through the
+        JOINTs until a distinct LOCAL is reached, visiting each JOINT once.
+        A cycle by itself cannot supply the input.
+
         A dedicated LOCAL link can lead to a disconnected chain. At each
         linked Tile, `localSearch()` follows predecessors until it reaches
         the driving output or a DST with an incoming JUMP.

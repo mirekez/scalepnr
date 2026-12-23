@@ -42,6 +42,49 @@ void checkLocalLandingFromOutput(bool moving)
 // Ground a placed driver LOCAL through a JOINT before exploring inter-Tile hops.
 // Called by case22() for Basic and Moving Trunks.
 
+void checkLocalFanoutChain(bool connected)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord at{5, 5}, remote{8, 5};
+    auto &driver = mesh.cell(at, "driver", {{"O", true}});
+    auto &sink = mesh.cell(at, "sink", {{"I0", false}}, false, "LUT6", 11);
+    mesh.tile(at).tile_type->pin_map.nodes[{"LUT6", "I0", 11}].setBit(input_local);
+    auto &signal = mesh.net(driver, "O", sink, "I0", "request");
+    auto request = mesh.task(signal, driver, sink);
+    request.fanout = true;
+    auto &sibling = mesh.cell(remote, "sibling", {{"I0", false}});
+    mesh.net(driver, "O", sibling, "I0", "request");
+    const auto retained = mesh.task(signal, driver, sibling);
+    const auto trunk = mesh.line({at, remote});
+    if (connected)
+        mesh.arc(at, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, 62);
+    mesh.arc(at, CB_NODE_JOINT, 62, CB_NODE_JOINT, 47);
+    mesh.arc(at, CB_NODE_JOINT, 47, CB_NODE_JOINT, 27);
+    mesh.arc(at, CB_NODE_JOINT, 27, CB_NODE_JOINT, 47);
+    mesh.arc(at, CB_NODE_JOINT, 27, CB_NODE_JOINT, 13);
+    mesh.arc(at, CB_NODE_JOINT, 13, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    mesh.store(retained, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    require(pnr::hasLocalInputEntry(*mesh.tile(at).cb_type, input_local) == connected,
+            "the input candidate must have a LOCAL predecessor through the JOINT chain");
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    const bool routed = router.routeFanoutTask(request, 0, MovingForwardProbe::before_endpoint_relocation);
+    require(active.finish(routed) == connected && routed == connected,
+            "Moving selected the wrong local fanout connectivity");
+    if (connected)
+        require(mesh.route(request).size() == 7, "the four-JOINT fanout must include both pins and five arcs");
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+// Ground a local fanout through four JOINTs while the remote sibling keeps the output.
+// Called by case22() with a connected chain and with a cycle having no LOCAL predecessor.
+
 // Complete a retained trace and branch a new Fanout from its connected DST.
 // Used by case22() for the successful trace and Fanout.
 void checkConnectedBranch()
@@ -400,6 +443,8 @@ void case22()
 {
     checkLocalLandingFromOutput(false);
     checkLocalLandingFromOutput(true);
+    checkLocalFanoutChain(true);
+    checkLocalFanoutChain(false);
     checkConnectedBranch();
     checkMultiLocalTrace(false, true);
     checkMultiLocalTrace(true, true);
