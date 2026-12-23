@@ -4707,6 +4707,7 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
 
         }
 
+        MovingRollback::changingSourceRetarget(*this, original_source_key);
         source_endpoint_retargets[original_source_key] =
             std::pair<rtl::Inst *, std::string>{task.from, task.from_port};
 
@@ -4790,8 +4791,8 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
 
     return changed || identity_changed;
 }
-// Retarget changed passthrough endpoints and their dependent connections together.
-// Called by Moving, routeNetTaskImpl() and routeTaskBatch() during endpoint preparation.
+// Retarget passthrough bindings and preserve the previous source lookup for Moving rollback.
+// Called by routeNetTaskImpl() and routeTaskOrFail() during endpoint preparation.
 
 // Route one task whose source is a database-declared local capability.
 // Called by RouteDesign::routeConstantTasksImmediately() and RouteDesign::routeNetTaskImpl(), with calls in

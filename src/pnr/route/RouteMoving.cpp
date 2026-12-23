@@ -1078,6 +1078,23 @@ static void restoreInstPlacement(rtl::Inst &inst, Tile &tile, int pos)
 
 } // namespace pnr::route_detail
 
+void pnr::MovingRollback::changingSourceRetarget(RouteDesign &router, const std::string &key)
+{
+    if (!active)
+        return;
+    const auto old = router.source_endpoint_retargets.find(key);
+    for (auto *move = active; move; move = move->parent)
+    {
+        move->dirty = true;
+        auto [entry, inserted] = move->retargets.try_emplace(key, &router);
+        if (inserted && old != router.source_endpoint_retargets.end())
+            entry->second.endpoint = old->second;
+    }
+}
+// Remember the first source mapping seen at each level before changing a passthrough.
+// Called by RouteDesign::prepareRouteTaskEndpoints().
+// Enclosing moves can have different saved endpoints for the same source key.
+
 void pnr::MovingRollback::restore()
 {
     // Nested searches for the same connection use the enclosing request.
@@ -1089,6 +1106,15 @@ void pnr::MovingRollback::restore()
     // Restoration must not record itself as another edit of the enclosing pass.
     auto *previous = std::exchange(active, nullptr);
     const on_return resume([&] { active = previous; });
+
+    for (const auto &[key, saved] : retargets)
+    {
+        auto &lookup = saved.router->source_endpoint_retargets;
+        if (saved.endpoint.first)
+            lookup.insert_or_assign(key, saved.endpoint);
+        else
+            lookup.erase(key);
+    }
 
     for (const auto &[inst, old] : placements)
         if (inst->tile.peer && (inst->tile.peer != old.tile || inst->pos != old.slot))
@@ -1198,8 +1224,8 @@ void pnr::MovingRollback::restore()
     fpga::releaseRouteLeases(abandoned);
     dirty = false;
 }
-// Restore the entry placement, bound paths, Tile ownership and leases after an unsuccessful trace.
-// Called by moveSinkAndReconnect(), routeWithDriverMoving() and rejected driver installations.
+// Restore the entry placement, source lookups, bound paths, Tile ownership and leases.
+// Called by Moving, preemption previews, rejectDriver() and exception rollback.
 
 namespace pnr::route_detail
 {
@@ -9520,11 +9546,11 @@ bool RouteDesign::sinkMoving(
                     const auto &remaining = RouteReplacementBudget::workLeft(preview_left);
                     const size_t before = remaining;
                     ++preview_count;
-                    const bool proved = provePreemptionReplacements(*this, departure_cuts, prefix, false);
+                    const bool possible = canExtendPreemptingTakeoff(*this, departure_cuts, prefix);
                     preview_left -= before - remaining;
-                    return proved || RouteReplacementBudget::exhausted();
+                    return possible || RouteReplacementBudget::exhausted();
                 };
-                // Check a provisional request under the shared replacement allowance.
+                // Reject impossible prefixes without starting recursive Moving before a sink is reached.
                 // Called by trace_takeoff_suffix() for a driver and fastSearch() for transit.
                 if (!fixed_sink && !departure_cuts.empty())
                 {
@@ -10975,7 +11001,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace bounded sink placements, preserve checked output endpoints and reconnect affected routes.
+// Trace sink placements and prove complete occupied Takeoffs before reconnecting affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

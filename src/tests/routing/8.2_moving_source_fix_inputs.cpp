@@ -288,10 +288,33 @@ void checkRetargetedSource()
     auto &load = mesh.cell(sink, "sink", {{"I0", false}});
     auto &signal = mesh.net(physical, "O", load, "I0", "retargeted");
     auto task = mesh.task(signal, logical, load);
-    mesh.router.source_endpoint_retargets.emplace(
-        pnr::sourceRouteKey(&logical, "O"), std::pair{&physical, std::string("O")});
+    auto &sources = mesh.router.source_endpoint_retargets;
+    const auto key = pnr::sourceRouteKey(&logical, "O");
+    const auto physical_key = pnr::sourceRouteKey(&physical, "O");
+    sources.emplace(key, std::pair{&physical, std::string("O")});
     const auto proposed = mesh.line({physical_tile, {5, 4}, sink});
     mesh.finalize();
+
+    {
+        pnr::MovingRollback parent;
+        pnr::MovingRollback::changingSourceRetarget(mesh.router, key);
+        sources[key] = {&logical, "trial"};
+        {
+            pnr::MovingRollback child;
+            pnr::MovingRollback::changingSourceRetarget(mesh.router, key);
+            sources[key] = {&logical, "child"};
+            child.restore();
+            require(sources.at(key).second == "trial", "child lost the enclosing source mapping");
+        }
+        {
+            pnr::MovingRollback child;
+            pnr::MovingRollback::changingSourceRetarget(mesh.router, physical_key);
+            sources[physical_key] = {&logical, "replacement"};
+        }
+        parent.restore();
+        require(!sources.contains(physical_key) && sources.at(key).first == &physical,
+                "rollback retained a new source mapping or lost the original one");
+    }
 
     std::string reason;
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
@@ -301,6 +324,8 @@ void checkRetargetedSource()
     expectPath(mesh.route(task), proposed);
     mesh.audit();
 }
+// Check that rejecting a nested placement leaves logical tasks using their restored physical output.
+// Called by case82() before checking the driver's displaced output.
 
 void checkCurrentDriverThenRelocate()
 {

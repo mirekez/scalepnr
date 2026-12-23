@@ -6869,6 +6869,23 @@ void MovedSourceTrunks::install()
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree().
 // Each branch has a separate route vector and the old trunk may cross several Tiles.
 
+bool canExtendPreemptingTakeoff(RouteDesign &router,
+    const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> prefix)
+{
+    const auto victims = fpga::findNetRouteCutVictims(cuts);
+    if (victims.size() != 1 || router.routeStageSearchCancelled())
+        return false;
+    if (replacePreemptionVictims(victims, cuts, prefix,
+        [&] { return router.routeStageSearchCancelled(); }, false, false))
+        return true;
+    // This prefix may end before it reaches any placement. A movable owner
+    // keeps the exit eligible. Only a complete candidate can request a move.
+    return !router.routeStageSearchCancelled() &&
+           preemptedEndpoint(router, victims.front(), cuts) != PreemptedEndpoint::none;
+}
+// Check a single owner's replacement or eligibility for a later move without relocating it.
+// Called by check_continuation() in RouteDesign::sinkMoving().
+
 bool provePreemptionReplacements(RouteDesign &router,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester,
     bool diagnose)

@@ -38,6 +38,14 @@ class MovingRollback
     std::unordered_map<rtl::Inst *, Placement> placements;
     std::unordered_map<fpga::Tile *, Occupancy> tiles;
     std::unordered_map<rtl::Inst *, size_t> storage_sizes;
+    // Generated passthroughs may survive a trial. Restore the lookup used
+    // by the saved bindings even when the generated cell still exists.
+    struct SavedRetarget
+    {
+        RouteDesign *router;
+        std::pair<rtl::Inst *, std::string> endpoint;
+    };
+    std::unordered_map<std::string, SavedRetarget> retargets;
     inline static thread_local MovingRollback *active = nullptr;
     MovingRollback *parent = active;
     bool dirty = false;
@@ -250,6 +258,7 @@ class MovingRollback
     // Called by unplaceInst().
     // Each enclosing move can start with the same member in a different slot.
 
+    static void changingSourceRetarget(RouteDesign &router, const std::string &key);
     void restore();
 
     static void rejectDriver()
