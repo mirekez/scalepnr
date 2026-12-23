@@ -1,6 +1,6 @@
 # moving_landing_support_replay
 
-Moving candidate replay and landing support.
+Check that a failed Reset can be replayed without changing live ownership.
 
 - Exercise destination Moving with retained and sibling anchors.
 - Use both available and occupied packing positions.
@@ -15,7 +15,7 @@ Moving candidate replay and landing support.
 - Generate valid PNGs for the recorded candidate positions.
 - Each anchor has a separate forward trace invocation.
 - Sum expanded and visited counters across those invocations.
-- Four live probes reach two distinct candidates. The replay reports each candidate once.
+- Four forward states produce three live probes. The one-hop search skips the unpackable root.
 - The second candidate contributes two of the three PNG frames.
 - Replay uses its recorded-state limit even if drawing a PNG outlasts the live attempt.
 - Compare live ownership after replay and find the first successful Landing SCAN.
@@ -26,9 +26,5 @@ History
 - Revised the existing regression for recursive routing and immediate deadends.
 - Updated the replay to inspect leases after the failed suffix is released.
 - Separated the Reset driver to preserve the failure after sibling Landing reuse.
-- Reported repeated live probes separately from the distinct replay candidates.
-
-- Uses production entry points and explicit ownership assertions.
-
-Fixture connectivity and node names are vendor-agnostic.
-Audit the unchanged physical owners before leaving the fixture.
+- Separated repeated live probes from the two distinct replay candidates.
+- Count live probes separately from expanded states after the one-hop filter.

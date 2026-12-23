@@ -3215,6 +3215,7 @@ bool ensureSourcePassthrough(rtl::Inst*& from, std::string& from_port, rtl::Net*
     }
 
     std::vector<RefBase<Referable<rtl::Conn>>*> old_sinks = rtl::Conn::getSinks(*source_out);
+    int next_source_column = ELEMENT_TYPE_COUNT;
     for (auto* sink_ref : old_sinks) {
         rtl::Conn* sink_conn = sink_ref ? rtl::Conn::fromBase(sink_ref) : nullptr;
         if (!sink_conn || !sink_conn->inst_ref.peer || !sink_conn->inst_ref->cell_ref.peer) {
@@ -3226,6 +3227,8 @@ bool ensureSourcePassthrough(rtl::Inst*& from, std::string& from_port, rtl::Net*
                 source_out->route_endpoint = pass;
                 return true;
             }
+            // A new endpoint would inherit this mux as a dedicated local sink.
+            next_source_column = std::min(next_source_column, elementColumn(instElementType(*pass)));
         }
     }
 
@@ -3233,7 +3236,7 @@ bool ensureSourcePassthrough(rtl::Inst*& from, std::string& from_port, rtl::Net*
         return false;
     }
     std::optional<NeighborElement> neighbor = firstFreeNeighbor(tile, type, bit, true);
-    if (!neighbor) {
+    if (!neighbor || elementColumn(neighbor->type) >= next_source_column) {
         return false;
     }
     rtl::Module* module = ownerModule(*from);
@@ -3298,6 +3301,8 @@ bool ensureSourcePassthrough(rtl::Inst*& from, std::string& from_port, rtl::Net*
     net = route_net;
     return true;
 }
+// Resolve the source endpoint and keep dedicated links in increasing element column order.
+// Called by preparePassthroughRouteEndpoints().
 
 bool ensureTargetPassthrough(rtl::Inst*& to, std::string& to_port, rtl::Net*& net)
 {

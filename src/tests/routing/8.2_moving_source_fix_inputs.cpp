@@ -1,3 +1,4 @@
+#include "ElapsedClock.h"
 #include "Mesh.h"
 #include "FinishDriverPlacement.h"
 #include "MovingLimits.h"
@@ -373,7 +374,7 @@ void checkCurrentDriverThenRelocate()
 // Continue from a rejected current site to a reached replacement under one placement allowance.
 // Called by case82() to check the same continuation handles the placed and relocated driver.
 
-void checkCachedDriverAfterRollback()
+void checkCachedDriverAfterRollback(bool expire_after_rejection)
 {
     using Router = pnr::RouteDesign;
     Mesh mesh;
@@ -401,6 +402,12 @@ void checkCachedDriverAfterRollback()
         if (driver.coord == next)
             return true;
         original.restore();
+        if (expire_after_rejection)
+        {
+            router.route_stage_deadline_enabled = true;
+            router.route_stage_deadline = scalepnr::ElapsedClock::now() - std::chrono::seconds(1);
+            require(router.routeStageSearchCancelled(), "the rejected site did not expire the stage");
+        }
         return false;
     };
     // Restore the original placement when the first relocation cannot keep its inputs.
@@ -417,13 +424,33 @@ void checkCachedDriverAfterRollback()
             nullptr, std::pair{refused, 3});
     };
     // Trace in the original direction after an earlier pass changed the driver's position.
-    // Called by runIsolatedMovingTrace() under the production connection timer.
+    // Called by the placement profile directly on cancellation or through runIsolatedMovingTrace().
     const bool routed = profileDriverMove(task, profile, [&]
     {
+        if (expire_after_rejection)
+        {
+            // The isolated helper throws on stage cancellation, which is the expected result here.
+            const auto connection_timeout = +[](void *) {
+                throw pnr::RouteSearchTimeout("connection expired before the placement was rejected");
+            };
+            // Distinguish an unexpected connection timeout from the injected stage deadline.
+            // Called by the connection budget during the cancelled driver trace.
+            pnr::RouteSearchBudget::Connection connection(connection_timeout, nullptr);
+            return move();
+        }
         return runIsolatedMovingTrace(router, task.net_name, move);
     });
     // Keep the placement trace inside the normal routing deadline.
     // Called by profileDriverMove() while recording the backward probe count.
+    if (expire_after_rejection)
+    {
+        require(!routed && visited == std::vector<Coord>{refused},
+                "the backward trace installed another driver site after the stage deadline");
+        require(driver.coord == current && !router.routeTaskIsComplete(task),
+                "deadline cancellation retained the rejected driver placement or trunk");
+        mesh.audit();
+        return;
+    }
     require(routed && visited == std::vector<Coord>{refused, next}, "cached driver slot retried: " + reason);
     const std::string log = profile.str();
     const auto probe = log.find(" probes=", log.find(" fixed=0 "));
@@ -433,7 +460,7 @@ void checkCachedDriverAfterRollback()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Resume at the next driver after the reverse trace cached a now excluded placement.
+// Resume at the next driver site only when the rejected placement left the stage active.
 // Called by case82() to check that rollback leaves the recursive slot search able to advance.
 
 void checkFreeLandingDuringInputPreemption()
@@ -503,7 +530,8 @@ void checkFreeLandingDuringInputPreemption()
 // Used by runRoutingEngineRegression() for 8.2_moving_source_fix_inputs.
 void case82()
 {
-    checkCachedDriverAfterRollback();
+    checkCachedDriverAfterRollback(false);
+    checkCachedDriverAfterRollback(true);
     checkRecursiveInputs();
     checkCurrentDriverThenRelocate();
     checkPackedInputReservations();

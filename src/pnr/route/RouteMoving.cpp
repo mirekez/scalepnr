@@ -13008,9 +13008,10 @@ bool RouteDesign::driverMoving(
         const auto scan_cancelled = [&]
         {
             return placement_depth_exhausted || route_stage_failed || InputRepairBudget::stopped() ||
-                   (scan_timer.due() && routeStageSearchCancelled());
+                   ((route_stage_deadline_expired || route_stage_watchdog_expired || scan_timer.due()) &&
+                    routeStageSearchCancelled());
         };
-        // Check cancellation flags immediately and sample the deadline across driver probes.
+        // Honor cancellation observed in nested routing before sampling another batch of driver probes.
         // Called by stop_backward(), stop_scan(), candidate_positions() and placement_probe().
         const auto stop_backward = [&]
         {
