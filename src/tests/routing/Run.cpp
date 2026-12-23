@@ -392,6 +392,7 @@ void case8190();
 void case8191();
 void case8192();
 void case8193();
+void case8194();
 void case8100();
 void case91();
 void case92();
@@ -802,6 +803,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.191_moving_reuses_failed_sink_output_proof", case8191},
         Test{"8.192_moving_prefers_sites_with_connected_inputs", case8192},
         Test{"8.193_moving_checks_marked_joint_at_occupied_landing", case8193},
+        Test{"8.194_moving_reconnects_aliases_of_one_input", case8194},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

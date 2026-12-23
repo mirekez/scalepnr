@@ -6354,6 +6354,25 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             head.keep_from = next + 1;
             return true;
         }
+        // Several passthrough bindings can share a JUMP into the same input.
+        // Once that last arrival fails there is no downstream fork to preserve.
+        // Leave these aliases for the enclosing move to reconnect together.
+        if (branches.size() > 1 && next == owner.size())
+        {
+            const auto &input = head.ref.net->routes[head.ref.binding_index];
+            const auto same_input = [&](const Branch &branch)
+            {
+                const auto &binding = branch.ref.net->routes[branch.ref.binding_index];
+                return binding.to == input.to && binding.to_port == input.to_port;
+            };
+            // Identify bindings ending at the same physical input.
+            // Called by advance_anchor() after exhausting the owner's last JUMP.
+            if (std::ranges::all_of(branches, same_input))
+            {
+                trunks.erase(trunks.begin() + index);
+                return true;
+            }
+        }
         if (branches.size() == 1)
         {
             // The last DST of a private branch is unreachable. Let the enclosing
