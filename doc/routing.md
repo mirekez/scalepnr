@@ -1666,6 +1666,12 @@ starts. Basic is called Generic routing in the implementation.
         completed pass under the same bounds and leases. All passes share
         the replacement state budget.
 
+        Before deepening an off-Tile replacement to an input LOCAL, check
+        its incoming component under the requester and released route leases
+        when the reverse topology is complete. Reject an origin only if the
+        component is exhausted without reaching it. A bounded check that
+        reaches its limit leaves the origin eligible for the forward proof.
+
 ### 3.5.9. Arrival pruning and exact local repair
 
         The final retained DST can be on the sink Crossbar while an earlier

@@ -4565,6 +4565,8 @@ struct ReplacementProofWork
     size_t jump_targets = 0;
     size_t landing_arcs = 0;
     size_t skipped_bridged_exits = 0;
+    size_t reverse_nodes = 0;
+    bool disconnected_sink = false;
 };
 
 using ReplacementTileVisits = absl::flat_hash_map<const Tile *, unsigned>;
@@ -4592,6 +4594,7 @@ static bool countReplacementTileVisits(std::span<const Wire> route, const Tile *
 // Counting a new entrance requires the preceding fragment's last Crossbar.
 
 constexpr size_t quick_replacement_depth = 2;
+constexpr size_t short_replacement_depth = 12;
 
 static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
@@ -4653,18 +4656,21 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
     // Read the occupancy that would remain after admitting the complete requester and its replacements.
     // Called for each departure, arrival, and terminal node during proveReplacementSuffix().
 
-    const auto anchor_occupied = [&](const Tile &tile, int dst)
+    const auto node_occupied = [&](const Tile &tile, CBNodeNameType type, int node)
     {
         if (const auto claimed = reserved.find(tile.coord);
-            claimed != reserved.end() && claimed->second[CB_NODE_DST].testBit(dst))
+            claimed != reserved.end() && claimed->second[type].testBit(node))
             return true;
         if (const auto freed = released.find(tile.coord);
-            freed != released.end() && freed->second[CB_NODE_DST].testBit(dst))
+            freed != released.end() && freed->second[type].testBit(node))
             return false;
-        return tile.cb.dst_busy.nodes.testBit(dst);
+        if (type == CB_NODE_DST)
+            return tile.cb.dst_busy.nodes.testBit(node);
+        return fpga::congestionNodeMask(tile.cb, type).testBit(node) ||
+               (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node));
     };
-    // Check one anchor DST under the requester and victim leases.
-    // Called by can_follow_jump() before following a physical JUMP.
+    // Check a single typed node under the requester and victim leases.
+    // Called by find_arrivals(), reaches_origin() and can_follow_jump().
 
     const size_t max_states = std::min<size_t>(32768, state_limit);
     size_t states = 0;
@@ -4717,7 +4723,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         const auto available = [&](const LocalSearchNode &node)
         {
             if (node.type == CB_NODE_DST)
-                return !anchor_occupied(*finish, node.node);
+                return !node_occupied(*finish, CB_NODE_DST, node.node);
             return (node.type == CB_NODE_LOCAL && !locals.testBit(node.node)) ||
                    (node.type == CB_NODE_JOINT && !joints.testBit(node.node));
         };
@@ -4772,6 +4778,60 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         if (final_departures.empty())
             return false;
     }
+
+    if (inverse_available && first.tile != last.tile && last.type == CB_NODE_LOCAL &&
+        max_depth >= short_replacement_depth)
+    {
+        constexpr size_t reverse_probe_limit = 64;
+        absl::flat_hash_set<std::tuple<const Tile *, CBNodeNameType, int>> visited;
+        const auto reaches_origin = [&](const auto &visit, const Tile &tile,
+                                        CBNodeNameType type, int node) -> bool
+        {
+            const ReplacementEndpoint point{tile.coord, type, node};
+            if (point == first)
+                return true;
+            if (node < 0 || node >= CB_MAX_NODES ||
+                (point != last && node_occupied(tile, type, node)))
+                return false;
+            if (visited.size() == reverse_probe_limit)
+                return !visited.contains({&tile, type, node});
+            if (!visited.emplace(&tile, type, node).second)
+                return false;
+            if (stop_transit() || !routeSearchHasStackRoom())
+                return true;
+
+            if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+                    [&](CBNodeNameType previous_type, int previous)
+                    {
+                        return visit(visit, tile, previous_type, previous);
+                    }))
+                return true;
+            if (type == CB_NODE_DST)
+                for (const auto &jump : tile.cb_type->src_by_dst.get(node))
+                {
+                    const Coord at = tile.coord + jump.delta;
+                    const auto *source = device.getTile(at.x, at.y);
+                    if (source && source->cb_type && visit(visit, *source, CB_NODE_SRC, jump.node))
+                        return true;
+                }
+            return false;
+        };
+        // Check the projected sink component without restricting it to the forward corridor.
+        // Called before deep replacement at the sink and recursively for its typed predecessors.
+        // Each incoming JUMP can reach a different Tile and has a separate SRC lease.
+        const bool may_reach = reaches_origin(reaches_origin, *finish, last.type, last.node);
+        if (diagnostic_work)
+        {
+            diagnostic_work->reverse_nodes = visited.size();
+            diagnostic_work->disconnected_sink = !may_reach;
+        }
+        if (!may_reach)
+        {
+            depth_progress.exhausted = true;
+            return false;
+        }
+    }
+
     const auto can_finish = [&](const Tile &from, const fpga::RoutingTileNeighbors &neighbors, size_t remaining)
     {
         find_departures();
@@ -4878,7 +4938,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
             locals.setBit(reservation.first);
         const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived, size_t available_depth)
         {
-            if ((arrived != last && anchor_occupied(destination, arrived.node)) ||
+            if ((arrived != last && node_occupied(destination, CB_NODE_DST, arrived.node)) ||
                 overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
                 return false;
             const size_t min_remaining_jumps = distances.minDistance(arrived.tile);
@@ -5031,7 +5091,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         return false;
     }, stopped);
 }
-// Step the replacement depth under the retained route's Tile visits and the live lease projection.
+// Screen isolated sinks, then step the replacement depth under the live lease projection and Tile visits.
 // Called by proveTransitReturn(), replacePreemptionVictims() and MovedSourceTrunks::planReconnections().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
@@ -5746,7 +5806,6 @@ static bool replacePreemptionVictims(
                 size_t tried_prefixes = 0;
                 std::vector<ReplacementDepth> retained_depths(keep);
                 ReplacementDepth wider_first_depth;
-                constexpr size_t short_replacement_depth = 12;
                 constexpr size_t full_replacement_depth = std::numeric_limits<size_t>::max();
                 const auto try_retained_origin = [&](size_t kept, ReplacementEndpoint start, size_t max_depth,
                                                      const RouteOvershoot &bounds, ReplacementDepth *depth_progress)
@@ -5769,12 +5828,14 @@ static bool replacePreemptionVictims(
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
                                  "elapsed_us={} "
-                                 "transit_checks={} jump_targets={} landing_arcs={} skipped_bridged_exits={}",
+                                 "transit_checks={} jump_targets={} landing_arcs={} skipped_bridged_exits={} "
+                                 "reverse_nodes={} disconnected_sink={}",
                                  kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                  std::chrono::duration_cast<std::chrono::microseconds>(
                                      scalepnr::ElapsedClock::now() - begin).count(),
                                  diagnostic_work.transit_checks, diagnostic_work.jump_targets,
-                                 diagnostic_work.landing_arcs, diagnostic_work.skipped_bridged_exits);
+                                 diagnostic_work.landing_arcs, diagnostic_work.skipped_bridged_exits,
+                                 diagnostic_work.reverse_nodes, diagnostic_work.disconnected_sink);
                     if (!found)
                         return false;
                     proof.first = start;
