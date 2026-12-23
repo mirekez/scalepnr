@@ -1474,11 +1474,12 @@ bool TraceRouteBackward::IngressVisitor::operator()(
             // A retained tree can have an earlier branch than its source hint.
             // Reserve at least half the states for tracing to the hint itself.
             const size_t probe_budget = std::min(route_detail::fixed_trace_budget, ingress_limit / 2);
-            // A fixed branch probe ends at the depth of a STEP across the
-            // direction switch region. Skip it when the caller already supplied
-            // a shorter bound, and leave the normal STEP sequence unchanged.
-            const size_t branch_depth = fastSearchStep({0, 0}, {fpga::ROUTE_DIRECTION_SWITCH_DISTANCE, 0});
-            if (trace.retained_anchors && !initial_depth && probe_budget && distant_heading &&
+            // Two retained DSTs can be one JUMP apart even when their Tiles
+            // are far apart. Check that depth before spending a full STEP.
+            const bool fork = ingress.pin < 0 && ingress.suffix.empty();
+            const size_t branch_depth = fork ? 1 :
+                fastSearchStep({0, 0}, {fpga::ROUTE_DIRECTION_SWITCH_DISTANCE, 0});
+            if (trace.retained_anchors && !initial_depth && probe_budget && (fork || distant_heading) &&
                 depth_limit > branch_depth)
             {
                 size_t left = probe_budget;

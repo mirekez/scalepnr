@@ -2739,7 +2739,12 @@ starts. Basic is called Generic routing in the implementation.
         When an owning sink moves, the child that branches furthest along its path
         takes over the trunk. Earlier children still refer to the same nodes.
         Moving a driver replaces each independent trunk once, up to the first
-        fork. When the backward trace runs out of states, try the same DST
+        fork. For later branches, check whether the fork can reach any
+        already connected DST in reverse. Skip the branch search only when
+        that check proves disconnection. A cutoff leaves the branch eligible.
+        Give a single backward search at most one Moving trace budget and
+        keep at least half the remaining states for a direct Takeoff.
+        When the backward trace runs out of states, try the same DST
         from the driver as described in section 2.4.4. Exhausting that
         allowance cannot justify moving the fork. When the backward trace
         runs out of paths with states left, keep each outgoing branch at the next JUMP.
@@ -3422,7 +3427,9 @@ records the rejection that exhausted a Moving destination's placement search.
     Moving gives each unfinished input one complete-only attempt at the current placement
     before trying a source move. Each deficient Moving progress window reports the
     active connection, enclosing tasks and engine counters while the search is
-    still active. After watchdog detection, if every diagnostic attempt completes
+    still active. After detection the watchdog continues to report the active
+    call tree once per window, even if a nested move has yet to return.
+    Reporting consumes no attempts. If every diagnostic attempt completes
     its route, the stage starts a new progress window under the existing deadline.
     An incomplete diagnostic attempt leaves the watchdog armed through the end of
     its diagnostic allowance.

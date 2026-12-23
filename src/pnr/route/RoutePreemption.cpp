@@ -6637,6 +6637,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             for (const auto &branch : tree.branches)
                 collect(route_of(branch), &branch, branch.keep_from);
         }
+        bool tree_search_incomplete = false;
         bool fork_search_incomplete = false;
         if (!starts.empty() || backward)
         {
@@ -6672,7 +6673,28 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             // Restore every changed Tile even if a routing timer interrupts the search.
             // Called when the reverse search leaves the projection scope.
             // Projected masks are stored separately for each Tile.
-            if (!starts.empty())
+            NodeMask retained_dst;
+            retained_dst.setBit(last.node);
+            const auto can_reach_tree = [&]
+            {
+                RouteStartNodes origins;
+                origins.reserve(arrivals.size());
+                for (const auto &[arrival, offset] : arrivals)
+                    origins.emplace_back(arrival.first, arrival.second, CB_NODE_DST);
+                const size_t allowance = std::min(work / 4, full_search_states_per_hop);
+                size_t left = allowance;
+                const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
+                    retained_dst, origins, left, stop);
+                work -= allowance - left;
+                if (debug_trunk)
+                    std::cerr << std::format("MOVING_OUTPUT_TREE possible={} states={}\n",
+                                             possible, allowance - left);
+                return possible;
+            };
+            // Reject a disconnected fork before tracing all paths back to an earlier tree.
+            // Called by planReconnections() for the second and later trunks on one output.
+            // Each potential start has a distinct Tile and DST, so one Crossbar mask cannot represent them.
+            if (!starts.empty() && can_reach_tree() && work && !stop())
             {
                 const auto nearest = std::ranges::min_element(starts, {}, [&](const Start &start)
                 {
@@ -6687,7 +6709,8 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 trace.docking = &endpoints;
                 trace.retained_anchors = &arrivals;
                 trace.engine = RouteSearchEngine::moving_trunk;
-                trace.max_expansions = work;
+                // A single tree join must leave work for the output LOCALs.
+                trace.max_expansions = std::min(moving_trace_budget, (work + 1) / 2);
                 trace.moving_work_left = &work;
                 auto result = trace.run(*target, {}, nearest->anchor.tile, index, nullptr, &ingress, {}, nullptr);
                 if (result.success && result.completed_from_anchor)
@@ -6698,6 +6721,8 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                     path.push_back(routeFork(start.anchor.tile, CB_NODE_DST, start.anchor.node));
                     path.insert(path.end(), result.fragments.begin(), result.fragments.end());
                 }
+                else if (result.expansion_limit_reached)
+                    tree_search_incomplete = true;
             }
             if (backward && work && trunk.prefix.empty())
             {
@@ -6710,8 +6735,6 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         origins.emplace_back(tile, local, CB_NODE_LOCAL);
                         return false;
                     });
-                NodeMask retained_dst;
-                retained_dst.setBit(last.node);
                 const size_t allowance = std::min(work, fixed_trace_budget) / 4;
                 size_t left = allowance;
                 const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
@@ -6749,7 +6772,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                             return false;
                         auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
                             {}, stop, nullptr, trace_steps ? &std::cerr : nullptr,
-                            work, {}, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
+                            std::min(work, moving_trace_budget), {}, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
                             &ingress, {}, nullptr, {}, &work, source->coord);
                         if (result.success)
                             trunk.prefix = std::move(result.fragments);
@@ -6776,7 +6799,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                                      trunk.prefix.size(), work_before - work, work);
         // Either direction can exhaust the paths to this fork. A reverse state
         // limit alone says nothing about a completed forward search.
-        if (trunk.prefix.empty() && work && !fork_search_incomplete && !stop() &&
+        if (trunk.prefix.empty() && work && !tree_search_incomplete && !fork_search_incomplete && !stop() &&
             !InputRepairBudget::stopped() && advance_anchor(index_in_plan))
             continue;
         if (trunk.prefix.empty() || stop())
@@ -6829,7 +6852,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     }
     return true;
 }
-// Plan output reconnections while retaining reachable branches regardless of fork ownership.
+// Reconnect output forks through earlier branches or the mapped driver, keeping proven suffixes.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork() and checkSplitForkOrder().
 
 void MovedSourceTrunks::install()

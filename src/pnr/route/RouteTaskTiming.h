@@ -271,6 +271,16 @@ class RouteProgressWatchdog
         return active;
     }
 
+    bool takeDiagnosticSample(Clock::time_point now)
+    {
+        if (!watchdog_latched || now - window_started < window_duration)
+            return false;
+        window_started = now;
+        return true;
+    }
+    // Keep reporting active work once per window without rearming the watchdog.
+    // Called by RouteDesign::routeStageSearchCancelled() and checkWatchdogDiagnosticRoutes().
+
     bool sampleDue(Clock::time_point now) const
     {
         return active && !watchdog_latched && now - window_started >= window_duration;

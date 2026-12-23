@@ -6093,6 +6093,13 @@ bool RouteDesign::routeStageSearchCancelled()
     {
         route_stage_watchdog_expired = watchdog_diagnostics.exhausted() &&
                                        route_progress_remaining_tasks != 0;
+        if (!route_stage_watchdog_expired && TaskCongestionDiagnostic::current &&
+            route_progress_watchdog.takeDiagnosticSample(now))
+        {
+            TaskCongestionDiagnostic::reportActiveTasks("LOW_PROGRESS");
+            if (auto *reporter = RouteSearchStageReport::current)
+                reporter->reportWatchdog("low-progress");
+        }
         return route_stage_watchdog_expired;
     }
 
@@ -6142,8 +6149,8 @@ bool RouteDesign::routeStageSearchCancelled()
 
     return false;
 }
-// Check stage cancellation and sample live Moving Fanout queue progress.
-// Called by the routing search, Repair and stage dispatch entry points.
+// Check cancellation and report active routing work through the watchdog diagnostic period.
+// Called by the routing search, preemption, Moving and stage dispatch entry points.
 
 // A stage transition starts a fresh watchdog; re-entering the same stage keeps its existing deficient-window history.
 // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp and moving_test.cpp.

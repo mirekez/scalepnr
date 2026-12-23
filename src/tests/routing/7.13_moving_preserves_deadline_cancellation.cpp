@@ -543,6 +543,15 @@ void checkWatchdogDiagnosticRoutes(bool all_routes_available)
     require(!router.routeStageSearchCancelled() && router.watchdog_diagnostics.watchdog_detected,
             "the stalled stage did not start its diagnostic attempts");
 
+    auto &watchdog = router.route_progress_watchdog;
+    const auto sample = Clock::now() + std::chrono::seconds(2);
+    require(!watchdog.takeDiagnosticSample(now) && watchdog.takeDiagnosticSample(sample) &&
+                !watchdog.takeDiagnosticSample(sample) &&
+                watchdog.takeDiagnosticSample(sample + std::chrono::seconds(1)) &&
+                watchdog.observe(requests.size(), sample + std::chrono::seconds(1)).watchdog_expired &&
+                router.watchdog_diagnostics.watchdog_attempts == 3,
+            "reporting a stalled child must keep the watchdog armed and all three attempts available");
+
     for (size_t index = 0; index < 3; ++index)
     {
         const bool available = index != 1 || all_routes_available;
@@ -563,7 +572,7 @@ void checkWatchdogDiagnosticRoutes(bool all_routes_available)
 
     mesh.audit();
 }
-// Exercise watchdog recovery with three real routing results and an unstarted fourth request.
+// Check periodic reporting, then watchdog recovery with three real routes and a fourth request.
 // Called by case713() for an entirely successful diagnostic cycle and for one failed route.
 
 } // namespace

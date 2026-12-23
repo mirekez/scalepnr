@@ -251,7 +251,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
-static void checkSplitForkOrder(bool dense_reverse)
+static void checkSplitForkOrder(bool dense_reverse, bool separate_exit = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -289,7 +289,17 @@ static void checkSplitForkOrder(bool dense_reverse)
     }
     else
         mesh.jump(placed, right, output_local, anchor_node, 0, true);
-    mesh.jump(shared, left, anchor_node);
+    if (separate_exit)
+    {
+        // The first reconnected tree has no path to the isolated leaf.
+        // Only a new Takeoff can reach it, despite the dense incoming lanes.
+        mesh.jump(placed, {6, 6}, output_local, 45, 0, true);
+        mesh.jump({6, 6}, {11, 6}, 45, 45);
+        mesh.jump({11, 6}, {16, 6}, 45, 45);
+        mesh.jump({16, 6}, left, 45, anchor_node);
+    }
+    else
+        mesh.jump(shared, left, anchor_node);
     mesh.finalize();
     mesh.store(first, owner);
     mesh.store(second, pair);
@@ -309,11 +319,15 @@ static void checkSplitForkOrder(bool dense_reverse)
     if (dense_reverse)
         require(outputReconnectionWork() - before < full_search_states_per_hop,
                 "rejoining three branches spent more than a hop allowance in the reverse lanes");
-    require(proved, "the isolated sink can only join after reconnecting the larger branch");
+    require(proved, "the isolated sink must connect after the larger branch");
     require(plan.retained.size() == 3, "all three sinks must retain their terminal paths");
     plan.install();
-    require(mesh.route(first).front().type == Wire::WIRE_FORK && mesh.route(first).front().to == shared &&
-            mesh.route(second).front().from == placed, "wrong owner after splitting the old fork");
+    const auto &leaf = mesh.route(first);
+    const bool correct_leaf = separate_exit
+        ? leaf.front().type != Wire::WIRE_FORK && leaf.front().from == placed
+        : leaf.front().type == Wire::WIRE_FORK && leaf.front().to == shared;
+    require(correct_leaf && mesh.route(second).front().from == placed,
+            "wrong owner after splitting the old fork");
     const auto &retained = mesh.route(third);
     require(retained.size() == child.size() + 1 && retained.front().type == Wire::WIRE_FORK &&
             retained.front().to == shared && retained[1].jump == child.front().jump,
@@ -322,7 +336,7 @@ static void checkSplitForkOrder(bool dense_reverse)
         require(mesh.router.routeTaskIsComplete(task), "disconnected sink after joining the retained tree");
     mesh.audit();
 }
-// Reach the isolated leaf through the larger tree without exploring unrelated reverse lanes.
+// Reach the isolated leaf through the larger tree or a separate Takeoff without exhausting reverse lanes.
 // Called by case8182().
 // Each branch owns a different JUMP and terminates at a distinct input pin.
 
@@ -330,6 +344,7 @@ void case8182()
 {
     checkSplitForkOrder(false);
     checkSplitForkOrder(true);
+    checkSplitForkOrder(true, true);
     checkMovedFork(true, false, false, true, true);
     for (bool backward : {false, true})
     {
