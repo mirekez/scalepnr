@@ -6,6 +6,7 @@
 #include "RouteDump.h"
 #include "FastSearch.h"
 #include "RouteMoving.h"
+#include "RouteBindingAliases.h"
 #include "RouteFanouts.h"
 
 #include "RouteDesign.h"
@@ -7555,43 +7556,29 @@ bool RouteDesign::sinkMoving(
                 // second time. Keep the binding normalized too, so post-move
                 // invalidation cannot requeue it.
                 bool retargeted = false;
-                for (size_t index = 0; index < net->routes.size();)
+                bool empty_binding = false;
+                for (auto &binding : net->routes)
                 {
-                    auto &binding = net->routes[index];
-                    if (moved_endpoint(binding.from) || moved_endpoint(binding.to))
-                    {
-                        RouteTask current;
-                        current.from = binding.from;
-                        current.from_port = binding.from_port;
-                        if (canonicalizeRouteTaskSource(current))
-                        {
-                            const auto *stored = fpga::routeBindingStorage(binding);
-                            // An empty stale source binding would become a duplicate
-                            // of the canonical binding for the same physical input.
-                            if ((!stored || stored->empty()) &&
-                                std::ranges::any_of(net->routes, [&](const auto &other)
-                                {
-                                    return other.from == current.from &&
-                                           other.from_port == current.from_port &&
-                                           other.to == binding.to &&
-                                           other.to_port == binding.to_port &&
-                                           other.route_name == binding.route_name;
-                                }))
-                            {
-                                net->eraseRouteBinding(index);
-                                continue;
-                            }
-                            binding.from = current.from;
-                            binding.from_port = current.from_port;
-                            indexSourceRoute(net, current.from, current.from_port);
-                            retargeted = true;
-                        }
-                    }
-                    ++index;
+                    if (!moved_endpoint(binding.from) && !moved_endpoint(binding.to))
+                        continue;
+                    const auto *stored = fpga::routeBindingStorage(binding);
+                    empty_binding |= !stored || stored->empty();
+                    RouteTask current;
+                    current.from = binding.from;
+                    current.from_port = binding.from_port;
+                    if (!canonicalizeRouteTaskSource(current))
+                        continue;
+                    binding.from = current.from;
+                    binding.from_port = current.from_port;
+                    indexSourceRoute(net, current.from, current.from_port);
+                    retargeted = true;
                 }
-
                 if (retargeted)
                     net->invalidateRouteLookup();
+                // Previously distinct adapters can already have been resolved
+                // to the same output before this placement attempt started.
+                if (empty_binding)
+                    fpga::discardDuplicateEmptyBindings(*net);
                 for (const rtl::NetRouteBinding &binding : net->routes)
                 {
                     if ((!moved_endpoint(binding.from) &&

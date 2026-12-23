@@ -43,6 +43,18 @@ void case8196()
     require(inputs.back().from == &logical && inputs.back().to_port == "I1" &&
             !router.routeTaskIsComplete(inputs.back()), "Moving dropped another input of the same source");
     expectPath(mesh.route(bound), path);
+
+    const auto live_id = net.routes.front().route_id;
+    const auto empty = sink.wires.size();
+    sink.wires.emplace_back();
+    net.appendRouteBinding({&sink, empty, &logical, &sink, "O", "I0", bound.net_name});
+    const auto stale_id = net.routes.back().route_id;
+    require(fpga::retargetNetRouteSourceBindings(net, &logical, "O", &physical, "O") == 1 &&
+            net.routes.size() == 1 && net.findRouteBindingById(live_id) == 0 &&
+            net.findRouteBindingById(stale_id) >= net.routes.size() && router.routeTaskIsComplete(bound),
+            "source retargeting left an empty duplicate beside a completed input");
+    expectPath(mesh.route(bound), path);
+    mesh.audit();
 }
 // Check that each sink pin is counted once when the logical source chain extends past its bound output.
 // Called by runRoutingEngineRegression() for 8.196_moving_uses_bound_input_through_source_chain.

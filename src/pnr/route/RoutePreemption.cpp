@@ -5,6 +5,7 @@
 #include "ElapsedClock.h"
 #include "RouteDump.h"
 #include "RoutePreemption.h"
+#include "RouteBindingAliases.h"
 #include "FastSearch.h"
 #include "RouteReplacementBudget.h"
 #include "RouteHelpers.h"
@@ -1392,8 +1393,11 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
                                             const std::string &new_from_port)
 {
     size_t changed = 0;
+    bool empty_binding = false;
     for (rtl::NetRouteBinding &binding : net.routes)
     {
+        const auto *stored = routeBindingStorage(binding);
+        empty_binding |= !stored || stored->empty();
         // Rollback can restore the upstream LUT while the generated passthrough
         // remains. Match the same source tree that unrouteSourceTreeImpl released.
         if ((binding.from == new_from && binding.from_port == new_from_port) ||
@@ -1411,6 +1415,8 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
     {
         ++route_mutation_revision;
         net.invalidateRouteLookup();
+        if (empty_binding)
+            discardDuplicateEmptyBindings(net);
     }
 
     return changed;
