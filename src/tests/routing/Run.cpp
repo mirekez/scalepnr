@@ -768,7 +768,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
         Test{"8.162_moving_restarts_forward_trunk_placement", case8162, Bounds::five_and_seven},
         Test{"8.163_moving_extends_shared_branch_with_child_moves", case8163},
-        Test{"8.164_moving_traces_forward_after_landing_refusal", case8164},
+        Test{"8.164_moving_traces_forward_after_landing_refusal", case8164, Bounds::five_and_seven},
         Test{"8.165_moving_keeps_driver_near_its_inputs", case8165, Bounds::five_and_seven},
         Test{"8.166_moving_traces_to_sink_with_fewer_inputs", case8166},
         Test{"8.167_moving_restarts_forward_feedback_placement", case8167, Bounds::five_and_seven},

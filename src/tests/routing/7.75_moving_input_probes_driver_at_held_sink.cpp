@@ -46,7 +46,9 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
         mesh.jump({4, 9}, sink_tile, 190, 90, 6, true);
         mesh.arc(sink_tile, CB_NODE_DST, 90, CB_NODE_JOINT, 220);
         mesh.arc(sink_tile, CB_NODE_JOINT, 220, CB_NODE_JOINT, 230);
-        for (int joint = 240; joint < 1000; ++joint)
+        constexpr int first_joint = 240;
+        constexpr int end_joint = first_joint + full_search_states_per_hop;
+        for (int joint = first_joint; joint < end_joint; ++joint)
         {
             mesh.arc(sink_tile, CB_NODE_JOINT, 230, CB_NODE_JOINT, joint);
             mesh.arc(sink_tile, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
