@@ -11595,15 +11595,16 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
     {
         complete_routes_only = previous_complete_only;
     });
-    // Prove displaced routes before relocating a trunk's sink. Short probes leave
-    // the remaining replacement work for the enclosing move.
-    const size_t replacement_states = probe == MovingForwardProbe::displaced_output_trunk
-        ? 2 * moving_trace_budget : 2 * full_search_states_per_hop;
-    const RouteReplacementBudget replacement_budget(probe == MovingForwardProbe::normal ? 0 : replacement_states);
+    // After a failed sink move, all branches of the placed retry share one
+    // allowance. Otherwise each occupied path can spend a full replacement search.
+    const size_t replacement_states = probe == MovingForwardProbe::normal ? moving_trace_budget
+        : probe == MovingForwardProbe::displaced_output_trunk ? 2 * moving_trace_budget
+        : 2 * full_search_states_per_hop;
+    const RouteReplacementBudget replacement_budget(replacement_states);
     complete_routes_only = true;
     return routeNetTask(task, 0, probe, placement_failure, needs_child_moves) && routeTaskIsComplete(task);
 }
-// Reconnect a placed route and apply the placement pass policy to any displaced adapter routes.
+// Reconnect a placed route with one replacement allowance for its candidate paths.
 // Called by moveInputSources(), rerouteMovedOutputs() and reconnectPlacedConnection().
 
 static constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;

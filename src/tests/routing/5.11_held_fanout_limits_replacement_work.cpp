@@ -4,7 +4,7 @@ namespace routing_engines
 {
 namespace
 {
-void checkRetainedFanoutReplacementLimit()
+void checkRetainedFanoutReplacementLimit(bool recovery)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -40,23 +40,27 @@ void checkRetainedFanoutReplacementLimit()
 
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = router.fanout_preemption_enabled = true;
-    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    router.moving_input_cells.insert(request.to);
+    router.moving_trunks_stage = recovery;
+    router.route_progress_stage = recovery ? MOVING_TRUNKS_STAGE_INDEX : MOVING_DESTINATIONS_STAGE_INDEX;
+    if (!recovery)
+        router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::preemption_replacement);
-    const bool connected = traceMovingConnection(router, request, true,
-                                                  MovingForwardProbe::before_endpoint_relocation);
+    const bool connected = recovery
+        ? router.reconnectPlacedConnection(request, MovingForwardProbe::normal)
+        : traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     const auto expanded = work(Engine::preemption_replacement) - before;
     require(!connected, "the occupied Landing was accepted");
-    require(expanded == 2 * full_search_states_per_hop,
-            "held Fanout replacement expanded " + std::to_string(expanded) + " states");
+    const auto limit = recovery ? moving_trace_budget : 2 * full_search_states_per_hop;
+    require(expanded == limit,
+            "retained Fanout replacement expanded " + std::to_string(expanded) + " states");
     require(!active.finish(false), "the refused candidate finished the request");
     require(router.pending_route_todo.empty(), "the router deferred an occupied Landing");
     expectPath(mesh.route(sibling), tree);
     expectPath(mesh.route(incumbent), original);
     mesh.audit();
 }
-// Check the replacement allowance when another branch remains connected.
+// Check held input and placed output replacement limits with a retained branch.
 // Called by case511().
 
 void checkSourceOnlyFanoutReplacementLimit()
@@ -104,9 +108,10 @@ void checkSourceOnlyFanoutReplacementLimit()
 
 void case511()
 {
-    checkRetainedFanoutReplacementLimit();
+    checkRetainedFanoutReplacementLimit(false);
+    checkRetainedFanoutReplacementLimit(true);
     checkSourceOnlyFanoutReplacementLimit();
 }
-// Exercise both placed search starts for a held Fanout input.
+// Exercise both starts for a held input and the normal placed output retry.
 // Called by the routing engine harness in Run.cpp.
 }

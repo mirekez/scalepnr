@@ -924,6 +924,12 @@ starts. Basic is called Generic routing in the implementation.
         individual search limits still apply. A fixed Takeoff can therefore
         repeat a successful placement proof that took more than 4,000 states.
 
+        The normal placed connection search inherits an enclosing replacement
+        allowance or starts one with 32,768 states. In particular, when a sink
+        move fails and Moving retries its Fanout at the original placements,
+        all occupied alternatives draw from that one allowance. Regression
+        5.11 checks this retry separately from the 4,000-state held input.
+
         `replacePreemptedRoutes()` explicitly allows up to 4,000 states for a
         single binding displaced by a proposed route. A placed input set
         inherits its placement allowance even for a single binding.
