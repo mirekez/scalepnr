@@ -7134,7 +7134,8 @@ bool RouteDesign::sinkMoving(
         std::vector<rtl::Net *> incident_route_nets =
             incidentRouteNets(moving_endpoint_set, route_task.net);
         for (auto *net : incident_route_nets)
-            MovingRollback::changing(net);
+            if (net && !movementDefersProtectedTree(net->route_protected, net->distributed_source))
+                MovingRollback::changing(net);
 
         struct DetachedPassthrough
         {
@@ -10744,7 +10745,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace sink placements and prove complete occupied Takeoffs before reconnecting affected routes.
+// Trace new sink placements and reconnect the affected routes while leaving protected trees in place.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -15808,7 +15809,9 @@ bool RouteDesign::driverMoving(
         // Takeoff reuses them instead of copying every branch again.
         for (auto *net : incident)
         {
-            if (!net || !net->distributed_source)
+            if (!net || movementDefersProtectedTree(net->route_protected, net->distributed_source))
+                continue;
+            if (!net->distributed_source)
                 MovingRollback::changing(net);
             else
             {
@@ -16099,7 +16102,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace a trunk, validate the fixed output trees at the reached placement and reconnect its inputs.
+// Trace a trunk, validate its output trees and reconnect inputs while leaving protected trees in place.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
