@@ -6259,7 +6259,14 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
     // Called before and after the child searches in movePreemptedEndpoints().
     // Each touched Tile has separate typed occupancy masks.
     reserve(true);
-    const on_return release([&] { reserve(false); });
+    auto *parent_work = route_detail::RouteReplacementBudget::exchangeWork(nullptr);
+    const on_return release([&]
+    {
+        route_detail::RouteReplacementBudget::exchangeWork(parent_work);
+        reserve(false);
+    });
+    // Resume the parent proof without refunding its earlier work and release the requester's nodes.
+    // Called when movePreemptedEndpoints() returns, including previews and failed placements.
     router.fanout_branch_indexes.clear();
     const bool profile = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", router.active_route_request->request.net_name);
     for (auto &[task, endpoint] : displaced)
@@ -6270,7 +6277,6 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
         const auto *cell = endpoint == PreemptedEndpoint::sink ? movingPlacementTarget(task.to)
             : route_detail::movingSourcePlacementOwner(task.from);
         const auto original = cell->coord;
-        const route_detail::RouteReplacementBudget::ChildMove child_budget;
         const bool connected = endpoint == PreemptedEndpoint::sink
             ? router.moveSinkAndReconnect(task, nullptr, &task, nullptr, false, nullptr, &failure)
             : router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr, nullptr, &failure);

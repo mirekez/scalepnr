@@ -239,7 +239,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         return false;
 
     RouteSearchBudget budget{join_tile ? "fastSearchTakeoff" :
-        engine == RouteSearchEngine::moving_destination ? "fastSearchMovingDestination" : "fastSearchForward"};
+        engine == RouteSearchEngine::moving_destination ? "fastSearchMovingDestination" : "fastSearchForward", max_expansions};
     ReentryCounts reentries;
     FirstJumpWork first_jumps{first_jump_work, takeoff_landing, {}};
     bool cutoff = false;
@@ -320,7 +320,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     // should go to its own trace instead of a reverse probe at every arrival.
     if (short_join_cutoff && !join_component_checked &&
         max_expansions > route_detail::full_search_states_per_hop &&
-        max_expansions - expansions_used >= component_limit)
+        budget.states_left >= component_limit)
     {
         const std::array starts{RouteStartNode{tile, node, type}};
         NodeMask target;
@@ -329,7 +329,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         const bool possible = fastSearchCanReachStart(*join_incoming, *join_tile,
             fpga::CB_NODE_DST, target, starts, work_left,
             [&] { return RouteSearchBudget::expired(&budget) || docking->searchStopped(); });
-        expansions_used += component_limit - work_left;
+        budget.states_left -= component_limit - work_left;
         if (diagnostic && diagnostic->decisions)
             *diagnostic->decisions << "FORWARD_JOIN_COMPONENT states=" << component_limit - work_left
                 << " possible=" << possible << '\n';
@@ -353,10 +353,10 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     {
         // Check an outward turn followed by a return to the exact DST before
         // a longer corridor can consume the remaining Takeoff work.
-        const size_t remaining = max_expansions - expansions_used;
+        const size_t remaining = budget.states_left;
         const size_t three_jump_work = std::min(remaining / 2, route_detail::fixed_trace_budget);
         if (three_jump_work)
-            trace_root(three_jump_takeoff, cutoff, expansions_used + three_jump_work);
+            trace_root(three_jump_takeoff, cutoff, max_expansions - budget.states_left + three_jump_work);
     }
     if (!success && !cancelled && (!short_takeoff_pass || cutoff))
     {
@@ -392,17 +392,18 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         // Called for the bounded first-JUMP pass and its continuation within this root.
         trace_steps(0);
         if (extend_first_jump_work && first_jumps.limited_depth && !success &&
-            expansions_used < max_expansions && !stop_depths())
+            budget.states_left && !stop_depths())
         {
             if (diagnostic && diagnostic->decisions)
                 *diagnostic->decisions << "FORWARD_TAKEOFF_EXTEND depth=" << first_jumps.limited_depth
-                    << " consumed=" << expansions_used << " limit=" << max_expansions << '\n';
+                    << " consumed=" << max_expansions - budget.states_left << " limit=" << max_expansions << '\n';
             first_jumps.limit = 0;
             trace_steps(first_jumps.limited_depth);
         }
     }
-    if (!success && !cancelled && expansions_used >= max_expansions)
+    if (!success && !cancelled && !budget.states_left)
         budget_exhausted = cancelled = true;
+    expansions_used = max_expansions - budget.states_left;
     // The folded sink completed before this root unwound. Only the connection deadline still applies.
     timed_out = RouteSearchBudget::expired(docking->commit_reached_sink && success ? nullptr : &budget);
     if (timed_out)
@@ -441,7 +442,10 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
 {
     if (!routeSearchHasStackRoom())
         return false;
-    if (!RouteSearchBudget::enterExpansion(net_budget, depth == 1, expansions_used))
+    const auto used = [&] { return max_expansions - net_budget->states_left; };
+    // Compute the current expansion offset from this root's remaining states.
+    // Called by fastSearch() for the current STEP and branch boundaries.
+    if (!RouteSearchBudget::enterExpansion(net_budget, depth == 1, used()))
     {
         cancelled = true;
         return false;
@@ -467,14 +471,14 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     trace_leases = docking->commit_reached_sink ? &visited : nullptr;
 
     // Sample the stage periodically during fast transit.
-    if ((depth == 1 || (expansions_used & 255) == 0) && docking->searchStopped())
+    if ((depth == 1 || (used() & 255) == 0) && docking->searchStopped())
     {
         cancelled = true;
         return false;
     }
-    if (expansions_used >= expansion_end && expansion_end < max_expansions)
+    if (used() >= expansion_end && expansion_end < max_expansions)
         return false;
-    if (expansions_used >= max_expansions ||
+    if (!net_budget->states_left ||
         (max_hops != std::numeric_limits<size_t>::max() &&
          !InputRepairBudget::expand()))
     {
@@ -483,7 +487,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         return false;
     }
 
-    ++expansions_used;
+    --net_budget->states_left;
     const size_t cursor = queued++;
     const bool root = depth == 1;
     const bool fork = root && type == fpga::CB_NODE_DST &&
@@ -664,7 +668,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     const auto stopped = [&]
     {
         return cancelled || (trace_leases && !trace_leases->available) ||
-               (expansion_end < max_expansions && expansions_used >= expansion_end) ||
+               (expansion_end < max_expansions && used() >= expansion_end) ||
                probe_timer.expired(net_budget);
     };
     // Open placement already checks the complete local path from the root through localSearch().
@@ -716,7 +720,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         fpga::TileJumpTarget target;
         const bool needs_mapped_anchor =
             only_mapped_anchor || (docking->require_mapped_last_anchor && jump_depth == limit);
-        while (!stopped() && (branch_end == expansion_end || expansions_used < branch_end) &&
+        while (!stopped() && (branch_end == expansion_end || used() < branch_end) &&
                fpga::Device::current().nextJumpTarget(tile, src, anchors, target))
         {
             // Nested sink routing can claim a departure that the current cursor already enumerated.
@@ -872,7 +876,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 diagnostic->jump(aim, tile, *target.tile, cursor, src, 0, depth);
             }
 
-            const size_t jump_start = expansions_used;
+            const size_t jump_start = used();
             const size_t jump_end = anchor_work
                 ? jump_start + std::min(first_jump_work->limit - anchor_work->expanded,
                                         branch_end - jump_start)
@@ -939,7 +943,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             if (landing)
                 landing->remaining = nullptr;
             if (anchor_work)
-                anchor_work->expanded += expansions_used - jump_start;
+                anchor_work->expanded += used() - jump_start;
             if (joined)
                 return true;
             // Returns to the first visit of this Tile depend only on the suffix just searched.
@@ -947,7 +951,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 pruning->path_dependencies -= returns_here() - prior_returns;
             // Never reuse a refusal by a path callback or a search affected by earlier leases.
             if (pruning && !joins_exact && !revisiting && !marked && !cancelled &&
-                queued != before_target && expansions_used < jump_end &&
+                queued != before_target && used() < jump_end &&
                 dependencies == pruning->path_dependencies)
                 pruning->failed[key] = jump_cutoff ? remaining : std::numeric_limits<size_t>::max();
             // A JUMP that spent its state allowance cannot justify increasing depth.
@@ -961,7 +965,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                     << " limit=" << first_jump_work->limit << '\n';
             fragments.resize(path_begin);
         }
-        pass_cutoff |= branch_end < expansion_end && expansions_used == branch_end;
+        pass_cutoff |= branch_end < expansion_end && used() == branch_end;
         if (!stopped() && !exact_join_only)
             recordDeadend(tile, src, depth, cursor);
         return stopped();
@@ -994,10 +998,10 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                 if (share_direct_work)
                 {
                     untried.clearBit(src);
-                    const size_t remaining = expansion_end - expansions_used;
+                    const size_t remaining = expansion_end - used();
                     // Leave some of this arrival's shallow allowance for later direct exits.
                     if (untried != empty_mask)
-                        branch_end = expansions_used + std::min(remaining,
+                        branch_end = used() + std::min(remaining,
                             std::max(remaining / 2, depth_limit - depth + 1));
                 }
                 if (follow_jump(src, nullptr, depth_limit, cutoff, branch_end, exact_join_only))

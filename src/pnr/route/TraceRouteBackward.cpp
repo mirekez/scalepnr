@@ -1379,9 +1379,9 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         route_depth->cutoff = true;
         return false;
     }
-    size_t remaining_expansions = ingress_limit;
+    RouteSearchBudget budget{"fastSearchBackward", ingress_limit};
+    auto &remaining_expansions = budget.states_left;
     result.expansion_limit_reached = false;
-    RouteSearchBudget budget{"fastSearchBackward"};
     bool cutoff = false;
     const auto destination = trace.fixed_driver_position.value_or(source_hint);
     const size_t step = fastSearchStep(ingress.tile->coord, destination);
@@ -1548,9 +1548,9 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     const auto *caller_accept = accept_route;
     auto *caller_work = moving_work_left;
     const size_t initial_work = caller_work ? std::min(*caller_work, max_expansions) : max_expansions;
-    size_t depth_work = initial_work;
     const size_t step = search_by_length ? fastSearchStep(target.coord, *fixed_driver_position) : 0;
-    RouteSearchBudget depth_budget{"fastSearchBackwardFixedDriver"};
+    RouteSearchBudget depth_budget{"fastSearchBackwardFixedDriver", initial_work};
+    auto &depth_work = depth_budget.states_left;
     absl::flat_hash_map<std::pair<const fpga::Tile *, int>, size_t> step_ingress_work;
     absl::flat_hash_map<const fpga::Tile *, size_t> tile_distances;
     std::deque<std::pair<const fpga::Tile *, size_t>> pending_tiles;

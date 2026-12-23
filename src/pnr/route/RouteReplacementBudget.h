@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <utility>
 
 namespace pnr::route_detail
 {
@@ -10,19 +11,12 @@ class RouteReplacementBudget
 public:
     enum class Limit { inherit, cap };
 
-    class ChildMove
+    static size_t *exchangeWork(size_t *work)
     {
-        size_t *saved = current;
-    public:
-        ChildMove() { current = nullptr; }
-        // Let a displaced endpoint establish its own normal replacement budgets.
-        // Called by movePreemptedEndpoints() after attempting to replace the owner's route.
-        ~ChildMove() { current = saved; }
-        // Resume the caller's proof with exactly its remaining states.
-        // Called on return from movePreemptedEndpoints(), including failures and previews.
-        ChildMove(const ChildMove &) = delete;
-        ChildMove &operator=(const ChildMove &) = delete;
-    };
+        return std::exchange(current, work);
+    }
+    // Suspend or resume the caller's replacement allowance around independent searches.
+    // Called by movePreemptedEndpoints() and its existing cleanup callback.
 
     explicit RouteReplacementBudget(size_t work, Limit limit = Limit::inherit)
         : parent(current), remaining(work)

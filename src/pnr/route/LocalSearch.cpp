@@ -19,8 +19,6 @@
 namespace pnr
 {
 
-// Search one Crossbar from a retained terminal or a set of mapped LOCAL roots.
-// Called by appendLocalLanding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
 std::vector<LocalEndpointNode> localSearch(
     const fpga::Tile &tile, fpga::CBNodeNameType root_type, const NodeMask &roots,
     const NodeMask &pins, absl::FunctionRef<bool(const LocalEndpointNode &)> available,
@@ -67,7 +65,7 @@ std::vector<LocalEndpointNode> localSearch(
         Layer next;
         for (const auto &item : level)
         {
-            if (RouteSearchBudget::expired(&budget))
+            if (!budget.consumeState() || RouteSearchBudget::expired(&budget))
                 return;
             if (visited_count)
                 ++*visited_count;
@@ -107,6 +105,8 @@ std::vector<LocalEndpointNode> localSearch(
     std::ranges::reverse(path);
     return path;
 }
+// Search one Crossbar from a retained terminal or a set of mapped LOCAL roots.
+// Called by appendLocalLanding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
 
 // Enumerate the compact paths for an exact LOCAL and SRC or DST.
 // Called by localSearch() and localSearchEntries().
@@ -165,9 +165,6 @@ static bool visitCompactLocalPaths(fpga::CBType &type, LocalSearchDirection dire
 // Called by localSearch(), localSearchEntries() and localInputPaths().
 // Each reached JOINT needs a callback with the predecessor that reached it.
 
-// Visit exact LOCAL paths under an independent elapsed-time budget.
-// Called by sinkMoving(), localSearch(),
-// localInputPaths(), attachSharedDestinationLocalFanout() and traceMovingConnection().
 bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
                  int local, int jump, const NodeMask &blocked_joints,
                  absl::FunctionRef<bool(LocalPath)> visit, LocalPathOrder order)
@@ -181,13 +178,16 @@ bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
     bool matched = false;
     visitCompactLocalPaths(type, direction, local, jump, blocked_joints, [&](LocalPath path)
     {
-        if (RouteSearchBudget::expired(&budget))
+        if (!budget.consumeState() || RouteSearchBudget::expired(&budget))
             return true;
         matched = visit(path);
         return matched || RouteSearchBudget::expired(&budget);
     }, order);
     return !RouteSearchBudget::expired(&budget) && matched;
 }
+// Visit exact LOCAL paths under an independent state and time budget.
+// Called by sinkMoving(), localSearch(),
+// localInputPaths(), attachSharedDestinationLocalFanout() and traceMovingConnection().
 
 // Select the first eligible short path between one LOCAL and one SRC or DST.
 // Called by CBType::canIn(), CBType::canOut(), RouteDesign::routeOutTry(), RouteRepair::enterGap(),
@@ -207,10 +207,6 @@ std::optional<LocalPath> localSearch(fpga::CBType &type,
     return found ? result : std::nullopt;
 }
 
-// Test for any free, resolved Takeoff from the output LOCAL.
-// Called by CBState::hasFreeOut() and anyFreeRoutableOutputCandidate().
-//
-// Each surviving SRC needs its own resolved physical-anchor check.
 bool localSearch(const fpga::CBState &state, int local)
 {
     if (!state.type || local < 0 || local >= CB_MAX_NODES)
@@ -221,19 +217,23 @@ bool localSearch(const fpga::CBState &state, int local)
     state.type->ensureDerivedMasks();
     const fpga::CBType &type = *state.type;
     const NodeMask unavailable = state.src_busy.nodes | state.src_deadend.nodes;
+    bool found = false;
     const auto has_free_jump = [&](NodeMask sources)
     {
         return forEachSearchNode(type, fpga::CB_NODE_SRC, sources & ~unavailable,
             [&](int src)
             {
-                return RouteSearchBudget::expired(&budget) || !type.dst_by_src.get(src).empty();
+                if (!budget.consumeState() || RouteSearchBudget::expired(&budget))
+                    return true;
+                found = !type.dst_by_src.get(src).empty();
+                return found;
             });
     };
     if (has_free_jump(type.local_src.get(local).nodes))
-        return !RouteSearchBudget::expired(&budget);
+        return found && !RouteSearchBudget::expired(&budget);
 
     const NodeMask free_joints = ~state.joint_busy.nodes;
-    const bool found = forEachSearchNode(type, fpga::CB_NODE_JOINT,
+    forEachSearchNode(type, fpga::CB_NODE_JOINT,
         type.local_joint.get(local).nodes & free_joints,
         [&](int first)
         {
@@ -248,6 +248,9 @@ bool localSearch(const fpga::CBState &state, int local)
         });
     return !RouteSearchBudget::expired(&budget) && found;
 }
+// Test for any free, resolved Takeoff from the output LOCAL.
+// Called by CBState::hasFreeOut() and anyFreeRoutableOutputCandidate().
+// Each surviving SRC needs its own resolved physical-anchor check.
 
 // Read the derived LOCAL-to-SRC candidate list for a mapped output.
 // Called by CrossbarTraversal::srcNodes() and isRoutableOutputLocal().
@@ -1183,8 +1186,6 @@ bool localSearch(const CBType &type, const BackwardCrossbarMasks *reverse,
 }
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
-// Follow reverse SRC paths through at least one LOCAL after compact predecessors failed.
-// Called by routeBackwardToTakeoff() with the active marks of the enclosing reverse path.
 bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
                  BackwardResolveIndex &index, ActiveReversePath &active_path,
                  RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
@@ -1205,7 +1206,7 @@ bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
     const auto search = [&](const auto &self, const LocalNodePath &current,
                             bool has_local) -> bool
     {
-        if (stopped())
+        if (stopped() || !budget.consumeState())
             return false;
         countRouteSearchExpansion(RouteSearchEngine::backward_join);
         const auto visit_node = [&](fpga::CBNodeNameType kind, int node)
@@ -1265,7 +1266,7 @@ bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
         default:
             break;
         }
-        if (!found && &live == &tile.cb && current.node.type == fpga::CB_NODE_JOINT &&
+        if (!found && budget.states_left && &live == &tile.cb && current.node.type == fpga::CB_NODE_JOINT &&
             !stopped())
             markJointDstDeadend(tile, current.node.node, &index, &budget);
         return found;
@@ -1482,8 +1483,6 @@ bool localSearch(
                        tile.cb.joint_dst_deadend.nodes);
 }
 
-// Visit shorter LOCAL and JOINT paths before a longer path can mark their shared nodes.
-// Called by the mapped-pin localSearch() overload and proveReplacementSuffix().
 bool localSearch(
     fpga::Tile &tile, int local, LocalSearchDirection direction, LocalEndpointNode endpoint,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
@@ -1510,7 +1509,7 @@ bool localSearch(
         absl::InlinedVector<LocalNodePath, 8> next;
         for (const auto &path : level)
         {
-            if (InputRepairBudget::stopped() || timer.expired(&budget))
+            if (!budget.consumeState() || InputRepairBudget::stopped() || timer.expired(&budget))
                 return false;
             const auto follow = [&](CBNodeNameType kind, int id)
             {
@@ -1553,6 +1552,8 @@ bool localSearch(
     const bool accepted = descend(descend, {&root, 1});
     return !RouteSearchBudget::expired(&budget) && accepted;
 }
+// Visit shorter LOCAL and JOINT paths before a longer path can mark their shared nodes.
+// Called by the mapped-pin localSearch() overload and proveReplacementSuffix().
 
 // Track typed node visits in two independently sized banks for each Tile.
 // Created by localSearch() and markJointDstDeadend().
@@ -1679,7 +1680,7 @@ static bool visitLocalPath(const LocalPathSearch &search,
                            bool &reached_dst, LocalSearchNodes &active,
                            const LocalSearchNodes::Banks &banks)
 {
-    if (!routeSearchHasStackRoom() ||
+    if (!budget.consumeState() || !routeSearchHasStackRoom() ||
         timer.expired(&budget, search.depth ? search.depth->budget : nullptr))
     {
         if (search.interrupted)
@@ -1780,6 +1781,8 @@ static bool visitLocalPath(const LocalPathSearch &search,
     }
 
     reached_dst |= found_dst;
+    if (!budget.states_left)
+        return false;
     if (backward && search.check_joint_deadends && search.incoming && current.type == CB_NODE_JOINT &&
         (!physical_joints || !physical_joints->testBit(current.node)) &&
         !found_dst && !search.stopped())

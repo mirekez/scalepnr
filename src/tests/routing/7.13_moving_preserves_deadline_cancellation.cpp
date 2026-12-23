@@ -581,6 +581,21 @@ void checkWatchdogDiagnosticRoutes(bool all_routes_available)
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 void case713()
 {
+    {
+        pnr::RouteSearchBudget parent("fastSearch", 2);
+        require(pnr::RouteSearchBudget::enterSearch(&parent) && parent.consumeState(),
+                "the forward root did not start with its state allowance");
+        {
+            const pnr::RouteSearchBudget::Pause pause(&parent);
+            pnr::RouteSearchBudget child("localSearch", 2);
+            require(pnr::RouteSearchBudget::enterSearch(&child) && child.consumeState() &&
+                    child.consumeState() && !child.consumeState(), "the child did not own two states");
+            require(pnr::RouteSearchBudget::enterSearch(&child) && !child.consumeState(),
+                    "a STEP retry refilled an exhausted child search");
+        }
+        require(parent.consumeState() && !parent.consumeState(),
+                "the child changed its parent's remaining states");
+    }
     checkDeadlineAfterPublishedMove(HeldPassOutcome::stage_cancelled);
     checkDeadlineAfterPublishedMove(HeldPassOutcome::connection_expired);
     checkDeadlineAfterPublishedMove(HeldPassOutcome::no_route);
@@ -593,7 +608,7 @@ void case713()
     checkWatchdogDiagnosticRoutes(true);
     checkWatchdogDiagnosticRoutes(false);
 }
-// Check first-pass recovery, stage cancellation and hard connection timeouts.
+// Check root state lifetimes, first-pass recovery, stage cancellation and hard connection timeouts.
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 
 } // namespace routing_engines

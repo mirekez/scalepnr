@@ -2902,6 +2902,18 @@ Recursive expansions and STEP retries using the same search budget leave
 it unchanged. A connection with many roots can exceed the configured
 interval in total. The stage deadline stays fixed.
 
+Each fastSearch() or localSearch() root holds its state counter and timer
+in one stack-local `RouteSearchBudget`. The caller can supply an explicit
+state limit. The default is 32,768 states. Recursive steps, STEP retries
+and overshoot retries spend the same allowance. A new child search gets
+its own counter. On return the parent resumes with its remaining states.
+
+A caller can still divide a fixed allowance among several starts and
+charge the states they actually use. During preemption, Moving a displaced
+endpoint suspends the caller's replacement allowance until the move
+returns. This lets the child prove its own replacements even when the
+parent spent its last state.
+
 Individual search roots still have one second each. The parent search
 timer pauses during nested work.
 Hard timeouts record the active net and its enclosing request.

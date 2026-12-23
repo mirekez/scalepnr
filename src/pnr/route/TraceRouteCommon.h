@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Device.h"
+#include "RouteSearchBudget.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -75,7 +76,7 @@ inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budge
 // Search states available before the full Moving placement pass.
 inline constexpr std::size_t initial_moving_placement_states = 2 * full_search_states_per_hop;
 // States for a Moving trace or a Moving Trunks proof shared by several bindings.
-inline constexpr std::size_t moving_trace_budget = 32768;
+inline constexpr std::size_t moving_trace_budget = RouteSearchBudget::default_state_limit;
 }
 
 struct RoutePlacementBounds

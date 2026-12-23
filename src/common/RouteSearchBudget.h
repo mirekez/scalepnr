@@ -128,12 +128,25 @@ struct RouteSearchBudget
         bool child_pass_started = false;
     };
 
-    explicit RouteSearchBudget(std::string_view engine)
-        : engine(engine)
+    static constexpr size_t default_state_limit = 32768;
+    size_t states_left;
+
+    explicit RouteSearchBudget(std::string_view engine, size_t limit = default_state_limit)
+        : states_left(limit), engine(engine)
     {
     }
-    // Name the search before its first expansion starts the clock.
+    // Give each root a fresh stack counter before its first expansion starts the clock.
     // Called by fastSearch() and localSearch() roots, including nested searches.
+
+    bool consumeState()
+    {
+        if (!states_left)
+            return false;
+        --states_left;
+        return true;
+    }
+    // Spend one state without refilling on recursion, STEP retries or repeated timer checks.
+    // Called by fastSearch(), localSearch() and the root budget regression.
 
     static bool enterSearch(RouteSearchBudget *budget)
     {

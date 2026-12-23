@@ -3026,14 +3026,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         allow_complete_victim && router.moving_input_cells.contains(movingPlacementTarget(task.to));
     const bool held_paired_landing = held_trunk_input || (moving_fanout && held_fanout);
     bool paired_landing_checked = false;
-    const auto try_retained_landing_cut = [&](TraceRouteForward &result, size_t &landing_work,
+    const auto try_retained_landing_cut = [&](TraceRouteForward &result, size_t &caller_work,
                                                 LandingCutPass pass = LandingCutPass::all)
     {
         if (!router.route_preemption_enabled || !router.fanout_preemption_enabled ||
-            !router.canCutRoutes() || stop_trace() || landing_work == 0)
+            !router.canCutRoutes() || stop_trace() || caller_work == 0)
             return false;
         const RouteTaskTiming timing("occupied retained Landing", task.net_name);
-        const size_t initial_landing_work = landing_work;
+        const size_t initial_landing_work = caller_work;
 
         RouteAnchorOffsets retained;
         for (size_t index = 0; index < anchors.size(); ++index)
@@ -3072,7 +3072,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Record one directed numeric arc in the suffix.
         // Called for each transit arc and physical jump after a retained anchor is found.
 
-        RouteSearchBudget budget{"fastSearchRetainedPairedLanding"};
+        RouteSearchBudget budget{"fastSearchRetainedPairedLanding", initial_landing_work};
+        auto &landing_work = budget.states_left;
         // A Fanout held by Moving Destinations may reach the occupied JUMP only from its retained tree.
         size_t paired_work_left = held_paired_landing && !paired_landing_checked
             ? full_search_states_per_hop / 2 : 0;
@@ -3641,8 +3642,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return false;
             });
             if (joined)
+            {
+                caller_work = landing_work;
                 return true;
+            }
         }
+        caller_work = landing_work;
         return false;
     };
     // Prove retained routes through occupied Landing and reuse ineligible final-cut decisions.
@@ -3953,7 +3958,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                  corridor.maximum + jump_margin};
         corridor.minimum = corridor.minimum - Coord{margin, margin};
         corridor.maximum = corridor.maximum + Coord{margin, margin};
-        RouteSearchBudget budget{"placedLandingComponent"};
+        RouteSearchBudget budget{"placedLandingComponent", limit};
         bool source_reachable = false;
         bool has_physical_predecessor = false;
         bool may_route_backward = false;
@@ -4013,12 +4018,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (&tile == &input_tile && type == CB_NODE_JOINT && reserved_joints.testBit(node)) ||
                     (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
                     return SearchStep::stop;
-                if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
+                if (!budget.states_left || !routeSearchHasStackRoom() || stop_trace() ||
                     !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
                 {
                     record_component_end("search_limit", tile, node);
                     return SearchStep::done;
                 }
+                --budget.states_left;
                 visited.insert(visit);
                 countRouteSearchExpansion(RouteSearchEngine::backward_join);
                 return SearchStep::expand;
