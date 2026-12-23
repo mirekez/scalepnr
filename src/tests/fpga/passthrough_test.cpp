@@ -271,7 +271,26 @@ void source_passthrough_rehomes_beside_unused_mux_input()
                 net == external_net,
             "fixture did not insert a source endpoint on the lower mux input");
 
-    require(original.unassign(from) && original.unassign(driver), "could not detach the packed source");
+    const auto net_count = fixture.parent_module.nets.size();
+    const auto check_unavailable_mux = [&](fpga::Tile& trial, int position) {
+        // Load an intermediate placement directly, before validating its local link.
+        driver->pos = position;
+        driver->coord = trial.coord;
+        trial.assign(driver);
+        rtl::Inst* retry = driver;
+        require(!fpga::preparePassthroughRouteEndpoints(retry, from_port, to, to_port, net),
+                "endpoint preparation inserted a second MUXF7 ahead of the existing source mux");
+        require(retry == driver && net == external_net && fixture.parent_module.nets.size() == net_count &&
+                    (*from)["I1"]->follow() == (*driver)["O"] && (*driver)["O"]->route_endpoint == from,
+                "the unavailable mux changed the original source endpoint or its signal");
+        require(trial.unassign(driver), "could not release the trial LUT lane");
+    };
+    // Verify that an unavailable source mux cannot be replaced by another mux in the same column.
+    // Called below with a remote mux and a detached mux on the opposite data lane.
+    require(original.unassign(driver), "could not detach the source LUT");
+    check_unavailable_mux(destination, 3);
+    require(original.unassign(from), "could not detach the source mux");
+    check_unavailable_mux(original, 7);
     require(destination.tryAddAt(driver, 3) == 3, "the real LUT placement should be legal");
     std::string reason;
     const bool rehomed = fpga::rehomeGeneratedPassthrough(*from, &reason);
@@ -284,7 +303,7 @@ void source_passthrough_rehomes_beside_unused_mux_input()
     require(destination.unassign(independent) && destination.tryAddAt(independent, 7) == 7,
             "an independent LUT should also pack after the mux is placed");
 }
-// Check that a source mux and an independent LUT can pack beside an unused data input.
+// Reject a duplicate mux on the wrong lane and rehome the original beside an independent LUT.
 // Called by main() for fpga.passthrough_rehome_unused_mux_lane.
 
 void source_passthrough_invalidates_sink_joint_reservations()
