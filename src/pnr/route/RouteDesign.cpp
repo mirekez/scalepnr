@@ -4641,8 +4641,44 @@ bool RouteDesign::canonicalizeRouteTaskSource(RouteTask &task)
     return changed;
 }
 
-// Resolve the task's physical endpoints and prepare any required passthrough.
-// Called by RouteDesign::routeTaskOrFail() and RouteDesign::routeNetTaskImpl().
+static bool fanoutReusesRoutedOutput(const RouteDesign &router, const RouteDesign::RouteTask &task,
+                                    const rtl::Net &original_net, const std::string &source_key)
+{
+    if (!task.fanout)
+        return false;
+    bool routed = false;
+    const auto compatible = [&](const rtl::Net &net)
+    {
+        for (const auto &binding : net.routes)
+        {
+            if (binding.from == task.from && binding.from_port == task.from_port)
+            {
+                routed |= bindingHasRoutedSourceExit(binding);
+                continue;
+            }
+            if (binding.owner && binding.route_index < binding.owner->wires.size() &&
+                !binding.owner->wires[binding.route_index].empty() &&
+                samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port))
+                return false;
+        }
+        return true;
+    };
+    // Keep live fragments only if they already belong to the resolved output.
+    // Called by fanoutReusesRoutedOutput() for each net sharing the source.
+    // Each binding identifies a separate physical pin and route storage slot.
+    if (!compatible(original_net))
+        return false;
+    auto indexed = router.source_route_nets.find(source_key);
+    if (indexed != router.source_route_nets.end())
+        for (const auto *net : indexed->second)
+            if (net && net != &original_net && !compatible(*net))
+                return false;
+    return routed;
+}
+// Distinguish resolving an existing passthrough from moving the Takeoff to a different output.
+// Called by prepareRouteTaskEndpoints() when the source pin changes.
+// The same source can have physical branches on several indexed nets.
+
 bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
                                             bool allow_new_source_passthrough,
                                             std::vector<RouteTask> *displaced)
@@ -4664,13 +4700,17 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
     {
         PNR_ASSERT(displaced || canCutRoutes(), "source retargeting outside its requesting connection");
         std::vector<RouteTask> affected_routes;
-        // A new passthrough changes the physical output. Its old LOCAL cannot prove the new Takeoff.
-        const MovedSourceTrunks retargeted;
-        unrouteSourceTree(*original_net, original_from, original_from_port,
-                          affected_routes, false, false, !displaced, &retargeted);
-
         const std::string original_source_key =
             sourceRouteKey(original_from, original_from_port);
+        const bool reuse_output = fanoutReusesRoutedOutput(*this, task, *original_net, original_source_key);
+        if (!reuse_output)
+        {
+            // A new physical output must establish its own Takeoff.
+            const MovedSourceTrunks retargeted;
+            unrouteSourceTree(*original_net, original_from, original_from_port,
+                              affected_routes, false, false, !displaced, &retargeted);
+        }
+
         const std::string replacement_source_key =
             sourceRouteKey(task.from, task.from_port);
         std::vector<rtl::Net *> affected_nets;
@@ -4745,7 +4785,7 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
             }
         }
 
-        if (!current_affected)
+        if (!current_affected && !reuse_output)
         {
             task.fanout = pnr::retargetedCurrentTaskIsFanout(
                 preserve_generic_seed, false, false, has_generic);
