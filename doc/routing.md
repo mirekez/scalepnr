@@ -19,8 +19,10 @@ If the placed search fails, Moving destinations traces forward to a legal sink p
 
     1. **Clock** connects clock sinks through dedicated resources and protects completed clock trees.
     2. **Const** connects each constant load from its local constant root.
-    3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call uses **Moving Trunks** to establish Landing and trace backward toward a legal Takeoff. It recursively finishes the connections affected by movement.
-    4. **Fanouts** starts after all trunks complete. It connects additional sinks from source-connected trunks or completed siblings. The active call uses **Moving destinations** when the placed search exhausts. Moving destinations traces forward, finds a legal sink placement, and recursively routes its inputs through Moving Trunks.
+    3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call switches to **Moving Trunks**
+    3.1. **Moving trunks** establishes Landing and trace backward toward a legal Takeoff, can move both. It recursively finishes the connections affected by movement
+    4. **Fanouts** starts after all trunks complete. It connects additional sinks from source-connected trunks or completed siblings. The active call switches to **Moving destinations** when the placed search exhausts
+    4.1. **Moving destinations** traces forward, finds a legal sink placement, and recursively routes its inputs through Moving Trunks
 
 # 2. Routing stages
 
