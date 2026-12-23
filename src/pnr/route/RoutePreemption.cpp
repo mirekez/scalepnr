@@ -711,6 +711,7 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
 void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &child,
                  const rtl::Net *batch = nullptr)
 {
+    pnr::MovingRollback::changing(child.net);
     auto &path = *child.route;
     const std::vector<Wire> before = child.net == batch ? std::vector<Wire>{} : path;
     path.erase(path.begin());
@@ -724,7 +725,7 @@ void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &ch
     if (child.net != batch)
         refreshNetRouteTiles(*child.net, {before});
 }
-// Transfer the departing owner's steps to one child before the caller releases the old route.
+// Protect the surviving binding before replacing its fork with the departing owner's steps.
 // Called by transferSurvivingPrefix() and invalidateMovedSinkRoutes().
 
 } // namespace
@@ -759,7 +760,6 @@ static void transferSurvivingPrefix(
 
     auto promote_from_net = [&](rtl::Net &candidate_net)
     {
-        pnr::MovingRollback::changing(&candidate_net);
         for (size_t sibling_index = 0;
              sibling_index < candidate_net.routes.size(); ++sibling_index)
         {
@@ -788,6 +788,9 @@ static void transferSurvivingPrefix(
             {
                 continue;
             }
+
+            // Most routes registered on the source Tile carry other signals.
+            pnr::MovingRollback::changing(&candidate_net);
 
             // Partial repairs can make the source prefix private while a later
             // island still borrows its branching DST. Physical continuity and
@@ -847,6 +850,9 @@ static void transferSurvivingPrefix(
         }
     };
 
+    // Transfer shared nodes only to live bindings of this physical output.
+    // Called by transferSurvivingPrefix() for the owner and nets crossing its source Tile.
+
     promote_from_net(net);
 
     // Legacy captures also register copied paths on the first Tile.
@@ -869,7 +875,7 @@ static void transferSurvivingPrefix(
     }
 
 }
-// Transfer a removed prefix to its surviving owner and defer registration for a batched net.
+// Preserve surviving forks and shared leases without copying unrelated routes during Moving.
 // Called by preserveSurvivingSourcePrefix() and unrouteNetRouteTree().
 } // namespace fpga
 
@@ -3511,9 +3517,6 @@ bool fpga::invalidateMovedSinkRoute(rtl::Net &net, size_t route_binding_index)
 // Remove only the moved sink's branch or its unshared trunk, leaving all siblings connected.
 // Called by Moving and the single-sink ownership regressions.
 
-// Invalidate affected sink routes after an endpoint moves, respecting the supplied exclusions.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// with calls in moving_incident_retry.cpp and moving_test.cpp.
 bool fpga::invalidateMovedSinkRoutes(
     const std::vector<NetRouteRef> &routes,
     const std::vector<ProvenRoutePrefix> &proven_prefixes)
@@ -3562,6 +3565,7 @@ bool fpga::invalidateMovedSinkRoutes(
             const auto child = lastSurvivingFork(*ref.net, binding, &excluded);
             if (child.end && !proven.contains(&binding))
             {
+                pnr::MovingRollback::changing(ref.net);
                 const auto fork = forkAfter((*route)[child.end - 1]);
                 promoteFork(*route, 0, child);
                 std::vector<Wire> old = std::move(*route);
