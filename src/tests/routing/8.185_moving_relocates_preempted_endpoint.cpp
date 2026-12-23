@@ -147,8 +147,83 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
 // Exercise child relocation, failed relocation and a later rejection by the parent.
 // Called by case8185() for both ends of the occupied route.
 
+static void relocateWhileJoiningRetainedBranch()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+
+    constexpr Coord start{1, 3}, relay{4, 3}, end{7, 3}, alternate{4, 6};
+    constexpr Coord driver_at{4, 1}, sibling_at{2, 5};
+    constexpr int retained_dst = 42;
+    auto &source = mesh.cell(start, "owner_source", {{"O", true}}, false);
+    auto &load = mesh.cell(end, "owner_input", {{"I0", false}}, true);
+    auto &owner_net = mesh.net(source, "O", load, "I0", "owner");
+    auto owner = mesh.task(owner_net, source, load);
+    auto occupied = mesh.line({start, relay, end});
+    mesh.packable(alternate);
+    const auto replacement = mesh.line({start, alternate}, output_local, input_local, 1);
+
+    auto &driver = mesh.cell(driver_at, "branch_source", {{"O", true}});
+    auto &sibling = mesh.cell(sibling_at, "branch_sibling", {{"I0", false}});
+    auto &sink = mesh.cell(end, "branch_sink", {{"I1", false}});
+    auto &signal = mesh.net(driver, "O", sibling, "I0", "signal");
+    mesh.net(driver, "O", sink, "I1", "signal");
+    auto seed = mesh.task(signal, driver, sibling);
+    auto branch = mesh.task(signal, driver, sink, "I1");
+    branch.fanout = true;
+    Route trunk{mesh.pin(driver_at, output_local, true),
+                mesh.jump(driver_at, relay, output_local, retained_dst, 0, true),
+                mesh.jump(relay, sibling_at, retained_dst)};
+    mesh.ground(trunk, sibling_at, anchor_node);
+    Route path{trunk[0], trunk[1], mesh.jump(relay, end, retained_dst)};
+    mesh.ground(path, end, anchor_node, secondary_local);
+    mesh.finalize();
+    const size_t seed_index = mesh.store(seed, trunk);
+    mesh.store(owner, occupied);
+
+    pnr::RouteDesign::ActiveRouteRequest active(router, branch, true);
+    pnr::MovingRollback enclosing(&active.cuts);
+    std::vector<Route> old_storage;
+    const auto move_storage = [&](const Task &task, std::string_view, bool entering)
+    {
+        if (!entering || task.net != &owner_net || !old_storage.empty())
+            return;
+        // Keep the old allocation readable so a stale pointer gives a deterministic wrong fork.
+        old_storage.swap(sibling.wires);
+        auto &binding = signal.routes.at(seed_index);
+        sibling.wires.resize(old_storage.size());
+        binding.route_index = sibling.wires.size();
+        sibling.wires.push_back(old_storage.front());
+        old_storage.front()[1].dst = retained_dst + 1;
+    };
+    // Transfer the retained binding to another slot while its child is moving.
+    // Called by RouteTaskObserver when Moving enters the displaced owner.
+    const RouteTaskObserver::Callback callback = move_storage;
+    const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore([&] { RouteTaskObserver::current = previous; });
+    const bool done = traceMovingConnection(router, branch, true);
+    require(!old_storage.empty(), "the displaced owner did not enter Moving");
+    require(done && active.finish(done), "retained Landing failed after moving the owner");
+    require(signal.routes.at(seed_index).route_index != 0, "the child did not change the route slot");
+    const auto &fork = mesh.route(branch).front();
+    require(fork.type == Wire::WIRE_FORK && fork.to == relay &&
+            fork.to_node_type == CB_NODE_DST && fork.to_node == retained_dst,
+            "the new branch read the obsolete route storage after child Moving");
+    expectPath(mesh.route(seed), trunk);
+    expectPath(mesh.route(branch), path);
+    expectPath(mesh.route(owner), replacement);
+    mesh.audit();
+}
+// Check that a successful child move cannot invalidate a retained branch point.
+// Called by case8185() for a Landing that needs an occupied final JUMP.
+
 void case8185()
 {
+    relocateWhileJoiningRetainedBranch();
     relocatePreemptedEndpoint(false, true, false, true);
     for (bool output : {false, true})
     {
@@ -157,7 +232,7 @@ void case8185()
         relocatePreemptedEndpoint(output, true, true);
     }
 }
-// Check recursive replacement at the owner's Landing and Takeoff.
+// Check recursive replacement at the owner's Landing and Takeoff and the resulting fork.
 // Called by runRoutingEngineRegression() for 8.185_moving_relocates_preempted_endpoint.
 // The two orientations have different placement and routing callbacks.
 } // namespace routing_engines
