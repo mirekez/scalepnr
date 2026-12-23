@@ -6773,7 +6773,14 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                                              possible, allowance - left);
                 if (possible)
                 {
-                    const size_t forward_share = work / 4;
+                    const bool nearby_fork = std::ranges::any_of(takeoffs, [&](const auto &driver)
+                    {
+                        return withinSearchWindow(driver.tile->coord, target->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
+                    });
+                    // Check whether the reverse trace would immediately switch back to this Takeoff.
+                    // Called by planReconnections() for each mapped driver Tile.
+                    const size_t forward_share = nearby_fork
+                        ? std::min(work / 4, full_search_states_per_hop) : work / 4;
                     size_t forward_work = forward_share;
                     const BackwardTakeoffCancel cancel = stop;
                     for (const auto &[tile, pins] : takeoffs)
@@ -6795,8 +6802,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                     {
                         // At a nearby fork Backward immediately repeats the same capped Forward
                         // join. Its failure cannot prove that splitting the tree is safe.
-                        if (std::ranges::any_of(takeoffs, [&](const auto &driver)
-                            { return withinSearchWindow(driver.tile->coord, target->coord, ROUTE_DIRECTION_SWITCH_DISTANCE); }))
+                        if (nearby_fork)
                             return false;
                         auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
                             {}, stop, nullptr, trace_steps ? &std::cerr : nullptr,
@@ -6880,7 +6886,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     }
     return true;
 }
-// Reconnect output forks through earlier branches or the mapped driver, keeping proven suffixes.
+// Reconnect output forks through earlier branches or a bounded Takeoff, preserving proven suffixes.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork() and checkSplitForkOrder().
 
 void MovedSourceTrunks::install()

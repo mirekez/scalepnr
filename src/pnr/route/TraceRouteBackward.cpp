@@ -831,8 +831,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
             return true;
         }
     }
-    // The backward suffix and its forward Takeoff share this pass, including
-    // any shorter limit imposed by the current JOINT or LOCAL traversal.
+    // The backward suffix and its forward Takeoff share the root STEP.
     const size_t takeoff_hops = depth_limit - depth;
     const bool nearby_fixed_driver = nearFixedDriver(arrival_tile);
     if (route_depth && !route_depth->within_driver_hops(arrival_tile, takeoff_hops))
@@ -1184,9 +1183,10 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
                     }
                 }
 
-                if ((placement_bounds || (retained_anchors && fixed_driver_tiles.empty())) &&
-                    next_depth == limit &&
-                    !occupied_dst && !retained_dst)
+                // A fixed-driver retrace counts each reached DST against that slot's allowance.
+                const bool open_takeoff = !fixed_driver_position && fixed_driver_tiles.empty();
+                if ((open_takeoff || (retained_anchors && fixed_driver_tiles.empty())) &&
+                    next_depth == limit && !occupied_dst && !retained_dst)
                 {
                     // A new Takeoff from this DST needs another JUMP. A retained arrival can join here.
                     // Record the deeper option without charging a frame that would return at the hop limit.
@@ -1334,23 +1334,11 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
 
         return false;
     };
-    // Follow incoming JUMPs toward eligible retained branches and skip final Crossbars without an arrival.
-    // Called by the direct pass and each bridged pass in fastSearch().
+    // Visit predecessors in angle order within the current root STEP.
+    // Called by fastSearch() for direct transit and then bridged transit.
 
-    if (follow(CrossbarTransit::direct, depth_limit, cutoff))
-        return true;
-
-    const size_t remaining_hops = depth_limit - depth;
-    const bool joined = depth == 0
-        ? follow(CrossbarTransit::bridged, depth_limit, cutoff)
-        : iterativeFastSearch(arrival_tile.coord, destination, remaining_hops,
-            [&](size_t limit, bool &pass_cutoff)
-        {
-            const bool found = follow(CrossbarTransit::bridged, depth + limit, pass_cutoff);
-            cutoff |= pass_cutoff && limit == remaining_hops;
-            return found;
-        }, search_stopped);
-    if (joined)
+    if (follow(CrossbarTransit::direct, depth_limit, cutoff) ||
+        follow(CrossbarTransit::bridged, depth_limit, cutoff))
         return true;
 
     if (!retained_anchors && !search_stopped() && markDeadend(arrival_tile, arrival_dst, index))
@@ -1358,7 +1346,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Search incoming JUMPs and reserve work for alternatives without repeatedly splitting short traces.
+// Search incoming JUMPs and their bridges once per root depth pass.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::fastSearch().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -1419,7 +1407,9 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     {
         // An open driver trace still needs a JUMP from its SRC to this DST.
         // A retained branch may end at the DST itself.
-        if (landing_depth > hops || (scan_placements && landing_depth == hops))
+        const bool open_takeoff = !trace.fixed_driver_position && trace.fixed_driver_tiles.empty() &&
+            !trace.retained_anchors;
+        if (landing_depth > hops || (open_takeoff && landing_depth == hops))
         {
             pass_cutoff = true;
             return false;

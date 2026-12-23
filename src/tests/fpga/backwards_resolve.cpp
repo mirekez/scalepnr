@@ -620,14 +620,25 @@ static void sourceMovingTrace()
         }
         auto index = pnr::buildBackwardResolveIndex(device, target->coord, 12);
         std::vector<fpga::Coord> probes;
+        // Nine JUMPs and eight bridges need two root passes. STEP 14 reaches
+        // seven departures, then STEP 28 reaches all nine without a nested restart.
+        constexpr size_t first_pass_departures = 7;
+        constexpr size_t full_chain = 9;
+        const size_t expansion_limit = full_chain + (path_kind ? first_pass_departures : 0);
         auto result = pnr::traceBackwardToTakeoff(*target, bit(local), {1, 1}, index,
             [&](fpga::Tile& tile, int node, pnr::BackwardTakeoffChoice& choice) {
                 require(node == src, "relocation probed an unrelated SRC");
                 probes.push_back(tile.coord);
                 choice.local = local;
                 return tile.coord == fpga::Coord{1, 1};
-            }, [&] { return cancel && probes.size() == 4; });
+            }, [&] { return cancel && probes.size() == 4; }, nullptr, nullptr, expansion_limit);
         std::vector<fpga::Coord> expected_probes;
+        if (path_kind)
+            for (int x = 9; x >= 3; --x)
+            {
+                expected_probes.push_back({x, 1});
+                expected_probes.push_back({x, 0});
+            }
         for (int x = 9; x > 0; --x)
         {
             expected_probes.push_back({x, 1});
@@ -636,7 +647,7 @@ static void sourceMovingTrace()
         }
         if (cancel)
             expected_probes.resize(4);
-        const size_t expected_expanded = cancel ? (path_kind == 0 ? 4 : 2) : 9;
+        const size_t expected_expanded = cancel ? (path_kind == 0 ? 4 : 2) : expansion_limit;
         require(result.success == !cancel && result.expanded == expected_expanded &&
                     result.incoming_edges == expected_probes.size() && probes == expected_probes,
                 "relocation lost or expanded beyond its angle-guided path: kind=" +
@@ -737,7 +748,7 @@ static void sourceMovingTrace()
                 "relay trace changed packing reservations");
     }
 }
-// Verify direct probes precede bridged transit and preserve occupancy when routing or cancelling.
+// Check the exact probes and state cost of each root STEP, including cancellation and lease cleanup.
 // Called by main() in source_trace mode.
 
 static void typedSourceIngress()

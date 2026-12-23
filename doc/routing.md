@@ -729,8 +729,9 @@ starts. Basic is called Generic routing in the implementation.
         remaining JUMPs exceed the current depth limit. Charge this work to the
         same Takeoff allowance and keep enough states for the forward search.
         A wider held-sink proof can use the guide at an adjacent exact arrival.
-        When the next depth exceeds three JUMPs, give a three-JUMP Takeoff a
-        bounded pass before the deeper trace. The pass shares the root allowance.
+        Before a deeper STEP, check depths three through six while each depth
+        is below that STEP. The probes together spend at most 200 states
+        and at most half the remaining Takeoff allowance. See test 4.12.
         Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.
 
 ### 3.1.3. Reservations and reverse transit
@@ -2295,6 +2296,12 @@ starts. Basic is called Generic routing in the implementation.
         all mapped outputs at once. Skip the separate predecessor probe
         when tracing from each of them under the same leases.
 
+        When the fork is within the direction-switch distance of a mapped
+        output, the Takeoff shares one hop's allowance across those starts.
+        Exhausting that allowance rejects this placement and preserves the
+        fork. A backward trace here would immediately repeat the same join.
+        Remote forks retain the forward and backward searches. See test 8.182.
+
         For a remote input with a held sink, Moving Trunks and Moving
         Fanouts can both try the current driver before relocating it.
         When the first trace reaches the wider corridor, check the connection
@@ -2665,6 +2672,13 @@ starts. Basic is called Generic routing in the implementation.
         deeper backward STEP when it reaches that remaining hop limit. A held remote
         Fanout uses the full allowance when both overshoot bounds are equal.
         Only fixtures with a larger second bound reserve work for extra JUMPs.
+
+        A recursive JUMP keeps the depth limit of its root pass. At each Tile
+        the trace tries direct exits first, then JOINT and LOCAL bridges using
+        the remaining depth. Only the root starts the next STEP. For example,
+        nine unit JUMPs with eight intermediate JOINTs need depth 17. The first
+        STEP of 14 reaches seven JUMPs. The second pass reaches all nine.
+        Tests moving_source_trace and 2.2_trace_forward_depth check both directions.
 
 ### 3.10.4. Wider retries from mapped endpoints
 

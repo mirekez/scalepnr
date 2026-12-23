@@ -9,8 +9,8 @@ Off-angle branches also have candidate outputs.
 
 Run the same chain with direct transit, one JOINT or one LOCAL.
 Try angle-ranked direct Takeoffs before entering each bridged predecessor.
-Count one expansion per accepted Tile hop.
-Check that side Takeoffs precede bridge descent and that direct transit follows its angle-ranked chain.
+Direct transit reaches all nine JUMPs in nine expansions.
+Each bridged trace checks seven departures at STEP 14 and nine at STEP 28.
 The returned fragments must run from driver to sink.
 Keep both typed arcs of every LOCAL bridge.
 Stop after the selected cancellation point in each supported path.
@@ -26,5 +26,5 @@ Free sink ingress must still be reported in these controls.
 
 ## History
 
-Updated the probe order to cover recursive direct-first search.
-The companion typed ingress checks still exercise the sink endpoint.
+December 2026. Nested bridge passes spent 39 expansions on one chain.
+The 16-state limit catches repeated work while preserving the exact probe order.

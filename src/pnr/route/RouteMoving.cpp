@@ -1746,13 +1746,17 @@ static bool shortTakeoffCanReachLanding(const RouteDesign &router,
 // Called by traceMovingConnection() and driverMoving() before bounded held-sink proofs.
 // Each driver and sink Crossbar pair has its own coordinate difference.
 
-static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, Coord sink)
+static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, Coord sink,
+                                              bool include_owned_output = false)
 {
     if (held_route_overshoot_tiles <= route_overshoot_tiles)
         return false;
     const auto &tile = *driver.tile;
     const auto &device = fpga::Device::current();
-    const auto outputs = driver.output_locals & ~tile.cb.local_busy.nodes;
+    // A retained Fanout already owns its mapped output. The caller filters
+    // foreign owners before offering those LOCALs to the placed search.
+    const auto outputs = include_owned_output ? driver.output_locals
+                                              : driver.output_locals & ~tile.cb.local_busy.nodes;
     return outputs.for_each_set_bit([&](int local)
     {
         const auto free_sources = tile.cb_type->local_src.get(local).nodes & ~tile.cb.src_busy.nodes;
@@ -1767,7 +1771,7 @@ static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, C
         });
     });
 }
-// Check whether distinct overshoot settings admit an extra direct Takeoff.
+// Check whether the wider corridor admits another direct Takeoff from a free or retained output.
 // Called by traceMovingConnection() and RouteDesign::driverMoving() before a placed Backward search.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
@@ -4479,7 +4483,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const bool wide_takeoff = remote_wider_arrivals || probe == MappedTakeoffProbe::wider_after_probe ||
             ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only ||
               nearby_wider_arrivals) &&
-             placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord));
+             placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord, task.fanout));
         if ((probe == MappedTakeoffProbe::wide_only || nearby_wider_arrivals) && !wide_takeoff)
             return false;
         const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
@@ -4531,7 +4535,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // A later Forward pass can leave this same full Backward Takeoff scheduled again.
         full_wider_fanout_takeoff_tried |= wider_fanout_takeoff && allowance == full_search_states_per_hop;
         const bool wider_first_jump = task.fanout && !short_trunk_probe && !wide_takeoff &&
-            remote_driver && placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord);
+            remote_driver && placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord, task.fanout);
         const bool reserve_wider = held_route_overshoot_tiles > route_overshoot_tiles &&
             (wider_first_jump || (held_fanout && !short_trunk_probe && !wide_takeoff && remote_driver));
         const size_t wider_work = reserve_wider ? allowance / 2 : 0;
@@ -5104,10 +5108,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                            2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
         const bool trace_held_driver = remote_held_trunk || displaced_output_trunk ||
             (task.fanout && (held_fanout || held_moved_input()));
-        if (!result.success && (!free_forward_disconnected || immediate_source_probe || trace_held_driver) &&
+        // Only a legal cut can bridge a proven disconnection. Keep the immediate
+        // Takeoff probe available to a moved input that still owns its endpoint.
+        const bool can_probe_cut = trace_held_driver && allow_complete_victim &&
+            router.route_preemption_enabled && router.canCutRoutes();
+        if (!result.success && (!free_forward_disconnected || immediate_source_probe || can_probe_cut) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
         {
-            const bool immediate = immediate_source_probe && !trace_held_driver;
+            const bool immediate = immediate_source_probe && !can_probe_cut;
             result = trace(immediate ? "source_nearby" : "source_exit", source_starts, source_prefixes,
                            immediate, {}, fixed_trace_budget, trace_held_driver);
         }
@@ -5314,7 +5322,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Reconnect placed endpoints using the live retained branch after recursive preemption.
+// Reconnect placed endpoints through live retained branches, free Takeoffs or eligible cuts.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

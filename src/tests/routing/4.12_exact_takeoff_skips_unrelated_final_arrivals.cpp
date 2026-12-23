@@ -1,11 +1,61 @@
 #include "Mesh.h"
+#include "TraceRouteForward.h"
 
 #include <array>
 
 namespace routing_engines
 {
+static void checkDistantTakeoff(bool moved_output)
+{
+    using namespace fpga;
+    Mesh mesh(12, 10);
+    constexpr Coord driver{1, 4}, sink{9, 4};
+    const auto expected = moved_output
+        ? mesh.line({driver, {1, 1}, {4, 2}, {7, 2}, {9, 2}, {9, 3}, sink})
+        : mesh.line({driver, {1, 6}, {5, 6}, {9, 6}, sink});
+    const int jumps = moved_output ? 6 : 4;
+    mesh.jump(driver, {2, 4}, output_local, anchor_node, 0, true);
+    for (int x = 2; x < jumps; ++x)
+        mesh.jump({x, 4}, {x + 1, 4}, anchor_node);
+    constexpr int lanes = 12;
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.jump({jumps, 4}, {jumps + 1, 4}, anchor_node, 80 + lane, lane);
+        const auto next = mesh.jump({jumps + 1, 4}, {jumps + 2, 4}, 80, 100 + lane, lane);
+        for (int inlet = 1; inlet < lanes; ++inlet)
+            mesh.arc({jumps + 1, 4}, CB_NODE_DST, 80 + inlet, CB_NODE_SRC, next.jump);
+        mesh.jump({jumps + 2, 4}, {jumps + 3, 4}, 100 + lane, 120 + lane, lane);
+    }
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);
+    for (int depth : {jumps - 1, jumps, 12})
+    {
+        size_t remaining = moved_output ? 40 : 32;
+        Route prefix;
+        const bool joined = pnr::searchFreeTakeoffAnchor(mesh.tile(driver),
+            NodeMask{0, 1} << output_local, mesh.tile(sink), anchor_node,
+            prefix, remaining, nullptr, {}, &index, {}, depth, {}, nullptr, moved_output);
+        require(joined == (depth >= jumps) && remaining > 0,
+                "exact Takeoff missed the short branch at depth " + std::to_string(depth));
+        if (joined)
+        {
+            prefix.insert(prefix.end(), expected.end() - 2, expected.end());
+            expectPath(prefix, expected);
+        }
+        else
+            require(prefix.empty(), "a depth-limited Takeoff kept an incomplete path");
+        mesh.audit();
+    }
+}
+// Reach a distant exact arrival before spending the allowance in an unrelated corridor.
+// Called by case412() for an ordinary Takeoff and a moved output with a checked component.
+// Each pair of lanes creates a distinct path through the preferred corridor.
+
 void case412()
 {
+    checkDistantTakeoff(false);
+    checkDistantTakeoff(true);
     using namespace fpga;
     Mesh mesh(12, 12);
     constexpr Coord driver{5, 5}, sink{5, 6};
@@ -51,7 +101,7 @@ void case412()
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Prove the three-JUMP exact Takeoff after discarding unrelated second arrivals.
+// Check exact Takeoffs across unrelated final arrivals at three different depths.
 // Called by runRoutingEngineRegression() for 4.12_exact_takeoff_skips_unrelated_final_arrivals.
 // Each pair of lanes adds a physical two-JUMP path across independent fabric resources.
 }
