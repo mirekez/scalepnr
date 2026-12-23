@@ -536,8 +536,11 @@ starts. Basic is called Generic routing in the implementation.
 ### 2.5.1. Trunk arrivals and shared Landing
 
         Fanout search advances through downstream arrivals on the trunk and then
-        completed sibling branches. Prefer Tiles with fewer existing private forks;
-        reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
+        completed sibling branches. If endpoint preparation resolves a logical driver
+        to the physical adapter output already serving its completed trunk, keep that
+        trunk when all live bindings of the same source use that output.
+        Prefer Tiles with fewer existing private forks; reuse earlier Tiles when
+        necessary, rather than clustering suffixes in one CB.
         Fork usage is recovered from completed routes when the branch index is rebuilt.
         First try a source-connected arrival on the sink Crossbar when local search
         can Ground to the mapped input using free resources.
