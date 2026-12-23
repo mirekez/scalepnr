@@ -9573,8 +9573,8 @@ bool RouteDesign::sinkMoving(
                     return;
                 for (size_t start_index = 0; start_index < starts.size(); ++start_index)
                 {
-                    if (scan_cancelled() || (suffix_work_left &&
-                        (!*suffix_work_left || !takeoff_replacement_work_left)))
+                    if (scan_cancelled() || !takeoff_replacement_work_left ||
+                        (suffix_work_left && !*suffix_work_left))
                         return;
                     const auto [tile, node, type] = starts[start_index];
                     if (!tile || !valid_start(starts, start_index) ||
@@ -9586,18 +9586,15 @@ bool RouteDesign::sinkMoving(
                             if (scan_cancelled() ||
                                 (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(anchor)))
                                 return TakeoffDecision::skip;
-                            // Candidate paths from this physical JUMP share one replacement allowance.
-                            size_t *anchor_work_left = suffix_work_left
-                                ? &anchor_replacement_work.try_emplace(
-                                    TakeoffAnchor{tile, takeoff.jump, &anchor, takeoff.dst},
-                                    moving_trace_budget).first->second
-                                : nullptr;
+                            // Direct Landing and longer paths displace the same Takeoff owners.
+                            auto &anchor_work_left = anchor_replacement_work.try_emplace(
+                                TakeoffAnchor{tile, takeoff.jump, &anchor, takeoff.dst},
+                                moving_trace_budget).first->second;
                             bool rejected = false;
                             const std::function<bool()> takeoff_cancelled = [&]
                             {
-                                return scan_cancelled() || (anchor_work_left &&
-                                    (!takeoff_replacement_work_left || !*anchor_work_left ||
-                                     RouteReplacementBudget::exhausted()));
+                                return scan_cancelled() || !takeoff_replacement_work_left ||
+                                       !anchor_work_left || RouteReplacementBudget::exhausted();
                             };
                             // Stop this JUMP after its speculative replacement work runs out.
                             // Called by find_takeoff(), prepare_takeoff() and the suffix trace.
@@ -9644,21 +9641,18 @@ bool RouteDesign::sinkMoving(
                                     };
                                     // Check the exact requester path and prove replacements for its cut owners.
                                     // Called by accept_takeoff() for each candidate sink route.
-                                    if (!anchor_work_left)
-                                        return prove_replacements();
-
-                                    size_t allowance = std::min(*anchor_work_left, takeoff_replacement_work_left);
+                                    size_t allowance = std::min(anchor_work_left, takeoff_replacement_work_left);
                                     const RouteReplacementBudget budget(allowance, RouteReplacementBudget::Limit::cap);
                                     const auto &available = RouteReplacementBudget::workLeft(allowance);
                                     const size_t before = available;
                                     const bool accepted = prove_replacements();
                                     const size_t used = before - available;
                                     takeoff_replacement_work_left -= used;
-                                    *anchor_work_left -= used;
+                                    anchor_work_left -= used;
                                     return accepted;
                                 };
-                                // Prove both routes in the open search and publish them in the fixed retrace.
-                                // Called for each grounded, occupied Takeoff.
+                                // Charge each proved or refused cut to its physical JUMP and the current scan.
+                                // Called by prepare_takeoff() for both direct Landing and traced suffixes.
                                 if (!accept_takeoff())
                                 {
                                     rejected = true;
@@ -9706,8 +9700,8 @@ bool RouteDesign::sinkMoving(
                 }
 
             };
-            // Prove and pack the destination only after proving the occupied Takeoff's replacements.
-            // Called for retained and driver starts, first at the anchor and then on free suffixes.
+            // Share replacement work across direct and extended paths from occupied Takeoffs.
+            // Called by sinkMoving() for retained and driver starts in each placement scan.
 
             find_takeoff(anchors);
             if (!forward.success && move_search_cancelled())
@@ -10964,7 +10958,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Check sink placement, preserve checked output endpoints and reconnect the affected routes.
+// Trace bounded sink placements, preserve checked output endpoints and reconnect affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

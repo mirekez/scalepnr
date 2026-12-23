@@ -192,6 +192,7 @@ set(routing_engine_cases
     7.114_moving_prefers_nearby_feedback
     7.115_moving_returns_across_unplaceable_columns
     7.116_moving_retries_sink_after_driver_input_failure
+    7.117_moving_bounds_direct_takeoff_replacements
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption

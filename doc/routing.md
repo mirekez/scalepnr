@@ -3248,6 +3248,11 @@ for future searches.
     After those states run out, Moving can still trace a path to a sink.
     A complete candidate must prove every affected replacement before the
     router can change the occupied routes.
+    In a sink placement scan, direct Landing and longer suffixes share
+    32,768 replacement states per physical Takeoff and 65,536 across
+    the scan. A smaller enclosing allowance still applies. Exhausting one
+    departure leaves work for a different JUMP. The fixed retrace checks
+    the accepted placement with its own scan allowance.
 
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
