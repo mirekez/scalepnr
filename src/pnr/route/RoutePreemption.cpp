@@ -4745,24 +4745,36 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
 
     const bool inverse_available = use_jump_span && device.routingTileNeighbors(*finish).has_value();
     bool departures_known = false;
+    const auto find_departures = [&]
+    {
+        if (departures_known)
+            return;
+        departures_known = true;
+        find_arrivals();
+        final_arrivals.for_each_set_bit([&](int dst)
+        {
+            for (const auto &jump : finish->cb_type->src_by_dst.get(dst))
+            {
+                const auto at = finish->coord + jump.delta;
+                auto *source = device.getTile(at.x, at.y);
+                if (source && !occupied(*source, CB_NODE_SRC).testBit(jump.node))
+                    final_departures.insert(source);
+            }
+            return false;
+        });
+    };
+    // Collect the possible final SRC Tiles once under the proposed leases.
+    // Called by proveReplacementSuffix() before a deep trace and by can_finish() near the target.
+    // Each arrival can have several predecessors on different Tiles with independent leases.
+    if (inverse_available && first.tile != last.tile && max_depth > quick_replacement_depth)
+    {
+        find_departures();
+        if (final_departures.empty())
+            return false;
+    }
     const auto can_finish = [&](const Tile &from, const fpga::RoutingTileNeighbors &neighbors, size_t remaining)
     {
-        if (!departures_known)
-        {
-            find_arrivals();
-            final_arrivals.for_each_set_bit([&](int dst)
-            {
-                for (const auto &jump : finish->cb_type->src_by_dst.get(dst))
-                {
-                    const auto at = finish->coord + jump.delta;
-                    auto *source = device.getTile(at.x, at.y);
-                    if (source && !occupied(*source, CB_NODE_SRC).testBit(jump.node))
-                        final_departures.insert(source);
-                }
-                return false;
-            });
-            departures_known = true;
-        }
+        find_departures();
         if (final_departures.contains(&from))
             return true;
         return remaining == 2 && std::ranges::any_of(neighbors.jumps, [&](const Tile *via)

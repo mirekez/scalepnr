@@ -1632,6 +1632,8 @@ starts. Basic is called Generic routing in the implementation.
 
             Where the reverse topology covers the entire search, read `src_by_dst`
             for those arrivals and keep the Tiles with an available departure SRC.
+            Before deepening an off-Tile replacement, reject it if no departure
+            remains. Same-Tile routes can still use a local connection.
             With one JUMP left, the route must be on one of these Tiles. With two
             left, it can also reach one through a directed neighbor. Without complete
             reverse topology, skip this Tile check. The recursive search still
