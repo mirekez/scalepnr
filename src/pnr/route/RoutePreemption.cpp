@@ -4572,7 +4572,7 @@ struct ReplacementProofWork
     size_t landing_arcs = 0;
     size_t skipped_bridged_exits = 0;
     size_t reverse_nodes = 0;
-    bool disconnected_sink = false;
+    bool disconnected_target = false;
 };
 
 using ReplacementTileVisits = absl::flat_hash_map<const Tile *, unsigned>;
@@ -4785,7 +4785,8 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
             return false;
     }
 
-    if (inverse_available && first.tile != last.tile && last.type == CB_NODE_LOCAL &&
+    if (inverse_available && first.tile != last.tile &&
+        (last.type == CB_NODE_LOCAL || last.type == CB_NODE_DST) &&
         max_depth >= short_replacement_depth)
     {
         constexpr size_t reverse_probe_limit = 64;
@@ -4822,14 +4823,14 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                 }
             return false;
         };
-        // Check the projected sink component without restricting it to the forward corridor.
-        // Called before deep replacement at the sink and recursively for its typed predecessors.
+        // Check the projected endpoint component without restricting it to the forward corridor.
+        // Called before deep replacement at an input LOCAL or a retained DST and for its predecessors.
         // Each incoming JUMP can reach a different Tile and has a separate SRC lease.
         const bool may_reach = reaches_origin(reaches_origin, *finish, last.type, last.node);
         if (diagnostic_work)
         {
             diagnostic_work->reverse_nodes = visited.size();
-            diagnostic_work->disconnected_sink = !may_reach;
+            diagnostic_work->disconnected_target = !may_reach;
         }
         if (!may_reach)
         {
@@ -5097,7 +5098,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         return false;
     }, stopped);
 }
-// Screen isolated sinks, then step the replacement depth under the live lease projection and Tile visits.
+// Screen isolated LOCALs and retained DSTs before searching under the proposed leases and Tile visits.
 // Called by proveTransitReturn(), replacePreemptionVictims() and MovedSourceTrunks::planReconnections().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
@@ -5512,13 +5513,22 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     // Check the transit allowance on every node and share the replacement scan's clock.
     // Called by proveReplacementSuffix() while reconnecting the retained tail.
     const size_t depth_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
+    ReplacementProofWork diagnostic_work;
     const bool found = proveReplacementSuffix(start, end, binding, released, reserved,
-        overshoot, path, probe, stopped, depth_limit, nullptr, nullptr, std::move(tail_visits));
+        overshoot, path, probe, stopped, depth_limit, nullptr,
+        diagnose ? &diagnostic_work : nullptr, std::move(tail_visits));
     work_left -= before - probe;
     if (diagnose || found)
+    {
+        const auto reverse_work = diagnose
+            ? std::format(" reverse_nodes={} disconnected_target={}", diagnostic_work.reverse_nodes,
+                          diagnostic_work.disconnected_target)
+            : std::string{};
         PNR_LOG1("ROUT", "PREEMPTION_TRANSIT_RETURN owners={} from=({},{})/DST_{} to=({},{})/DST_{} "
-                 "success={} states={}", victims.size(), start.tile.x, start.tile.y, start.node,
-                 end.tile.x, end.tile.y, end.node, found, before - probe);
+                 "success={} states={}{}",
+                 victims.size(), start.tile.x, start.tile.y, start.node, end.tile.x, end.tile.y,
+                 end.node, found, before - probe, reverse_work);
+    }
     if (!found || interrupted())
         return false;
 
@@ -5835,13 +5845,13 @@ static bool replacePreemptionVictims(
                         PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
                                  "elapsed_us={} "
                                  "transit_checks={} jump_targets={} landing_arcs={} skipped_bridged_exits={} "
-                                 "reverse_nodes={} disconnected_sink={}",
+                                 "reverse_nodes={} disconnected_target={}",
                                  kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                  std::chrono::duration_cast<std::chrono::microseconds>(
                                      scalepnr::ElapsedClock::now() - begin).count(),
                                  diagnostic_work.transit_checks, diagnostic_work.jump_targets,
                                  diagnostic_work.landing_arcs, diagnostic_work.skipped_bridged_exits,
-                                 diagnostic_work.reverse_nodes, diagnostic_work.disconnected_sink);
+                                 diagnostic_work.reverse_nodes, diagnostic_work.disconnected_target);
                     if (!found)
                         return false;
                     proof.first = start;

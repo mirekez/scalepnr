@@ -1563,6 +1563,10 @@ starts. Basic is called Generic routing in the implementation.
 
         For one affected route, use the ordinary JUMP depth bound within the
         reserved return allowance.
+        With complete reverse JUMP topology, check predecessors of the exact
+        retained DST before a deep return proof. Skip that proof if the
+        predecessor component closes without reaching the retained origin.
+        A bounded check that runs out of work leaves the forward search eligible.
         Keep the downstream leases and publish the detour after every affected route
         passes the visit checks.
         Count the retained tail's Tile entrances before tracing the detour. A JUMP
