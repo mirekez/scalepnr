@@ -131,7 +131,7 @@ struct TraceRouteForward
     size_t max_hops = std::numeric_limits<size_t>::max();
     bool extend_first_jump_work = false;
     RouteOvershoot overshoot;
-    const fpga::Tile *join_tile = nullptr;
+    fpga::Tile *join_tile = nullptr;
     int join_dst = -1;
     BackwardResolveIndex *join_incoming = nullptr;
     const TakeoffPathAccept *accept_join = nullptr;

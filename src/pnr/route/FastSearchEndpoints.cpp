@@ -2035,7 +2035,7 @@ bool visitReverseComponent(BackwardResolveIndex &index, fpga::Tile &tile,
 
 bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
                              fpga::CBNodeNameType target_type, const NodeMask &targets,
-                             const RouteStartNodes &starts, size_t &work_left,
+                             std::span<const RouteStartNode> starts, size_t &work_left,
                              absl::FunctionRef<bool()> cancelled)
 {
     using namespace fpga;
@@ -2104,7 +2104,7 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
     return possible || cancelled() || RouteSearchBudget::expired(&budget);
 }
 // Rule out a free connection only after exhausting the incoming paths to every target.
-// Called by RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
+// Called by TraceRouteForward::run(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 
 // Join a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
 // Called by TraceRouteBackward::tryForwardJoin(), backwards_resolve.cpp and checkDirectionPriority().

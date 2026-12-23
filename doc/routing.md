@@ -1372,6 +1372,10 @@ starts. Basic is called Generic routing in the implementation.
         These checks use part of the shared Landing allowance before deeper
         Forward tracing. If compact reverse Landing fails at a long anchor with an
         available LOCAL exit, the short probe can follow that typed exit Forward.
+        For a free Takeoff to an exact DST, a depth-limited short probe can
+        check up to 64 predecessor states before tracing deeper. A complete,
+        closed component that excludes the driver LOCAL rules out that join.
+        An incomplete check leaves the join eligible under the same root budget.
 
 ### 3.4.27. Limits on two-JUMP proofs
 

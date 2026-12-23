@@ -430,8 +430,61 @@ static void checkExactTakeoffPrunesUnreachableArrivals(bool adjacent)
 // Called by case46() for adjacent and distant anchors with a free five-JUMP route.
 // The decoy's physical lanes arrive at different nodes with their own onward arcs.
 
+static void checkClosedExactArrival(bool connected)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{0, 4}, anchor{8, 4}, isolated{8, 3};
+    constexpr int decoy_dst = 70, lanes = 8, isolated_local = 52;
+    mesh.jump(driver, {1, 4}, output_local, decoy_dst, 0, true);
+    for (int x = 1; x < 8; ++x)
+        for (int y = 4; y <= 6; ++y)
+            for (int next_y = 4; next_y <= 6; ++next_y)
+                for (int lane = 0; lane < lanes; ++lane)
+                {
+                    const auto jump = mesh.jump({x, y}, {x + 1, next_y},
+                                                decoy_dst, decoy_dst + lane, lane);
+                    for (int arrival = 1; arrival < lanes; ++arrival)
+                        mesh.arc({x, y}, CB_NODE_DST, decoy_dst + arrival, CB_NODE_SRC, jump.jump);
+                }
+
+    Route expected;
+    if (connected)
+        expected = mesh.line({driver, {1, 3}, isolated, anchor});
+    else
+        mesh.jump(isolated, anchor, isolated_local, anchor_node, 0, true);
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, anchor, 10);
+    pnr::RouteEndpoints::prepareBackwardTrace(index);
+    require(index.completeTopology(), "fixture did not provide complete incoming topology");
+    Route prefix;
+    constexpr size_t allowance = 4000;
+    size_t remaining = allowance;
+    const bool joined = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver),
+        NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node,
+        prefix, remaining, nullptr, {}, {}, &index);
+    require(joined == connected, "the exact Takeoff reachability result changed");
+    if (connected)
+    {
+        prefix.push_back(expected.back());
+        expectPath(prefix, expected);
+    }
+
+    else
+        require(prefix.empty() && allowance - remaining < 128,
+                "the closed arrival spent " + std::to_string(allowance - remaining) +
+                    " states on forward decoys");
+    mesh.audit();
+}
+// Check an exact arrival whose closed reverse component excludes the driver.
+// Called by case46() with an isolated arrival and with a real three-JUMP route.
+// Each decoy lane uses a separate physical JUMP and can be reached from every arriving lane.
+
 void case46()
 {
+    checkClosedExactArrival(false);
+    checkClosedExactArrival(true);
     checkBridgeTakeoffAllowance();
     checkExactJumpBeforeShorterExits();
     checkPredecessorOutsideTakeoffBounds();

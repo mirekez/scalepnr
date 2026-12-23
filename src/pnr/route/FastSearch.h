@@ -30,14 +30,14 @@ struct BackwardResolveSource
     int route_jump = -1;
 };
 
-using RouteStartNodes =
-    std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
+using RouteStartNode = std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>;
+using RouteStartNodes = std::vector<RouteStartNode>;
 
 // Check the incoming paths to sink LOCALs or to a retained output DST.
-// Called by RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
+// Called by TraceRouteForward::run(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
                              fpga::CBNodeNameType target_type, const NodeMask &targets,
-                             const RouteStartNodes &starts, size_t &work_left,
+                             std::span<const RouteStartNode> starts, size_t &work_left,
                              absl::FunctionRef<bool()> cancelled);
 
 // Check whether both coordinate offsets fit the square search radius.

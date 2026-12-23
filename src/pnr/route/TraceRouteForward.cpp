@@ -13,6 +13,7 @@
 #include "TraceRouteCommon.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -287,8 +288,26 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         first_jumps.share_arrival_work = false;
         first_jumps.limit = full_anchor_work;
     }
-    if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
-        join_incoming->completeTopology())
+    const bool short_join_cutoff = short_takeoff && !success && cutoff && !cancelled &&
+        join_incoming && join_incoming->completeTopology();
+    constexpr size_t component_limit = 64;
+    if (short_join_cutoff && max_expansions >= route_detail::full_search_states_per_hop &&
+        max_expansions - expansions_used >= component_limit)
+    {
+        const std::array starts{RouteStartNode{tile, node, type}};
+        NodeMask target;
+        target.setBit(join_dst);
+        size_t work_left = component_limit;
+        const bool possible = fastSearchCanReachStart(*join_incoming, *join_tile,
+            fpga::CB_NODE_DST, target, starts, work_left,
+            [&] { return RouteSearchBudget::expired(&budget) || docking->searchStopped(); });
+        expansions_used += component_limit - work_left;
+        if (diagnostic && diagnostic->decisions)
+            *diagnostic->decisions << "FORWARD_JOIN_COMPONENT states=" << component_limit - work_left
+                << " possible=" << possible << '\n';
+        cutoff = possible;
+    }
+    if (short_join_cutoff && cutoff)
     {
         const bool measured = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
             fpga::Device::current().routeTile(*tile) == tile;
