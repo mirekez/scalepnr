@@ -94,7 +94,8 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     using namespace pnr::route_detail;
     Mesh mesh(dense_reverse ? 22 : 10, 10);
     const int x = dense_reverse ? 16 : 2;
-    const Coord old{x, 4}, placed = dense_reverse ? Coord{1, 4} : Coord{3, 3},
+    const bool nearby_disconnected = dense_reverse && blocked;
+    const Coord old{x, 4}, placed = nearby_disconnected ? Coord{12, 3} : dense_reverse ? Coord{1, 4} : Coord{3, 3},
                 fork{x + 1, 4}, left{x + 1, 6}, right{x + 3, 4};
     auto &driver = mesh.cell(old, "driver", {{"O", true}}, blocked && backward);
     auto &a = mesh.cell(left, "first", {{"I0", false}});
@@ -108,7 +109,20 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     tail.front().pos = ROUTE_POS_FORK;
     tail.front().owns_dst = false;
     mesh.ground(tail, right, anchor_node);
-    if (dense_reverse)
+    if (nearby_disconnected)
+    {
+        addReverseLanes(mesh, old, original[1].jump);
+        // The outgoing lanes stay disconnected from all incoming fork lanes.
+        mesh.jump(placed, {12, 2}, output_local, 80, 0, true);
+        for (int col = 12; col < 18; ++col)
+            for (int lane = 0; lane < 8; ++lane)
+            {
+                const auto jump = mesh.jump({col, 2}, {col == 17 ? 12 : col + 1, 2}, 80, 80 + lane, lane);
+                for (int entry = 1; entry < 8; ++entry)
+                    mesh.arc({col, 2}, CB_NODE_DST, 80 + entry, CB_NODE_SRC, jump.jump);
+            }
+    }
+    else if (dense_reverse)
     {
         addReverseLanes(mesh, old, original[1].jump);
         mesh.jump(placed, {6, 6}, output_local, 44, 0, true);
@@ -128,7 +142,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     else
         mesh.jump(placed, fork, output_local, anchor_node, 0, true);
     Task trigger;
-    if (blocked && backward)
+    if (blocked && backward && !nearby_disconnected)
     {
         mesh.packable(placed);
         auto &load = mesh.cell({4, 3}, "trigger", {{"I0", false}});
@@ -160,14 +174,20 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     const auto backward_before = work(Engine::backward_join);
     const auto forward_before = work(Engine::forward_join);
     const bool ready = plan.planReconnections(mesh.router, {&net}, {&driver}, backward);
-    if (blocked && backward)
+    if (blocked && backward && !nearby_disconnected)
     {
         require(work(Engine::forward_join) == forward_before,
                 "Moving searched from the driver after exhausting the incoming paths to the fork");
         require(work(Engine::backward_join) > backward_before,
                 "Moving did not check the incoming paths to the retained DST");
     }
-    if (dense_reverse)
+    if (nearby_disconnected)
+    {
+        const size_t spent = work(Engine::forward_join) - forward_before;
+        require(spent > 0 && spent <= full_search_states_per_hop,
+                "nearby disconnected fork spent " + std::to_string(spent) + " Takeoff states");
+    }
+    else if (dense_reverse)
     {
         require(work(Engine::backward_join) - backward_before == fixed_trace_budget / 4 &&
                 work(Engine::forward_join) > forward_before,
@@ -180,7 +200,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     {
         driver.coord = old;
         driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(old)));
-        if (backward)
+        if (backward && !nearby_disconnected)
             checkRepeatedOutputFailure(mesh, trigger);
         expectPath(mesh.route(first), original);
         expectPath(mesh.route(second), follower);
@@ -247,7 +267,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
             "only the moved sink should need routing");
     mesh.audit();
 }
-// Exercise shared fork ownership, including a failed driver placement across both Moving passes.
+// Check shared fork ownership and bounded work on a disconnected placement.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
@@ -346,6 +366,7 @@ void case8182()
     checkSplitForkOrder(true);
     checkSplitForkOrder(true, true);
     checkMovedFork(true, false, false, true, true);
+    checkMovedFork(true, false, true, false, true);
     for (bool backward : {false, true})
     {
         checkMovedFork(backward, false, true);
@@ -354,7 +375,7 @@ void case8182()
         checkMovedFork(backward, true, false, true);
     }
 }
-// Check failed and successful driver moves followed by a sink move.
+// Check reachable and disconnected driver moves and subsequent changes of fork ownership.
 // Called by the routing regression dispatcher.
 // Each case owns a fresh fabric, placement and set of physical leases.
 }

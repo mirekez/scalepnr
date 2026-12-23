@@ -198,6 +198,7 @@ set(routing_engine_cases
     7.117_moving_bounds_direct_takeoff_replacements
     7.118_fanout_keeps_resolved_source_tree
     7.119_moving_keeps_work_for_deep_first_landing
+    7.120_moving_resolves_retained_branch_after_preemption
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption
@@ -396,6 +397,7 @@ set(routing_engine_cases
     8.197_moving_merges_empty_bindings_after_source_retarget
     8.198_moving_reconnects_leaf_at_blocked_fork
     8.199_moving_tries_original_lut_output
+    8.200_moving_replaces_landing_with_eight_siblings
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -465,6 +467,7 @@ set_tests_properties(8.147_moving_changes_site_before_displacing_high_fanout_sin
 set_tests_properties(8.146_moving_reconnects_shared_input_after_changing_driver_site PROPERTIES TIMEOUT 90)
 set_tests_properties(8.144_moving_rebuilds_seventy_outputs_from_central_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.141_moving_preserves_eight_branches_before_retrying_sink PROPERTIES TIMEOUT 90)
+set_tests_properties(8.200_moving_replaces_landing_with_eight_siblings PROPERTIES TIMEOUT 90)
 set_tests_properties(8.98_moving_replays_shared_fanout_preemption PROPERTIES TIMEOUT 90)
 set_tests_properties(8.99_moving_preserves_checked_feedback_source PROPERTIES TIMEOUT 90)
 set_tests_properties(8.101_moving_limits_input_landing_replacements PROPERTIES TIMEOUT 90)

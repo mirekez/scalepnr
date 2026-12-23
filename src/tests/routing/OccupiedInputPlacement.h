@@ -14,11 +14,12 @@
 
 namespace routing_engines
 {
-enum class InputPlacementCase { protect_landing, keep_siblings, replace_landing };
+enum class InputPlacementCase { protect_landing, replace_landing, keep_siblings, retry_with_siblings };
 
 inline void checkOccupiedPlacement(InputPlacementCase scenario)
 {
-    const bool preserve_tree = scenario == InputPlacementCase::keep_siblings;
+    const bool retry_sink = scenario == InputPlacementCase::retry_with_siblings;
+    const bool preserve_tree = scenario == InputPlacementCase::keep_siblings || retry_sink;
     using pnr::route_detail::FULL_NAME_LIMIT;
     moving_checkpoint::MovingCheckpoint checkpoint;
     checkpoint.load(std::filesystem::path(__FILE__).parent_path() /
@@ -52,10 +53,9 @@ inline void checkOccupiedPlacement(InputPlacementCase scenario)
     const std::vector<fpga::RouteCutNode> cuts{
         {{53, 80}, fpga::CB_NODE_DST, 2305}, {{62, 80}, fpga::CB_NODE_SRC, 2305}};
     const auto displaced = fpga::findNetRouteCutVictims(cuts);
-    if (!preserve_tree)
-        require(displaced.size() == 3, "the occupied I2 alternative must have three affected routes");
-    // Exercise relocation separately from replacing the three branches in place.
-    if (scenario == InputPlacementCase::protect_landing)
+    require(displaced.size() == 3, "the occupied I2 alternative must have three affected routes");
+    // With eight siblings, protection forces the sink retry even when a replacement is feasible.
+    if (retry_sink || scenario == InputPlacementCase::protect_landing)
         for (const auto &owner : displaced)
             owner.net->route_protected = true;
     const auto slot = siblings.front().from->pos;
@@ -130,14 +130,19 @@ inline void checkOccupiedPlacement(InputPlacementCase scenario)
     require(preserve_tree ? reached_first_site : rejected_first_site,
             "Moving bypassed the first sink site. " + result);
     require(output && router.routeTaskIsComplete(*output), "lost the connection to 28562/I0");
-    if (preserve_tree)
+    if (retry_sink)
         require(!tried_driver_move && reached_second_site && output->to->coord == Coord{56, 87} &&
                     trigger.to->coord != Coord{52, 80} &&
                     input.from->coord == Coord{64, 77} && input.from->pos == slot,
                 "Moving must retain the shared driver and retry the sink. " + result);
-    else if (scenario == InputPlacementCase::replace_landing)
+    else if (scenario == InputPlacementCase::replace_landing || preserve_tree)
     {
-        require(tried_driver_move && input.from->coord == Coord{64, 77} && input.from->pos == slot &&
+        if (preserve_tree)
+            require(!tried_driver_move && !reached_second_site && output->to->coord == Coord{56, 87},
+                    "the replacement should preserve the shared driver and first site. " + result);
+        else
+            require(tried_driver_move, "the reduced tree did not exercise I2 relocation. " + result);
+        require(input.from->coord == Coord{64, 77} && input.from->pos == slot &&
                     trigger.to->coord == Coord{52, 80} && trigger.to->pos == 143 &&
                     route && route->size() <= 10 && fpga::isRouteComplete(traceToDriver(*route)),
                 "Moving lost the short I2 route at the original driver. " + result);
@@ -179,7 +184,7 @@ inline void checkOccupiedPlacement(InputPlacementCase scenario)
                 route->size() <= (preserve_tree ? 26u : 13u),
             "the route from the original driver to 28547/I2 exceeded the captured length. " + result);
 }
-// Check both sink retry and occupied driver placement with the captured I2 connections.
-// Called by case894(), case8141() and case8186().
+// Verify driver and sink placement, the eight sibling routes and replacement of the occupied Landing.
+// Called by case894(), case8141(), case8186() and case8200().
 // The input and sibling routes have independent bindings that require live completion checks.
 } // namespace routing_engines

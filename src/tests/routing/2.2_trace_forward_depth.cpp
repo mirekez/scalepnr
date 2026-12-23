@@ -4,8 +4,47 @@
 namespace routing_engines
 {
 
+static void checkBridgedSteps()
+{
+    using namespace fpga;
+    Mesh mesh(12, 3);
+    const Coord source{1, 1}, sink{10, 1};
+    const auto task = connection(mesh, source, sink);
+    Route expected{mesh.pin(source, output_local, true)};
+    expected.push_back(mesh.jump(source, {2, 1}, output_local, anchor_node, 0, true));
+    for (int x = 2; x < sink.x; ++x)
+        expected.push_back(mesh.jump({x, 1}, {x + 1, 1}, anchor_node, anchor_node, 0, false, 9));
+    mesh.ground(expected, sink, anchor_node);
+    mesh.finalize();
+
+    pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
+    {
+        if (tile.coord != sink || dst != anchor_node)
+            return false;
+        terminal.assign(expected.end() - 2, expected.end());
+        return true;
+    }};
+    // Ground only the last arrival of the nine-JUMP chain.
+    // Called by the forward trace at each candidate endpoint.
+    pnr::TraceRouteForward trace;
+    trace.docking = &endpoint;
+    // STEP 14 visits the root and seven arrivals. STEP 28 visits the root and all nine.
+    trace.max_expansions = 8 + 10;
+    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink) &&
+                trace.expansions_used == 18 && trace.edge_checks == 16,
+            "a JOINT restarted depth passes inside the forward chain");
+    expectPath(trace.fragments, expected);
+    trace.fragments.insert(trace.fragments.begin(), expected.front());
+    mesh.store(task, std::move(trace.fragments));
+    mesh.audit();
+}
+// Check that each bridged relay inherits the depth limit of the current root pass.
+// Called by case22Depth() before the long detour.
+// Each physical relay needs a separate JUMP and JOINT in its own Crossbar.
+
 void case22Depth()
 {
+    checkBridgedSteps();
     using namespace fpga;
     constexpr int height = 260;
     Mesh mesh(2, height);
@@ -70,7 +109,7 @@ void case22Depth()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Try the direct exit first and deepen only the bridged detour when required.
+// Bound forward bridge work and check that direct exits precede the long detour.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_depth.
 // Install each successive Tile jump explicitly so the long branch has a single continuation.
 

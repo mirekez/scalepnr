@@ -206,6 +206,7 @@ void case7116();
 void case7117();
 void case7118();
 void case7119();
+void case7120();
 void case81();
 void case82();
 void case83();
@@ -403,6 +404,7 @@ void case8196();
 void case8197();
 void case8198();
 void case8199();
+void case8200();
 void case8100();
 void case91();
 void case92();
@@ -626,6 +628,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.117_moving_bounds_direct_takeoff_replacements", case7117},
         Test{"7.118_fanout_keeps_resolved_source_tree", case7118},
         Test{"7.119_moving_keeps_work_for_deep_first_landing", case7119},
+        Test{"7.120_moving_resolves_retained_branch_after_preemption", case7120},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_landing_preemption", case83},
@@ -824,6 +827,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.197_moving_merges_empty_bindings_after_source_retarget", case8197},
         Test{"8.198_moving_reconnects_leaf_at_blocked_fork", case8198},
         Test{"8.199_moving_tries_original_lut_output", case8199},
+        Test{"8.200_moving_replaces_landing_with_eight_siblings", case8200, Bounds::twelve},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

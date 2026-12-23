@@ -26,5 +26,5 @@ Checks
 
 History
 - Give the 104 candidate slots their original 200-placement allowance independently of suffix depth.
-- Retry a different slot on the same Tile after the first slot's input search fails.
-- Fit the same 61-Crossbar path to the fixed endpoint JUMP overshoot check.
+- Fit the 61-Crossbar path to the fixed endpoint JUMP overshoot check.
+- December 2026. Slot 7 failed at (3,15). Continuing on the same DST found slot 3.

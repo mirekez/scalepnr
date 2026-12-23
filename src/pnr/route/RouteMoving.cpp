@@ -1746,13 +1746,17 @@ static bool shortTakeoffCanReachLanding(const RouteDesign &router,
 // Called by traceMovingConnection() and driverMoving() before bounded held-sink proofs.
 // Each driver and sink Crossbar pair has its own coordinate difference.
 
-static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, Coord sink)
+static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, Coord sink,
+                                              bool include_owned_output = false)
 {
     if (held_route_overshoot_tiles <= route_overshoot_tiles)
         return false;
     const auto &tile = *driver.tile;
     const auto &device = fpga::Device::current();
-    const auto outputs = driver.output_locals & ~tile.cb.local_busy.nodes;
+    // A retained Fanout already owns its mapped output. The caller filters
+    // foreign owners before offering those LOCALs to the placed search.
+    const auto outputs = include_owned_output ? driver.output_locals
+                                              : driver.output_locals & ~tile.cb.local_busy.nodes;
     return outputs.for_each_set_bit([&](int local)
     {
         const auto free_sources = tile.cb_type->local_src.get(local).nodes & ~tile.cb.src_busy.nodes;
@@ -1767,7 +1771,7 @@ static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, C
         });
     });
 }
-// Check whether distinct overshoot settings admit an extra direct Takeoff.
+// Check whether the wider corridor admits another direct Takeoff from a free or retained output.
 // Called by traceMovingConnection() and RouteDesign::driverMoving() before a placed Backward search.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
@@ -2102,7 +2106,25 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     if (router.moving_stage && !router.moving_focus_inst)
         router.moving_focus_inst = movingPlacementTarget(task.to);
     RouteStartNodes anchors;
-    std::vector<std::pair<const std::vector<Wire> *, size_t>> prefixes;
+    // A child move can grow the owner's wires or change the binding's storage slot.
+    struct RetainedPrefix
+    {
+        rtl::Net *net = nullptr;
+        uint64_t route_id = 0;
+        size_t count = 0;
+
+        const std::vector<Wire> *storage() const
+        {
+            if (!net)
+                return nullptr;
+            const size_t index = net->findRouteBindingById(route_id);
+            return index < net->routes.size() ? fpga::routeBindingStorage(net->routes[index]) : nullptr;
+        }
+        // Resolve the retained branch in the live route tree after nested routing.
+        // Called by gather_source_starts() and traceMovingConnectionImpl() before attaching the suffix.
+    };
+
+    std::vector<RetainedPrefix> prefixes;
     std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> retained_anchors;
     {
         const bool profile_anchors =
@@ -2110,7 +2132,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const std::int64_t started = profile_anchors ? scalepnr::processCpuMicroseconds() : 0;
         MovingPrefixOwnerProofs owner_proofs;
         RouteSearchBudget::ProbeTimer binding_timer;
-        auto append_route = [&](rtl::NetRouteBinding &binding)
+        auto append_route = [&](rtl::Net &net, rtl::NetRouteBinding &binding)
         {
             binding_timer.expired(nullptr);
             if (!samePhysicalSource(binding.from, binding.from_port, task.from,
@@ -2119,8 +2141,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             const auto *route = fpga::routeBindingStorage(binding);
             if (!route)
                 return;
-            const size_t connected =
-                movingConnectedPrefixSize(binding, &owner_proofs);
+            const size_t connected = movingConnectedPrefixSize(binding, &owner_proofs);
+            const auto route_id = net.routeId(&binding - net.routes.data());
             for (size_t count = 1; count <= connected; ++count)
             {
                 const auto &wire = (*route)[count - 1];
@@ -2132,9 +2154,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (wire.anchor_unrouted && tile->cb.dst_busy.nodes.testBit(dst)) ||
                     !retained_anchors.insert({wire.to.x, wire.to.y, dst}).second)
                     continue;
-                // Resolve the selected departure node after tracing while the tree is unchanged.
                 anchors.emplace_back(tile, dst, fpga::CB_NODE_DST);
-                prefixes.emplace_back(route, count);
+                prefixes.emplace_back(&net, route_id, count);
             }
         };
         // Add each usable branch point from one physically connected source binding before the deadline.
@@ -2144,13 +2165,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // An incomplete task may retain a usable source prefix, never a detached
         // tail.
         for (auto &binding : task.net->routes)
-            append_route(binding);
+            append_route(*task.net, binding);
         const auto seed_bindings =
             completeIndexedFanoutSeedBindings(router, *task.from, task.from_port);
         // The task Net's complete and partial bindings were already checked.
         for (const auto &source : seed_bindings)
             if (source.binding && source.net != task.net)
-                append_route(*source.binding);
+                append_route(*source.net, *source.binding);
         if (profile_anchors)
         {
             const auto &work = owner_proofs.registered_owners.work();
@@ -2261,7 +2282,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             const auto &[start, prefix] = entry;
             return std::tuple{routeDistance(std::get<0>(start)->coord, sink_aim),
-                              prefix.second};
+                              prefix.count};
         });
         for (size_t i = 0; i < ranked.size(); ++i)
             std::tie(anchors[i], prefixes[i]) = ranked[i];
@@ -2616,7 +2637,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             nearby_limit = immediate_only && !forward_expansions_left
                 ? fixed_trace_budget : forward_expansions_left;
         }
-        const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
+        const auto prefix_size = [&](size_t index) { return start_prefixes[index].count; };
         const bool first_probe = traced.expansions_used == 0;
         const bool top_level_trunk = !task.fanout &&
             router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
@@ -3828,7 +3849,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             ? std::min(remaining, forward_expansions_left) : remaining;
                         if (forward.max_expansions == 0)
                             break;
-                        const bool found = forward.run(anchor, type, node, tile->coord, prefixes[i].second);
+                        const bool found = forward.run(anchor, type, node, tile->coord, prefixes[i].count);
                         remaining -= std::min(remaining, forward.expansions_used);
                         charge_forward_work(forward.expansions_used);
                         if (found)
@@ -4143,7 +4164,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     *tile, local, *task.from, task.from_port, task.net))
                 return;
             source_starts.push_back(start);
-            source_prefixes.emplace_back(nullptr, 0);
+            source_prefixes.emplace_back();
         };
         // Add a usable driver LOCAL once when constructing the Takeoff starts.
         // Called for retained roots and mapped outputs in traceMovingConnection().
@@ -4155,7 +4176,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto &device = fpga::Device::current();
             for (const auto &prefix : prefixes)
             {
-                const Wire &root = prefix.first->front();
+                const auto *route = prefix.storage();
+                if (!route || route->empty())
+                    continue;
+                const Wire &root = route->front();
                 const int local = root.type == Wire::WIRE_ROUTE_EDGE
                                       ? root.from_node : root.local;
                 add_source_start(device.getTile(root.from.x, root.from.y), local);
@@ -4459,7 +4483,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const bool wide_takeoff = remote_wider_arrivals || probe == MappedTakeoffProbe::wider_after_probe ||
             ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only ||
               nearby_wider_arrivals) &&
-             placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord));
+             placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord, task.fanout));
         if ((probe == MappedTakeoffProbe::wide_only || nearby_wider_arrivals) && !wide_takeoff)
             return false;
         const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
@@ -4511,7 +4535,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // A later Forward pass can leave this same full Backward Takeoff scheduled again.
         full_wider_fanout_takeoff_tried |= wider_fanout_takeoff && allowance == full_search_states_per_hop;
         const bool wider_first_jump = task.fanout && !short_trunk_probe && !wide_takeoff &&
-            remote_driver && placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord);
+            remote_driver && placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord, task.fanout);
         const bool reserve_wider = held_route_overshoot_tiles > route_overshoot_tiles &&
             (wider_first_jump || (held_fanout && !short_trunk_probe && !wide_takeoff && remote_driver));
         const size_t wider_work = reserve_wider ? allowance / 2 : 0;
@@ -5084,10 +5108,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                            2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
         const bool trace_held_driver = remote_held_trunk || displaced_output_trunk ||
             (task.fanout && (held_fanout || held_moved_input()));
-        if (!result.success && (!free_forward_disconnected || immediate_source_probe || trace_held_driver) &&
+        // Only a legal cut can bridge a proven disconnection. Keep the immediate
+        // Takeoff probe available to a moved input that still owns its endpoint.
+        const bool can_probe_cut = trace_held_driver && allow_complete_victim &&
+            router.route_preemption_enabled && router.canCutRoutes();
+        if (!result.success && (!free_forward_disconnected || immediate_source_probe || can_probe_cut) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
         {
-            const bool immediate = immediate_source_probe && !trace_held_driver;
+            const bool immediate = immediate_source_probe && !can_probe_cut;
             result = trace(immediate ? "source_nearby" : "source_exit", source_starts, source_prefixes,
                            immediate, {}, fixed_trace_budget, trace_held_driver);
         }
@@ -5228,7 +5256,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return false;
             result.anchor = source_starts.size();
             source_starts.emplace_back(&tile, local, CB_NODE_LOCAL);
-            source_prefixes.emplace_back(nullptr, 0);
+            source_prefixes.emplace_back();
             result.success = suffix_leased = true;
             result_starts = &source_starts;
             result_prefixes = &source_prefixes;
@@ -5240,15 +5268,25 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     if (!result.success || result.fragments.empty())
         return false;
+    const auto &selected = (*result_prefixes)[result.anchor];
+    const size_t count = selected.count;
+    const auto *prefix = selected.storage();
+    const auto &[start_tile, start_node, start_type] = (*result_starts)[result.anchor];
+    if (count && (!prefix || count > prefix->size() || (*prefix)[count - 1].to != start_tile->coord ||
+                  movingBranchAnchorDst((*prefix)[count - 1]) != start_node))
+    {
+        if (suffix_leased)
+            fpga::releaseRouteLeases(result.fragments);
+        return false;
+    }
     if (!suffix_leased)
     {
-        if (std::get<2>((*result_starts)[result.anchor]) == fpga::CB_NODE_LOCAL)
+        if (start_type == fpga::CB_NODE_LOCAL)
             prependSourceEndpoint(result.fragments, *task.from, task.from_port);
         if (!commitPreparedRoute(result.fragments))
             return false;
     }
 
-    const auto [prefix, count] = (*result_prefixes)[result.anchor];
     auto *binding = prefix && count
         ? findNetRouteBinding(*task.net, *task.from, *task.to, task.from_port, task.to_port, task.net_name)
         : nullptr;
@@ -5284,7 +5322,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Reconnect placed endpoints by extending their own retained path or branching from another route.
+// Reconnect placed endpoints through live retained branches, free Takeoffs or eligible cuts.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
