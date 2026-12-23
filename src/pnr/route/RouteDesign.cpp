@@ -7903,8 +7903,10 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             std::ofstream placements(placements_path);
             if (!placements)
                 throw std::runtime_error("cannot open placement map report");
-            auto *focus = movingPlacementTarget(
-                moving_trunks_stage ? task->from : task->to);
+            // Use the same movable cell that driverMoving() searches when the
+            // physical output belongs to a generated passthrough.
+            auto *focus = moving_trunks_stage ? movingSourcePlacementOwner(task->from)
+                                             : movingPlacementTarget(task->to);
             if (focus && focus->cell_ref.peer && focus->tile.peer &&
                 !isIoBuffer(*focus, Tech::current().buffers_ports))
             {
@@ -8458,8 +8460,8 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         throw std::runtime_error("routing failed: " + std::string(reason));
     std::exit(EXIT_FAILURE);
 }
-// Capture the failed connection's live placements, numeric Crossbar endpoints and rendered views.
-// Called by the routing scheduler, Moving, blocking Repair and TaskCongestionDiagnostic::failSearchTimeout().
+// Capture the failed connection's Crossbar endpoints, movable placement owner and rendered views.
+// Called by the routing scheduler, Moving, preemption and TaskCongestionDiagnostic::failSearchTimeout().
 
 const RouteDesign::RouteTask *
 RouteDesign::firstUnfinishedTask() const
