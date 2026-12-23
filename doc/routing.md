@@ -375,8 +375,11 @@ starts. Basic is called Generic routing in the implementation.
         For a direct connection, search forward from the new driver's output
         LOCALs to the fork with up to a quarter of the remaining states,
         capped at the initial placement search budget (4,000 states).
-        If the forward search reaches a state or depth limit, try backward
-        from the fork with the remaining states. Both directions see the
+        After a state or depth cutoff, try backward from a distant fork
+        with the remaining states. A fork already in range of a mapped
+        Takeoff would switch straight back to the bounded forward search.
+        Reject that placement and preserve the tree in this case.
+        Both directions see the
         same occupied nodes, released trunk and retained branches.
 
         If all driver exits fail before the limit, skip the backward search.

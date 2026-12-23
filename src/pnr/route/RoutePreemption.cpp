@@ -6624,6 +6624,11 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                     // A state or depth cutoff leaves the fork open for the reverse search.
                     if (trunk.prefix.empty() && (!forward_work || fork_search_incomplete) && work && !stop())
                     {
+                        // At a nearby fork Backward immediately repeats the same capped Forward
+                        // join. Its failure cannot prove that splitting the tree is safe.
+                        if (std::ranges::any_of(takeoffs, [&](const auto &driver)
+                            { return withinSearchWindow(driver.tile->coord, target->coord, ROUTE_DIRECTION_SWITCH_DISTANCE); }))
+                            return false;
                         auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
                             {}, stop, nullptr, trace_steps ? &std::cerr : nullptr,
                             work, {}, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
