@@ -381,6 +381,7 @@ set(routing_engine_cases
     8.188_moving_reroutes_private_leaf_after_fork_split
     8.189_moving_reserves_retrace_states_for_other_driver_slots
     8.190_moving_keeps_remote_driver_with_routed_input
+    8.191_moving_reuses_failed_sink_output_proof
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

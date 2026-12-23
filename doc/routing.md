@@ -2217,6 +2217,14 @@ starts. Basic is called Generic routing in the implementation.
         cluster member in the same slot. The trial still counts toward depth.
         Retry interrupted checks and failures during incident routing.
 
+        A sink move can also reuse a failed output check across its own
+        two passes. First lease the new input route. Require every endpoint
+        and passthrough to occupy the same Tile and slot and every trigger
+        fragment to match the previous physical path. Repeat the check for
+        occupied Takeoffs and for separate calls from a parent driver.
+        An input or output that needs a child move after a successful fork
+        check must still get its second pass.
+
         When a retained fork still needs a path from the moved output,
         `fastSearchCanReachStart()` checks the exact DST backward first.
         It follows incoming JUMPs and uses `localSearch()` inside each Tile.

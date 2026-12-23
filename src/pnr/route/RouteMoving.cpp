@@ -6783,6 +6783,30 @@ struct RouteDesign::SinkLandingOrder
 {
     bool skipped_transit = false;
     absl::flat_hash_set<uint64_t> free_sites;
+
+    struct RejectedOutput
+    {
+        std::vector<std::tuple<rtl::Inst *, Tile *, int>> placement;
+        std::vector<Wire> trigger;
+
+        bool matches(std::span<rtl::Inst *const> endpoints, std::span<const Wire> path) const
+        {
+            if (placement.size() != endpoints.size())
+                return false;
+            for (size_t i = 0; i < endpoints.size(); ++i)
+            {
+                auto *cell = endpoints[i];
+                const auto &[member, tile, pos] = placement[i];
+                if (member != cell || cell->tile.peer != tile || cell->pos != pos)
+                    return false;
+            }
+            return std::ranges::equal(trigger, path, samePhysicalFragment);
+        }
+        // Match every moved endpoint, including passthroughs, and the leased input path.
+        // Called by sinkMoving() before repeating an output proof with child moves enabled.
+        // Each physical arc and each endpoint slot can change the available output paths.
+    };
+    std::optional<std::vector<RejectedOutput>> rejected_outputs;
 };
 
 class MovingCandidateTiming
@@ -6981,6 +7005,9 @@ bool RouteDesign::moveSinkAndReconnect(
     // Finish the incident routes or release this branch to try another placement for its inputs or outputs.
     // Called by sinkMoving() before advancing from the reached placement.
     SinkLandingOrder local_order;
+    // A parent driver's separate sink calls need not start with the same incident routes.
+    if (!parent_landing_order && !allow_child_moves)
+        local_order.rejected_outputs.emplace();
     auto &landing_order = parent_landing_order ? *parent_landing_order : local_order;
     const auto trace_sink = [&]
     {
@@ -10232,9 +10259,25 @@ bool RouteDesign::sinkMoving(
                 });
                 // Undo the input and placement if an output fails or its timer interrupts the proof.
                 // Called on leaving the output check in publish_move().
+                // An occupied Takeoff can change other leases even at the same packed site.
+                auto *rejections = !forward_leased && landing_order.rejected_outputs
+                    ? &*landing_order.rejected_outputs : nullptr;
+                if (allow_child_moves && rejections && std::ranges::any_of(*rejections, [&](const auto &prior)
+                    { return prior.matches(moving_endpoint_closure, forward.fragments); }))
+                {
+                    set_fail("existing output branch already failed at this sink placement and input path");
+                    return false;
+                }
                 ready = output_trunks.planReconnections(*this, incident_route_nets, moving_endpoint_set, true);
                 if (!ready)
                 {
+                    if (!allow_child_moves && rejections && !InputRepairBudget::stopped() && !routeStageSearchCancelled())
+                    {
+                        auto &rejected = rejections->emplace_back();
+                        for (auto *cell : moving_endpoint_closure)
+                            rejected.placement.emplace_back(cell, cell->tile.peer, cell->pos);
+                        rejected.trigger = forward.fragments;
+                    }
                     set_fail("new sink position could not reach an existing output branch");
                     return false;
                 }
