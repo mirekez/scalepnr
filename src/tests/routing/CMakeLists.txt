@@ -78,6 +78,7 @@ set(routing_engine_cases
     5.20_preemption_rejoins_single_transit_tail
     5.21_preemption_keeps_tail_through_longer_return
     5.22_preemption_counts_retained_tail_visits
+    5.23_replacement_rejects_isolated_sink_component
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
