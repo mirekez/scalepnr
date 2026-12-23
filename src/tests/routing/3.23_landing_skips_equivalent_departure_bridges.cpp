@@ -57,14 +57,27 @@ void checkReturningLanding()
     mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
 
+    // Resume at the retained DST after the direct exit has already been tried.
+    // The returning branch must still be able to use that exit on the second visit.
+    Route prefix{expected.front(), takeoff};
+    require(pnr::commitPreparedRoute(prefix), "cannot lease the retained Takeoff");
+    NodeMask tried;
+    tried.setBit(finish.jump);
+    NodeMask pins;
+    pins.setBit(input_local);
+    bool complete = false;
     Route route;
-    require(fixedTrace(mesh, task, source, output_local, route),
+    require(pnr::route_detail::traceFixedConnection(mesh.tile(departure), mesh.tile(sink), anchor_node,
+                *task.to, task.to_port, route, 80, true, {}, &complete, &mesh.router.route_stats,
+                &mesh.router, task.net, true, task.from, task.from_port, task.net_name, pins,
+                false, nullptr, false, false, &tried, prefix) && complete,
             "Landing failed after returning to the Forward departure Crossbar");
     const auto &leased = mesh.tile(departure).cb.joint_busy.nodes;
     require(leased.testBit(first_joint) && leased.testBit(second_joint),
             "the route did not use a different JOINT on each visit to the departure Crossbar");
     fpga::releaseRouteLeases(route);
-    route.insert(route.begin(), expected.front());
+    fpga::releaseRouteLeases(prefix);
+    route.insert(route.begin(), prefix.begin(), prefix.end());
     expectPath(route, expected);
     mesh.audit();
 }

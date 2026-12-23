@@ -372,7 +372,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                              bool &cutoff, bool terminal_only, FirstJumpWork *first_jump_work,
                              const RoutePlacementBounds *placement_bounds,
                              TakeoffPruning *pruning, bool share_direct_work,
-                             const TracePathLeases *trace_leases)
+                             const TracePathLeases *trace_leases, bool *landing_depends_on_departure)
 {
     if (!routeSearchHasStackRoom())
         return false;
@@ -546,6 +546,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         !docking->terminal_tiles.empty();
     if (approach != RouteEndpoints::ApproachResult::continue_trace && !only_mapped_anchor)
     {
+        if (landing_depends_on_departure && approach == RouteEndpoints::ApproachResult::failed)
+            *landing_depends_on_departure = true;
         rememberExhaustion(tile.coord, type, arrival, depth);
         budget_exhausted = approach == RouteEndpoints::ApproachResult::anchor_budget_exhausted;
         cancelled = budget_exhausted || approach == RouteEndpoints::ApproachResult::budget_exhausted;
@@ -609,7 +611,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
     auto *placement_budget = docking->sink_probe_mode == RouteEndpoints::SinkProbeMode::simple ? nullptr : net_budget;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
-                                 size_t branch_end, bool exact_join_only = false)
+                                 size_t branch_end, bool exact_join_only = false,
+                                 bool *check_departure = nullptr)
     {
         const size_t jump_depth = depth + (path ? path->depth : 0);
         const bool marked = markedForTransit(tile, src);
@@ -827,7 +830,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                             terminal_only || marked || only_mapped_anchor,
                             nullptr, placement_bounds ? &anchor_bounds : nullptr, pruning,
                             first_jump_work && first_jump_work->share_arrival_work,
-                            active_leases);
+                            active_leases, check_departure);
             };
             // Check an occupied Takeoff continuation before testing any placements beyond it.
             // Called for direct and bridged JUMPs by follow_bridge() and withTransitLeases().
@@ -957,7 +960,28 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             tile.cb.src_busy.nodes | (root ? root_exclusions : empty_mask),
             [&](int src, const CrossbarPath *path)
             {
-                return follow_jump(src, path, limit, pass_cutoff, expansion_end);
+                bool depends_on_path = false;
+                if (follow_jump(src, path, limit, pass_cutoff, expansion_end, false, &depends_on_path))
+                    return true;
+                if (!depends_on_path || engine != RouteSearchEngine::trace_forward)
+                    return false;
+                // A reverse Landing that visited this Crossbar may need one of the outgoing
+                // relays itself. Exclude one relay per local probe and keep the same SRC.
+                for (auto *step = path; step && !stopped(); step = step->previous)
+                {
+                    auto locals = blockedTransitLocals(tile);
+                    auto joints = tile.cb.joint_busy.nodes | fpga::packedInputJointReservations(tile);
+                    (step->bridge.type == fpga::CB_NODE_LOCAL ? locals : joints).setBit(step->bridge.node);
+                    if (localSearch(*tile.cb_type, nullptr, type, arrival, locals, joints,
+                            [&](const NodeMask &exits, bool) { return exits.testBit(src) ? src : -1; },
+                            [&](int exit, const CrossbarPath *alternative)
+                            {
+                                return follow_jump(exit, alternative, limit, pass_cutoff, expansion_end);
+                            }, stopped, CrossbarTransit::bridged, std::nullopt,
+                            LocalSearchDepth{limit - depth, &pass_cutoff}))
+                        return true;
+                }
+                return false;
             }, stopped, CrossbarTransit::bridged,
             LocalSearchDepth{limit - depth, &pass_cutoff});
     };
