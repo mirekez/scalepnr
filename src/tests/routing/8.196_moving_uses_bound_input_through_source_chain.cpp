@@ -51,6 +51,18 @@ void case8196()
             !router.routeTaskIsComplete(inputs.back()), "Moving dropped another input of the same source");
     expectPath(mesh.route(bound), path);
 
+    // Moving the driver just completed I0 through the adapter. The stage
+    // still names the original driver for both this input and the other pin.
+    rtl::Inst *moved_driver[] = {&driver, &physical};
+    auto sibling = mesh.task(net, driver, sink, "I1");
+    router.route_todo.push_back(queued);
+    router.route_todo.push_back(sibling);
+    pnr::RouteDesign::MovedRouteConnections displaced;
+    router.collectMovedConnections(moved_driver, bound, displaced);
+    require(displaced.outputs.size() == 1 && displaced.outputs.front().to_port == "I1",
+            "Moving collected the completed trigger through its original driver as another output");
+    router.route_todo.clear();
+
     const auto live_id = net.routes.front().route_id;
     const auto empty = sink.wires.size();
     sink.wires.emplace_back();

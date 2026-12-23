@@ -1177,6 +1177,13 @@ starts. Basic is called Generic routing in the implementation.
         Keep its ID and leave completed routes alone. Regression 8.196 checks
         that the switch back to the earlier output leaves one record for I0.
 
+        Moving also compares each incident task with the connection that
+        triggered the move. The original driver and its generated output can
+        identify the same sink pin on the same branch. Skip that connection
+        after installing its route, even when the stage still names the old
+        driver. Otherwise the second request can branch from its own terminal.
+        Keep other input pins on the same sink as separate requests.
+
 ### 3.4.14. Retained Fanout proofs
 
 #### 3.4.14.1. Check placed Fanout before extending a retained prefix

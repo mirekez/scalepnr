@@ -6581,29 +6581,33 @@ static bool tryFirstMovingAttempt(RouteDesign &router, const RouteDesign::RouteT
 // Return a timed-out held placement to its owner for rollback and one pass with child moves.
 // Called by moveSinkAndReconnect() and routeWithDriverMoving().
 
-static void appendMovingInput(std::vector<RouteDesign::RouteTask> &inputs,
-                              const RouteDesign::RouteTask &task)
+static bool sameMovingConnection(const RouteDesign::RouteTask &left,
+                                 const RouteDesign::RouteTask &right)
 {
-    for (auto &input : inputs)
-    {
-        if (input.to != task.to || input.net != task.net || input.to_port != task.to_port ||
-            input.net_name != task.net_name)
-            continue;
-        if (input.from == task.from && input.from_port == task.from_port)
-        {
-            mergeRouteTaskState(input, task);
-            return;
-        }
-        // Keep the binding or live connection selected before consulting the queue.
-        // A different adapter has its own Takeoff and cannot supply search state.
-        if (samePhysicalSource(input.from, input.from_port, task.from, task.from_port))
-            return;
-    }
-    inputs.push_back(task);
+    return left.net == right.net && left.to == right.to && left.to_port == right.to_port &&
+           left.net_name == right.net_name &&
+           samePhysicalSource(left.from, left.from_port, right.from, right.from_port);
 }
-// Combine input requests for one placement without routing a pin twice through source adapters.
+// Recognize one sink connection even when a generated output replaces the original driver pin.
+// Called by appendMovingConnection(), sinkMoving(), collectMovedConnections() and routeWithDriverMoving().
+
+static void appendMovingConnection(std::vector<RouteDesign::RouteTask> &connections,
+                                   const RouteDesign::RouteTask &task)
+{
+    for (auto &existing : connections)
+    {
+        if (!sameMovingConnection(existing, task))
+            continue;
+        // Preserve the selected physical Takeoff. Only the same output can share search state.
+        if (existing.from == task.from && existing.from_port == task.from_port)
+            mergeRouteTaskState(existing, task);
+        return;
+    }
+    connections.push_back(task);
+}
+// Keep the first physical route selected for each connection incident on a moved cell.
 // Called by sinkMoving(), driverMoving() and collectMovedConnections().
-// Each matching port requires checking its net, branch name and upstream driver chain.
+// Each candidate needs its own sink pin, branch name and upstream driver comparison.
 
 bool RouteDesign::moveSinkAndReconnect(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
@@ -10534,16 +10538,16 @@ bool RouteDesign::sinkMoving(
 
             for (auto *member : move_cluster)
                 for (auto &input : movingInputTasks(*member, route_task.net))
-                    appendUniqueRouteTask(connections.inputs, input);
+                    appendMovingConnection(connections.inputs, input);
             connections.outputs = std::move(cut_outputs);
             for (const auto &affected : *moved_tasks)
             {
-                if (sameRouteTask(affected, route_task))
+                if (sameMovingConnection(affected, route_task))
                     continue;
                 if (moved_endpoint(affected.from))
-                    appendUniqueRouteTask(connections.outputs, affected);
+                    appendMovingConnection(connections.outputs, affected);
                 else
-                    appendMovingInput(connections.inputs, affected);
+                    appendMovingConnection(connections.inputs, affected);
             }
             const size_t displaced_output_count = connections.outputs.size();
             collectMovedConnections(move_cluster, route_task, connections);
@@ -11998,7 +12002,7 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
                 continue;
             RouteTask task = queued;
             canonicalizeRouteTaskSource(task);
-            if (sameRouteTask(task, trigger) || routeTaskIsComplete(task) ||
+            if (sameMovingConnection(task, trigger) || routeTaskIsComplete(task) ||
                 routeWasCut(task))
                 continue;
             const bool moved_source = moved(task.from) || moved(movingSourcePlacementOwner(task.from));
@@ -12009,9 +12013,9 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
                                 task.net_name))
                 continue;
             if (moved_source)
-                appendUniqueRouteTask(connections.outputs, task);
+                appendMovingConnection(connections.outputs, task);
             else
-                appendMovingInput(connections.inputs, task);
+                appendMovingConnection(connections.inputs, task);
         }
     }
 }
@@ -12139,7 +12143,7 @@ bool RouteDesign::routeWithDriverMoving(
                 moving_input_cells.erase(connections.cell);
         });
         for (const auto &output : connections.outputs)
-            if (!sameRouteTask(output, task) && !routeWasCut(output))
+            if (!sameMovingConnection(output, task) && !routeWasCut(output))
                 appendUniqueRouteTask(displaced_outputs, output);
 
         MovingConnectionFailure current_failure;
@@ -15607,7 +15611,7 @@ bool RouteDesign::driverMoving(
                         if (MovingInputLandings::enclosingMoveReconnects(*this, input))
                             logRouteTaskDecision("source.input.enclosing_output", input);
                         else if (!has_unstarted_fanout(input))
-                            appendUniqueRouteTask(connections.inputs, input);
+                            appendMovingConnection(connections.inputs, input);
                         else
                             logRouteTaskDecision("source.input.original_fanout", input);
             }
@@ -15751,7 +15755,7 @@ bool RouteDesign::driverMoving(
                     .fanout = !input_net->distributed_source &&
                               sourceTreeHasCompleteExit(
                                   *driver_conn->inst_ref.peer, driver_port)};
-                appendMovingInput(input_tasks, input_task);
+                appendMovingConnection(input_tasks, input_task);
             }
 
         }
