@@ -4339,17 +4339,27 @@ RouteDesign::ActiveRouteRequest::~ActiveRouteRequest()
         router.active_route_request = previous;
 }
 
-// Charge a finished routing attempt to the watchdog and log the remaining allowance.
+// Record the outer attempt and resume sampling if every diagnostic route completed.
 // Called by RouteDesign::ActiveRouteRequest::~ActiveRouteRequest() and TaskCongestionDiagnostic::~TaskCongestionDiagnostic().
 void RouteDesign::finishWatchdogAttempt(const RouteTask &task, bool counted)
 {
-    if (watchdog_diagnostics.endAttempt(counted))
+    const bool completed = counted && !route_stage_failed && routeTaskIsComplete(task);
+    if (watchdog_diagnostics.endAttempt(counted, completed))
     {
         PNR_LOG1("ROUT",
                  "routeDesign watchdog cycle finished: stage={}, net='{}', "
-                 "watchdog_detected=1 watchdog_attempts={}",
-                 route_progress_stage_name, task.net_name,
+                 "watchdog_detected=1 completed={} watchdog_attempts={}",
+                 route_progress_stage_name, task.net_name, completed,
                  watchdog_diagnostics.watchdog_attempts);
+        if (watchdog_diagnostics.exhausted() &&
+            watchdog_diagnostics.all_diagnostic_attempts_completed)
+        {
+            watchdog_diagnostics = {};
+            route_progress_watchdog.resumeAfterRecovery(
+                route_progress_remaining_tasks, scalepnr::ElapsedClock::now());
+            PNR_LOG1("ROUT", "routeDesign watchdog cleared: stage={}, remaining_tasks={}",
+                     route_progress_stage_name, route_progress_remaining_tasks);
+        }
     }
 
 }
