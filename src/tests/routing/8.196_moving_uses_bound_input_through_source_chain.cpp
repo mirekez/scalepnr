@@ -20,8 +20,20 @@ void case8196()
     const auto bound = mesh.task(net, physical, sink, "I0");
     const auto path = mesh.line({start, end}, output_local, input_local, 1);
     mesh.finalize();
-    mesh.store(bound, path);
     auto &router = mesh.router;
+    pnr::RouteDesign::MovedRouteConnections incident;
+    incident.inputs = router.movingInputTasks(sink, &net);
+    require(incident.inputs.size() == 2, "expected two logical inputs before attachment");
+    auto queued = mesh.task(net, driver, sink, "I0");
+    queued.fanout = true;
+    router.fanout_route_todo.push_back(queued);
+    rtl::Inst *cluster[] = {&sink};
+    router.collectMovedConnections(cluster, Task{}, incident);
+    require(incident.inputs.size() == 2 && incident.inputs.front().from == &logical,
+            "a queued upstream copy added a second route request for the same input");
+    router.fanout_route_todo.clear();
+
+    mesh.store(bound, path);
     require(rtl::sameRouteSource(&physical, "O", &logical, "O") && router.routeTaskIsComplete(bound),
             "expected the physical and logical adapters to share one completed source");
     const auto inputs = router.movingInputTasks(sink, &net);
