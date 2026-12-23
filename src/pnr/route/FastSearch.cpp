@@ -232,9 +232,6 @@ static uint16_t backwardDirection(const std::array<fpga::CBType::AngleBucket, 22
     return static_cast<uint16_t>((bucket.dx + 7) * 15 + bucket.dy + 7);
 }
 
-// Select a DST from the current direction before advancing the reverse rank.
-// Called by fastSearch().
-// Occupancy can empty a direction, so advance until a live DST is found.
 static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
                            BackwardDstCursor &cursor)
 {
@@ -251,6 +248,19 @@ static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
 
     if (directions && cursor.angle_rank < 225)
     {
+        int only = -1;
+        const bool has_another = cursor.remaining.forEach([&](int dst, int)
+        {
+            if (only >= 0)
+                return true;
+            only = dst;
+            return false;
+        });
+        // Stop after two live DSTs. A single candidate needs no angle comparison.
+        // Called by the remaining mask scan before reading direction buckets.
+        if (!has_another)
+            return consume(cursor, only);
+
         const auto &order = fpga::CBType::angleOrder(angle);
         const bool zero_angle = angle.x == 0 && angle.y == 0;
         const auto &entries = directions->values.read();
@@ -273,6 +283,9 @@ static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
 
     return consume(cursor, firstRemaining(cursor));
 }
+// Select the next eligible DST by angle, using the numeric fallback for unranked nodes.
+// Called by both backward fastSearch() overloads.
+// Directions have distinct angle ranks and each can contain different remaining DSTs.
 
 // Select a reverse DST using an already filtered mask.
 // Called by RouteEndpoints::visitBackwardTerminals().
