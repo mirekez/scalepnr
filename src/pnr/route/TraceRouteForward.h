@@ -129,6 +129,7 @@ struct TraceRouteForward
     RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
     size_t max_hops = std::numeric_limits<size_t>::max();
+    bool extend_first_jump_work = false;
     RouteOvershoot overshoot;
     const fpga::Tile *join_tile = nullptr;
     int join_dst = -1;
@@ -300,6 +301,7 @@ TraceRouteForward routeForwardToPlacement(
     size_t max_hops = std::numeric_limits<size_t>::max(),
     bool share_expansions = false, size_t first_jump_work = 0,
     const std::function<size_t(size_t, size_t)> &prepare_anchor = {},
-    TakeoffLandingBudget *takeoff_landing = nullptr);
+    TakeoffLandingBudget *takeoff_landing = nullptr,
+    bool extend_first_jump_work = false);
 
 } // namespace pnr

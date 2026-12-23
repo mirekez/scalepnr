@@ -1360,8 +1360,10 @@ starts. Basic is called Generic routing in the implementation.
 
         Shallow placement and retrace probes bound the work at each first anchor
         before trying another exit from the same branch point or driver.
-        The deep placement search and the deep packed-sink retrace each use one
-        allowance per trace root, shared across its first JUMPs and STEP passes.
+        The deep placement search and the deep packed-sink retrace first give
+        competing JUMPs their bounded work. If that pass fails after a JUMP hits
+        its allowance, resume at the affected depth with the states and time
+        remaining on that root.
         Increase the pass depth when an eligible branch reaches the depth limit
         with search states remaining.
         For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to

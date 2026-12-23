@@ -9320,7 +9320,8 @@ bool RouteDesign::sinkMoving(
                 // The generic forward trace default can spend a million states at one failed fork.
                 const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = moving_trace_budget,
                                      size_t first_anchor_work = full_search_states_per_hop,
-                                     std::optional<size_t> only_start = std::nullopt)
+                                     std::optional<size_t> only_start = std::nullopt,
+                                     bool extend_first_jump_work = false)
                 {
                     const on_return clear_probe_snapshots([&] { probe_base_states = nullptr; });
                     size_t running = starts.size(), previous_states = 0, previous_probes = 0;
@@ -9363,7 +9364,7 @@ bool RouteDesign::sinkMoving(
                             if (profile_placement)
                                 profile_start(index);
                             return allowance;
-                        });
+                        }, nullptr, extend_first_jump_work);
                 };
                 // Trace all starts with independent root and first-anchor allowances.
                 // Called by the immediate, bounded, and full scans in trace_anchors().
@@ -9471,12 +9472,14 @@ bool RouteDesign::sinkMoving(
                     nearby = std::move(bounded);
                 }
 
-                // The deep placement scan and retrace share the root allowance across first JUMPs.
-                auto deeper = run(hop_limit, aim, deep_limit, 0);
+                // Give the first JUMPs a turn before extending a capped branch within the root allowance.
+                auto deeper = run(hop_limit, aim, deep_limit, full_search_states_per_hop,
+                                  std::nullopt, true);
                 // The original heading can reorder exits within the placed sink's bounds.
                 if (fixed_sink && !deeper.success && !deeper.cancelled && search_origin.first != aim)
                 {
-                    auto alternate = run(hop_limit, search_origin.first, deep_limit, 0);
+                    auto alternate = run(hop_limit, search_origin.first, deep_limit,
+                                         full_search_states_per_hop, std::nullopt, true);
                     count_work(alternate, deeper);
                     deeper = std::move(alternate);
                 }

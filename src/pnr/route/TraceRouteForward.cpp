@@ -183,6 +183,7 @@ struct TraceRouteForward::FirstJumpWork
     TakeoffLandingBudget *landing;
     absl::flat_hash_map<std::tuple<int, const fpga::Tile *, int>, Anchor> spent;
     bool share_arrival_work = false;
+    size_t limited_depth = 0;
 };
 
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
@@ -329,12 +330,29 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         const auto stop_depths = [&] { return cancelled || RouteSearchBudget::expired(&budget); };
         // Keep one timer across all STEP passes for this start.
         // Called by both placement and fixed endpoint searches in run().
-        if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
+        const bool check_nearby_placements = placement_bounds && engine == RouteSearchEngine::moving_destination &&
             max_expansions > route_detail::initial_moving_placement_states &&
-            !withinSearchWindow(tile->coord, depth_target, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
-            route_detail::searchPlacementByStep(tile->coord, depth_target, limit, trace_deeper, stop_depths);
-        else
-            iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths);
+            !withinSearchWindow(tile->coord, depth_target, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        const auto trace_steps = [&](size_t depth)
+        {
+            if (check_nearby_placements)
+                route_detail::searchPlacementByStep(tile->coord, depth_target, limit, trace_deeper, stop_depths,
+                    depth >= hop_step ? depth : 0, std::max(size_t{1}, depth));
+            else
+                iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths, depth);
+        };
+        // Start or resume STEP while preserving the nearby depths available to Moving.
+        // Called for the bounded first-JUMP pass and its continuation within this root.
+        trace_steps(0);
+        if (extend_first_jump_work && first_jumps.limited_depth && !success &&
+            expansions_used < max_expansions && !stop_depths())
+        {
+            if (diagnostic && diagnostic->decisions)
+                *diagnostic->decisions << "FORWARD_TAKEOFF_EXTEND depth=" << first_jumps.limited_depth
+                    << " consumed=" << expansions_used << " limit=" << max_expansions << '\n';
+            first_jumps.limit = 0;
+            trace_steps(first_jumps.limited_depth);
+        }
     }
     if (!success && !cancelled && expansions_used >= max_expansions)
         budget_exhausted = cancelled = true;
@@ -360,7 +378,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Share the forward deadline and state budget across the Takeoff estimate and STEP passes.
+// Share one forward deadline and state budget across Takeoff estimates, STEP passes and capped placement continuations.
 // Called by searchFreeTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 
 
@@ -879,6 +897,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             // A JUMP that spent its state allowance cannot justify increasing depth.
             const bool jump_exhausted = anchor_work && anchor_work->expanded >= first_jump_work->limit;
             pass_cutoff |= jump_cutoff && !jump_exhausted;
+            if (jump_exhausted && extend_first_jump_work && !first_jump_work->limited_depth)
+                first_jump_work->limited_depth = limit;
             if (jump_exhausted && diagnostic && diagnostic->decisions)
                 *diagnostic->decisions << "FORWARD_TAKEOFF_LIMIT tile=(" << target.tile->coord.x
                     << ',' << target.tile->coord.y << ") dst=" << target.dst_node
@@ -1101,11 +1121,12 @@ routeForwardToPlacement(const RouteStartNodes &starts,
                         RouteSearchEngine engine, size_t max_hops,
                         bool share_expansions, size_t first_jump_work,
                         const std::function<size_t(size_t, size_t)> &prepare_anchor,
-                        TakeoffLandingBudget *takeoff_landing)
+                        TakeoffLandingBudget *takeoff_landing, bool extend_first_jump_work)
 {
     TraceRouteForward trace;
     trace.docking = &docking;
     trace.engine = engine;
+    trace.extend_first_jump_work = extend_first_jump_work;
     const size_t expansion_limit =
         max_expansions ? max_expansions : trace.max_expansions;
     trace.max_hops = max_hops;
