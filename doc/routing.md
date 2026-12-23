@@ -2645,7 +2645,8 @@ starts. Basic is called Generic routing in the implementation.
         against that allowance. The Takeoff can use only the depth left after counting
         the backward suffix in the current STEP. An exact Forward join requests a
         deeper backward STEP when it reaches that remaining hop limit. A held remote
-        Fanout reserves wider Takeoff work for a later JUMP that needs the wider corridor.
+        Fanout uses the full allowance when both overshoot bounds are equal.
+        Only fixtures with a larger second bound reserve work for extra JUMPs.
 
 ### 3.10.4. Wider retries from mapped endpoints
 

@@ -1746,8 +1746,10 @@ static bool shortTakeoffCanReachLanding(const RouteDesign &router,
 // Called by traceMovingConnection() and driverMoving() before bounded held-sink proofs.
 // Each driver and sink Crossbar pair has its own coordinate difference.
 
-static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coord sink)
+static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, Coord sink)
 {
+    if (held_route_overshoot_tiles <= route_overshoot_tiles)
+        return false;
     const auto &tile = *driver.tile;
     const auto &device = fpga::Device::current();
     const auto outputs = driver.output_locals & ~tile.cb.local_busy.nodes;
@@ -1765,7 +1767,7 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
         });
     });
 }
-// Find a free direct Takeoff that fits the seven-Tile corridor but exceeds the ordinary bounds.
+// Check whether distinct overshoot settings admit an extra direct Takeoff.
 // Called by traceMovingConnection() and RouteDesign::driverMoving() before a placed Backward search.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
@@ -4451,7 +4453,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const bool wide_takeoff = remote_wider_arrivals || probe == MappedTakeoffProbe::wider_after_probe ||
             ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only ||
               nearby_wider_arrivals) &&
-             placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord));
+             placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord));
         if ((probe == MappedTakeoffProbe::wide_only || nearby_wider_arrivals) && !wide_takeoff)
             return false;
         const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
@@ -4503,9 +4505,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // A later Forward pass can leave this same full Backward Takeoff scheduled again.
         full_wider_fanout_takeoff_tried |= wider_fanout_takeoff && allowance == full_search_states_per_hop;
         const bool wider_first_jump = task.fanout && !short_trunk_probe && !wide_takeoff &&
-            remote_driver && placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
-        const bool reserve_wider = wider_first_jump ||
-            (held_fanout && !short_trunk_probe && !wide_takeoff && remote_driver);
+            remote_driver && placedTakeoffNeedsExtraOvershoot(takeoffs.front(), target.coord);
+        const bool reserve_wider = held_route_overshoot_tiles > route_overshoot_tiles &&
+            (wider_first_jump || (held_fanout && !short_trunk_probe && !wide_takeoff && remote_driver));
         const size_t wider_work = reserve_wider ? allowance / 2 : 0;
         size_t remaining = allowance - wider_work;
         bool wider_anchor_seen = wider_first_jump;
@@ -14502,8 +14504,8 @@ bool RouteDesign::driverMoving(
                 const bool direct_wider_takeoff = can_probe_mapped_driver &&
                     !backward_route.success &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
-                    { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); });
-                // The placed path may need seven Tiles after its first JUMP.
+                    { return placedTakeoffNeedsExtraOvershoot(driver, target_tile->coord); });
+                // A later JUMP can also be the first one to exceed the ordinary limit.
                 if (can_probe_mapped_driver && !backward_route.success &&
                     (fixed_driver || task.to->outline.fixed || direct_wider_takeoff))
                 {
