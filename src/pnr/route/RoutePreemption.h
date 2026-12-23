@@ -646,14 +646,9 @@ namespace pnr
 
 struct RouteDesign;
 
-// Decide whether to keep tracing an incomplete Takeoff without moving its owner.
-// Called by the continuation check in RouteDesign::sinkMoving().
-bool canExtendPreemptingTakeoff(RouteDesign &router,
-    const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> prefix);
-
-// Check whether every owner can be reconnected while the requester uses the contested nodes.
-// Called by RouteDesign::sinkMoving() during the uncommitted placement search.
-bool provePreemptionReplacements(RouteDesign &router,
+// Check an occupied Takeoff without moving owners until the fixed retrace.
+// Called by RouteDesign::sinkMoving() and routing regressions 5.6 and 7.88.
+bool canTryPreemptingTakeoff(RouteDesign &router,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> requester,
     bool diagnose);
 

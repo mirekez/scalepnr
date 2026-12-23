@@ -199,6 +199,9 @@ set(routing_engine_cases
     7.118_fanout_keeps_resolved_source_tree
     7.119_moving_keeps_work_for_deep_first_landing
     7.120_moving_resolves_retained_branch_after_preemption
+    7.121_moving_saves_only_affected_branches
+    7.122_moving_preserves_protected_tree_in_place
+    7.123_moving_prefers_distant_input_group
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption

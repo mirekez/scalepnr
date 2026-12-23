@@ -711,6 +711,7 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
 void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &child,
                  const rtl::Net *batch = nullptr)
 {
+    pnr::MovingRollback::changing(child.net);
     auto &path = *child.route;
     const std::vector<Wire> before = child.net == batch ? std::vector<Wire>{} : path;
     path.erase(path.begin());
@@ -724,7 +725,7 @@ void promoteFork(std::vector<Wire> &owner, size_t begin, const SurvivingFork &ch
     if (child.net != batch)
         refreshNetRouteTiles(*child.net, {before});
 }
-// Transfer the departing owner's steps to one child before the caller releases the old route.
+// Protect the surviving binding before replacing its fork with the departing owner's steps.
 // Called by transferSurvivingPrefix() and invalidateMovedSinkRoutes().
 
 } // namespace
@@ -759,7 +760,6 @@ static void transferSurvivingPrefix(
 
     auto promote_from_net = [&](rtl::Net &candidate_net)
     {
-        pnr::MovingRollback::changing(&candidate_net);
         for (size_t sibling_index = 0;
              sibling_index < candidate_net.routes.size(); ++sibling_index)
         {
@@ -788,6 +788,9 @@ static void transferSurvivingPrefix(
             {
                 continue;
             }
+
+            // Most routes registered on the source Tile carry other signals.
+            pnr::MovingRollback::changing(&candidate_net);
 
             // Partial repairs can make the source prefix private while a later
             // island still borrows its branching DST. Physical continuity and
@@ -847,6 +850,9 @@ static void transferSurvivingPrefix(
         }
     };
 
+    // Transfer shared nodes only to live bindings of this physical output.
+    // Called by transferSurvivingPrefix() for the owner and nets crossing its source Tile.
+
     promote_from_net(net);
 
     // Legacy captures also register copied paths on the first Tile.
@@ -869,7 +875,7 @@ static void transferSurvivingPrefix(
     }
 
 }
-// Transfer a removed prefix to its surviving owner and defer registration for a batched net.
+// Preserve surviving forks and shared leases without copying unrelated routes during Moving.
 // Called by preserveSurvivingSourcePrefix() and unrouteNetRouteTree().
 } // namespace fpga
 
@@ -3511,9 +3517,6 @@ bool fpga::invalidateMovedSinkRoute(rtl::Net &net, size_t route_binding_index)
 // Remove only the moved sink's branch or its unshared trunk, leaving all siblings connected.
 // Called by Moving and the single-sink ownership regressions.
 
-// Invalidate affected sink routes after an endpoint moves, respecting the supplied exclusions.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// with calls in moving_incident_retry.cpp and moving_test.cpp.
 bool fpga::invalidateMovedSinkRoutes(
     const std::vector<NetRouteRef> &routes,
     const std::vector<ProvenRoutePrefix> &proven_prefixes)
@@ -3562,6 +3565,7 @@ bool fpga::invalidateMovedSinkRoutes(
             const auto child = lastSurvivingFork(*ref.net, binding, &excluded);
             if (child.end && !proven.contains(&binding))
             {
+                pnr::MovingRollback::changing(ref.net);
                 const auto fork = forkAfter((*route)[child.end - 1]);
                 promoteFork(*route, 0, child);
                 std::vector<Wire> old = std::move(*route);
@@ -6146,7 +6150,7 @@ static bool replacePreemptionVictims(
     return true;
 }
 // Reconnect the first dependent fork or the input pin, preserving unaffected branches until all proofs succeed.
-// Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and provePreemptionReplacements().
+// Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and canTryPreemptingTakeoff().
 
 enum class PreemptedEndpoint { none, driver, sink };
 
@@ -6185,11 +6189,11 @@ static PreemptedEndpoint preemptedEndpoint(RouteDesign &router, const NetRouteRe
     return PreemptedEndpoint::none;
 }
 // Identify the displaced input or output while protecting every enclosing placement.
-// Called by preemptTakeoff(), preemptLandingTerminal(), movePreemptedEndpoints() and canExtendPreemptingTakeoff().
+// Called by preemptTakeoff(), preemptLandingTerminal(), movePreemptedEndpoints() and canTryPreemptingTakeoff().
 // A paired JUMP spans two Tiles and nested requests can hold different cells.
 
 static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRouteRef> &victims,
-    const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester, bool preview = false)
+    const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester)
 {
     if (victims.empty() || requester.empty() || !routeSearchHasStackRoom() ||
         router.routeStageSearchCancelled())
@@ -6221,7 +6225,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
             router.fanout_branch_indexes.clear();
         }
     });
-    // Discard previews and any partial move, including successful earlier child calls.
+    // Discard any partial move, including successful earlier child calls.
     // Called on every exit from movePreemptedEndpoints().
     MovingRollback::trying(requester);
     for (const auto &owner : victims)
@@ -6266,7 +6270,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
         reserve(false);
     });
     // Resume the parent proof without refunding its earlier work and release the requester's nodes.
-    // Called when movePreemptedEndpoints() returns, including previews and failed placements.
+    // Called when movePreemptedEndpoints() returns, including failed placements.
     router.fanout_branch_indexes.clear();
     const bool profile = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", router.active_route_request->request.net_name);
     for (auto &[task, endpoint] : displaced)
@@ -6282,10 +6286,10 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
             : router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr, nullptr, &failure);
         if (profile)
             std::cout << std::format("PREEMPTION_MOVE requester=\"{}\" owner=\"{}\" endpoint={} "
-                "old=({},{}) new=({},{}) preview={} connected={}\n",
+                "old=({},{}) new=({},{}) connected={}\n",
                 router.active_route_request->request.net_name, task.net_name,
                 endpoint == PreemptedEndpoint::sink ? "sink" : "driver",
-                original.x, original.y, cell->coord.x, cell->coord.y, preview, connected);
+                original.x, original.y, cell->coord.x, cell->coord.y, connected);
         if (!connected || router.routeStageSearchCancelled())
             return false;
     }
@@ -6295,11 +6299,11 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
         if (!router.routeTaskIsComplete(task))
             return false;
     }
-    keep = !preview;
+    keep = true;
     return true;
 }
 // Reconnect displaced endpoints recursively after ordinary replacement has failed.
-// Called by replacePreemptedRoutes(), preemptTakeoff(), preemptLandingTerminal() and provePreemptionReplacements().
+// Called by replacePreemptedRoutes(), preemptTakeoff() and preemptLandingTerminal().
 
 } // namespace
 
@@ -6952,36 +6956,31 @@ void MovedSourceTrunks::install()
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree().
 // Each branch has a separate route vector and the old trunk may cross several Tiles.
 
-bool canExtendPreemptingTakeoff(RouteDesign &router,
-    const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> prefix)
-{
-    const auto victims = fpga::findNetRouteCutVictims(cuts);
-    if (victims.size() != 1 || router.routeStageSearchCancelled())
-        return false;
-    if (replacePreemptionVictims(victims, cuts, prefix,
-        [&] { return router.routeStageSearchCancelled(); }, false, false))
-        return true;
-    // This prefix may end before it reaches any placement. A movable owner
-    // keeps the exit eligible. Only a complete candidate can request a move.
-    return !router.routeStageSearchCancelled() && !route_detail::RouteReplacementBudget::exhausted() &&
-           preemptedEndpoint(router, victims.front(), cuts) != PreemptedEndpoint::none;
-}
-// Check a single owner's replacement or eligibility for a later move without relocating it.
-// Called by check_continuation() in RouteDesign::sinkMoving().
-
-bool provePreemptionReplacements(RouteDesign &router,
+bool canTryPreemptingTakeoff(RouteDesign &router,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester,
     bool diagnose)
 {
-    if (route_detail::RouteReplacementBudget::exhausted())
+    if (requester.empty() || router.routeStageSearchCancelled() ||
+        route_detail::RouteReplacementBudget::exhausted())
         return false;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
-    return !victims.empty() && (replacePreemptionVictims(victims, cuts, requester,
-        [&] { return router.routeStageSearchCancelled(); }, diagnose, false) ||
-        movePreemptedEndpoints(router, victims, cuts, requester, true));
+    if (victims.empty())
+        return false;
+    if (replacePreemptionVictims(victims, cuts, requester,
+        [&] { return router.routeStageSearchCancelled(); }, diagnose, false))
+        return true;
+
+    // The placement trace is discarded. Only the fixed retrace knows which
+    // nodes to reserve while moving the owners and reconnecting their nets.
+    return !router.routeStageSearchCancelled() && routeSearchHasStackRoom() &&
+        std::ranges::all_of(victims, [&](const auto &owner)
+        {
+            return preemptedEndpoint(router, owner, cuts) != PreemptedEndpoint::none;
+        });
 }
-// Check the existing replacement search without changing the owners or route leases.
-// Called by RouteDesign::sinkMoving() and routing regressions 5.6, 8.48 and 7.88.
+// Check for a replacement path or permission to try moving every displaced endpoint.
+// Called by sinkMoving() for Takeoff prefixes and candidate routes and by regressions 5.6 and 7.88.
+// Each owner has its own route and enclosing placement constraints.
 
 bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester)

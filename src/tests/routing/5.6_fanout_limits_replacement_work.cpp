@@ -71,7 +71,7 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
             mesh.audit();
             return;
         }
-        require(pnr::provePreemptionReplacements(router, cuts, requested, false),
+        require(pnr::canTryPreemptingTakeoff(router, cuts, requested, false),
                 "the preview missed the replacement from the earlier branch");
         const auto expanded = work(Engine::preemption_replacement) - before;
         require(expanded > allowance, "the preview used only " + std::to_string(expanded) + " states");

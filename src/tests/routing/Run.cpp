@@ -207,6 +207,9 @@ void case7117();
 void case7118();
 void case7119();
 void case7120();
+void case7121();
+void case7122();
+void case7123();
 void case81();
 void case82();
 void case83();
@@ -629,6 +632,9 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.118_fanout_keeps_resolved_source_tree", case7118},
         Test{"7.119_moving_keeps_work_for_deep_first_landing", case7119},
         Test{"7.120_moving_resolves_retained_branch_after_preemption", case7120},
+        Test{"7.121_moving_saves_only_affected_branches", case7121},
+        Test{"7.122_moving_preserves_protected_tree_in_place", case7122},
+        Test{"7.123_moving_prefers_distant_input_group", case7123},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_landing_preemption", case83},

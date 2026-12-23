@@ -62,7 +62,7 @@ void checkVictimLanding(bool alternative)
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const std::vector<fpga::RouteCutNode> cuts{{sink, CB_NODE_JOINT, contested}};
     const auto before = work(Engine::preemption_replacement);
-    require(pnr::provePreemptionReplacements(router, cuts, requester, false) == alternative,
+    require(pnr::canTryPreemptingTakeoff(router, cuts, requester, false) == alternative,
             "the complete requester proof made the wrong decision for the owner input");
     if (!alternative)
         require(work(Engine::preemption_replacement) == before,

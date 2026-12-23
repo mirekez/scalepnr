@@ -1097,6 +1097,12 @@ selected trunk takes ownership.
         individual search limits still apply. A fixed Takeoff can therefore
         repeat a successful placement proof that took more than 4,000 states.
 
+        The normal placed connection search inherits an enclosing replacement
+        allowance or starts one with 32,768 states. In particular, when a sink
+        move fails and Moving retries its Fanout at the original placements,
+        all occupied alternatives draw from that one allowance. Regression
+        5.11 checks this retry separately from the 4,000-state held input.
+
         `replacePreemptedRoutes()` explicitly allows up to 4,000 states for a
         single binding displaced by a proposed route. A placed input set
         inherits its placement allowance even for a single binding.
@@ -1413,8 +1419,14 @@ selected trunk takes ownership.
 
 ### 3.4.17. Proving occupied Takeoffs
 
-        When a sink placement requires an occupied Takeoff, Moving proves the complete
-        request and every affected owner's replacement before selecting that placement.
+        When a sink placement requires an occupied Takeoff, Moving checks the
+        requester path and tries to reconnect its owners at their current sites.
+        If that fails, the placement is still worth trying when every owner can
+        be considered for a child move. The placement search discards its path,
+        so it leaves all owners in place. Only the fixed retrace can move them.
+        It must reconnect every displaced owner before accepting the route.
+        A failed move restores the owners and their routes. Regression 8.185
+        checks both rollback and the number of child moves on success.
         Speculative suffixes from the same physical Takeoff JUMP share one Moving trace
         allowance for replacement expansions. All speculative suffixes in the placement
         scan share two such allowances. When one JUMP exhausts its allowance, the scan
@@ -2130,6 +2142,18 @@ selected trunk takes ownership.
         Each fastSearch() root still starts its own timer.
 
 #### 3.7.8.1. Placement near the old sink
+
+            During Moving Trunks, check whether the sink has at least two
+            distinct placed signal drivers grouped far from its original site.
+            Include unrouted inputs and ignore distributed signals. Measure
+            the distance from the original site to the drivers' bounding
+            rectangle using the larger axis distance. If it exceeds the
+            rectangle's longest span plus twice the direction switch distance,
+            aim first at the center of the group. Accept packing sites inside
+            the rectangle expanded by one switch distance on each side.
+            Use the same per-start allowance as the nearby search below.
+            Skip this preference for feedback to the triggering driver.
+            If no site works, continue with the usual placements in this call.
 
             Favor the old site when the sink drives a nearby routed output.
             On a retry, check for routed loads near both the original sink site

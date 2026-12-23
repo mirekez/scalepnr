@@ -6836,6 +6836,45 @@ bool RouteDesign::moveSinkAndReconnect(
 // Restore a rejected or timed-out held sink placement before enabling child moves.
 // Called by moveUnfinishedDestinationImpl(), routeWithDriverMoving(), Fanout routing and the Moving regressions.
 
+static std::optional<RoutePlacementBounds> distantInputGroup(
+    std::span<const RouteDesign::RouteTask> inputs, Coord origin)
+{
+    std::optional<RoutePlacementBounds> group;
+    const rtl::Inst *first_driver = nullptr;
+    bool multiple_drivers = false;
+    for (const auto &input : inputs)
+    {
+        if (!input.net || input.net->distributed_source)
+            continue;
+        if (!input.from || !input.from->tile.peer)
+            return std::nullopt;
+        const Coord at = input.from->tile->coord;
+        if (!group)
+        {
+            group.emplace(at, at);
+            first_driver = input.from;
+        }
+        multiple_drivers |= first_driver != input.from;
+        group->minimum.x = std::min(group->minimum.x, at.x);
+        group->minimum.y = std::min(group->minimum.y, at.y);
+        group->maximum.x = std::max(group->maximum.x, at.x);
+        group->maximum.y = std::max(group->maximum.y, at.y);
+    }
+    if (!multiple_drivers)
+        return std::nullopt;
+    auto &[lo, hi] = *group;
+    const Coord closest{std::clamp(origin.x, lo.x, hi.x), std::clamp(origin.y, lo.y, hi.y)};
+    constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    if (routeSquareDistance(origin, closest) <= routeSquareDistance(lo, hi) + 2 * margin)
+        return std::nullopt;
+    lo = lo - Coord{margin, margin};
+    hi = hi + Coord{margin, margin};
+    return group;
+}
+// Find a compact group of signal drivers separated from the old sink by more than its padded span.
+// Called by RouteDesign::sinkMoving() during Moving Trunks.
+// Each input has a distinct physical owner and placement that a Crossbar mask cannot describe.
+
 bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
@@ -7041,18 +7080,19 @@ bool RouteDesign::sinkMoving(
         return false;
     }
 
+    std::optional<RoutePlacementBounds> input_group;
     for (rtl::Inst *member : move_cluster)
     {
         if (!member)
             continue;
-        if (const auto invalid =
-                movingInputEndpointFailure(movingInputTasks(*member, route_task.net));
-            !invalid.empty())
+        const auto inputs = movingInputTasks(*member, route_task.net);
+        if (const auto invalid = movingInputEndpointFailure(inputs); !invalid.empty())
         {
             set_fail(invalid);
             return false;
         }
-
+        if (moving_trunks_stage && member == inst)
+            input_group = distantInputGroup(inputs, search_origin.first);
     }
 
     // A feedback input can route into an active parent, but cannot relocate it
@@ -7134,7 +7174,8 @@ bool RouteDesign::sinkMoving(
         std::vector<rtl::Net *> incident_route_nets =
             incidentRouteNets(moving_endpoint_set, route_task.net);
         for (auto *net : incident_route_nets)
-            MovingRollback::changing(net);
+            if (net && !movementDefersProtectedTree(net->route_protected, net->distributed_source))
+                MovingRollback::changing(net);
 
         struct DetachedPassthrough
         {
@@ -8470,8 +8511,11 @@ bool RouteDesign::sinkMoving(
             const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
+            bool prefer_input_group = false;
             const auto within_preferred_distance = [&](const Tile &resource)
             {
+                if (prefer_input_group)
+                    return input_group->contains(resource.coord);
                 if (!preferred_distance)
                     return true;
                 if (nearby_feedback)
@@ -9111,6 +9155,24 @@ bool RouteDesign::sinkMoving(
 
                 TraceRouteForward nearby;
                 size_t immediate_work = 0;
+                // Keep the triggering input and the other grouped drivers close before
+                // shortening the route to an output near the original sink.
+                if (input_group && !feedback_receiver && !rejected_placements &&
+                    !fixed_sink && !replaying && first < starts.size())
+                {
+                    const auto &[lo, hi] = *input_group;
+                    const Coord center{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2};
+                    const auto work = std::clamp(moving_trace_budget / (starts.size() - first),
+                        fixed_trace_budget, initial_moving_placement_states);
+                    prefer_input_group = true;
+                    docking.inspect_ineligible_arrivals = false;
+                    nearby = run(hop_limit, center, work);
+                    docking.inspect_ineligible_arrivals = true;
+                    prefer_input_group = false;
+                    if (nearby.success || nearby.cancelled)
+                        return nearby;
+                }
+
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
                 // to the preferred site. If that fails, keep every ordinary placement eligible.
@@ -9133,7 +9195,9 @@ bool RouteDesign::sinkMoving(
                         const auto preferred_work = std::clamp(moving_trace_budget / (starts.size() - first),
                             fixed_trace_budget, initial_moving_placement_states);
                         prefer_connected_inputs = allow_child_moves && !landing_order.connected_input_sites.empty();
-                        nearby = run(hop_limit, preferred_site, preferred_work);
+                        auto preferred = run(hop_limit, preferred_site, preferred_work);
+                        count_work(preferred, nearby);
+                        nearby = std::move(preferred);
                         prefer_connected_inputs = false;
                         docking.inspect_ineligible_arrivals = true;
                         preferred_distance = 0;
@@ -9287,7 +9351,7 @@ bool RouteDesign::sinkMoving(
                     const auto &remaining = RouteReplacementBudget::workLeft(preview_left);
                     const size_t before = remaining;
                     ++preview_count;
-                    const bool possible = canExtendPreemptingTakeoff(*this, departure_cuts, prefix);
+                    const bool possible = canTryPreemptingTakeoff(*this, departure_cuts, prefix, false);
                     preview_left -= before - remaining;
                     return possible || RouteReplacementBudget::exhausted();
                 };
@@ -9402,7 +9466,7 @@ bool RouteDesign::sinkMoving(
                                 markGraphArrivals(route);
                                 const auto accept_takeoff = [&]
                                 {
-                                    const auto prove_replacements = [&]
+                                    const auto check_takeoff = [&]
                                     {
                                         if (fixed_sink)
                                             return commitPreparedRouteWithPreemption(route, released,
@@ -9412,15 +9476,15 @@ bool RouteDesign::sinkMoving(
                                         return preemptTakeoff(this, takeoff, route_task, true, &released,
                                                    false, false, route, {}, &cuts) &&
                                                commitPreparedRouteWithPreemption(route, released) &&
-                                               provePreemptionReplacements(*this, cuts, route, decisions != nullptr);
+                                               canTryPreemptingTakeoff(*this, cuts, route, decisions != nullptr);
                                     };
-                                    // Check the exact requester path and prove replacements for its cut owners.
+                                    // Check placement eligibility first. Only the fixed retrace can move owners.
                                     // Called by accept_takeoff() for each candidate sink route.
                                     size_t allowance = std::min(anchor_work_left, takeoff_replacement_work_left);
                                     const RouteReplacementBudget budget(allowance, RouteReplacementBudget::Limit::cap);
                                     const auto &available = RouteReplacementBudget::workLeft(allowance);
                                     const size_t before = available;
-                                    const bool accepted = prove_replacements();
+                                    const bool accepted = check_takeoff();
                                     const size_t used = before - available;
                                     takeoff_replacement_work_left -= used;
                                     anchor_work_left -= used;
@@ -10744,7 +10808,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace sink placements and prove complete occupied Takeoffs before reconnecting affected routes.
+// Try sink placements near distant input drivers before the ordinary trace and reconnect affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -11531,15 +11595,16 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
     {
         complete_routes_only = previous_complete_only;
     });
-    // Prove displaced routes before relocating a trunk's sink. Short probes leave
-    // the remaining replacement work for the enclosing move.
-    const size_t replacement_states = probe == MovingForwardProbe::displaced_output_trunk
-        ? 2 * moving_trace_budget : 2 * full_search_states_per_hop;
-    const RouteReplacementBudget replacement_budget(probe == MovingForwardProbe::normal ? 0 : replacement_states);
+    // After a failed sink move, all branches of the placed retry share one
+    // allowance. Otherwise each occupied path can spend a full replacement search.
+    const size_t replacement_states = probe == MovingForwardProbe::normal ? moving_trace_budget
+        : probe == MovingForwardProbe::displaced_output_trunk ? 2 * moving_trace_budget
+        : 2 * full_search_states_per_hop;
+    const RouteReplacementBudget replacement_budget(replacement_states);
     complete_routes_only = true;
     return routeNetTask(task, 0, probe, placement_failure, needs_child_moves) && routeTaskIsComplete(task);
 }
-// Reconnect a placed route and apply the placement pass policy to any displaced adapter routes.
+// Reconnect a placed route with one replacement allowance for its candidate paths.
 // Called by moveInputSources(), rerouteMovedOutputs() and reconnectPlacedConnection().
 
 static constexpr size_t large_fanout = moving_trace_budget / full_search_states_per_hop;
@@ -15808,7 +15873,9 @@ bool RouteDesign::driverMoving(
         // Takeoff reuses them instead of copying every branch again.
         for (auto *net : incident)
         {
-            if (!net || !net->distributed_source)
+            if (!net || movementDefersProtectedTree(net->route_protected, net->distributed_source))
+                continue;
+            if (!net->distributed_source)
                 MovingRollback::changing(net);
             else
             {
@@ -16099,7 +16166,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace a trunk, validate the fixed output trees at the reached placement and reconnect its inputs.
+// Trace a trunk, validate its output trees and reconnect inputs while leaving protected trees in place.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
