@@ -2664,7 +2664,11 @@ starts. Basic is called Generic routing in the implementation.
             these spans when it builds the reverse topology. The calculation
             reads no clock and visits no routing nodes. If the target DST has
             just one incoming JUMP, estimate the distance to its SRC Tile
-            and count the final JUMP separately.
+            and count the final JUMP separately. With one hop left the
+            current DST must connect directly to that SRC. With two hops
+            left on a different Tile, the physical neighbors must include
+            the SRC Tile when the neighbor table is available. Keep the
+            arrival eligible for a deeper STEP that can use a detour or JOINT.
 
             Skip a departure if its minimum exceeds the depth left in this STEP.
             Within one fixed Takeoff, remember failed continuations by Tile and

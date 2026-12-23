@@ -64,6 +64,7 @@ void case411();
 void case412();
 void case413();
 void case414();
+void case415();
 void case51();
 void case52();
 void case53();
@@ -482,6 +483,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.12_exact_takeoff_skips_unrelated_final_arrivals", case412},
         Test{"4.13_takeoff_stops_distance_guide_at_driver", case413},
         Test{"4.14_occupied_takeoff_skips_disconnected_first_arrivals", case414},
+        Test{"4.15_takeoff_checks_final_jump_connectivity", case415},
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},

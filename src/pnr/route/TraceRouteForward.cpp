@@ -166,7 +166,30 @@ void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
 struct TraceRouteForward::TakeoffPruning
 {
     JumpDistance distance;
-    size_t last_jump;
+    int final_src;
+
+    bool canFinish(const fpga::Tile &tile, int dst, size_t remaining) const
+    {
+        const size_t last_jump = final_src >= 0 ? 1 : 0;
+        if (remaining < last_jump || distance.minDistance(tile.coord) > remaining - last_jump)
+            return false;
+        if (final_src < 0)
+            return true;
+        if (remaining == 1)
+            return tile.cb_type && tile.cb_type->dst_src.get(dst).nodes.testBit(final_src);
+        if (remaining == 2 && tile.coord != distance.sink)
+        {
+            const auto neighbors = fpga::Device::current().routingTileNeighbors(tile);
+            if (neighbors)
+                return std::ranges::find(neighbors->jumps, distance.sink, &fpga::Tile::coord) !=
+                    neighbors->jumps.end();
+        }
+        return true;
+    }
+    // Bound the remaining JUMPs and check connectivity to a unique final SRC within this STEP.
+    // Called by TraceRouteForward::fastSearch() before descending into a transit DST.
+    // Physical JUMP neighbors are Tile pointers with coordinates outside the Crossbar masks.
+
     // The remaining depth already searched at this DST is valid only for this fixed Takeoff.
     absl::flat_hash_map<BackwardResolveKey, size_t, BackwardResolveKeyHash> failed;
     size_t path_dependencies = 0;
@@ -317,7 +340,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         const bool unique = measured && incoming.size() == 1;
         const auto goal = unique ? join_tile->coord + incoming.front().delta : join_tile->coord;
         const auto span = measured ? device.maximum_jump_span : fpga::Coord{unlimited, unlimited};
-        pruning.emplace(JumpDistance{goal, span}, unique ? 1u : 0u);
+        pruning.emplace(JumpDistance{goal, span}, unique ? int(incoming.front().node) : -1);
     }
     constexpr size_t three_jump_takeoff = 3;
     if (short_takeoff && std::min(hop_step, limit) > three_jump_takeoff &&
@@ -705,8 +728,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             const BackwardResolveKey key{target.tile->coord.x, target.tile->coord.y, target.dst_node};
             if (pruning && !joins_exact)
             {
-                if (remaining < pruning->last_jump ||
-                    pruning->distance.minDistance(target.tile->coord) > remaining - pruning->last_jump)
+                if (!pruning->canFinish(*target.tile, target.dst_node, remaining))
                 {
                     pass_cutoff = true;
                     continue;
