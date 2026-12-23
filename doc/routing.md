@@ -3414,8 +3414,10 @@ records the rejection that exhausted a Moving destination's placement search.
     Moving gives each unfinished input one complete-only attempt at the current placement
     before trying a source move. Each deficient Moving progress window reports the
     active connection, enclosing tasks and engine counters while the search is
-    still active. A stage may recover from the stall and reach its deadline between
-    tasks, when the earlier search stack is no longer available.
+    still active. After watchdog detection, if every diagnostic attempt completes
+    its route, the stage starts a new progress window under the existing deadline.
+    An incomplete diagnostic attempt leaves the watchdog armed through the end of
+    its diagnostic allowance.
     Moving Fanouts samples distinct unfinished bindings across the stage queues.
     Connections completed during recursive routing count as progress before the
     scheduler removes their queue entries.

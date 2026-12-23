@@ -517,6 +517,55 @@ void checkConnectionDeadlineInNestedSearch()
 // Expire the whole connection while its parent search is paused and the child starts a fresh search.
 // Called by case713().
 
+void checkWatchdogDiagnosticRoutes(bool all_routes_available)
+{
+    using Clock = scalepnr::ElapsedClock;
+    Mesh mesh;
+    std::array<Task, 4> requests{
+        connection(mesh, {1, 0}, {4, 0}), connection(mesh, {1, 2}, {4, 2}),
+        connection(mesh, {1, 4}, {4, 4}), connection(mesh, {1, 6}, {4, 6})};
+    mesh.line({{1, 0}, {4, 0}});
+    if (all_routes_available)
+        mesh.line({{1, 2}, {4, 2}});
+    mesh.line({{1, 4}, {4, 4}});
+    mesh.line({{1, 6}, {4, 6}});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.resetRouteProgressWatchdog(3, "Moving Trunks", requests.size(), 1, 1);
+    const auto now = Clock::now();
+    const auto deadline = now + std::chrono::seconds(30);
+    router.route_stage_deadline = deadline;
+    router.route_stage_deadline_enabled = true;
+    router.route_progress_watchdog.reset(
+        requests.size(), now - std::chrono::seconds(2), std::chrono::seconds(1), 1, 1);
+    require(!router.routeStageSearchCancelled() && router.watchdog_diagnostics.watchdog_detected,
+            "the stalled stage did not start its diagnostic attempts");
+
+    for (size_t index = 0; index < 3; ++index)
+    {
+        const bool available = index != 1 || all_routes_available;
+        require(router.routeNetTask(requests[index]) == available &&
+                    router.routeTaskIsComplete(requests[index]) == available,
+                "the diagnostic attempt did not produce the fixture's expected route");
+    }
+
+    require(router.route_stage_deadline == deadline, "watchdog recovery changed the stage deadline");
+    require(router.routeStageSearchCancelled() != all_routes_available,
+            "watchdog cancellation disagrees with the completed diagnostic routes");
+    if (all_routes_available)
+    {
+        require(!router.watchdog_diagnostics.watchdog_detected &&
+                    router.routeNetTask(requests.back()) && router.routeTaskIsComplete(requests.back()),
+                "the recovered stage did not route the next connection");
+    }
+
+    mesh.audit();
+}
+// Exercise watchdog recovery with three real routing results and an unstarted fourth request.
+// Called by case713() for an entirely successful diagnostic cycle and for one failed route.
+
 } // namespace
 
 // Keep Moving stage cancellation with the scheduler both before and after publishing placements.
@@ -532,6 +581,8 @@ void case713()
     checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger::fixed_retrace_end);
     checkFanoutDeadlineBeforeDispatch();
     checkConnectionDeadlineInNestedSearch();
+    checkWatchdogDiagnosticRoutes(true);
+    checkWatchdogDiagnosticRoutes(false);
 }
 // Check first-pass recovery, stage cancellation and hard connection timeouts.
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.

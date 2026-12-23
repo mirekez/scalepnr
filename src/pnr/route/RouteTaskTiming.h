@@ -122,6 +122,7 @@ struct RouteWatchdogDiagnostics
     bool watchdog_detected = false;
     unsigned watchdog_attempts = 0;
     unsigned depth = 0;
+    bool all_diagnostic_attempts_completed = false;
 
     // Arm diagnostic sampling once the watchdog detects stalled routing.
     // Called by RouteDesign::routeStageSearchCancelled(), with calls in moving_test.cpp and routing_test.cpp.
@@ -131,6 +132,7 @@ struct RouteWatchdogDiagnostics
         {
             watchdog_detected = true;
             watchdog_attempts = attempts;
+            all_diagnostic_attempts_completed = attempts != 0;
         }
 
     }
@@ -142,14 +144,15 @@ struct RouteWatchdogDiagnostics
         return depth++ == 0 && watchdog_detected && watchdog_attempts != 0;
     }
 
-    // Consume one diagnostic attempt after the outer routing call finishes.
+    // Record whether the outer diagnostic attempt finished its route.
     // Called by RouteDesign::finishWatchdogAttempt(), with calls in routing_test.cpp.
-    bool endAttempt(bool counted)
+    bool endAttempt(bool counted, bool completed = false)
     {
         if (depth != 0)
             --depth;
         if (!counted || depth != 0 || watchdog_attempts == 0)
             return false;
+        all_diagnostic_attempts_completed &= completed;
         --watchdog_attempts;
         return true;
     }
@@ -189,6 +192,14 @@ class RouteProgressWatchdog
         watchdog_latched = false;
         active = remaining_tasks != 0;
     }
+
+    void resumeAfterRecovery(size_t remaining_tasks, Clock::time_point now)
+    {
+        reset(remaining_tasks, now, window_duration, progress_percent,
+              low_progress_window_limit);
+    }
+    // Start a fresh progress window with the stage's current sampling settings.
+    // Called by RouteDesign::finishWatchdogAttempt() when every diagnostic route completes.
 
     // Measure queue reduction, resuming the observation window when work returns.
     // Called by RouteDesign::routeStageSearchCancelled(), with calls in routing_test.cpp and
