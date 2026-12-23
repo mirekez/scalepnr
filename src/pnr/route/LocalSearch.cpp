@@ -836,10 +836,30 @@ bool CrossbarTraversal::predecessors(
     return false;
 }
 
+namespace
+{
+int transitWordCount(const CBType &type)
+{
+    const auto &internal = type.bank_node_ids[0];
+    if (!type.derived_masks_valid || !type.node_banks_valid || internal.empty() ||
+        (type.size != 0 && (type.first_joint_num == 0 || internal.size() == NodeMask1024::bit_count)))
+        return NodeMask::words_count;
+    // Bank IDs are sorted within each type. A small bank with a zero split
+    // contains only one type, including the case of exactly 256 LOCALs.
+    int last = internal.back();
+    if (type.first_joint_num != 0)
+        last = std::max(last, int(internal[type.first_joint_num - 1]));
+    return last / 128 + 1;
+}
+// Bound sparse masks by the largest LOCAL or JOINT ID in the complete Crossbar banks.
+// Called by both localSearch() transit scans and freeTransitSources().
+}
+
 bool localSearch(const CBType& crossbar, const NodeMask& roots,
                        const NodeMask& targets, absl::FunctionRef<bool(bool, int)> available,
                        NodeMask* path_joints)
 {
+    const int words = transitWordCount(crossbar);
     NodeMask visited_locals, visited_joints;
     const auto walk = [&](auto& next, bool joint, int node) -> bool {
         auto& visited = joint ? visited_joints : visited_locals;
@@ -849,8 +869,15 @@ bool localSearch(const CBType& crossbar, const NodeMask& roots,
         if (!joint && targets.testBit(node)) return true;
 
         const auto visit = [&](bool next_joint, const NodeMask& nodes) {
-            return nodes.for_each_set_bit([&](int id) { return next(next, next_joint, id); });
+            for (int word = 0; word < words; ++word)
+                if (nodes.for_each_set_bit128(nodes.words[word], word * 128,
+                        [&](int id) { return next(next, next_joint, id); }))
+                    return true;
+            return false;
         };
+        // Visit only words that can contain internal nodes in this Crossbar.
+        // Called by walk() for both LOCAL and JOINT successors.
+        // Each successor has an independent lease and a different recursive continuation.
         if (!visit(false, joint ? crossbar.joint_local[node].nodes : crossbar.local_local[node].nodes)
             && !visit(true, joint ? crossbar.joint_joint[node].nodes : crossbar.local_joint[node].nodes))
             return false;
@@ -936,22 +963,6 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 namespace
 {
 using namespace fpga;
-
-// Bound the sparse scan using the largest saved ID in either internal node range.
-// Called by fastSearch(), visitBackwardTransit() and freeTransitSources().
-int transitWordCount(const CBType &type)
-{
-    const auto &internal = type.bank_node_ids[0];
-    if (!type.derived_masks_valid || !type.node_banks_valid || internal.empty() ||
-        (type.size != 0 && (type.first_joint_num == 0 || internal.size() == NodeMask1024::bit_count)))
-        return NodeMask::words_count;
-    // Bank IDs are sorted within each type. A small bank with a zero split
-    // contains only one type, including the case of exactly 256 LOCALs.
-    int last = internal.back();
-    if (type.first_joint_num != 0)
-        last = std::max(last, int(internal[type.first_joint_num - 1]));
-    return last / 128 + 1;
-}
 
 struct TransitNode
 {
