@@ -1169,8 +1169,13 @@ starts. Basic is called Generic routing in the implementation.
         `rtl::sameRouteSource()` for both unrouting and retargeting. Keep the
         binding ID so the new path replaces the released path for that input.
         A retry that reuses a passthrough can skip retargeting. If the exact
-        binding is missing at attachment, check upstream pins for one unfinished
-        binding of the same net, sink, sink port and route name. Reuse its ID.
+        binding is missing at attachment, check the upstream pins. When the
+        route starts at the original LUT, also follow the sink pin to its
+        generated output. Check that both outputs resolve to the same driver
+        pin before looking up the generated output's binding. Reuse a unique
+        unfinished binding with the same net, sink, sink port and route name.
+        Keep its ID and leave completed routes alone. Regression 8.196 checks
+        that the switch back to the earlier output leaves one record for I0.
 
 ### 3.4.14. Retained Fanout proofs
 

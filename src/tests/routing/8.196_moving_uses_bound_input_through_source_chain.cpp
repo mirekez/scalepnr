@@ -33,7 +33,14 @@ void case8196()
             "a queued upstream copy added a second route request for the same input");
     router.fanout_route_todo.clear();
 
+    const auto pending = sink.wires.size();
+    sink.wires.emplace_back();
+    net.appendRouteBinding({&sink, pending, &logical, &sink, "O", "I0", bound.net_name});
+    const auto pending_id = net.routes.back().route_id;
     mesh.store(bound, path);
+    require(net.routes.size() == 1 && net.routes.front().route_id == pending_id &&
+            net.routes.front().from == &physical,
+            "attaching from the earlier output left an empty generated output binding");
     require(rtl::sameRouteSource(&physical, "O", &logical, "O") && router.routeTaskIsComplete(bound),
             "expected the physical and logical adapters to share one completed source");
     const auto inputs = router.movingInputTasks(sink, &net);

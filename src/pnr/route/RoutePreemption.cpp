@@ -1195,9 +1195,9 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
         // A retry can reuse a passthrough without inserting another one.
         // Look up the restored binding by each upstream pin, keeping the
         // exact net, sink, sink port and branch name throughout.
-        rtl::walkRouteSource(from, from_port, [&](const rtl::Inst *upstream, const std::string &port)
+        const auto reuse_unfinished = [&](const rtl::Inst *source, const std::string &port)
         {
-            const auto candidate = net.findRouteBinding(upstream, to, port, to_port, route_name);
+            const auto candidate = net.findRouteBinding(source, to, port, to_port, route_name);
             if (!candidate.count)
                 return false;
             if (candidate.count != 1)
@@ -1212,9 +1212,30 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
             lookup = candidate;
             ++route_mutation_revision;
             return true;
-        });
+        };
         // Reuse a unique unfinished binding without touching a completed source path.
-        // Called by walkRouteSource() during attachment after an exact lookup miss.
+        // Called by attachNetRoute() for pins on the physical and logical source chains.
+        rtl::walkRouteSource(from, from_port, reuse_unfinished);
+
+        // The fabric route can also start *before* the generated output.
+        // Find that output through the sink pin, without scanning every fanout.
+        if (!lookup.count && to && from)
+            for (auto &input : to->conns)
+            {
+                if (!input.port_ref.peer || input.port_ref->type != rtl::Port::PORT_IN ||
+                    input.port_ref->makeName() != to_port)
+                    continue;
+                auto *logical = input.follow();
+                if (!logical || !logical->inst_ref.peer || !logical->port_ref.peer ||
+                    logical->inst_ref.peer == from)
+                    break;
+                auto *output = logical->inst_ref.peer;
+                const auto port = logical->port_ref->makeName();
+                if (rtl::sameRouteSource(output, port, from, from_port) &&
+                    !reuse_unfinished(output, port))
+                    rtl::walkRouteSource(output, port, reuse_unfinished);
+                break;
+            }
     }
     if (lookup.index != std::numeric_limits<size_t>::max())
     {
@@ -1309,7 +1330,7 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
         &owner, route_index, from, to, from_port, to_port, route_name});
     return net.routes.size() - 1;
 }
-// Attach a path to its exact binding or the unfinished binding of its upstream source.
+// Attach a path to its exact binding or the unfinished binding of an equivalent source pin.
 // Called by the routing, readback and test callers listed above.
 
 // Move route ownership to replacement physical endpoints while preserving its logical name.
