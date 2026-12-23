@@ -35,8 +35,8 @@ static void checkWiderTrunkOptions(bool add_nearby_placement)
         mesh.ground(expected, sink, nearby_arrival);
     }
     constexpr std::array dead_end_corridors{
-        std::array{Coord{10, 5}, Coord{10, 6}, Coord{10, 7}, Coord{10, 8}, Coord{10, 9}, Coord{10, 10}},
-        std::array{Coord{12, 5}, Coord{13, 6}, Coord{13, 7}, Coord{13, 8}, Coord{13, 9}, Coord{13, 10}},
+        std::array{Coord{10, 4}, Coord{10, 3}, Coord{10, 2}},
+        std::array{Coord{12, 4}, Coord{13, 3}, Coord{13, 2}},
     };
     constexpr int decoy_arrival = 92, lanes = 14;
     for (const auto &corridor : dead_end_corridors)
@@ -60,6 +60,7 @@ static void checkWiderTrunkOptions(bool add_nearby_placement)
     const bool connected = mesh.router.routeWithDriverMoving(task, nullptr, &reason);
     const auto states = work(Engine::moving_trunk) - before;
     require(connected, reason + " (" + std::to_string(states) + " states)");
+    require(states >= pnr::route_detail::full_search_states_per_hop, "the first reverse probe finished too early");
     require(states < 8000, "placed wider path spent " + std::to_string(states) + " states");
     expectPath(mesh.route(task), expected);
     require(task.from->coord == expected_driver && task.to->coord == sink,
@@ -68,6 +69,7 @@ static void checkWiderTrunkOptions(bool add_nearby_placement)
 }
 // Complete a placed trunk after the initial seven-Tile probes exhaust their states.
 // Called by case869() with and without a one-JUMP relocation.
+// The disconnected corridors need a directed arc from every lane to each successor.
 
 void case869()
 {

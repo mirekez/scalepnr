@@ -1,21 +1,32 @@
 #include "Mesh.h"
 
 #include <algorithm>
-#include <array>
 #include <optional>
+#include <vector>
 
 namespace routing_engines
 {
 
-static void checkWiderRemoteTrunk(bool displaced_output)
+enum class RemotePath { short_detour, long_detour, long_with_local_relay };
+
+static void checkWiderRemoteTrunk(bool displaced_output, RemotePath path = RemotePath::short_detour)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(18, 44);
-    constexpr Coord driver{10, 3}, sink{10, 40};
+    const bool long_route = path != RemotePath::short_detour;
+    const bool typed_takeoff = path == RemotePath::long_with_local_relay;
+    Mesh mesh(18, long_route ? 91 : 44);
+    constexpr Coord driver{10, 3};
+    const Coord sink{10, long_route ? 84 : 40};
     constexpr Coord parent_tile{11, 3};
-    constexpr std::array detour{Coord{4, 5}, Coord{4, 9}, Coord{4, 13}, Coord{4, 17}, Coord{4, 21},
-                                Coord{10, 24}, Coord{10, 28}, Coord{10, 32}, Coord{10, 36}, sink};
+    std::vector<Coord> detour{{4, 5}};
+    if (long_route)
+        for (int y = 9; y < sink.y; y += 4)
+            detour.emplace_back(y < 44 ? 4 : 10, y);
+    else
+        detour.insert(detour.end(), {{4, 9}, {4, 13}, {4, 17}, {4, 21},
+                                    {10, 24}, {10, 28}, {10, 32}, {10, 36}});
+    detour.push_back(sink);
     auto &source = mesh.cell(driver, "driver", {{"I0", false}, {"O", true}});
     auto &load = mesh.cell(sink, "sink", {{"I0", false}});
     auto &parent_driver = mesh.cell(parent_tile, "parent", {{"O", true}});
@@ -29,8 +40,16 @@ static void checkWiderRemoteTrunk(bool displaced_output)
     for (size_t hop = 1; hop < detour.size(); ++hop)
         expected.push_back(mesh.jump(detour[hop - 1], detour[hop], anchor_node));
     mesh.ground(expected, sink, anchor_node);
+    if (typed_takeoff)
+    {
+        constexpr int relay = 43;
+        const auto takeoff = expected[1].jump;
+        mesh.tile(driver).cb_type->local_src[output_local].nodes.clearBit(takeoff);
+        mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_LOCAL, relay);
+        mesh.arc(driver, CB_NODE_LOCAL, relay, CB_NODE_SRC, takeoff);
+    }
 
-    constexpr Coord decoy_end{10, 39};
+    const Coord decoy_end{10, sink.y - 1};
     constexpr int first_lane_dst = 80, lanes = 12;
     const auto first_decoy = mesh.jump(decoy_end, sink, first_lane_dst, 12);
     const auto second_decoy = mesh.jump(decoy_end, sink, first_lane_dst, 13, 1);
@@ -39,7 +58,7 @@ static void checkWiderRemoteTrunk(bool displaced_output)
         mesh.arc(decoy_end, CB_NODE_DST, first_lane_dst + lane, CB_NODE_SRC, first_decoy.jump);
         mesh.arc(decoy_end, CB_NODE_DST, first_lane_dst + lane, CB_NODE_SRC, second_decoy.jump);
     }
-    for (int y = 25; y < decoy_end.y; ++y)
+    for (int y = sink.y - 15; y < decoy_end.y; ++y)
         for (int lane = 0; lane < lanes; ++lane)
         {
             const Coord from{decoy_end.x, y};
@@ -73,10 +92,11 @@ static void checkWiderRemoteTrunk(bool displaced_output)
     }
     if (enclosing_move)
         require(enclosing_move->finish(true), "the enclosing move lost its completed input");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    require(std::ranges::any_of(router.failure_decisions, [typed_takeoff](const auto &event)
     {
-        return event.contains("phase=source_remote_wider_arrivals") && event.contains("success=true");
-    }), "the remote trunk skipped the bounded first-arrival proof");
+        const auto phase = typed_takeoff ? "phase=source_remote_typed" : "phase=source_remote_wider_arrivals";
+        return event.contains(phase) && event.contains("success=true");
+    }), "the remote trunk skipped its bounded placed proof");
     require(request.from->coord == driver && request.to->coord == sink &&
             router.route_stats.preempt_success == 0,
             "the placed trunk moved an endpoint or displaced another route");
@@ -84,15 +104,17 @@ static void checkWiderRemoteTrunk(bool displaced_output)
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Complete a remote trunk beyond shallow JUMP limits at the top level and for a displaced output.
+// Complete a remote trunk within the distance-based JUMP and shared state limits.
 // Called by case882() for Moving Trunks and Moving Destinations.
 
 void case882()
 {
     checkWiderRemoteTrunk(false);
     checkWiderRemoteTrunk(true);
+    checkWiderRemoteTrunk(true, RemotePath::long_detour);
+    checkWiderRemoteTrunk(true, RemotePath::long_with_local_relay);
 }
-// Verify the wider placed proof in both Moving stages.
+// Verify the wider placed proof in both Moving stages, including a long displaced route.
 // Called by runRoutingEngineRegression() for 8.82_moving_checks_wider_remote_trunk_after_forward_trace.
 
 } // namespace routing_engines

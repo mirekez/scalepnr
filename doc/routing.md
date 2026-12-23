@@ -374,8 +374,11 @@ starts. Basic is called Generic routing in the implementation.
         output can first try to join a branch already reached by the new driver.
         For a direct connection, search forward from the new driver's output
         LOCALs to the fork with up to a quarter of the remaining states.
-        If the forward search reaches a state or depth limit, try backward
-        from the fork with the remaining states. Both directions see the
+        After a state or depth cutoff, try backward from a distant fork
+        with the remaining states. A fork already in range of a mapped
+        Takeoff would switch straight back to the bounded forward search.
+        Reject that placement and preserve the tree in this case.
+        Both directions see the
         same occupied nodes, released trunk and retained branches.
 
         If all driver exits fail before the limit, skip the backward search.
@@ -1628,6 +1631,8 @@ starts. Basic is called Generic routing in the implementation.
 
             Where the reverse topology covers the entire search, read `src_by_dst`
             for those arrivals and keep the Tiles with an available departure SRC.
+            Before deepening an off-Tile replacement, reject it if no departure
+            remains. Same-Tile routes can still use a local connection.
             With one JUMP left, the route must be on one of these Tiles. With two
             left, it can also reach one through a directed neighbor. Without complete
             reverse topology, skip this Tile check. The recursive search still
@@ -1779,10 +1784,11 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 3.6.7. Placed Fanout retries
 
-        In Moving Fanouts, the first driver placement scan can move the driver
-        and disconnect its other inputs. When the same narrow check sees a
-        wider predecessor for a remote held input with a movable driver, first
-        trace a free route between the placed endpoints. Fixed drivers keep
+        In both Moving stages, moving the driver can disconnect its other inputs.
+        For a remote held input with a movable driver, try a free route between
+        the placed endpoints after the shallow arrival check fails. With equal
+        overshoot limits, a longer path can stay inside the same corridor.
+        With distinct limits, require a wider predecessor. Fixed drivers keep
         their direct Takeoff check. Charge up to 8,000 states across Landings
         to the shared free placement allowance. Give each direction half of the
         placed proof allowance and let Forward use any unspent Backward states. Submit
@@ -2214,6 +2220,14 @@ starts. Basic is called Generic routing in the implementation.
         with child moves can reuse a failure at the same Tile with every
         cluster member in the same slot. The trial still counts toward depth.
         Retry interrupted checks and failures during incident routing.
+
+        A sink move can also reuse a failed output check across its own
+        two passes. First lease the new input route. Require every endpoint
+        and passthrough to occupy the same Tile and slot and every trigger
+        fragment to match the previous physical path. Repeat the check for
+        occupied Takeoffs and for separate calls from a parent driver.
+        An input or output that needs a child move after a successful fork
+        check must still get its second pass.
 
         When a retained fork still needs a path from the moved output,
         `fastSearchCanReachStart()` checks the exact DST backward first.
@@ -3241,6 +3255,11 @@ for future searches.
     After those states run out, Moving can still trace a path to a sink.
     A complete candidate must prove every affected replacement before the
     router can change the occupied routes.
+    In a sink placement scan, direct Landing and longer suffixes share
+    32,768 replacement states per physical Takeoff and 65,536 across
+    the scan. A smaller enclosing allowance still applies. Exhausting one
+    departure leaves work for a different JUMP. The fixed retrace checks
+    the accepted placement with its own scan allowance.
 
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
@@ -3287,9 +3306,15 @@ for future searches.
 ## 14.11. Retry allowances and displaced bindings
 
     A remote placed trunk without retained branches can use the same
-    first-arrival trace after its forward search fails. The seven-Tile
-    retry uses the remaining Landing allowance before occupied Takeoffs.
+    first-arrival trace after its forward search fails. Use the held-route
+    bounds and the remaining Landing allowance before occupied Takeoffs.
     Each terminal arrival receives at most one third of the full retry allowance.
+    Allow eight detour JUMPs plus one JUMP per five Tiles of endpoint
+    distance, rounded up, with a minimum of sixteen suffix JUMPs.
+    If this distance increases the suffix limit, a failed first-arrival
+    check can use up to 2,000 remaining Forward states to trace typed
+    edges from the placed output, including LOCAL relays before the first
+    SRC. Keep the same Tile bounds and the remaining Landing allowance.
 
 ### 14.11.1. Account for Moving work and dispatch displaced bindings
 

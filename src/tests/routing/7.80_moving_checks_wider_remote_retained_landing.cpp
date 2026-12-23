@@ -39,7 +39,9 @@ static void checkRemoteRetainedLanding(bool wide, bool nested = false, bool exha
         mesh.jump({7, 1}, sink, 190, unreachable_dst, 6, true);
         mesh.arc(sink, CB_NODE_DST, unreachable_dst, CB_NODE_JOINT, entry_joint);
         mesh.arc(sink, CB_NODE_JOINT, entry_joint, CB_NODE_JOINT, relay_joint);
-        for (int joint = 240; joint < 1000; ++joint)
+        constexpr int first_joint = 240;
+        constexpr int end_joint = first_joint + full_search_states_per_hop;
+        for (int joint = first_joint; joint < end_joint; ++joint)
         {
             mesh.arc(sink, CB_NODE_JOINT, relay_joint, CB_NODE_JOINT, joint);
             mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);

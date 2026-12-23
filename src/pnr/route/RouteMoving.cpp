@@ -5328,14 +5328,32 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto index = router.backwardResolveIndex(target.coord, radius);
             const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
             const size_t before = docking_expansions;
-            // Give other terminal arrivals work when the first remote branch exhausts its trace.
-            auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
+            // Leave room for the physical span and one local detour within the same state allowance.
+            const size_t distance = routeSquareDistance(source_crossbar->coord, target.coord);
+            constexpr size_t direction_window = ROUTE_DIRECTION_SWITCH_DISTANCE;
+            const size_t span_hops = (distance + direction_window - 1) / direction_window;
+            const size_t suffix_hops = placed_takeoff_probe_depth +
+                std::max(placed_takeoff_probe_depth, span_hops);
+            const auto pins = placed_input_pins(target);
+            auto route = tracePlacedTakeoffArrivals(source_starts, target, pins, reserved,
                 index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
-                2 * placed_takeoff_probe_depth, 3 * full_search_states_per_hop / 2,
-                full_search_states_per_hop / 2);
+                suffix_hops, 3 * full_search_states_per_hop / 2, full_search_states_per_hop / 2);
             connection_event(std::format(
-                "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" states_used={} success={}",
-                task.net_name, before - docking_expansions, route.success));
+                "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" suffix_hops={} states_used={} success={}",
+                task.net_name, suffix_hops, before - docking_expansions, route.success));
+            // A long free path may start through a LOCAL relay or end behind dense Landing entries.
+            // Charge its typed trace to the unused Forward work, leaving occupied Takeoffs their Landing work.
+            if (!route.success && span_hops > placed_takeoff_probe_depth && forward_expansions_left && !stop_trace())
+            {
+                const size_t allowance = std::min(forward_expansions_left, full_search_states_per_hop);
+                size_t remaining = allowance;
+                route = traceWiderHeldConnection(source_starts, *source_crossbar, target, pins,
+                    reserved, index, remaining, stop_trace, HeldConnectionDirection::forward);
+                forward_expansions_left -= allowance - remaining;
+                connection_event(std::format(
+                    "CONNECTION_END phase=source_remote_typed net=\"{}\" states_used={} success={}",
+                    task.net_name, allowance - remaining, route.success));
+            }
             finish_placed_takeoff(target, route);
         }
         if (!result.success && !result.timed_out && !stop_trace() &&
@@ -6766,6 +6784,30 @@ struct RouteDesign::SinkLandingOrder
     bool skipped_transit = false;
     absl::flat_hash_set<uint64_t> free_sites;
     absl::flat_hash_set<uint64_t> connected_input_sites;
+
+    struct RejectedOutput
+    {
+        std::vector<std::tuple<rtl::Inst *, Tile *, int>> placement;
+        std::vector<Wire> trigger;
+
+        bool matches(std::span<rtl::Inst *const> endpoints, std::span<const Wire> path) const
+        {
+            if (placement.size() != endpoints.size())
+                return false;
+            for (size_t i = 0; i < endpoints.size(); ++i)
+            {
+                auto *cell = endpoints[i];
+                const auto &[member, tile, pos] = placement[i];
+                if (member != cell || cell->tile.peer != tile || cell->pos != pos)
+                    return false;
+            }
+            return std::ranges::equal(trigger, path, samePhysicalFragment);
+        }
+        // Match every moved endpoint, including passthroughs, and the leased input path.
+        // Called by sinkMoving() before repeating an output proof with child moves enabled.
+        // Each physical arc and each endpoint slot can change the available output paths.
+    };
+    std::optional<std::vector<RejectedOutput>> rejected_outputs;
 };
 
 class MovingCandidateTiming
@@ -6892,6 +6934,9 @@ bool RouteDesign::moveSinkAndReconnect(
         fail_reason = &local_reason;
     std::vector<RouteTask> displaced_outputs;
     SinkLandingOrder local_order;
+    // A parent driver's separate sink calls need not start with the same incident routes.
+    if (!parent_landing_order && !allow_child_moves)
+        local_order.rejected_outputs.emplace();
     auto &landing_order = parent_landing_order ? *parent_landing_order : local_order;
     const auto finish_placement = [&](MovedRouteConnections &connections,
                                       const std::vector<RouteTask> &affected)
@@ -9536,8 +9581,8 @@ bool RouteDesign::sinkMoving(
                     return;
                 for (size_t start_index = 0; start_index < starts.size(); ++start_index)
                 {
-                    if (scan_cancelled() || (suffix_work_left &&
-                        (!*suffix_work_left || !takeoff_replacement_work_left)))
+                    if (scan_cancelled() || !takeoff_replacement_work_left ||
+                        (suffix_work_left && !*suffix_work_left))
                         return;
                     const auto [tile, node, type] = starts[start_index];
                     if (!tile || !valid_start(starts, start_index) ||
@@ -9549,18 +9594,15 @@ bool RouteDesign::sinkMoving(
                             if (scan_cancelled() ||
                                 (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(anchor)))
                                 return TakeoffDecision::skip;
-                            // Candidate paths from this physical JUMP share one replacement allowance.
-                            size_t *anchor_work_left = suffix_work_left
-                                ? &anchor_replacement_work.try_emplace(
-                                    TakeoffAnchor{tile, takeoff.jump, &anchor, takeoff.dst},
-                                    moving_trace_budget).first->second
-                                : nullptr;
+                            // Direct Landing and longer paths displace the same Takeoff owners.
+                            auto &anchor_work_left = anchor_replacement_work.try_emplace(
+                                TakeoffAnchor{tile, takeoff.jump, &anchor, takeoff.dst},
+                                moving_trace_budget).first->second;
                             bool rejected = false;
                             const std::function<bool()> takeoff_cancelled = [&]
                             {
-                                return scan_cancelled() || (anchor_work_left &&
-                                    (!takeoff_replacement_work_left || !*anchor_work_left ||
-                                     RouteReplacementBudget::exhausted()));
+                                return scan_cancelled() || !takeoff_replacement_work_left ||
+                                       !anchor_work_left || RouteReplacementBudget::exhausted();
                             };
                             // Stop this JUMP after its speculative replacement work runs out.
                             // Called by find_takeoff(), prepare_takeoff() and the suffix trace.
@@ -9607,21 +9649,18 @@ bool RouteDesign::sinkMoving(
                                     };
                                     // Check the exact requester path and prove replacements for its cut owners.
                                     // Called by accept_takeoff() for each candidate sink route.
-                                    if (!anchor_work_left)
-                                        return prove_replacements();
-
-                                    size_t allowance = std::min(*anchor_work_left, takeoff_replacement_work_left);
+                                    size_t allowance = std::min(anchor_work_left, takeoff_replacement_work_left);
                                     const RouteReplacementBudget budget(allowance, RouteReplacementBudget::Limit::cap);
                                     const auto &available = RouteReplacementBudget::workLeft(allowance);
                                     const size_t before = available;
                                     const bool accepted = prove_replacements();
                                     const size_t used = before - available;
                                     takeoff_replacement_work_left -= used;
-                                    *anchor_work_left -= used;
+                                    anchor_work_left -= used;
                                     return accepted;
                                 };
-                                // Prove both routes in the open search and publish them in the fixed retrace.
-                                // Called for each grounded, occupied Takeoff.
+                                // Charge each proved or refused cut to its physical JUMP and the current scan.
+                                // Called by prepare_takeoff() for both direct Landing and traced suffixes.
                                 if (!accept_takeoff())
                                 {
                                     rejected = true;
@@ -9669,8 +9708,8 @@ bool RouteDesign::sinkMoving(
                 }
 
             };
-            // Prove and pack the destination only after proving the occupied Takeoff's replacements.
-            // Called for retained and driver starts, first at the anchor and then on free suffixes.
+            // Share replacement work across direct and extended paths from occupied Takeoffs.
+            // Called by sinkMoving() for retained and driver starts in each placement scan.
 
             find_takeoff(anchors);
             if (!forward.success && move_search_cancelled())
@@ -10222,9 +10261,25 @@ bool RouteDesign::sinkMoving(
                 });
                 // Undo the input and placement if an output fails or its timer interrupts the proof.
                 // Called on leaving the output check in publish_move().
+                // An occupied Takeoff can change other leases even at the same packed site.
+                auto *rejections = !forward_leased && landing_order.rejected_outputs
+                    ? &*landing_order.rejected_outputs : nullptr;
+                if (allow_child_moves && rejections && std::ranges::any_of(*rejections, [&](const auto &prior)
+                    { return prior.matches(moving_endpoint_closure, forward.fragments); }))
+                {
+                    set_fail("existing output branch already failed at this sink placement and input path");
+                    return false;
+                }
                 ready = output_trunks.planReconnections(*this, incident_route_nets, moving_endpoint_set, true);
                 if (!ready)
                 {
+                    if (!allow_child_moves && rejections && !InputRepairBudget::stopped() && !routeStageSearchCancelled())
+                    {
+                        auto &rejected = rejections->emplace_back();
+                        for (auto *cell : moving_endpoint_closure)
+                            rejected.placement.emplace_back(cell, cell->tile.peer, cell->pos);
+                        rejected.trigger = forward.fragments;
+                    }
                     set_fail("new sink position could not reach an existing output branch");
                     return false;
                 }
@@ -10920,7 +10975,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Check sink placement, preserve checked output endpoints and reconnect the affected routes.
+// Trace bounded sink placements, preserve checked output endpoints and reconnect affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -14666,9 +14721,12 @@ bool RouteDesign::driverMoving(
                     const bool nearby_held_driver = withinSearchWindow(placed_takeoffs.front().tile->coord,
                         target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
                     const std::array target_crossbars{target_tile};
-                    const bool remote_input = !nearby_held_driver && wider_held_anchor_seen &&
+                    // With equal bounds no JUMP can signal a wider corridor. The shallow probe
+                    // still misses longer typed paths from the placed driver to this held sink.
+                    const bool remote_input = !nearby_held_driver &&
+                        (wider_held_anchor_seen || route_overshoot_tiles == held_route_overshoot_tiles) &&
                         shortTakeoffCanReachLanding(*this, starts, target_crossbars, remote_held_suffix_hops + 1);
-                    retry_remote_held_arrivals = remote_input && held_trunk_input;
+                    retry_remote_held_arrivals = remote_input && wider_held_anchor_seen && held_trunk_input;
                     // In both Moving stages check the mapped driver in both directions
                     // before a placement callback can commit a new site farther from its inputs.
                     if (remote_input && (held_fanout_input || held_trunk_input) &&

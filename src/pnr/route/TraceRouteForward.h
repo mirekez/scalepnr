@@ -281,7 +281,8 @@ struct TraceRouteForward
               const RoutePlacementBounds *placement_bounds = nullptr,
               TakeoffPruning *pruning = nullptr,
               bool share_direct_work = false,
-              const TracePathLeases *trace_leases = nullptr);
+              const TracePathLeases *trace_leases = nullptr,
+              bool *landing_depends_on_departure = nullptr);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

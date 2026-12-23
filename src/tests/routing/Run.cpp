@@ -200,6 +200,7 @@ void case7113();
 void case7114();
 void case7115();
 void case7116();
+void case7117();
 void case81();
 void case82();
 void case83();
@@ -387,6 +388,8 @@ void case8186();
 void case8187();
 void case8188();
 void case8189();
+void case8190();
+void case8191();
 void case8192();
 void case8100();
 void case91();
@@ -605,6 +608,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.114_moving_prefers_nearby_feedback", case7114},
         Test{"7.115_moving_returns_across_unplaceable_columns", case7115},
         Test{"7.116_moving_retries_sink_after_driver_input_failure", case7116},
+        Test{"7.117_moving_bounds_direct_takeoff_replacements", case7117},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_landing_preemption", case83},
@@ -767,7 +771,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
         Test{"8.162_moving_restarts_forward_trunk_placement", case8162, Bounds::five_and_seven},
         Test{"8.163_moving_extends_shared_branch_with_child_moves", case8163},
-        Test{"8.164_moving_traces_forward_after_landing_refusal", case8164},
+        Test{"8.164_moving_traces_forward_after_landing_refusal", case8164, Bounds::five_and_seven},
         Test{"8.165_moving_keeps_driver_near_its_inputs", case8165, Bounds::five_and_seven},
         Test{"8.166_moving_traces_to_sink_with_fewer_inputs", case8166},
         Test{"8.167_moving_restarts_forward_feedback_placement", case8167, Bounds::five_and_seven},
@@ -793,6 +797,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.187_moving_continues_driver_search_after_trunk_retrace", case8187},
         Test{"8.188_moving_reroutes_private_leaf_after_fork_split", case8188},
         Test{"8.189_moving_reserves_retrace_states_for_other_driver_slots", case8189},
+        Test{"8.190_moving_keeps_remote_driver_with_routed_input", case8190},
+        Test{"8.191_moving_reuses_failed_sink_output_proof", case8191},
         Test{"8.192_moving_prefers_sites_with_connected_inputs", case8192},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},

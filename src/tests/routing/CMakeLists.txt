@@ -192,6 +192,7 @@ set(routing_engine_cases
     7.114_moving_prefers_nearby_feedback
     7.115_moving_returns_across_unplaceable_columns
     7.116_moving_retries_sink_after_driver_input_failure
+    7.117_moving_bounds_direct_takeoff_replacements
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption
@@ -380,6 +381,8 @@ set(routing_engine_cases
     8.187_moving_continues_driver_search_after_trunk_retrace
     8.188_moving_reroutes_private_leaf_after_fork_split
     8.189_moving_reserves_retrace_states_for_other_driver_slots
+    8.190_moving_keeps_remote_driver_with_routed_input
+    8.191_moving_reuses_failed_sink_output_proof
     8.192_moving_prefers_sites_with_connected_inputs
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
