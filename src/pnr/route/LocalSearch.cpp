@@ -1033,11 +1033,12 @@ void tryJoint(TransitNodes &nodes, size_t first, NodeMask &locals, NodeMask &joi
               absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
               absl::FunctionRef<bool()> stopped)
 {
-    if (!routeSearchHasStackRoom() || stopped())
+    if (!routeSearchHasStackRoom())
         return;
     const size_t end = nodes.size();
     for (size_t index = first; index < end; ++index)
     {
+        // The first node also checks cancellation on entry to this depth.
         if (stopped())
             return;
         const auto bridge = nodes[index].path.bridge;
