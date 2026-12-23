@@ -1932,11 +1932,12 @@ ReverseJoinResult fastSearchToLandingAnchor(fpga::Tile &anchor_tile, int anchor_
 // Ground the reached forward node through a reverse search from the mapped input LOCAL.
 // Called by RouteDesign::routeDesign(), traceFixedConnection(), traceMovingConnection() and the Landing regression fixtures.
 
-static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
+bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
     fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
     size_t &expansions_left, const BackwardTakeoffCancel *cancel,
     const TakeoffPathAccept &accept_prefix, BackwardResolveIndex *incoming, RouteOvershoot overshoot,
-    size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff)
+    size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff,
+    bool component_checked)
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type || anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
         return false;
@@ -1955,6 +1956,7 @@ static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &out
     trace.join_tile = &anchor_tile;
     trace.join_dst = anchor_dst;
     trace.join_incoming = incoming;
+    trace.join_component_checked = component_checked;
     trace.overshoot = overshoot;
     trace.accept_join = accept_prefix ? &accept_prefix : nullptr;
     trace.engine = RouteSearchEngine::forward_join;
@@ -1982,7 +1984,7 @@ static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &out
     return joined;
 }
 // Trace the exact reverse DST from each free mapped output within the given number of JUMPs.
-// Called by fastSearchToTakeoffAnchor() and fastSearchToDirectTakeoffAnchor().
+// Called by fastSearchToTakeoffAnchor(), fastSearchToDirectTakeoffAnchor() and MovedSourceTrunks::planReconnections().
 // Each mapped output LOCAL can lead through different Crossbar resources and uses its own search states.
 
 bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,

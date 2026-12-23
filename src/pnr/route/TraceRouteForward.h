@@ -134,6 +134,7 @@ struct TraceRouteForward
     fpga::Tile *join_tile = nullptr;
     int join_dst = -1;
     BackwardResolveIndex *join_incoming = nullptr;
+    bool join_component_checked = false;
     const TakeoffPathAccept *accept_join = nullptr;
     // Optional check after the first JUMP of a suffix from an occupied Takeoff.
     const TakeoffPathAccept *accept_first_jump = nullptr;
@@ -285,6 +286,15 @@ struct TraceRouteForward
               const TracePathLeases *trace_leases = nullptr,
               bool *landing_depends_on_departure = nullptr);
 };
+
+bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
+    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
+    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
+    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex *incoming, RouteOvershoot overshoot,
+    size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff,
+    bool component_checked = false);
+// Trace a free Takeoff and reuse a predecessor check made under the same leases.
+// Called by fastSearchToTakeoffAnchor(), fastSearchToDirectTakeoffAnchor() and MovedSourceTrunks::planReconnections().
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
 // Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in

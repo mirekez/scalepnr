@@ -6720,9 +6720,9 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         if (!forward_work || stop())
                             break;
                         const size_t hops = 10 * fastSearchStep(tile->coord, target->coord);
-                        if (fastSearchToTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
-                                                       forward_work, &cancel, {}, {}, &index, {}, hops, {},
-                                                       &fork_search_incomplete))
+                        if (searchFreeTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
+                                                    forward_work, &cancel, {}, &index, {}, hops, {},
+                                                    &fork_search_incomplete, true))
                             break;
                     }
                     work -= forward_share - forward_work;

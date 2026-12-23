@@ -168,7 +168,7 @@ struct TraceRouteForward::TakeoffPruning
     JumpDistance distance;
     int final_src;
 
-    bool canFinish(const fpga::Tile &tile, int dst, size_t remaining) const
+    bool canFinish(const fpga::Tile &tile, int dst, size_t remaining, bool first_jump) const
     {
         const size_t last_jump = final_src >= 0 ? 1 : 0;
         if (remaining < last_jump || distance.minDistance(tile.coord) > remaining - last_jump)
@@ -177,7 +177,9 @@ struct TraceRouteForward::TakeoffPruning
             return true;
         if (remaining == 1)
             return tile.cb_type && tile.cb_type->dst_src.get(dst).nodes.testBit(final_src);
-        if (remaining == 2 && tile.coord != distance.sink)
+        // Screen decoy first arrivals in the three-JUMP pass. Deeper branches
+        // keep their existing work distribution and angle order.
+        if (first_jump && remaining == 2 && tile.coord != distance.sink)
         {
             const auto neighbors = fpga::Device::current().routingTileNeighbors(tile);
             if (neighbors)
@@ -314,7 +316,10 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     const bool short_join_cutoff = short_takeoff && !success && cutoff && !cancelled &&
         join_incoming && join_incoming->completeTopology();
     constexpr size_t component_limit = 64;
-    if (short_join_cutoff && max_expansions >= route_detail::full_search_states_per_hop &&
+    // Moving checks all mapped outputs together. A single-hop work share
+    // should go to its own trace instead of a reverse probe at every arrival.
+    if (short_join_cutoff && !join_component_checked &&
+        max_expansions > route_detail::full_search_states_per_hop &&
         max_expansions - expansions_used >= component_limit)
     {
         const std::array starts{RouteStartNode{tile, node, type}};
@@ -728,7 +733,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             const BackwardResolveKey key{target.tile->coord.x, target.tile->coord.y, target.dst_node};
             if (pruning && !joins_exact)
             {
-                if (!pruning->canFinish(*target.tile, target.dst_node, remaining))
+                if (!pruning->canFinish(*target.tile, target.dst_node, remaining, root))
                 {
                     pass_cutoff = true;
                     continue;

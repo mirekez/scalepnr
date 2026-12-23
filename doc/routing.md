@@ -1375,9 +1375,10 @@ starts. Basic is called Generic routing in the implementation.
         These checks use part of the shared Landing allowance before deeper
         Forward tracing. If compact reverse Landing fails at a long anchor with an
         available LOCAL exit, the short probe can follow that typed exit Forward.
-        For a free Takeoff to an exact DST, a depth-limited short probe can
-        check up to 64 predecessor states before tracing deeper. A complete,
-        closed component that excludes the driver LOCAL rules out that join.
+        When a free Takeoff to an exact DST has more than one full hop
+        of search work, its short probe may check up to 64 predecessor
+        states before tracing deeper. Smaller shares go to the trace itself.
+        A closed component that excludes the driver LOCAL rules out that join.
         An incomplete check leaves the join eligible under the same root budget.
 
 ### 3.4.27. Limits on two-JUMP proofs
@@ -2272,7 +2273,9 @@ starts. Basic is called Generic routing in the implementation.
         If all incoming paths end before reaching any mapped output LOCAL,
         skip the forward attempt for this fork. If the check reaches a LOCAL
         of the driver, runs out of states or lacks complete reverse topology,
-        let the ordinary forward search choose the path.
+        let the ordinary forward search choose the path. This check covers
+        all mapped outputs at once. Skip the separate predecessor probe
+        when tracing from each of them under the same leases.
 
         For a remote input with a held sink, Moving Trunks and Moving
         Fanouts can both try the current driver before relocating it.
@@ -2665,10 +2668,12 @@ starts. Basic is called Generic routing in the implementation.
             reads no clock and visits no routing nodes. If the target DST has
             just one incoming JUMP, estimate the distance to its SRC Tile
             and count the final JUMP separately. With one hop left the
-            current DST must connect directly to that SRC. With two hops
-            left on a different Tile, the physical neighbors must include
-            the SRC Tile when the neighbor table is available. Keep the
-            arrival eligible for a deeper STEP that can use a detour or JOINT.
+            current DST must connect directly to that SRC. When the first
+            JUMP leaves two hops and lands on a different Tile, check the
+            physical neighbor table for a JUMP to the SRC Tile if available.
+            Restrict this check to the first JUMP so it preserves the work
+            distribution among deeper paths. A deeper STEP can still use
+            a detour or JOINT through the same first arrival.
 
             Skip a departure if its minimum exceeds the depth left in this STEP.
             Within one fixed Takeoff, remember failed continuations by Tile and
