@@ -1872,6 +1872,13 @@ starts. Basic is called Generic routing in the implementation.
         at the next slot or JUMP if placement depth remains. The search's
         state, stack and time limits remain in effect.
 
+        When a DST connects only to LOCALs with no free transit exit,
+        try other slots on the same arrival. Each rejected placement must
+        consume a trial and restore the path before the next slot. A DST
+        with an SRC or JOINT exit keeps its ordinary traversal order even
+        when that exit is busy. See fpga.destination_input_preemption_component_open
+        and 8.192_moving_prefers_sites_with_connected_inputs.
+
 ### 3.7.2. Placed prechecks and retained arrivals
 
         When a placed Fanout has nearby and remote retained arrivals, try the

@@ -1,6 +1,8 @@
 #include "FastSearch.h"
 #include "JumpDistance.h"
 #include "InputRepairBudget.h"
+#include "MovingRollback.h"
+#include "RouteMoving.h"
 #include "TraceRouteForward.h"
 #include "RouteDiagnostic.h"
 #include "RouteHelpers.h"
@@ -586,14 +588,35 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         }
         return false;
     };
-    // Offer this terminal once and undo its fragments on rejection.
-    // Called by fastSearch() before continuing through the next node.
+    // Offer one packed terminal and undo its fragments on rejection.
+    // Called by fastSearch() for the first slot and any remaining slots at a dead end.
     if (probe_terminal)
     {
+        const bool moving_sink = trace_leases && docking->placement_allowed &&
+            docking->terminal_tiles.empty() && type == fpga::CB_NODE_DST;
+        const size_t trials = moving_sink ? MovingRollback::remainingPlacements(route_detail::moving_depth_limit) : 0;
         if (try_terminal())
             return true;
         if (cancelled || (trace_leases && !trace_leases->available) || lost_arrival)
             return false;
+        // A DST wired only to LOCALs can serve other slots. Keep the ordinary
+        // traversal order at SRC or JOINT exits even if their leases are busy.
+        // Only a charged placement advances the tried set in sinkMoving().
+        if (trials > 1 && MovingRollback::remainingPlacements(route_detail::moving_depth_limit) < trials &&
+            tile.cb_type->dst_src.get(arrival).nodes == NodeMask{} &&
+            tile.cb_type->dst_joint.get(arrival).nodes == NodeMask{} &&
+            freeTransitSources(tile, arrival) == NodeMask{})
+        {
+            for (size_t left = trials - 1; left && !RouteSearchBudget::expired(net_budget); --left)
+            {
+                if (try_terminal())
+                    return true;
+                if (cancelled || !trace_leases->available || lost_arrival)
+                    return false;
+                if (MovingRollback::remainingPlacements(route_detail::moving_depth_limit) >= left)
+                    break;
+            }
+        }
     }
     // enterExpansion() already checks transit. Recheck after a terminal callback.
     if (probe_terminal && RouteSearchBudget::expired(net_budget))

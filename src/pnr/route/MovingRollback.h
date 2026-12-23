@@ -128,6 +128,13 @@ class MovingRollback
     // Both trace directions must have depth left before attempting another placement.
     // Called by moveSinkAndReconnect(), routeWithDriverMoving(), sinkMoving() and driverMoving().
 
+    static size_t remainingPlacements(size_t limit)
+    {
+        return canMove(limit) ? limit - active->depth : 0;
+    }
+    // Report the unspent placement trials of the current move after its children return.
+    // Called by TraceRouteForward::fastSearch() when a sink rejects a reached slot.
+
     static bool beginPlacement(size_t limit)
     {
         if (!canMove(limit))
