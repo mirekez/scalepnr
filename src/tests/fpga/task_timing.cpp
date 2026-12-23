@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 int main() {
-    setenv("SCALEPNR_PROFILE_TASK_NET", "signal_71", 1);
+    setenv("SCALEPNR_PROFILE_TASK_NET", "signal_70;;signal_71\nsignal_73", 1);
     std::ostringstream output;
     struct Capture {
         std::streambuf* old = nullptr;
@@ -29,6 +29,10 @@ int main() {
         require(pnr::RouteTaskTiming::current == &task, "parent timing scope not restored");
     }
     require(!pnr::RouteTaskTiming::current, "timing leaked to another task");
+    {
+        pnr::RouteTaskTiming another("move", "signal_73.output");
+        require(another.enabled(), "a second selected route lost its timing records");
+    }
     const auto text=output.str();
     require(text.find("parent=1 phase=\"input\"") != std::string::npos &&
             text.find("target=(4,7)") != std::string::npos &&
@@ -37,5 +41,8 @@ int main() {
     size_t records=0;
     for(char c:text) records+=c=='\n';
     // Even a large search emits only one begin/end pair, never per-node output.
-    require(records==4, "timing output scaled with search size");
+    require(records==6, "unexpected number of task timing records");
 }
+// Verify selection of separate routes and attribution of nested input timings.
+// Called by CTest as fpga.task_timing.
+// Count variable-length text records by their line endings.

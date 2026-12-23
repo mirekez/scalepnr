@@ -3315,11 +3315,13 @@ for future searches.
     phase records also go directly to stdout so later history eviction cannot
     erase its expansion and accepted-fragment counts.
 
-## 13.2. Profiling an individual task
+## 13.2. Profiling selected tasks
 
-    For a slow individual task, set `SCALEPNR_PROFILE_TASK_NET` to its name or a
-    distinctive substring. `TASK_TIME_BEGIN` / `TASK_TIME_END` records cover that
-    task and its nested input routing, with parent IDs, inclusive/exclusive times,
+    Set `SCALEPNR_PROFILE_TASK_NET` before startup to a route name or a distinctive
+    substring. Separate several names with semicolons or newlines. Empty entries
+    are ignored. A single `*` selects every task. `TASK_TIME_BEGIN` and
+    `TASK_TIME_END` cover selected tasks and their nested input routing,
+    with parent IDs, inclusive and exclusive times,
     candidate coordinates, anchor, cache result and search counters. These emit
     one pair per operation, not one record per expanded node. Candidate rejection
     records describe the failed input without enabling full tile-state tracing.
