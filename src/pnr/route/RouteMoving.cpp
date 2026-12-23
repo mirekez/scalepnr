@@ -1931,278 +1931,6 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
 // Prove a placed path to a free first arrival within the caller's bounds and state allowance.
 // Called by try_mapped_takeoff(), try_held_partial_takeoff(), traceMovingConnectionImpl() and search_trunk().
 
-enum class HeldConnectionDirection { backward, forward };
-enum class HeldJumpLocation { transit, landing };
-using HeldJumpCut = std::array<RouteCutNode, 2>;
-using AcceptHeldJumpCut = std::function<bool(BackwardTakeoffRoute &, const HeldJumpCut &)>;
-
-static BackwardTakeoffRoute traceWiderHeldConnection(
-    const RouteStartNodes &starts, const Tile &driver, Tile &sink, const NodeMask &pins,
-    const NodeMask &sink_joints, BackwardResolveIndex &index, size_t &work,
-    const BackwardTakeoffCancel &stop, HeldConnectionDirection direction, int landing_cut = -1,
-    const AcceptHeldJumpCut *accept_cut = nullptr,
-    HeldJumpLocation jump_location = HeldJumpLocation::transit)
-{
-    BackwardTakeoffRoute route;
-    if (pins == NodeMask{})
-        return route;
-    const bool forward = direction == HeldConnectionDirection::forward;
-    if (!forward)
-    {
-        RouteEndpoints::prepareBackwardTrace(index);
-        if (!index.completeTopology())
-            return route;
-    }
-    const Tile &aim = forward ? sink : driver;
-    const RouteOvershoot corridor{.tiles = held_route_overshoot_tiles};
-    const auto within_corridor = [&](Coord from, Coord to)
-    {
-        if (!corridor.rejects(driver.coord, from, to, sink.coord))
-            return true;
-        // A long JUMP can return across a sparse part of the fabric without passing
-        // either endpoint. Allow it only when proving a free path between fixed pins.
-        return !accept_cut && landing_cut < 0 &&
-               !jumpOvershootsTarget(driver.coord, from, sink.coord, 0) &&
-               !jumpOvershootsTarget(driver.coord, to, sink.coord, 0);
-    };
-    // Keep both ends of a return JUMP inside the rectangle between the fixed endpoints.
-    // Called when following forward and backward transitions in traceWiderHeldConnection().
-    RouteSearchBudget budget{"fastSearchWiderHeldConnection"};
-    using Node = RouteStartNodes::value_type;
-    using SeenDepths = absl::flat_hash_map<Node, size_t>;
-    struct ActiveJumpCut
-    {
-        HeldJumpCut cut;
-        SeenDepths depths;
-    };
-    SeenDepths shallowest;
-    std::vector<Wire> reverse_suffix;
-    const auto make_edge = [](const Node &departure, const Node &arrival)
-    {
-        const auto [from, from_node, from_type] = departure;
-        const auto [to, to_node, to_type] = arrival;
-        Wire edge;
-        edge.type = Wire::WIRE_ROUTE_EDGE;
-        edge.from = from->coord;
-        edge.to = to->coord;
-        edge.from_node_type = from_type;
-        edge.from_node = from_node;
-        edge.to_node_type = to_type;
-        edge.to_node = to_node;
-        return edge;
-    };
-    // Construct the same physical forward edge from either recursive direction.
-    // Called when tracing an adjacent node and when naming the selected transition.
-
-    absl::flat_hash_map<Tile *, NodeMask> reservations{{&sink, sink_joints}};
-
-    // Use the full path length to rank alternatives. The distance term keeps
-    // a long route moving toward the opposite endpoint when several free exits exist.
-    constexpr size_t edge_cost = 7;
-    constexpr size_t distance_cost = 5;
-    const auto score = [&](const Tile &tile, size_t depth)
-    {
-        return edge_cost * depth + distance_cost * routeSquareDistance(tile.coord, aim.coord);
-    };
-    // Rank the recursive suffix by its typed edges and remaining Tile distance.
-    // Called by traceWiderHeldConnection() for depth passes and incoming choices.
-    constexpr size_t score_step = 2 * edge_cost;
-    size_t score_limit = score(forward ? driver : sink, 0);
-    const size_t last_score = score_limit + 12 * score_step;
-    size_t next_score = 0;
-    const auto search = [&](const auto &self, const Node &node, size_t depth,
-                            bool entering_tile, ActiveJumpCut *jump_cut) -> bool
-    {
-        auto [tile, number, kind] = node;
-        const size_t estimated = score(*tile, depth);
-        if (estimated > score_limit)
-        {
-            next_score = std::min(next_score, estimated);
-            return false;
-        }
-        const bool replacing_joint = tile == &sink && kind == CB_NODE_JOINT && number == landing_cut;
-        if (!work || !routeSearchHasStackRoom() || stop())
-            return false;
-        const bool occupied = RouteEndpoints::terminalMask(*tile, kind).testBit(number);
-        const bool cut_arrival = jump_location == HeldJumpLocation::landing ? tile == &sink : tile != &sink;
-        const bool check_occupied_arrival = occupied && accept_cut && !jump_cut && kind == CB_NODE_DST &&
-            cut_arrival && tile != &driver;
-        const bool released = occupied && jump_cut && std::ranges::any_of(jump_cut->cut, [&](const RouteCutNode &cut)
-        {
-            return cut.tile == tile->coord && cut.type == kind && cut.node == number;
-        });
-        if (occupied && !replacing_joint && !check_occupied_arrival && !released)
-            return false;
-        const RouteTileVisit visit(entering_tile ? tile : nullptr);
-        if (!visit.accepted)
-            return false;
-        if (forward && kind == CB_NODE_LOCAL && tile == &sink && pins.testBit(number))
-            return true;
-        if (!forward && kind == CB_NODE_LOCAL && tile == &driver)
-        {
-            const auto start = std::ranges::find(starts, node);
-            if (start != starts.end() && !tile->isPinNodeLeased(number))
-            {
-                if (accept_cut)
-                {
-                    if (!jump_cut || reverse_suffix.empty())
-                        return false;
-                    BackwardTakeoffRoute candidate;
-                    candidate.fragments.assign(reverse_suffix.rbegin(), reverse_suffix.rend());
-                    if (!combinatorialRouteVisitsValid(candidate.fragments))
-                        return false;
-                    candidate.anchor_id = start - starts.begin();
-                    candidate.success = true;
-                    if (!(*accept_cut)(candidate, jump_cut->cut))
-                        return false;
-                    route = std::move(candidate);
-                }
-                else
-                    route.anchor_id = start - starts.begin();
-                return true;
-            }
-        }
-        if (kind == CB_NODE_LOCAL && depth && blockedTransitLocals(*tile).testBit(number))
-            return false;
-        if (kind == CB_NODE_JOINT)
-        {
-            auto [reserved, added] = reservations.try_emplace(tile);
-            if (added)
-                reserved->second = packedInputJointReservations(*tile);
-            if (reserved->second.testBit(number))
-                return false;
-        }
-        const auto [seen, fresh] = (jump_cut ? jump_cut->depths : shallowest).try_emplace(node, depth);
-        if ((!fresh && seen->second <= depth) || !RouteSearchBudget::enterSearch(&budget))
-            return false;
-        seen->second = depth;
-        --work;
-        countRouteSearchExpansion(forward ? RouteSearchEngine::forward_join : RouteSearchEngine::backward_join);
-
-        absl::InlinedVector<Node, 16> adjacent;
-        if (forward)
-        {
-            auto &device = Device::current();
-            const auto add = [&](Tile *target, CBNodeNameType type, int id)
-            {
-                if (target && target->cb_type &&
-                    within_corridor(tile->coord, target->coord))
-                    adjacent.emplace_back(target, id, type);
-                return false;
-            };
-            // Collect one typed successor if it fits the same corridor as a predecessor.
-            // Called by localSearch(), visitLocalTargets() and the physical JUMP cursor.
-            localSearch(*tile->cb_type, LocalSearchDirection::output, {kind, number},
-                [&](CBNodeNameType after, int id) { return add(tile, after, id); });
-            if (kind == CB_NODE_LOCAL)
-                device.visitLocalTargets(*tile, number, [&](const TileLocalTarget &arrival)
-                    { return add(arrival.tile, arrival.node_type, arrival.node); });
-            if (kind == CB_NODE_SRC)
-            {
-                Device::JumpTargetCursor cursor;
-                TileJumpTarget arrival;
-                while (work && !stop() && device.nextJumpTarget(*tile, number, cursor, arrival))
-                    add(arrival.tile, CB_NODE_DST, arrival.dst_node);
-            }
-        }
-        else
-        {
-            localSearch(*tile->cb_type, LocalSearchDirection::input, {kind, number},
-                [&](CBNodeNameType before, int previous)
-                {
-                    adjacent.emplace_back(tile, previous, before);
-                    return false;
-                });
-            visitBackwardPhysicalSources(index, tile->coord, kind, number,
-                [&](Coord at, CBNodeNameType before, int previous)
-                {
-                    auto *departure = Device::current().getTile(at.x, at.y);
-                    if (departure && departure->cb_type &&
-                        within_corridor(at, tile->coord))
-                        adjacent.emplace_back(departure, previous, before);
-                });
-        }
-        std::ranges::stable_sort(adjacent, {}, [&](const auto &entry)
-        { return score(*std::get<0>(entry), depth + 1); });
-        for (const auto &neighbor : adjacent)
-        {
-            const auto [next_tile, next_node, next_kind] = neighbor;
-            if (!work || stop())
-                break;
-            if (!accept_cut)
-            {
-                if (!self(self, neighbor, depth + 1, next_tile != tile, nullptr))
-                    continue;
-                route.fragments.push_back(forward ? make_edge(node, neighbor) : make_edge(neighbor, node));
-                return true;
-            }
-
-            const bool can_cut_jump = check_occupied_arrival && next_kind == CB_NODE_SRC &&
-                next_tile != tile && next_tile != &driver && next_tile != &sink &&
-                next_tile->cb.src_busy.nodes.testBit(next_node);
-            if (check_occupied_arrival && !can_cut_jump)
-                continue;
-            reverse_suffix.push_back(make_edge(neighbor, node));
-            const on_return release_edge([&] { reverse_suffix.pop_back(); });
-            if (can_cut_jump)
-            {
-                // A live lease pair belongs to this physical JUMP only. Keep the
-                // prefix's visited depths local to this candidate cut.
-                ActiveJumpCut choice{HeldJumpCut{RouteCutNode{next_tile->coord, CB_NODE_SRC, next_node},
-                                                    RouteCutNode{tile->coord, CB_NODE_DST, number}}, {}};
-                if (self(self, neighbor, depth + 1, true, &choice))
-                    return true;
-            }
-            else if (self(self, neighbor, depth + 1, next_tile != tile, jump_cut))
-                return true;
-        }
-        return false;
-    };
-    // Trace typed connections recursively and write the selected path during unwinding.
-    // Called by each candidate pin and recursively by each reached node.
-
-    for (; score_limit <= last_score && work && !stop();
-         score_limit = std::max(next_score, score_limit + score_step))
-    {
-        next_score = last_score + 1;
-        shallowest.clear();
-        if (forward)
-        {
-            const auto chosen = std::ranges::find_if(starts, [&](const auto &start)
-            {
-                return !std::get<0>(start)->isPinNodeLeased(std::get<1>(start)) &&
-                    search(search, start, 0, true, nullptr);
-            });
-            if (chosen != starts.end())
-            {
-                route.anchor_id = chosen - starts.begin();
-                std::ranges::reverse(route.fragments);
-                break;
-            }
-        }
-        else if (pins.for_each_set_bit([&](int pin)
-            { return search(search, Node{&sink, pin, CB_NODE_LOCAL}, 0, true, nullptr); }))
-            break;
-    }
-    if (accept_cut)
-        return route;
-    if (route.fragments.empty() || !combinatorialRouteVisitsValid(route.fragments) || stop())
-        return {};
-
-    Wire endpoint;
-    endpoint.type = Wire::WIRE_TILE_PIN;
-    endpoint.from = endpoint.to = sink.coord;
-    endpoint.local = route.fragments.back().to_node;
-    route.fragments.push_back(std::move(endpoint));
-    route.source_tile = std::get<0>(starts[route.anchor_id]);
-    route.takeoff.local = std::get<1>(starts[route.anchor_id]);
-    route.used_fixed_takeoff = true;
-    route.success = true;
-    return route;
-}
-// Find a wider route between held placements and optionally prove one JOINT or JUMP cut.
-// Called by traceMovingConnectionImpl() and RouteDesign::driverMoving() for held endpoints.
-
 static NodeMask localTrunkOutputNodes(const Tile &crossbar, const Tile &resource,
     const rtl::Inst &driver, const std::string &port, int position)
 {
@@ -2244,7 +1972,7 @@ static bool commitHeldRouteReplacement(RouteDesign &router, const RouteDesign::R
         { return router.replacePreemptedRoutes(task, cuts, candidate); });
 }
 // Validate the owners and atomically publish a held connection with all replacements proved.
-// Called by replaceHeldLocalLanding() and the wider Landing and transit probes.
+// Called by replaceHeldLocalLanding() and try_held_cut().
 
 static NodeMask occupiedHeldLandingJoints(Tile &tile, const NodeMask &pins,
     const NodeMask &reserved, const BackwardTakeoffCancel &stop)
@@ -2286,7 +2014,7 @@ static NodeMask occupiedHeldLandingJoints(Tile &tile, const NodeMask &pins,
     return candidates;
 }
 // Find the occupied JOINTs that can reach a held input through otherwise available local arcs.
-// Called by traceMovingConnectionImpl() before trying a wider typed Landing replacement.
+// Called by try_held_landing_joint() before proving an occupied Landing.
 
 static bool replaceHeldLocalLanding(RouteDesign &router, const RouteDesign::RouteTask &task,
     Tile &tile, int source, const NodeMask &pins, std::vector<Wire> &path)
@@ -2558,6 +2286,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     size_t docking_expansions = landing_allowance;
     bool landing_budget_exhausted = false;
     LocalSearchDepth terminal_depth;
+    bool projecting_cut = false;
     auto probe_terminal =
         [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
     {
@@ -2595,7 +2324,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         static_cast<size_t>(RouteSearchEngine::backward_join)];
                     const auto before = backward_expansions.load(std::memory_order_relaxed);
                     const bool grounded = localSearch(
-                        tile, pin, LocalSearchDirection::input,
+                        tile, pin, LocalSearchDirection::input, {CB_NODE_DST, dst},
                         [&](const LocalSearchNode &node)
                         {
                             switch (node.type)
@@ -2621,7 +2350,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                              terminal);
                             terminal.push_back(endpoint(tile, pin));
                             return SearchStep::done;
-                        }, terminal_depth);
+                        }, terminal_depth, projecting_cut ? NodeMask{} : tile.cb.joint_dst_deadend.nodes);
                     typed_landing += backward_expansions.load(std::memory_order_relaxed) - before;
                     if (!grounded)
                         terminal.clear();
@@ -2841,9 +2570,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called by trace() and try_takeoff() when the connection can relocate a sink.
     // Each retained start has a different Crossbar coordinate.
 
+    using OccupiedJump = std::tuple<Tile *, int, Tile *, int>;
+    std::vector<OccupiedJump> occupied_jumps;
+    absl::flat_hash_set<OccupiedJump> seen_jumps;
+    const auto record_blocked_jump = [&](Tile &from, int src, Tile &to, int dst)
+    {
+        if (occupied_jumps.size() < initial_moving_placement_states &&
+            seen_jumps.emplace(&from, src, &to, dst).second)
+            occupied_jumps.emplace_back(&from, src, &to, dst);
+    };
+    // Keep each paired lease seen by the ordinary driver trace once, in search order.
+    // Called by TraceRouteForward::fastSearch() while the endpoints are held.
+    const TraceRouteForward::BlockedJump remember_jump = record_blocked_jump;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes, bool immediate_only = false,
-                     TraceRouteForward traced = {}, size_t hop_limit = fixed_trace_budget)
+                     TraceRouteForward traced = {}, size_t hop_limit = fixed_trace_budget, bool held_driver_trace = false)
     {
         terminal_probes = docking_calls = forward_join = backward_join = typed_landing =
             0;
@@ -3078,7 +2819,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     nullptr, prefix_size,
                     RouteSearchEngine::moving_destination, hop_limit, forward_expansion_limit != 0,
                     first_jump_work, prepare_anchor,
-                    takeoff_landing.per_anchor ? &takeoff_landing : nullptr);
+                    takeoff_landing.per_anchor ? &takeoff_landing : nullptr, false,
+                    held_driver_trace && allow_complete_victim && router.route_preemption_enabled &&
+                        router.canCutRoutes() ? &remember_jump : nullptr, held_driver_trace);
                 charge_forward_work(deeper.expansions_used);
                 deeper.expanded += traced.expanded;
                 deeper.edge_checks += traced.edge_checks;
@@ -4253,6 +3996,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     }
                     source_reachable = true;
                 }
+                // A direction switch near the sink can reach the blocked pair from its DST first.
+                if (&tile == &input_tile && type == CB_NODE_DST && tile.cb.dst_busy.nodes.testBit(node) &&
+                    allow_complete_victim && router.route_preemption_enabled && router.canCutRoutes())
+                    visitBackwardPhysicalSources(index, tile.coord, type, node,
+                        [&](Coord at, CBNodeNameType previous, int from)
+                        {
+                            auto *source = device.getTile(at.x, at.y);
+                            if (previous == CB_NODE_SRC && source && source->cb.src_busy.nodes.testBit(from))
+                                record_blocked_jump(*source, from, tile, node);
+                        });
                 const auto visit = std::tuple{&tile, type, node, links, &input_tile};
                 if (congestionNodeMask(tile.cb, type).testBit(node) ||
                     (&tile == &input_tile && type == CB_NODE_JOINT && reserved_joints.testBit(node)) ||
@@ -4555,101 +4308,116 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Keep the complete route under its exact driver start and mapped input pin.
     // Called by try_mapped_takeoff() and try_held_partial_takeoff().
 
-    const auto try_held_landing_joint = [&](const Tile &driver, Tile &target,
-                                              size_t &work_left, size_t allowance)
+    const auto try_held_cut = [&](Tile &target, size_t &remaining, const std::vector<RouteCutNode> &cuts)
     {
-        if (result.success || !allow_complete_victim ||
-            !router.route_preemption_enabled || !router.canCutRoutes() || !allowance || stop_trace())
+        if (!remaining || stop_trace())
             return false;
-        auto index = router.backwardResolveIndex(target.coord, radius);
-        const auto pins = placed_input_pins(target);
+        // Only the selected nodes are available to this speculative fastSearch.
+        // Restore them before checking owners or publishing any change.
+        TraceRouteForward candidate;
+        {
+            for (const auto &cut : cuts)
+                RouteEndpoints::terminalMask(*Device::current().getTile(cut.tile.x, cut.tile.y), cut.type)
+                    .clearBit(cut.node);
+            projecting_cut = true;
+            const on_return restore([&]
+            {
+                projecting_cut = false;
+                for (const auto &cut : cuts)
+                    RouteEndpoints::terminalMask(*Device::current().getTile(cut.tile.x, cut.tile.y), cut.type)
+                        .setBit(cut.node);
+            });
+            // Restore both sides of a JUMP or the single Landing JOINT even on cancellation.
+            // Called on scope exit in try_held_cut().
+            // The leased nodes have distinct Tiles and masks.
+            RouteEndpoints endpoints{probe_terminal, local_probe};
+            endpoints.sink_depth = &terminal_depth;
+            endpoints.terminal_tiles = targets;
+            endpoints.search_cancel = &stop_trace;
+            candidate = routeForwardToPlacement(source_starts, endpoints, remaining, nullptr, {},
+                target.coord, nullptr, nullptr, {}, RouteSearchEngine::forward_join, fixed_trace_budget, true);
+        }
+        remaining -= std::min(remaining, candidate.expansions_used);
+        if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+            std::cout << std::format("HELD_CUT net=\"{}\" type={} node={} states={} success={} fragments={}\n",
+                task.net_name, int(cuts.front().type), cuts.front().node, candidate.expansions_used,
+                candidate.success, candidate.fragments.size());
+        if (!candidate.success || stop_trace())
+            return false;
+        for (const auto &cut : cuts)
+            if (!routeUsesNode(candidate.fragments, *Device::current().getTile(cut.tile.x, cut.tile.y),
+                               cut.type, cut.node, false, false))
+                return false;
+        prependSourceEndpoint(candidate.fragments, *task.from, task.from_port);
+        if (!commitHeldRouteReplacement(router, task, candidate.fragments, cuts))
+            return false;
+        result = std::move(candidate);
+        suffix_leased = true;
+        return true;
+    };
+    // Prove a held route using ordinary fastSearch and publish it only with all replacements.
+    // Called by try_held_landing_joint() and try_held_jump_replacement().
+    // A JUMP owns two separate masks and a JOINT owns one.
+
+    const auto try_held_landing_joint = [&](Tile &target, size_t &work_left, size_t allowance)
+    {
+        if (result.success || !allow_complete_victim || !router.route_preemption_enabled ||
+            !router.canCutRoutes() || !allowance || stop_trace())
+            return false;
         const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
-        const auto cuts = occupiedHeldLandingJoints(target, pins, reserved, stop_trace);
+        const auto cuts = occupiedHeldLandingJoints(target, placed_input_pins(target), reserved, stop_trace);
         size_t remaining = allowance;
         cuts.for_each_set_bit([&](int joint)
         {
-            if (!remaining || stop_trace())
-                return true;
-            auto route = traceWiderHeldConnection(source_starts, driver, target,
-                pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward, joint);
-            if (!route.success)
-                return false;
-            if (!routeUsesNode(route.fragments, target, CB_NODE_JOINT, joint, false, false))
-                return finish_placed_takeoff(target, route);
-            route.fragments.back() = endpoint(target, route.fragments.back().local);
-            prependSourceEndpoint(route.fragments, *task.from, task.from_port);
-            const std::vector<RouteCutNode> cut{{target.coord, CB_NODE_JOINT, joint}};
-            if (!commitHeldRouteReplacement(router, task, route.fragments, cut))
-                return false;
-            result.fragments = std::move(route.fragments);
-            result.anchor = route.anchor_id;
-            result.success = suffix_leased = true;
-            return true;
+            return !remaining || stop_trace() ||
+                   try_held_cut(target, remaining, {{target.coord, CB_NODE_JOINT, joint}});
         });
-        // Prove a whole route through one contested terminal JOINT before replacing its owner.
-        // Called from traceMovingConnectionImpl() for each eligible JOINT under one Forward allowance.
         work_left -= allowance - remaining;
         connection_event(std::format(
-            "CONNECTION_END phase=source_wider_occupied_typed_landing net=\"{}\" states_used={} success={}",
+            "CONNECTION_END phase=held_landing_joint net=\"{}\" states_used={} success={}",
             task.net_name, allowance - remaining, result.success));
         return result.success;
     };
-    // Try a typed Landing through one occupied JOINT under the caller's remaining work.
-    // Called for a held trunk or Fanout with a disconnected free approach.
+    // Check one occupied Landing JOINT at a time against the live input reservations.
+    // Called by traceMovingConnectionImpl() after a held input fails to connect.
 
-    const auto try_held_jump_replacement = [&](const Tile &driver, Tile &target, size_t &work_left,
-                                               HeldJumpLocation location = HeldJumpLocation::transit)
+    const auto try_held_jump_replacement = [&](Tile &target, size_t &work_left)
     {
-        if (result.success || result.timed_out || !allow_complete_victim ||
-            !router.route_preemption_enabled || !router.canCutRoutes() || !work_left || stop_trace())
+        if (result.success || result.timed_out || occupied_jumps.empty() || !work_left ||
+            stop_trace() || RouteReplacementBudget::exhausted())
             return false;
-        auto index = router.backwardResolveIndex(target.coord, radius);
-        const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
         const size_t allowance = std::min(work_left, initial_moving_placement_states);
         size_t remaining = allowance;
-        const BackwardTakeoffCancel stop_replacement = [&]
-        { return RouteReplacementBudget::exhausted() || stop_trace(); };
-        const AcceptHeldJumpCut publish = [&](BackwardTakeoffRoute &candidate, const HeldJumpCut &cut)
+        for (const auto &[from, src, to, dst] : occupied_jumps)
         {
-            if (stop_replacement() || router.routeStageSearchCancelled())
-                return false;
-            for (const auto &node : cut)
-            {
-                auto &tile = *Device::current().getTile(node.tile.x, node.tile.y);
-                const auto owners = findNetOwnersByNode(tile, node.type, node.node);
-                if (owners.empty() || std::ranges::any_of(owners, [&](const NetRouteRef &owner)
+            if (!remaining || stop_trace() || RouteReplacementBudget::exhausted())
+                break;
+            if (!from->cb.src_busy.nodes.testBit(src) || !to->cb.dst_busy.nodes.testBit(dst))
+                continue;
+            const std::vector<RouteCutNode> cuts{{from->coord, CB_NODE_SRC, src}, {to->coord, CB_NODE_DST, dst}};
+            if (!std::ranges::all_of(cuts, [](const RouteCutNode &cut)
+                {
+                    auto &tile = *Device::current().getTile(cut.tile.x, cut.tile.y);
+                    const auto owners = findNetOwnersByNode(tile, cut.type, cut.node);
+                    return !owners.empty() && std::ranges::none_of(owners, [&](const NetRouteRef &owner)
                     {
                         const auto &binding = owner.net->routes[owner.binding_index];
                         return bindingToTile(binding, tile) || bindingFromTile(binding, tile);
-                    }))
-                    return false;
-            }
-            candidate.fragments.push_back(endpoint(target, candidate.fragments.back().to_node));
-            prependSourceEndpoint(candidate.fragments, *task.from, task.from_port);
-            return commitHeldRouteReplacement(router, task, candidate.fragments, {cut.begin(), cut.end()});
-        };
-        // Transfer the paired JUMP leases only when every live owner can reconnect.
-        // Called from the recursive trace at the placed driver of a complete requester path.
-        // Each end of the JUMP has distinct physical route owners whose endpoints must be checked.
-        auto route = traceWiderHeldConnection(source_starts, driver, target,
-            placed_input_pins(target), reserved, index, remaining, stop_replacement,
-            HeldConnectionDirection::backward, -1, &publish, location);
-        work_left -= allowance - remaining;
-        if (route.success)
-        {
-            result = {};
-            result.fragments = std::move(route.fragments);
-            result.anchor = route.anchor_id;
-            result.success = suffix_leased = true;
+                    });
+                }))
+                continue;
+            if (try_held_cut(target, remaining, cuts))
+                break;
         }
+        work_left -= allowance - remaining;
         connection_event(std::format(
-            "CONNECTION_END phase={} net=\"{}\" states_used={} success={}",
-            location == HeldJumpLocation::transit ? "source_wider_transit_jump" : "source_wider_landing_jump",
-            task.net_name, allowance - remaining, route.success));
-        return route.success;
+            "CONNECTION_END phase=held_jump_replacement net=\"{}\" states_used={} success={}",
+            task.net_name, allowance - remaining, result.success));
+        return result.success;
     };
-    // Try one occupied JUMP and commit it only after proving every affected route.
-    // Called by traceMovingConnectionImpl() for held trunks and Fanouts after the placed probes fail.
+    // Consider only paired JUMPs seen by fastSearch and owned by replaceable transit routes.
+    // Called by traceMovingConnectionImpl() for held trunks and Fanouts.
+    // Each JUMP has distinct owners and requires a separate proof before transferring its leases.
 
     enum class MappedTakeoffProbe
     {
@@ -5306,48 +5074,24 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const bool remote_held_trunk = protected_endpoint && !task.fanout && anchors.empty() &&
             single_remote_connection && !withinSearchWindow(source_crossbar->coord, targets.front()->coord,
                                                            2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
-        if (!result.success && remote_held_trunk && forward_expansions_left && !stop_trace())
+        const bool trace_held_driver = remote_held_trunk || displaced_output_trunk ||
+            (task.fanout && (held_fanout || held_moved_input()));
+        if (!result.success && (!free_forward_disconnected || immediate_source_probe || trace_held_driver) &&
+            (!sink_held_by_parent || !router.routeStageSearchCancelled()))
         {
-            auto &target = *targets.front();
-            auto index = router.backwardResolveIndex(target.coord, radius);
-            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
-            // Share the placed allowance with the source-side trace if Landing does not join.
-            const size_t allowance = 3 * forward_expansions_left / 4;
-            const auto pins = placed_input_pins(target);
-            // Dense Landing can exhaust the whole probe even when the driver reaches a sparse path.
-            const size_t backward_allowance = allowance / 2;
-            size_t remaining = backward_allowance;
-            auto route = traceWiderHeldConnection(source_starts, *source_crossbar, target,
-                pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
-            remaining += allowance - backward_allowance;
-            if (!route.success && remaining && !stop_trace())
-            {
-                const size_t before_forward = remaining;
-                route = traceWiderHeldConnection(source_starts, *source_crossbar, target,
-                    pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::forward);
-                connection_event(std::format(
-                    "CONNECTION_END phase=source_wider_outgoing_proof net=\"{}\" states_used={} success={}",
-                    task.net_name, before_forward - remaining, route.success));
-            }
-            forward_expansions_left -= allowance - remaining;
-            const bool joined = finish_placed_takeoff(target, route);
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_held_route net=\"{}\" states_used={} success={}",
-                task.net_name, allowance - remaining, joined));
+            const bool immediate = immediate_source_probe && !trace_held_driver;
+            result = trace(immediate ? "source_nearby" : "source_exit", source_starts, source_prefixes,
+                           immediate, {}, fixed_trace_budget, trace_held_driver);
         }
         if (remote_held_trunk && free_forward_disconnected)
-            try_held_landing_joint(*source_crossbar, *targets.front(), forward_expansions_left,
-                                     3 * forward_expansions_left / 4);
-        if (!result.success && (!free_forward_disconnected || immediate_source_probe) &&
-            (!sink_held_by_parent || !router.routeStageSearchCancelled()))
-            result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
-                           source_starts, source_prefixes, immediate_source_probe);
+            try_held_landing_joint(*targets.front(), forward_expansions_left,
+                                   3 * forward_expansions_left / 4);
         // Try the known wider first JUMP before moving this trunk's nearby sink.
         if (nearby_displaced_trunk && !result.success && !result.timed_out &&
             !free_source_disconnected && !stop_trace())
             try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         if (remote_held_trunk)
-            try_held_jump_replacement(*source_crossbar, *targets.front(), docking_expansions);
+            try_held_jump_replacement(*targets.front(), docking_expansions);
         if (distant_placed_trunk && !result.success && !result.timed_out &&
             !free_source_disconnected && docking_expansions && !stop_trace())
         {
@@ -5368,19 +5112,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             connection_event(std::format(
                 "CONNECTION_END phase=source_remote_wider_arrivals net=\"{}\" suffix_hops={} states_used={} success={}",
                 task.net_name, suffix_hops, before - docking_expansions, route.success));
-            // A long free path may start through a LOCAL relay or end behind dense Landing entries.
-            // Charge its typed trace to the unused Forward work, leaving occupied Takeoffs their Landing work.
-            if (!route.success && span_hops > placed_takeoff_probe_depth && forward_expansions_left && !stop_trace())
-            {
-                const size_t allowance = std::min(forward_expansions_left, full_search_states_per_hop);
-                size_t remaining = allowance;
-                route = traceWiderHeldConnection(source_starts, *source_crossbar, target, pins,
-                    reserved, index, remaining, stop_trace, HeldConnectionDirection::forward);
-                forward_expansions_left -= allowance - remaining;
-                connection_event(std::format(
-                    "CONNECTION_END phase=source_remote_typed net=\"{}\" states_used={} success={}",
-                    task.net_name, allowance - remaining, route.success));
-            }
             finish_placed_takeoff(target, route);
         }
         if (!result.success && !result.timed_out && !stop_trace() &&
@@ -5456,74 +5187,19 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
     }
 
-    // A held Fanout can reuse its placed driver after the retained and ordinary Takeoff probes fail.
-    // The same bounded proofs apply when the driver is held by an enclosing move.
+    // Only preemption can change the available paths after tracing the placed driver.
     if (!result.success && !result.timed_out && task.fanout && (held_fanout || held_moved_input()) &&
-        (forward_expansions_left || docking_expansions) && !stop_trace())
+        targets.size() == 1 && !stop_trace())
     {
         auto *driver = mapped_driver_crossbar();
-        const bool remote = mapped_driver_is_remote(driver);
-        if (remote && !withinSearchWindow(driver->coord, targets.front()->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+        auto &target = *targets.front();
+        auto &work = docking_expansions >= forward_expansions_left ? docking_expansions : forward_expansions_left;
+        if (driver && driver != &target &&
+            (try_held_jump_replacement(target, work) ||
+             try_held_landing_joint(target, work, std::min(work, initial_moving_placement_states))))
         {
-            auto &target = *targets.front();
-            auto index = router.backwardResolveIndex(target.coord, radius);
-            const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
-            const auto pins = placed_input_pins(target);
-            const size_t allowance = std::min(forward_expansions_left, 2 * initial_moving_placement_states);
-            // Keep part of the same allowance for a sparse Takeoff behind dense Landing.
-            const size_t backward_allowance = allowance / 2;
-            size_t remaining = backward_allowance;
-            BackwardTakeoffRoute route;
-            if (remaining)
-                route = traceWiderHeldConnection(source_starts, *driver, target,
-                    pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::backward);
-            remaining += allowance - backward_allowance;
-            if (!route.success && remaining && !stop_trace())
-            {
-                const size_t before = remaining;
-                route = traceWiderHeldConnection(source_starts, *driver, target,
-                    pins, reserved, index, remaining, stop_trace, HeldConnectionDirection::forward);
-                connection_event(std::format(
-                    "CONNECTION_END phase=source_wider_held_fanout_forward net=\"{}\" states_used={} success={}",
-                    task.net_name, before - remaining, route.success));
-            }
-            forward_expansions_left -= allowance - remaining;
-            const bool joined = finish_placed_takeoff(target, route);
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_held_fanout net=\"{}\" states_used={} success={}",
-                task.net_name, allowance - remaining, joined));
-            // The retained Landing trace can spend its entire allowance before this proof starts.
-            auto &transit_work = docking_expansions >= forward_expansions_left
-                ? docking_expansions : forward_expansions_left;
-            if (joined || try_held_jump_replacement(*driver, target, transit_work) ||
-                try_held_landing_joint(*driver, target, transit_work,
-                                         std::min(transit_work, initial_moving_placement_states)))
-            {
-                result_starts = &source_starts;
-                result_prefixes = &source_prefixes;
-            }
-        }
-        else if (remote)
-        {
-            // A nearby held input can also need an occupied JUMP between its endpoints.
-            auto &transit_work = docking_expansions >= forward_expansions_left
-                ? docking_expansions : forward_expansions_left;
-            if (try_held_jump_replacement(*driver, *targets.front(), transit_work))
-            {
-                result_starts = &source_starts;
-                result_prefixes = &source_prefixes;
-            }
-        }
-        else if (driver && targets.size() == 1 && driver != targets.front())
-        {
-            // The only usable Landing can enter through an occupied incoming JUMP and a free typed suffix.
-            auto &landing_work = docking_expansions >= forward_expansions_left
-                ? docking_expansions : forward_expansions_left;
-            if (try_held_jump_replacement(*driver, *targets.front(), landing_work, HeldJumpLocation::landing))
-            {
-                result_starts = &source_starts;
-                result_prefixes = &source_prefixes;
-            }
+            result_starts = &source_starts;
+            result_prefixes = &source_prefixes;
         }
     }
 
@@ -13671,7 +13347,6 @@ bool RouteDesign::driverMoving(
 
         // Check local Landing or search for a trunk from a legal driver placement.
         // Called by driverMoving() before relocating either endpoint and before leasing a moved trunk.
-        size_t wider_held_placed_work = 2 * initial_moving_placement_states;
         const auto search_trunk = [&](bool fixed_placement,
                                       std::span<rtl::Inst *const> detached_cluster = {},
                                       bool local_landing_only = false)
@@ -14727,7 +14402,6 @@ bool RouteDesign::driverMoving(
                 // Called by the fixed-driver proof in search_trunk().
                 // Each mapped Crossbar can contribute a different set of outputs.
                 constexpr size_t remote_held_suffix_hops = 20;
-                bool retry_remote_held_arrivals = false;
                 // A held input can reach its existing driver through an exact first
                 // arrival even when other nearby joins obscure this short path.
                 const auto finish_placed_driver = [&](const BackwardTakeoffRoute &trunk)
@@ -14774,37 +14448,18 @@ bool RouteDesign::driverMoving(
                     const bool remote_input = !nearby_held_driver &&
                         (wider_held_anchor_seen || route_overshoot_tiles == held_route_overshoot_tiles) &&
                         shortTakeoffCanReachLanding(*this, starts, target_crossbars, remote_held_suffix_hops + 1);
-                    retry_remote_held_arrivals = remote_input && wider_held_anchor_seen && held_trunk_input;
-                    // In both Moving stages check the mapped driver in both directions
-                    // before a placement callback can commit a new site farther from its inputs.
+                    // Check the existing driver before attempting a relocation that would discard its inputs.
                     if (remote_input && (held_fanout_input || held_trunk_input) &&
-                        !fixed_driver && !probe_existing_site &&
-                        !backward_route.success && wider_held_placed_work && can_trace_free())
+                        !fixed_driver && !probe_existing_site && !backward_route.success && can_trace_free())
                     {
-                        const auto &driver = *placed_takeoffs.front().tile;
-                        const size_t allowance = std::min(free_scan_work, wider_held_placed_work);
-                        size_t remaining = allowance / 2;
-                        backward_route = traceWiderHeldConnection(starts, driver, *target_tile, pin_nodes,
-                            reserved, backward_index, remaining, stop_backward, HeldConnectionDirection::backward);
-                        remaining += allowance - allowance / 2;
-                        if (!backward_route.success && remaining && !stop_backward())
-                            backward_route = traceWiderHeldConnection(starts, driver, *target_tile, pin_nodes,
-                                reserved, backward_index, remaining, stop_backward, HeldConnectionDirection::forward);
-                        const size_t used = allowance - remaining;
-                        wider_held_placed_work -= used;
-                        free_scan_work -= used;
-                        if (profile_source)
-                            std::cout << std::format("MOVING_REMOTE_DRIVER driver=({},{}) target=({},{}) states_used={} success={}\n",
-                                driver.coord.x, driver.coord.y, target_tile->coord.x, target_tile->coord.y,
-                                used, backward_route.success);
-                        if (backward_route.success && finish_candidate && reconnect_driver_inputs &&
-                            !finish_placed_driver(backward_route))
-                            backward_route = {};
+                        const auto before_remote = free_scan_work;
+                        backward_route = trace_placed_arrivals(starts, free_scan_work,
+                            PlacedTakeoffArrivalPass::wider_corridor, remote_held_suffix_hops);
                         proved_placed_takeoff = backward_route.success;
                         trunk_scan_limit_reached |= free_scan_work == 0;
                         rememberFailureDecision(std::format(
-                            "CONNECTION_END phase=held_input_free_route net=\"{}\" states_used={} placement_work_left={} success={}",
-                            task.net_name, used, free_scan_work, proved_placed_takeoff));
+                            "CONNECTION_END phase=held_driver_arrivals net=\"{}\" states_used={} success={}",
+                            task.net_name, before_remote - free_scan_work, proved_placed_takeoff));
                     }
                     if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {
@@ -14966,24 +14621,6 @@ bool RouteDesign::driverMoving(
                         (!fixed_driver || fixed_placement))
                         backward_route = run_backward(blocked_current, nullptr, false, false,
                             full_search_states_per_hop);
-                    if (retry_remote_held_arrivals && !backward_route.success && can_trace_free())
-                    {
-                        retry_remote_held_arrivals = false;
-                        const auto starts = mapped_output_starts();
-                        const size_t before = free_scan_work;
-                        // A long free corridor can need more JUMPs than the first-arrival screen permits.
-                        // Keep the same state allowance so congested alternatives still stop promptly.
-                        auto wider_route = trace_placed_arrivals(starts, free_scan_work, PlacedTakeoffArrivalPass::wider_corridor,
-                            remote_held_suffix_hops);
-                        proved_placed_takeoff = wider_route.success;
-                        if (wider_route.success)
-                            backward_route = std::move(wider_route);
-                        trunk_scan_limit_reached |= free_scan_work == 0;
-                        rememberFailureDecision(std::format(
-                            "CONNECTION_END phase=source_wider_held_arrivals net=\"{}\" suffix_hops={} states_used={} success={}",
-                            task.net_name, remote_held_suffix_hops, before - free_scan_work, proved_placed_takeoff));
-                    }
-
                     // Reconnect a held sink from a nearby legal driver placement when a
                     // short route needs the wider corridor.
                     if (held_fanout_input && !fixed_placement && !fixed_driver &&

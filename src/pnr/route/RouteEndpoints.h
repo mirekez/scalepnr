@@ -831,7 +831,7 @@ bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &ou
 using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
 
 // Visit the exact JUMP or LOCAL predecessors of an endpoint at its grid coordinates.
-// Called by visitReverseComponent(), traceWiderHeldConnection(), traceMovingConnectionImpl() and backwards_resolve.cpp.
+// Called by visitReverseComponent(), traceMovingConnectionImpl() and backwards_resolve.cpp.
 void visitBackwardPhysicalSources(
     BackwardResolveIndex &index, fpga::Coord at, fpga::CBNodeNameType type,
     int node, const VisitIncomingSource &visit);

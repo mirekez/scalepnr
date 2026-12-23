@@ -647,6 +647,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     if (diagnostic)
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
     auto *placement_budget = docking->sink_probe_mode == RouteEndpoints::SinkProbeMode::simple ? nullptr : net_budget;
+    const bool report_busy = blocked_jump && !root;
+    const auto &excluded_sources = report_busy ? empty_mask : tile.cb.src_busy.nodes;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
                                  size_t branch_end, bool exact_join_only = false,
                                  bool *check_departure = nullptr)
@@ -698,9 +700,17 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             if (root && join_tile && !path && type != fpga::CB_NODE_SRC && joins_exact != exact_join_only)
                 continue;
             if ((terminal_only && target.tile != &tile) ||
-                (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination)) ||
+                (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination) &&
+                 !(allow_interior_return && !jumpOvershootsTarget(start, tile.coord, destination, 0) &&
+                   !jumpOvershootsTarget(start, target.tile->coord, destination, 0))) ||
                 (marked && !canGroundMarkedAnchor(*docking, *target.tile, aim, placement_budget)))
                 continue;
+            if (report_busy && tile.cb.src_busy.nodes.testBit(src))
+            {
+                if (target.tile->cb.dst_busy.nodes.testBit(target.dst_node))
+                    (*blocked_jump)(tile, src, *target.tile, target.dst_node);
+                continue;
+            }
             const size_t remaining = limit - jump_depth;
             const BackwardResolveKey key{target.tile->coord.x, target.tile->coord.y, target.dst_node};
             if (pruning && !joins_exact)
@@ -945,7 +955,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
         {
             const bool exact_join_only = pass == 0;
             FastSearchCursor direct;
-            const auto sources = masks.sources & ~tile.cb.src_busy.nodes &
+            const auto sources = masks.sources & ~excluded_sources &
                                  ~(root ? root_exclusions : empty_mask);
             auto untried = sources;
             while (!stopped())
@@ -996,7 +1006,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     {
         return pnr::fastSearch(*tile.cb_type, angle, type, arrival,
             blockedTransitLocals(tile), tile.cb.joint_busy.nodes | fpga::packedInputJointReservations(tile),
-            tile.cb.src_busy.nodes | (root ? root_exclusions : empty_mask),
+            excluded_sources | (root ? root_exclusions : empty_mask),
             [&](int src, const CrossbarPath *path)
             {
                 bool depends_on_path = false;
@@ -1045,7 +1055,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace angle-ranked exits and probe mapped Landing only where its direct or reverse search can start.
+// Trace angle-ranked exits and report blocked JUMPs without following an occupied path.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::fastSearch().
 
 // Ask the caller for bounded Landing from a reached endpoint-window candidate.
@@ -1140,12 +1150,17 @@ routeForwardToPlacement(const RouteStartNodes &starts,
                         RouteSearchEngine engine, size_t max_hops,
                         bool share_expansions, size_t first_jump_work,
                         const std::function<size_t(size_t, size_t)> &prepare_anchor,
-                        TakeoffLandingBudget *takeoff_landing, bool extend_first_jump_work)
+                        TakeoffLandingBudget *takeoff_landing, bool extend_first_jump_work,
+                        const TraceRouteForward::BlockedJump *blocked_jump, bool held_endpoints)
 {
     TraceRouteForward trace;
     trace.docking = &docking;
     trace.engine = engine;
     trace.extend_first_jump_work = extend_first_jump_work;
+    trace.blocked_jump = blocked_jump;
+    trace.allow_interior_return = held_endpoints;
+    if (held_endpoints)
+        trace.overshoot.tiles = held_route_overshoot_tiles;
     const size_t expansion_limit =
         max_expansions ? max_expansions : trace.max_expansions;
     trace.max_hops = max_hops;
@@ -1211,10 +1226,11 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     trace.max_expansions = expansion_limit;
     trace.docking = nullptr;
     trace.diagnostic = nullptr;
+    trace.blocked_jump = nullptr;
     return trace;
 }
 // Divide the connection's Forward work among its starts and apply each start's own limit.
-// Called by RouteDesign::sinkMoving() and traceMovingConnection() and the Forward routing fixtures.
+// Called by RouteDesign::sinkMoving(), traceMovingConnectionImpl(), try_held_cut() and Forward routing fixtures.
 
 } // namespace pnr
 

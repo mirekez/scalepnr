@@ -64,7 +64,7 @@ void checkHeldLandingJump(bool bypass_available, bool owner_held)
                         : "the held Fanout displaced an incumbent without a permitted replacement");
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
-        return event.contains("phase=source_wider_landing_jump") &&
+        return event.contains("phase=held_jump_replacement") &&
             event.contains(should_complete ? "success=true" : "success=false");
     }), "the fixture did not reach the paired Landing JUMP proof");
     if (completed)

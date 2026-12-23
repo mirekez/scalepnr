@@ -765,9 +765,9 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.1.6.1. Mapped-driver free scan
 
-            Before a deep Landing scan, give the current mapped driver a bounded
-            free search when an endpoint is held. A fixed driver can use up to
-            8,000 states for this pass.
+            A held connection uses the same angle ordering, STEP limits and
+            Crossbar traversal as an ordinary connection. The driver trace uses
+            the available Forward work. It has no separate Fanout retry budget.
 
 ## 3.2. Forward tracing (test family 2) - to fixed anchor or moving sink
 
@@ -1607,7 +1607,7 @@ starts. Basic is called Generic routing in the implementation.
 ### 3.5.6. Typed predecessors for remote held trunks
 
         For a remote held trunk, free typed predecessors of the input can expose
-        an occupied JOINT beyond the compact Landing paths. After the wider free
+        an occupied JOINT beyond the compact Landing paths. After the free
         probe fails, examine those JOINTs under the remaining Forward state allowance.
         Permit one occupied JOINT per candidate path and keep other leases and
         packed reservations in force. Transfer the JOINT only after the complete
@@ -1615,8 +1615,8 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.5.6.1. Occupied interior JUMPs for held trunks
 
-            If a remote held trunk still has no free route, the wider backward
-            probe can consider one occupied interior JUMP. Use only the Landing
+            If a remote held trunk still has no free route, consider a paired
+            JUMP observed during the forward trace. Use only the Landing
             work left by the ordinary search. Check both leases and all live owners
             at the reached JUMP and keep the requester and the replacement on their
             existing endpoint placements.
@@ -2778,13 +2778,17 @@ starts. Basic is called Generic routing in the implementation.
     A direct destination anchor does not need an outgoing jump. Dedicated
     LOCAL-only pass-through edges have no SRC to mark.
 
-# 4. Remote held Fanout fallbacks
+# 4. Remote Fanouts with fixed endpoints
 
-After the retained branches and ordinary Takeoffs of a remote held Fanout
-fail, trace backward toward its mapped driver LOCALs. Reserve half of the
-bounded wider allowance for a forward trace from those LOCALs if the backward
-trace fails. Both traces keep the endpoint placements and complete sibling
-leases in place.
+Use the ordinary `fastSearch()` trace from the mapped output LOCALs.
+Use `localSearch()` for the internal arcs in each Crossbar. The trace
+keeps both placements and all completed sibling leases in place.
+A blocked JUMP stays occupied. The forward trace records the SRC and DST
+together. If the trace switches direction first, the backward Landing check
+can report the same pair from the input Tile. Preemption checks their
+owners after the free trace returns.
+A replacement is eligible only if the complete path uses both ends
+and every displaced route can reconnect before the leases change.
 
 ## 4.1. Occupied JOINT and interior JUMP fallbacks
 
@@ -2817,13 +2821,17 @@ return so a full retry starts from the same Landing ingress with a clean path.
 
 # 6. Timing search work
 
+Each routing stage defaults to 1,200 seconds. Set `SCALEPNR_ROUTE_STAGE_TIMEOUT`
+to change this value for a run. Individual stage overrides take precedence.
+The stage deadline continues through nested Moving calls.
+
 Each root starts its own search timer. Forward and backward traces
 check the clock on entry and every 16 recursive Tile expansions.
 Forward and backward transit, endpoint joins and replacement proofs sample
 the clock every 64 node probes. This includes the proof that reconnects
 a retained tail. Moving checks the same interval when scanning a route
-prefix or probing driver and sink candidates, including the wider search
-for held endpoints. Every probe still checks cancellation flags. Other
+prefix or probing driver and sink candidates. Every probe still checks
+cancellation flags. Other
 Crossbar scans and Moving route snapshots sample every 16 probes.
 An exact Takeoff has no sink to probe on transit Tiles. It checks its
 target DST directly and uses the normal expansion and node timers.

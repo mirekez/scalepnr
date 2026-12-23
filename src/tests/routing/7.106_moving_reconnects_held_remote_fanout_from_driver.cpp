@@ -1,6 +1,6 @@
 #include "Mesh.h"
 
-#include <algorithm>
+#include <ranges>
 
 namespace routing_engines
 {
@@ -26,7 +26,7 @@ static void reconnectHeldRemoteFanout(bool dense_ingress)
         {12, 49}, {12, 45}, {12, 41}, {5, 40}, {5, 36}, {5, 32}, {5, 28}, {5, 24},
         {5, 20}, {11, 16}, {12, 12}, {12, 8}, sink}, alternate_output);
 
-    // The dense variant also consumes the wider backward allowance before it sees the free path.
+    // The dense variant adds more disconnected predecessors at the sink.
     constexpr int disconnected_arrival = 23;
     const int joint_limit = dense_ingress ? 3900 : 600;
     Coord downstream = sink;
@@ -47,22 +47,19 @@ static void reconnectHeldRemoteFanout(bool dense_ingress)
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
     require(router.reconnectPlacedConnection(request, MovingForwardProbe::before_endpoint_relocation),
-            dense_ingress ? "dense reverse ingress hid the held Fanout's wider path"
-                          : "the held Fanout missed the free wider path from its placed driver");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+            dense_ingress ? "dense reverse ingress hid the held Fanout's detour"
+                          : "the held Fanout missed the free detour from its placed driver");
+    auto exits = router.failure_decisions | std::views::filter([](const auto &event)
     {
-        return event.contains("phase=source_wider_held_fanout") && event.contains("success=true");
-    }), "the held Fanout did not use the wider driver fallback");
-    if (dense_ingress)
-        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-        {
-            return event.contains("phase=source_wider_held_fanout_forward") && event.contains("success=true");
-        }), "the dense held Fanout did not complete from its alternate driver LOCAL");
+        return event.contains("CONNECTION_END phase=source_exit ");
+    });
+    require(std::ranges::distance(exits) == 1 && exits.front().contains("success=true"),
+            "the held connection must finish in one ordinary driver trace");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(trunk), trunk_path);
     require(request.from->coord == driver && request.to->coord == sink &&
             router.route_stats.preempt_success == 0,
-            "the wider held Fanout changed a placement or displaced an incumbent");
+            "the held Fanout changed a placement or displaced an incumbent");
     mesh.audit();
 }
 // Reconnect a held Fanout from a free alternate LOCAL while preserving its routed sibling.
@@ -73,7 +70,7 @@ void case7106()
     reconnectHeldRemoteFanout(false);
     reconnectHeldRemoteFanout(true);
 }
-// Exercise ordinary and dense reverse ingress on the same wider held Fanout.
+// Exercise ordinary and dense reverse ingress on the same held Fanout.
 // Called by runRoutingEngineRegression() for 7.106_moving_reconnects_held_remote_fanout_from_driver.
 
 } // namespace routing_engines

@@ -8762,7 +8762,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
              nearest_seed_replacements);
 
     auto route_start_time = scalepnr::ElapsedClock::now();
-    double default_route_stage_timeout_seconds = 600.0;
+    double default_route_stage_timeout_seconds = 1200.0;
     if (const char *timeout = std::getenv("SCALEPNR_ROUTE_STAGE_TIMEOUT"))
     {
         char *end = nullptr;

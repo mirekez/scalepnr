@@ -92,11 +92,6 @@ static void checkWiderRemoteTrunk(bool displaced_output, RemotePath path = Remot
     }
     if (enclosing_move)
         require(enclosing_move->finish(true), "the enclosing move lost its completed input");
-    require(std::ranges::any_of(router.failure_decisions, [typed_takeoff](const auto &event)
-    {
-        const auto phase = typed_takeoff ? "phase=source_remote_typed" : "phase=source_remote_wider_arrivals";
-        return event.contains(phase) && event.contains("success=true");
-    }), "the remote trunk skipped its bounded placed proof");
     require(request.from->coord == driver && request.to->coord == sink &&
             router.route_stats.preempt_success == 0,
             "the placed trunk moved an endpoint or displaced another route");

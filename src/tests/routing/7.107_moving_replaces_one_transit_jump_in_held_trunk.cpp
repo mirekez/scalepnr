@@ -86,7 +86,7 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool ne
                             : "the held connection displaced an incumbent without a permitted replacement");
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
-        return event.contains("phase=source_wider_transit_jump") &&
+        return event.contains("phase=held_jump_replacement") &&
             event.contains(should_complete ? "success=true" : "success=false");
     }), "the fixture did not reach the paired transit JUMP proof");
     if (should_complete)

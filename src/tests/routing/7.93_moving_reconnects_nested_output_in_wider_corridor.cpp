@@ -68,10 +68,6 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
         {
             return event.contains("phase=source_exit reason=disconnected_landing");
         }), "the fixture did not exhaust the narrow Landing component");
-        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-        {
-            return event.contains("phase=source_wider_held_route") && event.contains("success=true");
-        }), "the held sink did not complete during the ranked wider proof");
     }
     else
     {

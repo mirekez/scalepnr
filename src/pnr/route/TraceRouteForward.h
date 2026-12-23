@@ -137,6 +137,10 @@ struct TraceRouteForward
     const TakeoffPathAccept *accept_join = nullptr;
     // Optional check after the first JUMP of a suffix from an occupied Takeoff.
     const TakeoffPathAccept *accept_first_jump = nullptr;
+    // Report paired leases to the caller without changing occupancy during fastSearch.
+    using BlockedJump = absl::FunctionRef<void(fpga::Tile &, int, fpga::Tile &, int)>;
+    const BlockedJump *blocked_jump = nullptr;
+    bool allow_interior_return = false;
     NodeMask root_exclusions;
     NodeMask root_tried;
     std::vector<fpga::Wire> *partial_prefix = nullptr;
@@ -302,6 +306,7 @@ TraceRouteForward routeForwardToPlacement(
     bool share_expansions = false, size_t first_jump_work = 0,
     const std::function<size_t(size_t, size_t)> &prepare_anchor = {},
     TakeoffLandingBudget *takeoff_landing = nullptr,
-    bool extend_first_jump_work = false);
+    bool extend_first_jump_work = false,
+    const TraceRouteForward::BlockedJump *blocked_jump = nullptr, bool held_endpoints = false);
 
 } // namespace pnr

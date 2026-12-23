@@ -181,7 +181,7 @@ set(routing_engine_cases
     7.102_moving_checks_joint_input_landing
     7.103_moving_replaces_held_local_landing
     7.104_moving_replaces_held_remote_landing_joint
-    7.105_moving_traces_wider_held_route_from_driver
+    7.105_moving_traces_held_route_from_driver
     7.106_moving_reconnects_held_remote_fanout_from_driver
     7.107_moving_replaces_one_transit_jump_in_held_trunk
     7.108_moving_refreshes_input_local_reservations

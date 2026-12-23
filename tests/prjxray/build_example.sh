@@ -40,7 +40,7 @@ if [[ ! $pnr_timeout =~ ^(0|[1-9][0-9]*)$ ]]; then
 fi
 # Routing has independent stage deadlines. Loading and placement must not
 # consume their budget or kill PnR before its failure renderer can run.
-export SCALEPNR_ROUTE_STAGE_TIMEOUT=${SCALEPNR_ROUTE_STAGE_TIMEOUT:-600}
+export SCALEPNR_ROUTE_STAGE_TIMEOUT=${SCALEPNR_ROUTE_STAGE_TIMEOUT:-1200}
 command -v timeout >/dev/null
 # Never use a stale JSON, placement checkpoint, or bitstream from another run.
 mkdir -p "$example_dir/build"

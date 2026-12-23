@@ -1,7 +1,5 @@
 #include "Mesh.h"
 
-#include <algorithm>
-
 namespace routing_engines
 {
 
@@ -47,18 +45,14 @@ void case7105()
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
     require(router.reconnectPlacedConnection(request, MovingForwardProbe::protected_endpoint),
             "the held remote input missed a sparse driver path behind dense reverse ingress");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-    {
-        return event.contains("phase=source_wider_outgoing_proof") && event.contains("success=true");
-    }), "the fixture did not reach the wider route from its driver");
     expectPath(mesh.route(request), expected);
     require(enclosing.finish(true) && held.coord == sink && from.coord == driver &&
             router.route_stats.preempt_success == 0,
-            "the wider free route changed the held placements or displaced an incumbent");
+            "the free route changed the held placements or displaced an incumbent");
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
 // Reconnect a sparse held route while its Landing has a large disconnected predecessor component.
-// Called by runRoutingEngineRegression() for 7.105_moving_traces_wider_held_route_from_driver.
+// Called by runRoutingEngineRegression() for 7.105_moving_traces_held_route_from_driver.
 
 } // namespace routing_engines

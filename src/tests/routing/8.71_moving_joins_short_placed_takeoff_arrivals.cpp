@@ -64,10 +64,9 @@ static void checkShortPlacedArrival()
 static bool completedRemoteDriverProof(const std::string &event)
 {
     return event.contains("success=true") &&
-           (event.contains("phase=held_input_free_route ") ||
-            event.contains("phase=source_wider_held_arrivals "));
+           event.contains("phase=held_driver_arrivals ");
 }
-// Accept either fixed-driver search that proves the wider route before relocation.
+// Require the placed arrival to connect before relocating the driver.
 // Called by checkLongerPlacedArrival() and checkRemoteLongerSuffix().
 
 static void checkLongerPlacedArrival(bool remote)
