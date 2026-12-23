@@ -6836,6 +6836,45 @@ bool RouteDesign::moveSinkAndReconnect(
 // Restore a rejected or timed-out held sink placement before enabling child moves.
 // Called by moveUnfinishedDestinationImpl(), routeWithDriverMoving(), Fanout routing and the Moving regressions.
 
+static std::optional<RoutePlacementBounds> distantInputGroup(
+    std::span<const RouteDesign::RouteTask> inputs, Coord origin)
+{
+    std::optional<RoutePlacementBounds> group;
+    const rtl::Inst *first_driver = nullptr;
+    bool multiple_drivers = false;
+    for (const auto &input : inputs)
+    {
+        if (!input.net || input.net->distributed_source)
+            continue;
+        if (!input.from || !input.from->tile.peer)
+            return std::nullopt;
+        const Coord at = input.from->tile->coord;
+        if (!group)
+        {
+            group.emplace(at, at);
+            first_driver = input.from;
+        }
+        multiple_drivers |= first_driver != input.from;
+        group->minimum.x = std::min(group->minimum.x, at.x);
+        group->minimum.y = std::min(group->minimum.y, at.y);
+        group->maximum.x = std::max(group->maximum.x, at.x);
+        group->maximum.y = std::max(group->maximum.y, at.y);
+    }
+    if (!multiple_drivers)
+        return std::nullopt;
+    auto &[lo, hi] = *group;
+    const Coord closest{std::clamp(origin.x, lo.x, hi.x), std::clamp(origin.y, lo.y, hi.y)};
+    constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    if (routeSquareDistance(origin, closest) <= routeSquareDistance(lo, hi) + 2 * margin)
+        return std::nullopt;
+    lo = lo - Coord{margin, margin};
+    hi = hi + Coord{margin, margin};
+    return group;
+}
+// Find a compact group of signal drivers separated from the old sink by more than its padded span.
+// Called by RouteDesign::sinkMoving() during Moving Trunks.
+// Each input has a distinct physical owner and placement that a Crossbar mask cannot describe.
+
 bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
@@ -7041,18 +7080,19 @@ bool RouteDesign::sinkMoving(
         return false;
     }
 
+    std::optional<RoutePlacementBounds> input_group;
     for (rtl::Inst *member : move_cluster)
     {
         if (!member)
             continue;
-        if (const auto invalid =
-                movingInputEndpointFailure(movingInputTasks(*member, route_task.net));
-            !invalid.empty())
+        const auto inputs = movingInputTasks(*member, route_task.net);
+        if (const auto invalid = movingInputEndpointFailure(inputs); !invalid.empty())
         {
             set_fail(invalid);
             return false;
         }
-
+        if (moving_trunks_stage && member == inst)
+            input_group = distantInputGroup(inputs, search_origin.first);
     }
 
     // A feedback input can route into an active parent, but cannot relocate it
@@ -8471,8 +8511,11 @@ bool RouteDesign::sinkMoving(
             const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
+            bool prefer_input_group = false;
             const auto within_preferred_distance = [&](const Tile &resource)
             {
+                if (prefer_input_group)
+                    return input_group->contains(resource.coord);
                 if (!preferred_distance)
                     return true;
                 if (nearby_feedback)
@@ -9112,6 +9155,24 @@ bool RouteDesign::sinkMoving(
 
                 TraceRouteForward nearby;
                 size_t immediate_work = 0;
+                // Keep the triggering input and the other grouped drivers close before
+                // shortening the route to an output near the original sink.
+                if (input_group && !feedback_receiver && !rejected_placements &&
+                    !fixed_sink && !replaying && first < starts.size())
+                {
+                    const auto &[lo, hi] = *input_group;
+                    const Coord center{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2};
+                    const auto work = std::clamp(moving_trace_budget / (starts.size() - first),
+                        fixed_trace_budget, initial_moving_placement_states);
+                    prefer_input_group = true;
+                    docking.inspect_ineligible_arrivals = false;
+                    nearby = run(hop_limit, center, work);
+                    docking.inspect_ineligible_arrivals = true;
+                    prefer_input_group = false;
+                    if (nearby.success || nearby.cancelled)
+                        return nearby;
+                }
+
                 // Moving a sink to the first exit of a distant driver can pull a whole chain
                 // of connected cells across the mesh. First try to cover half the distance
                 // to the preferred site. If that fails, keep every ordinary placement eligible.
@@ -9134,7 +9195,9 @@ bool RouteDesign::sinkMoving(
                         const auto preferred_work = std::clamp(moving_trace_budget / (starts.size() - first),
                             fixed_trace_budget, initial_moving_placement_states);
                         prefer_connected_inputs = allow_child_moves && !landing_order.connected_input_sites.empty();
-                        nearby = run(hop_limit, preferred_site, preferred_work);
+                        auto preferred = run(hop_limit, preferred_site, preferred_work);
+                        count_work(preferred, nearby);
+                        nearby = std::move(preferred);
                         prefer_connected_inputs = false;
                         docking.inspect_ineligible_arrivals = true;
                         preferred_distance = 0;
@@ -10745,7 +10808,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace new sink placements and reconnect the affected routes while leaving protected trees in place.
+// Try sink placements near distant input drivers before the ordinary trace and reconnect affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

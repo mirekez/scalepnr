@@ -1958,6 +1958,18 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 3.7.8.1. Placement near the old sink
 
+            During Moving Trunks, check whether the sink has at least two
+            distinct placed signal drivers grouped far from its original site.
+            Include unrouted inputs and ignore distributed signals. Measure
+            the distance from the original site to the drivers' bounding
+            rectangle using the larger axis distance. If it exceeds the
+            rectangle's longest span plus twice the direction switch distance,
+            aim first at the center of the group. Accept packing sites inside
+            the rectangle expanded by one switch distance on each side.
+            Use the same per-start allowance as the nearby search below.
+            Skip this preference for feedback to the triggering driver.
+            If no site works, continue with the usual placements in this call.
+
             Favor the old site when the sink drives a nearby routed output.
             On a retry, check for routed loads near both the original sink site
             and its current position. This preserves the original preference
