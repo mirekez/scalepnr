@@ -373,8 +373,7 @@ starts. Basic is called Generic routing in the implementation.
         where the replacement trunk must connect. Other trunks on the same
         output can first try to join a branch already reached by the new driver.
         For a direct connection, search forward from the new driver's output
-        LOCALs to the fork with up to a quarter of the remaining states,
-        capped at the initial placement search budget (4,000 states).
+        LOCALs to the fork with up to a quarter of the remaining states.
         If the forward search reaches a state or depth limit, try backward
         from the fork with the remaining states. Both directions see the
         same occupied nodes, released trunk and retained branches.
@@ -3186,6 +3185,14 @@ for future searches.
     When child moves are enabled, revisit the sites reached with free
     inputs before considering additional transit cuts. Keep only their
     placement keys in the enclosing call. Section 7 defines the shared deadline.
+
+    If the first pass connected all inputs at a site before an output
+    failed, remember that site as well. During the short nearby search
+    with child moves enabled, skip previously tried slots that never
+    finished their inputs when a slot that did is known. Do not charge
+    a placement trial for a skipped slot. The ordinary search can still
+    try it if the preferred placements fail. Recheck every route when
+    installing the placement. Only the site preference survives rollback.
 
     After installing the placement and its triggering route, finish local
     Const inputs and select compatible Landing paths from the live Crossbar

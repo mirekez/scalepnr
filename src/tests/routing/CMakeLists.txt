@@ -380,6 +380,7 @@ set(routing_engine_cases
     8.187_moving_continues_driver_search_after_trunk_retrace
     8.188_moving_reroutes_private_leaf_after_fork_split
     8.189_moving_reserves_retrace_states_for_other_driver_slots
+    8.192_moving_prefers_sites_with_connected_inputs
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -410,6 +411,7 @@ set_tests_properties(8.186_moving_keeps_driver_after_replacing_three_branches PR
 set_tests_properties(8.187_moving_continues_driver_search_after_trunk_retrace PROPERTIES TIMEOUT 90)
 set_tests_properties(8.188_moving_reroutes_private_leaf_after_fork_split PROPERTIES TIMEOUT 90)
 set_tests_properties(8.189_moving_reserves_retrace_states_for_other_driver_slots PROPERTIES TIMEOUT 90)
+set_tests_properties(8.192_moving_prefers_sites_with_connected_inputs PROPERTIES TIMEOUT 150)
 set_tests_properties(8.94_moving_skips_exhausted_occupied_placements PROPERTIES TIMEOUT 90)
 set_tests_properties(8.181_moving_reconnects_driver_inputs_after_sink_retry PROPERTIES TIMEOUT 90)
 set_tests_properties(8.183_moving_tries_sink_after_last_driver_trial PROPERTIES TIMEOUT 90)

@@ -6604,7 +6604,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                                              possible, allowance - left);
                 if (possible)
                 {
-                    const size_t forward_share = std::min(work / 4, initial_moving_placement_states);
+                    const size_t forward_share = work / 4;
                     size_t forward_work = forward_share;
                     const BackwardTakeoffCancel cancel = stop;
                     for (const auto &[tile, pins] : takeoffs)

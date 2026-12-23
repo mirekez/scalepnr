@@ -6765,6 +6765,7 @@ struct RouteDesign::SinkLandingOrder
 {
     bool skipped_transit = false;
     absl::flat_hash_set<uint64_t> free_sites;
+    absl::flat_hash_set<uint64_t> connected_input_sites;
 };
 
 class MovingCandidateTiming
@@ -6890,6 +6891,8 @@ bool RouteDesign::moveSinkAndReconnect(
     if (!fail_reason)
         fail_reason = &local_reason;
     std::vector<RouteTask> displaced_outputs;
+    SinkLandingOrder local_order;
+    auto &landing_order = parent_landing_order ? *parent_landing_order : local_order;
     const auto finish_placement = [&](MovedRouteConnections &connections,
                                       const std::vector<RouteTask> &affected)
     {
@@ -6919,6 +6922,10 @@ bool RouteDesign::moveSinkAndReconnect(
                                                        true, displaced_outputs, held_neighbors);
         if (inputs_completed)
         {
+            // A later output failure rolls back the routes. Keep only the site
+            // for the preferred search when Moving is allowed to move neighbors.
+            if (held_neighbors && moving_trunks_stage && sink && sink->tile.peer)
+                landing_order.connected_input_sites.insert(placementKey(sink->coord, sink->pos));
             const InputRouteProtection protected_inputs(*this, connections.inputs);
             const bool no_local_input = std::ranges::none_of(connections.inputs, [&](const RouteTask &input)
             {
@@ -6962,8 +6969,6 @@ bool RouteDesign::moveSinkAndReconnect(
     };
     // Finish the incident routes or release this branch to try another placement for its inputs or outputs.
     // Called by sinkMoving() before advancing from the reached placement.
-    SinkLandingOrder local_order;
-    auto &landing_order = parent_landing_order ? *parent_landing_order : local_order;
     const auto trace_sink = [&]
     {
         return sinkMoving(task, trigger_task, fail_reason, replay_failed_candidates,
@@ -8633,6 +8638,7 @@ bool RouteDesign::sinkMoving(
         // Called by place_move_cluster on each packed leaf.
 
         size_t rejected_placements = 0;
+        bool prefer_connected_inputs = false;
         const auto discard_trial = [&]
         {
             unplace_detached_passthroughs("resume-moving-endpoint-scan");
@@ -9316,7 +9322,9 @@ bool RouteDesign::sinkMoving(
                         // root by the number of alternatives so a large tree can still try both.
                         const auto preferred_work = std::clamp(moving_trace_budget / (starts.size() - first),
                             fixed_trace_budget, initial_moving_placement_states);
+                        prefer_connected_inputs = allow_child_moves && !landing_order.connected_input_sites.empty();
                         nearby = run(hop_limit, preferred_site, preferred_work);
+                        prefer_connected_inputs = false;
                         docking.inspect_ineligible_arrivals = true;
                         preferred_distance = 0;
                         if (nearby.success || nearby.cancelled)
@@ -10791,6 +10799,16 @@ bool RouteDesign::sinkMoving(
         {
             PNR_ASSERT(new_tile && inst->tile.peer == new_tile && inst->pos == new_pos,
                        "Moving reached a path without its packed sink");
+            const auto site = placementKey(new_tile->coord, new_pos);
+            // In the short nearby search, favor sites where the first pass
+            // connected every input. Leave other slots uncharged and untried
+            // so the ordinary search can still use them with child moves.
+            if (prefer_connected_inputs && landing_order.free_sites.contains(site) &&
+                !landing_order.connected_input_sites.contains(site))
+            {
+                discard_trial();
+                return false;
+            }
             if (!MovingRollback::beginPlacement(moving_depth_limit))
             {
                 placement_depth_exhausted = true;
@@ -10800,7 +10818,6 @@ bool RouteDesign::sinkMoving(
             std::optional<MovingCandidateTiming> timing;
             if (profile_placement)
                 timing.emplace("sink", inst, std::nullopt);
-            const auto site = placementKey(new_tile->coord, new_pos);
             tried.push_back(site);
             if (moving_trunks_stage)
             {
