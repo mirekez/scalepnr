@@ -6479,15 +6479,15 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             const auto &branch = branches[i];
             if (!i || (!branch.parent && branch.parent_end == branches.front().keep_from))
             {
-                // Keep the very next JUMP and everything it feeds. The original
-                // trunk sink can end in this Tile and have no more JUMPs.
+                // Keep the next JUMP and everything it feeds. Either the owner
+                // or a private follower can end at the blocked fork itself.
                 const auto &path = route_of(branch);
                 size_t end = branch.keep_from;
                 while (end < path.size() && routeAnchorDst(path[end]) < 0)
                     ++end;
                 if (end == path.size())
                 {
-                    if (i || ++released > 1)
+                    if (++released > 1)
                         return false;
                     location[i] = {paths.size(), 0};
                     continue;
@@ -6519,7 +6519,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
         });
         return true;
     };
-    // Preserve each downstream branch at its next anchor if the previous DST is unreachable.
+    // Preserve downstream JUMPs and let Moving reconnect one leaf ending at an unreachable fork.
     // Called by planReconnections() before committing any route or changing any existing lease.
     // Each binding has a distinct parent offset and a different first retained JUMP.
     std::unordered_map<std::string, size_t> output_work;
@@ -6720,9 +6720,9 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         if (!forward_work || stop())
                             break;
                         const size_t hops = 10 * fastSearchStep(tile->coord, target->coord);
-                        if (fastSearchToTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
-                                                       forward_work, &cancel, {}, {}, &index, {}, hops, {},
-                                                       &fork_search_incomplete))
+                        if (searchFreeTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
+                                                    forward_work, &cancel, {}, &index, {}, hops, {},
+                                                    &fork_search_incomplete, true))
                             break;
                     }
                     work -= forward_share - forward_work;
@@ -6819,7 +6819,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     }
     return true;
 }
-// Find replacement trunks from the moved outputs to the retained branches without installing them.
+// Plan output reconnections while retaining reachable branches regardless of fork ownership.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork() and checkSplitForkOrder().
 
 void MovedSourceTrunks::install()

@@ -5,12 +5,12 @@ namespace routing_engines
 namespace
 {
 
-void checkTransit(bool backward)
+void checkTransit(bool backward, int constant_root, int required_joint)
 {
     using namespace fpga;
     Mesh mesh;
     const Coord source{0, 3}, relay{3, 3}, exit{6, 3}, sink{9, 3};
-    constexpr int constant_root = 100, required_joint = 101, bypass_joint = 102;
+    const int bypass_joint = required_joint + 1;
     auto signal = connection(mesh, source, sink);
     auto &load = mesh.cell(relay, "pending_const_load", {{"I0", false}}, true);
     auto &constant = mesh.cell(relay, "constant_one", {{"O", true}});
@@ -74,16 +74,17 @@ void checkTransit(bool backward)
     mesh.audit();
 }
 // Exercise the reserved and unreserved bridges in either angle-guided direction.
-// Called by case92() for its forward and backward variants.
+// Called by case92() for forward, backward and sparse high-numbered nodes.
 
 } // namespace
 
 void case92()
 {
-    checkTransit(false);
-    checkTransit(true);
+    checkTransit(false, 100, 101);
+    checkTransit(true, 100, 101);
+    checkTransit(true, 390, 259);
 }
-// Check that angle-guided transit leaves the mandatory JOINT free for pending Const routing.
+// Check that angle-guided transit preserves mandatory Const JOINTs across mask words.
 // Called by runRoutingEngineRegression() for 9.2_transit_preserves_pending_const.
 
 } // namespace routing_engines

@@ -56,6 +56,7 @@ set(routing_engine_cases
     4.12_exact_takeoff_skips_unrelated_final_arrivals
     4.13_takeoff_stops_distance_guide_at_driver
     4.14_occupied_takeoff_skips_disconnected_first_arrivals
+    4.15_takeoff_checks_final_jump_connectivity
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
@@ -393,6 +394,7 @@ set(routing_engine_cases
     8.195_moving_checks_takeoff_path_before_relocating_owner
     8.196_moving_uses_bound_input_through_source_chain
     8.197_moving_merges_empty_bindings_after_source_retarget
+    8.198_moving_reconnects_leaf_at_blocked_fork
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

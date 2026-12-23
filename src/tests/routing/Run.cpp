@@ -64,6 +64,7 @@ void case411();
 void case412();
 void case413();
 void case414();
+void case415();
 void case51();
 void case52();
 void case53();
@@ -400,6 +401,7 @@ void case8194();
 void case8195();
 void case8196();
 void case8197();
+void case8198();
 void case8100();
 void case91();
 void case92();
@@ -481,6 +483,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.12_exact_takeoff_skips_unrelated_final_arrivals", case412},
         Test{"4.13_takeoff_stops_distance_guide_at_driver", case413},
         Test{"4.14_occupied_takeoff_skips_disconnected_first_arrivals", case414},
+        Test{"4.15_takeoff_checks_final_jump_connectivity", case415},
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},
@@ -818,6 +821,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.195_moving_checks_takeoff_path_before_relocating_owner", case8195},
         Test{"8.196_moving_uses_bound_input_through_source_chain", case8196},
         Test{"8.197_moving_merges_empty_bindings_after_source_retarget", case8197},
+        Test{"8.198_moving_reconnects_leaf_at_blocked_fork", case8198},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
