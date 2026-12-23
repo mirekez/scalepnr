@@ -385,6 +385,9 @@ starts. Basic is called Generic routing in the implementation.
         When the fork is unreachable, try the next JUMP on each surviving
         branch. Reconnect the largest remaining subtree first so that smaller
         branches can join its retained JUMPs. Keep every proved trunk in place.
+        A single load ending at the blocked fork can try a new Landing
+        during the same move if another branch survives. This applies
+        whether that load owned the shared JUMP or referenced it.
         Multiple passthrough bindings can share one arrival at a single
         input. If all bindings in a tree end at the same cell and port
         and the last JUMP is unreachable, reconnect that input during

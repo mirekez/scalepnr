@@ -393,6 +393,7 @@ set(routing_engine_cases
     8.195_moving_checks_takeoff_path_before_relocating_owner
     8.196_moving_uses_bound_input_through_source_chain
     8.197_moving_merges_empty_bindings_after_source_retarget
+    8.198_moving_reconnects_leaf_at_blocked_fork
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
