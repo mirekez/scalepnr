@@ -743,8 +743,29 @@ std::string routeNodeKey(const Json::Value& node)
     return node.get("kind", "").asString() + "|" + std::to_string(node.get("value", -1).asInt());
 }
 
-// A distributed driver can have several disconnected physical roots.  Use the
-// first numeric route node to keep each connected component in its own DB tree.
+// A distributed driver can feed several disconnected physical roots.  The
+// resolved source instance and port identify the driver, not a unique tree.
+// routeTreesToJson() adds this key to the source identity BEFORE building
+// any graph.  This is a grouping rule, not a connected-component search.
+//
+// The route producer must put the physical root first.  Skip wires without
+// annotated nodes and use the first node of the first remaining wire, with
+// the same Tile coordinate convention as the graph builder.  In particular,
+// a crossbar_dst_jump belongs to wire.to, not wire.from.  A distributed
+// binding without a usable key is rejected by the caller.
+//
+// If a branch starts at a shared interior node instead of the root, it can
+// be written as a separate tree even when it belongs to an existing one.
+// Conversely, reusing a key can group unrelated branches.  Finalization
+// cannot repair such grouping errors: it checks each group in isolation
+// for one zero-indegree node and connectivity ignoring edge direction.
+// It neither compares that node with this key nor proves that every node
+// is reachable from it along directed edges or that the graph is acyclic.
+//
+// When changing route ordering or annotations, exercise the writer with
+// two branches sharing a root and a third on another root of the same
+// driver.  Round-tripping already constructed DB trees does not test this
+// partition or the association of logical bindings with their branches.
 std::string routeBindingRootKey(const rtl::NetRouteBinding& binding)
 {
     std::vector<fpga::Wire>* route = routeBindingRoute(binding);

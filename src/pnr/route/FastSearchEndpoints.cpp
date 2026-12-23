@@ -1501,6 +1501,32 @@ bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budg
 // Called by sinkMoving(), next(), tryBlockedTakeoff(), canPlaceAtReverseAnchor(),
 // canProbeSink(), tryDriver(), recordBackwardDstBlock(), and canGroundMarkedAnchor().
 
+// Moving separates three decisions that must not be collapsed into
+// a single placement eligibility check:
+//
+//   1. Can the trace use the routing resources of this Tile?
+//   2. May the sink callback inspect this arrival?
+//   3. Can the moving cell actually be placed here?
+//
+// A Tile may provide a valid transit path even when it has no
+// suitable placement for the moving cell. Rejecting the Tile from
+// the routing search merely because canPlaceIn() returns false
+// would discard paths that could reach a suitable Tile farther on.
+//
+// Normally an ineligible arrival does not need a sink callback.
+// Some Moving passes, however, explicitly request inspection of
+// such arrivals. In that mode the callback may examine the arrival
+// without the preliminary placement predicate accepting the Tile.
+// The callback remains responsible for rejecting an unsuitable
+// endpoint; permission to inspect is not permission to place.
+//
+// Keep inspect_ineligible_arrivals independent of placement_allowed.
+// In particular, the preferred-site pass can suppress ineligible
+// inspections without changing the ordinary Moving search policy.
+//
+// This predicate controls sink inspection only. It does not grant
+// access to occupied routing resources, override deadend handling,
+// or authorize an endpoint placement.
 bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     return sink && (inspect_ineligible_arrivals ||

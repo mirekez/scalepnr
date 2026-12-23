@@ -72,6 +72,9 @@ bool TraceRouteForward::isDeadend(fpga::Tile &tile, int src,
     return true;
 }
 
+// Keep a marked JUMP if any resolved anchor can finish the connection.
+// Called by TraceRouteForward::fastSearch().
+// Each physical anchor can lead to a different Crossbar and packing result.
 bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
                                       fpga::Coord aim, RouteSearchBudget *placement_budget) const
 {
@@ -85,15 +88,27 @@ bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
 
     return false;
 }
-// Keep a marked JUMP if any resolved anchor can finish the connection.
-// Called by TraceRouteForward::fastSearch().
-// Each physical anchor can lead to a different Crossbar and packing result.
 
-// Mark the SRC as a dead end after exhausting the eligible continuations at every anchor.
+// Learn a transit mark on the departure SRC, not on the arrival node.
 // Called by TraceRouteForward::recordDeadend(), with calls in fanout_gap_replay.cpp.
-// Each physical anchor has its own destination Tile and node to mark or inspect.
 //
-// Only the next Tile's complete SRC mask can establish forward exhaustion.
+// One SRC can lead to several physical anchors. A single unmarked exit at
+// any target prevents propagation, so inspect the complete valid SRC mask
+// at every target. An empty mask has no such exit, but seeing no target
+// at all is not evidence of exhaustion. A missing Tile or Crossbar type
+// also leaves the forward proof incomplete.
+//
+// A dedicated LOCAL-to-LOCAL link may bypass the SRC mask. This safeguard
+// is deliberately Tile-wide: it does not test whether this particular
+// arrival can reach the link. Do not narrow it without accounting for
+// those continuations separately.
+//
+// Lease rollback preserves learned marks. A currently occupied exit may
+// become available after rollback or preemption, so filtering the mask by
+// occupancy would turn a temporary conflict into a persistent rejection.
+// A failed placement probe is not evidence of transit exhaustion either.
+// Conversely, a transit mark does not rule out finishing at an anchor;
+// canFinishJump() checks that question separately.
 bool TraceRouteForward::markDeadend(fpga::Tile &tile, int src)
 {
     if (src < 0 || tile.cb.src_deadend.nodes.testBit(src))

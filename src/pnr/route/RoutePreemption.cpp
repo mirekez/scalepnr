@@ -7574,6 +7574,28 @@ landingTerminalCuts(Tile &tile, const LandingTerminalPath &entry)
 static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester)
 {
+    // A Const branch is replaceable, but its physical endpoints are not.
+    // Different LOCAL roots may supply the same logical constant. Searching
+    // from the entire polarity mask could therefore find a valid constant
+    // path while silently moving this branch to another physical root.
+    // Use that mask only to validate the existing root, then search from
+    // that root alone to the original Tile input. Reject a requester that
+    // needs the root itself: changing the intervening path cannot free it.
+    //
+    // The existing branch is still bound while we search. Its own reusable
+    // nodes need not block the replacement, but ownership of the same
+    // logical constant is not permission to reuse another branch's leases.
+    // The requester and packed-input JOINT reservations also constrain
+    // the replacement, independently of the constant's polarity.
+    //
+    // Keep this proof local to the victim. The multi-victim caller must
+    // additionally check conflicts with previously reserved replacements.
+    // A successful search supplies a candidate, not a committed reroute.
+    //
+    // The final audit in routeDesign() cannot substitute for this check.
+    // It looks up every originally prepared Const task, so it can detect
+    // a missing binding or an incomplete route. It does not compare the
+    // current physical root with the branch's root before preemption.
     auto &net = *victim.net;
     auto &binding = net.routes[victim.binding_index];
     const auto *route = fpga::routeBindingStorage(binding);

@@ -7195,6 +7195,23 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         bool task_progress = false;
         bool task_changed = false;
         bool original_fanout = it->fanout;
+        // Keep the stage, the task mode and the state of the route distinct.
+        //
+        // Basic starts with one seed connection per ordinary source port.
+        // Seed selection compares Manhattan distances, not the cost or
+        // feasibility of a path. The other sinks are deferred work, not failed
+        // trunk attempts. Constants have their own queue and physical roots.
+        //
+        // This dispatch chooses the mode for a placed connection. Generic and
+        // Fanout are also used during movement recovery, so the mode alone
+        // cannot tell us which top-level stage is active or whether the source
+        // tree is complete.
+        //
+        // In particular, an incomplete placed route does not prove that the
+        // trace exhausted its choices. Check cancellation and eligibility before
+        // entering the movement fallback. Keep that decision separate from the
+        // stage transition: finishing one seed does not release the deferred
+        // sinks while other required Basic work is still outstanding.
         if (mode == RouteTaskMode::Generic)
         {
             it->fanout = false;
@@ -9131,6 +9148,39 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         PNR_LOG1("ROUT", "routeDesign stage: Const routing, tasks={}",
                  constant_work.size());
 
+        // Const routing is a completion barrier before Basic.
+        //
+        // A failed attempt to route an individual constant load does
+        // not necessarily constitute a stage failure. Keep unresolved
+        // tasks in the work queue so that subsequent passes can retry
+        // them while the batch continues to make progress.
+        //
+        // Constant tasks must never escape into the ordinary trunk,
+        // fanout or placement-routing queues. Their physical sources
+        // are distributed local roots, and their completion is a
+        // prerequisite for subsequent routing stages.
+        //
+        // Three separate termination mechanisms are used:
+        //
+        //   1. Immediate no-progress detection rejects a pass with
+        //      unresolved work and no completed, active or changed
+        //      tasks.
+        //
+        //   2. The progress watchdog limits prolonged insufficient
+        //      progress across routing passes.
+        //
+        //   3. The stage deadline bounds total execution time,
+        //      including searches that continue to report activity.
+        //
+        // Keep the batch progress counters and termination conditions
+        // consistent when modifying routeTaskBatch(). In particular,
+        // 'advanced' is currently recorded for reporting but is not
+        // independently tested by the immediate no-progress check.
+        //
+        // Do not introduce a fallback that forwards unresolved
+        // constant tasks to Basic or either movement stage without
+        // revisiting this completion barrier and the assumptions of
+        // all subsequent routing stages.
         while (!constant_work.empty())
         {
             for (RouteTask &task : constant_work)

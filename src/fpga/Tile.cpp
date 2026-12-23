@@ -2640,13 +2640,24 @@ bool neighborsCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bit)
                 continue;
             }
             ElementType driver_type = *driver_type_opt;
-            // Moving packs the real chain before rehoming a deferred target
-            // endpoint, so its still-unplaced output is temporarily external.
+            // Moving can pack the sink chain before rehoming its generated
+            // target endpoint. The driver then has no tile, but its output
+            // still has to reach this particular input through a local link.
+            // Treating it as an unrestricted external input could admit a
+            // sink position with no legal place for its predecessor.
             bool deferred_target_input = !driver->tile.peer
                 && generatedPassthroughKind(driver) == "target";
             if (deferred_target_input) {
-                // Moving packs the real chain before rehoming this endpoint;
-                // reserve the exact free predecessor lane selected by its port.
+                // Check feasibility, not ownership. The neighbor mask tells
+                // us which lanes link to this element, and elements_free
+                // tells us which are vacant. Neither establishes that the
+                // link feeds the requested port. A free lane for another
+                // input cannot satisfy this connection.
+                //
+                // Only the local mask is consumed below. No driver is placed
+                // and no lane is reserved. If another placement takes the
+                // last matching lane, rehoming must not rely on this earlier
+                // check as proof that the lane is still available.
                 uint16_t available = linkedNeighborMask(
                     tile, type, bit, driver_type, false) & tile.elements_free[driver_type];
                 bool has_lane = false;
@@ -3136,10 +3147,55 @@ void invalidateInputJointReservations(rtl::Conn& input)
 
 void connectConns(rtl::Conn& input, rtl::Conn& output, int designator)
 {
-    // Connect the endpoints and invalidate routing reservations for this sink.
+    /*
+     * DESIGNATOR OWNERSHIP AND GLOBAL SOURCE IDENTITY
+     *
+     * A connection's physical routing identity and its logical driver
+     * identity are not necessarily the same.
+     *
+     * For an ordinary connection, the physical net designator can be
+     * propagated to both the input and the output. A global output,
+     * however, represents a shared logical source and must retain its
+     * own designator.
+     *
+     * In particular, global constant sources use:
+     *
+     *     -1  logical constant zero
+     *     -2  logical constant one
+     *
+     * Inserting a target passthrough creates a physical routing endpoint
+     * without replacing the logical constant source. The passthrough
+     * input receives the physical route designator but must continue to
+     * follow the original global driver.
+     *
+     * Example:
+     *
+     *     Global constant one                Passthrough input
+     *     designator = -2  ----------------> designator = P
+     *
+     * Both designators are intentional. They describe different aspects
+     * of the same connection and must not be forced to match.
+     *
+     * The global output may also drive unrelated instances, including
+     * instances examined by later incremental placement operations.
+     * Overwriting its designator with P would change the identity seen
+     * by every consumer following that source.
+     *
+     * Packing uses the logical global source identity to determine
+     * whether an input requires a physical endpoint, even before an
+     * ordinary physical route exists. Losing the constant identity can
+     * cause packing to overlook an occupied input and accept incompatible
+     * control connections sharing the same physical resource.
+     *
+     * This invariant also applies when placement of a generated
+     * passthrough is deferred. Logical connectivity must remain valid
+     * independently of the endpoint's current placement state.
+     *
+     * Do not unconditionally propagate a physical net designator to a
+     * global output. Any change to this rule must also be checked against
+     * input endpoint discovery and incremental packing compatibility.
+     */
     input.port_ref->designator = designator;
-    // Global IDs describe the logical source (including constant polarity),
-    // not the generated physical net serving this one passthrough input.
     if (!output.port_ref->is_global) output.port_ref->designator = designator;
     input.set(&rtl::Conn::fromBase(output));
     invalidateInputJointReservations(input);

@@ -1,155 +1,307 @@
 !!! Respect numbering of chapters and structure of this document
 !!! Never put in these documents any results of tests or their lists/descriptions or results of experiments or unsure things or general talks.
 !!! This is the main requirements file, not history or protocol of changes, be laconic, write worthy things, feel free to correct or reasonably shorten this file or statements here
+!!! Hierarchy: head/chapter/section/paragraph.
 
 # 1. In brief
 
-Routing runs in four stages: Clock, Const, Basic, and Fanouts.
-Clock connects all clock sinks through dedicated resources and protects the completed trees.
-Const connects each constant load from its local root and protects the completed routes.
-Clock and Const must finish before ordinary routing begins.
-Basic routes one trunk per ordinary physical driver.
-If the search at the current placement is exhausted, Basic invokes Moving Trunks.
-Moving Trunks establishes sink-side Landing, traces backward toward a legal source-side Takeoff,
-and recursively routes the connections affected by movement.
-After all trunks are complete, Fanouts connects additional sinks from trunks or completed sibling branches.
-If the placed search fails, Moving destinations traces forward to a legal sink placement and routes its inputs through Moving Trunks.
+Routing consists of four stages: Clock, Const, Basic, and Fanouts.
+Clock builds clock trees, and Const connects constant loads to their roots.
+Basic routes trunks for ordinary physical drivers.
+Fanouts connects the remaining sinks to existing routes.
+When routing at the current placement fails, Basic can invoke Moving Trunks,
+and Fanouts can invoke Moving Destinations.
+Movement may require recursive routing of affected inputs and displaced outputs.
 
 ## 1.1. Routing execution order
 
-    1. **Clock** connects clock sinks through dedicated resources and protects completed clock trees.
-    2. **Const** connects each constant load from its local constant root.
-    3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call switches to **Moving Trunks**
-    3.1. **Moving trunks** establishes Landing and trace backward toward a legal Takeoff, can move both. It recursively finishes the connections affected by movement
-    4. **Fanouts** starts after all trunks complete. It connects additional sinks from source-connected trunks or completed siblings. The active call switches to **Moving destinations** when the placed search exhausts
-    4.1. **Moving destinations** traces forward, finds a legal sink placement, and recursively routes its inputs through Moving Trunks
+1. **Clock** routes clock sinks through dedicated clock resources.
+2. **Const** connects constant loads to their local roots before Basic starts.
+3. **Basic** routes one trunk per ordinary physical driver.
+   If routing at the current placement fails, it can invoke **Moving Trunks**.
+
+   3.1. **Moving Trunks** searches for legal endpoint placements and
+   recursively restores connections affected by movement.
+
+4. **Fanouts** starts after Basic completes and connects remaining sinks
+   to existing source-connected routes.
+   If routing at the current placement fails, it can invoke **Moving Destinations**.
+
+   4.1. **Moving Destinations** searches for a legal sink placement and
+   restores connections affected by movement, invoking Moving Trunks
+   when necessary.
 
 # 2. Routing stages
 
-Clock, Const, Basic and Fanouts execute in that order. Moving Trunks and
-Moving destinations execute inside the connection that requires movement.
-Clock and Const complete their own route classes before ordinary routing
-starts. Basic is called Generic routing in the implementation.
+Basic and Fanouts use the `Generic` and `Fanout` task modes,
+respectively, for routing placed connections. Moving Trunks and
+Moving Destinations are conditional movement fallbacks, not
+additional steps in the execution order defined in §1.1.
 
 ## 2.1. Clock Routing
 
-    Clock routing is a combinatorial tree search and runs first. It routes every
-    declared clock through
-    database-identified dedicated resources and must finish with zero unresolved
-    clock sinks. Completed clock trees are protected leases visible to every later
-    stage. Clock tasks never enter the ordinary trunk, fanout, or movement queues.
+Clock routing collects clock sinks and groups them by physical
+driver output. Unused clock declarations are skipped. Unplaced
+source buffers are placed before routing their output groups.
+
+For each physical driver output, the router builds a shared tree
+through dedicated clock resources identified by the device
+database. Sink paths reuse existing tree resources where possible.
+
+Clock-tree resources are protected by leases until explicitly
+released. Clock tasks are processed independently of ordinary
+trunk, fanout and movement queues. Any clock-routing failure
+prevents subsequent routing stages from starting.
 
 ## 2.2. Const Routing
 
-    Const routing is a combinatorial tile-local search and runs second. It routes
-    every load of VCC, GND, and equivalent
-    database-declared constant sources from the independent constant root in the
-    load's route crossbar. Every sink is a separate physical route root even when
-    the logical signal is shared. Packed Const inputs reserve JOINTs common to all
-    paths from their local roots, including before their leases are installed.
-    Const routing must finish with zero unresolved
-    loads. Its protected routes never enter the ordinary trunk, fanout, or movement
-    queues.
+Const routing connects constant inputs to local sources of
+the required value declared by the device database.
 
-    Logical constant inputs remain attached to the design's global constant
-    connections. A crossbar database may declare continuously driven local nodes in
-    `constant_one_nodes` and `constant_zero_nodes`. `RouteVCC` discovers those
-    logical loads, creates stable logical source/net identities, and prepares any
-    required tile-local passthrough endpoints. It does not search paths or lease
-    nodes.
+Each load is routed independently through its route crossbar.
+Loads sharing a logical constant signal do not require a
+shared routing tree.
+
+Packed constant inputs reserve JOINTs required by every
+local path to the input, even before route leases are
+installed.
+
+Constant routes are protected and processed separately
+from ordinary trunk, fanout and movement queues. All
+constant loads must be resolved before Basic routing begins.
+
+    Each route crossbar may declare local constant sources
+    in `constant_one_nodes` and `constant_zero_nodes`.
+
+    `RouteVCC` identifies inputs connected to the design's
+    global constants. For each required constant value, it
+    creates or reuses a routing source and a protected
+    distributed net.
+
+    `RouteVCC` prepares any required passthrough endpoints
+    and collects the resulting routing destinations.
+
+    `RouteDesign` creates a separate routing task for each
+    destination and performs path search and node leasing.
 
 ### 2.2.1. Physical constant bindings during Moving
 
-        A generated target that drives one mux input over its loaded dedicated lane
-        leaves the mapped fabric output LOCAL available for ordinary outputs.
+        When an instance moves, Moving identifies its
+        existing constant routes using their physical
+        bindings. Distributed constant nets are identified
+        by their constant value, independently of their
+        names.
 
-        Moving must collect the physical distributed-constant binding as an incident
-        route, not reconstruct a generic task from a literal alias. The logical global
-        source belongs to the unplaced top instance; it is not a movable driver.
-        The append-aware net index resolves physical constant nets by
-        `distributed_source` and `distributed_one`, independently of their names.
-        This same incident collection drives old-lease invalidation and immediate
-        constant rerouting after relocation. Unbound constant loads remain owned by
-        Const-stage preparation, not the generic input-task collector.
+        The logical global constant source is not moved.
+
+        Although constant routes are protected against
+        preemption, moving their destinations invalidates
+        the affected routes and releases their old leases.
+
+        Moving immediately reroutes each displaced constant
+        load using local routing search without preemption.
+        Failure to restore a required constant route causes
+        the relocation operation to fail.
+
+        Constant inputs without physical route bindings
+        are prepared by the Const stage. Moving does not
+        create ordinary routing tasks for them.
 
 ### 2.2.2. Passthrough designators and packing
 
-        Inserting a target passthrough must preserve the global source's designator
-        (`-1` for zero, `-2` for one). The new passthrough input uses the generated
-        physical net's positive designator while still following the logical global
-        connection. Rewriting the global designator changes every unrelated constant
-        consumer: later incremental placement no longer recognizes their required
-        input endpoints and can admit conflicting controls on one physical local.
-        `fpga.passthrough_global_control` reproduces this corruption through production
-        endpoint insertion, for both polarities and both placed and deferred helpers.
-        It checks that a later chunk rejects constant/signal sharing in previews and
-        committed packing, without importing device node names into the fixture.
+        A global constant source retains its logical
+        designator: -1 for zero and -2 for one.
 
-### 2.2.3. Dedicated Const stage and local search (test family 10)
+        When a target passthrough is inserted, its input
+        receives the physical routing net's designator
+        while continuing to follow the original logical
+        constant source.
 
-        `RouteDesign` routes every prepared load during the dedicated Const stage. A
-        constant task is neither a Generic trunk nor a Fanout: every target crossbar
-        provides an independent physical root. The stage uses the numeric local graph,
-        commits each root-to-sink path, and must reach zero before Basic begins. A
-        blocked constant is a fatal Const-stage routing failure; it is not deferred to
-        either movement stage. The failure path writes a visualization centered on the
-        blocked sink and highlights the failed logical route.
+        The passthrough output is connected to the
+        original target using a separate generated
+        void net.
 
-#### 2.2.3.1. Short Const paths and numeric masks
+        These connections are established before
+        placement, including when passthrough placement
+        is deferred.
 
-            Const tries paths of one, two and three arcs from the declared roots before the
-            full local search, preserving scarce terminal JOINTs when a short route exists.
-            The local path search uses only the numeric `local_local`, `local_joint`,
-            `joint_joint`, and `joint_local` masks. Runtime routing does not inspect node
+        Packing reserves the required physical input
+        for a constant connection even when its physical
+        route has not yet been established.
+
+        Preserving the shared global source's designator
+        allows packing to recognize other constant inputs
+        and reject incompatible input sharing.
+
+        A generated target passthrough that drives a single
+        mux input through a dedicated local lane does not
+        use its mapped fabric output.
+
+        Another packed element may use the corresponding
+        output LOCAL without conflicting with the passthrough.
+
+### 2.2.3. Dedicated Const stage and local search
+
+        `RouteDesign` processes all prepared constant loads
+        in a dedicated Const routing stage before Basic.
+
+        Each constant load is routed independently from a
+        physical constant root available at its destination
+        crossbar. Constant routes are neither Generic trunks
+        nor Fanouts.
+
+        The router searches the local routing graph and
+        commits successful root-to-sink paths.
+
+        Const routing operates in passes. Completed tasks
+        are removed from the work queue, while unresolved
+        tasks may be retried in subsequent passes.
+
+        The stage must complete all constant routes before
+        Basic can start. Unresolved constant routes are not
+        deferred to either movement stage.
+
+        Failure to make progress, expiration of the progress
+        watchdog or a stage timeout terminates routing.
+
+        Failure diagnostics may include visualizations of
+        the affected routing resources and logical route,
+        depending on the available failure and endpoint
+        information.
+
+#### 2.2.3.1. Local path search and numeric masks
+
+            Const uses a multi-source breadth-first search
+            of the local routing graph.
+
+            All mapped physical LOCAL roots participate in
+            the initial search layer. The search proceeds
+            in increasing path length until the destination
+            is reached, the reachable graph is exhausted
+            or a search limit is encountered.
+
+            Const traversal uses the numeric adjacency
+            masks `local_local`, `local_joint`,
+            `joint_local` and `joint_joint`.
+
+            Resource connectivity is determined by these
+            masks. A separate net-aware availability check
+            determines whether a resource may be used.
+
+            The search does not depend on routing resource
             names or architecture-specific text.
+
+            A successful path is reconstructed from the
+            recorded parent links.
+
+            Candidate destination pins are considered in
+            order. The first successful path is accepted
+            without comparing its length against paths
+            to other candidates.
+
+            Breadth-first traversal favors short paths
+            within each search but does not explicitly
+            minimize JOINT consumption or preserve scarce
+            routing resources.
 
 ### 2.2.4. Multi-column endpoints and root continuity
 
-        When a generated constant endpoint feeds a packed multi-column element chain,
-        placement reserves the predecessor lane selected by the target port. Rehoming
-        accepts a shared output-local identity only when the loaded element graph proves
-        transitive strict-chain connectivity between its owners.
+        Moving may pack a multi-column chain before placing its
+        generated constant endpoint. A candidate sink position
+        must have a free predecessor lane linked to the sink
+        and compatible with its input port. This check does
+        not reserve the lane.
 
-        The physical net's local root is a mandatory continuously driven resource.
-        Scoped Landing preemption may replace a private Const branch under item 9.1.
-        A final audit uses the
-        original prepared task identities, not only surviving route bindings, so a
-        removed branch cannot silently disappear after later routing stages.
+        During rehoming, owners may share an output-local
+        identity only if the loaded element graph connects
+        them through one or more strict-chain links.
+
+        Scoped Landing preemption (item 9.1) may replace a
+        private Const branch only if another local path connects
+        the same LOCAL root to the same Tile input pin. The root
+        must still belong to the constant mask for the net's
+        polarity and must not be used by the requester. The
+        replacement must avoid requester nodes, reserved packed
+        input JOINTs and leases unavailable to the branch.
+
+        At the end of routing, every originally prepared Const
+        task must have a complete bound route. A missing or
+        incomplete route fails routing, even if its binding was
+        removed during a later stage. This audit checks task
+        completion, not physical root identity.
 
 ### 2.2.5. Physical branches and final accounting
 
-        One logical distributed source may produce several disconnected physical
-        roots. The design-state database writes each connected root as a separate route
-        tree while preserving the common logical net and source identity. This keeps
-        route trees structurally connected and lets an architecture-specific exporter
-        map the generic constant source metadata to its physical static-net source.
+        One logical distributed source may drive several disconnected
+        physical roots. The design-state writer groups bindings by the
+        resolved source instance and port and, for a distributed source,
+        by a physical root key. It builds a separate route tree for each
+        group rather than splitting a graph into connected components.
+
+        Each distributed binding must identify its root first. The writer
+        uses the first node of the first wire with annotated nodes and
+        the corresponding Tile coordinate. A destination jump uses the
+        destination Tile. The writer rejects a distributed binding without
+        a usable root key.
+
+        Each branch retains the logical net name and index, route name,
+        owner, endpoints and wires. The tree’s net field may instead hold a
+        route name, so use the branch fields to identify the logical net.
+        An architecture-specific exporter can map the common logical
+        source to its physical static-net sources.
+
+        Finalization requires exactly one node with no incoming edges
+        and a connected graph when edge directions are ignored. It does
+        not compare that node with the grouping key, check for cycles
+        or verify that directed paths from the root reach every node.
 
 
 ## 2.3. Basic Routing
 
-    Basic routing is direction-driven with immediate combinatorial direction change attempts. It
-    performs an initial, brief allocation of routing resources for
-    every net. For a multi-fanout net, it must select and route only one initial
-    trunk to completion; the not-yet-attempted sink branches are deferred to Fanout
-    routing. An exhausted trunk trace calls Moving Trunks before Basic
-    dispatches another connection.
+    Basic routes one initial connection (the trunk) for each ordinary
+    source port. For a source with several sinks, the router selects
+    the sink with the shortest Manhattan distance from the source Tile.
+    A tie keeps the current selection. The remaining connections wait
+    for Fanout routing. Constants use a separate queue.
 
-### 2.3.1. Deadend masks and Moving transit
+    Basic dispatches placed connections in `Generic` mode. The trace
+    follows the routing direction and can try an immediate direction
+    change. If the trunk remains incomplete, the router can invoke
+    Moving Trunks when the task is eligible and routing has not been
+    cancelled. An incomplete route alone does not establish that the
+    trace exhausted its choices.
 
-        Every forward routing search reads `CBState::src_deadend`; every reverse
-        search reads `CBState::dst_deadend`. Direction changes use the same directional
-        checks as the traces. Only `TraceRouteForward` and `TraceRouteBackward` write
-        their respective masks, after the next Tile's entire directional exit mask
-        is occupied or deadend. A failed individual choice, cancellation, or budget
-        limit cannot substitute for that condition. A direct destination anchor is
-        exempt because it does not require another jump. Both masks survive unrouting.
+    Fanout routing starts only after the required Basic work is complete.
 
-#### 2.3.1.1. Allow free transit through unsuitable placement Tiles
+### 2.3.1. Directional deadend masks
 
-            Moving may traverse a free hop whose Tile cannot host the cell, without a
-            placement probe there. An occupied or marked hop is considered only when its
-            next Tile permits the endpoint placement; occupancy still requires valid
-            ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
+A directional deadend mark records exhausted transit, not a ban on using
+a JUMP to finish a connection. Forward search marks a SRC on the departure
+Tile; backward search marks a DST on the arrival Tile. Restoring Crossbar
+leases preserves learned marks. Occupancy alone cannot establish a deadend:
+a lease may be released or preempted.
+
+- **Forward.** At least one JUMP target must be reported. Every target must
+  have a Tile and a Crossbar type, and none may have a dedicated
+  LOCAL-to-LOCAL link. At each target, every node in `valid_src_nodes`
+  must already have a SRC deadend mark. The LOCAL check covers the entire
+  Crossbar type, not just links reachable from this arrival.
+- **Backward.** Search skips predecessors without a Tile or Crossbar type
+  and requires at least one usable predecessor. On each usable predecessor,
+  every node in `valid_dst_nodes | incoming_dst_nodes` must already have
+  a DST deadend mark. The backward walk learns a mark only when no anchors
+  remain and the search has not been stopped.
+
+An empty eligible mask satisfies the mask check, but it does not replace
+the requirement for a target or usable predecessor.
+
+#### 2.3.1.1. Reaching a fixed endpoint through a marked JUMP
+
+A deadend mark rules out further transit, but the JUMP itself may still
+finish the connection. Forward search checks whether the JUMP reaches
+the fixed destination or one of its mapped terminal Tiles. Backward
+search can retain a marked DST when it reaches an existing anchor or
+comes close enough to the fixed driver.
 
 ### 2.3.2. Short-route Landing
 
@@ -218,31 +370,46 @@ starts. Basic is called Generic routing in the implementation.
 
 ### 2.4.2. Trace from the fixed endpoint
 
-        For a sink move, start at the placed driver or its retained route and
-        trace forward toward the original sink. For a driver move, hold the
-        sink and trace backward from its input toward the original driver.
-        A candidate must be reached through the fabric. A nearby packing slot
-        alone is insufficient.
+For a sink move, start at the placed driver or its retained route and
+trace forward toward the original sink. For a driver move, hold the
+sink and trace backward from its input toward the original driver.
+A candidate must be reached through the fabric. A nearby packing slot
+alone is insufficient.
+
+A free JUMP can carry the trace through a Tile that cannot host the
+cell. A marked JUMP can still reach an anchor where placing the sink
+would finish the connection.
 
 #### 2.4.2.1. Try placements inside the trace
 
-            At a reached Crossbar, fastSearch() uses localSearch() to check the
-            local path and invoke the packing callback. The callback retraces
-            the route with the proposed position fixed and reconnects the
-            affected inputs and outputs. A refusal consumes the current choice.
-            The trace advances to a different node. Success ends the search.
+Inspecting an arrival does not authorize placement. `canPlaceIn()`
+checks the placement predicate. By default, `canProbeSink()` skips
+ineligible Tiles. When `inspect_ineligible_arrivals` is enabled, the
+sink callback may inspect such an arrival without accepting the Tile
+as a placement site. The preferred-site search temporarily disables
+this inspection.
 
-            First hold neighboring cells fixed. If an incident connection
-            needs a neighbor to move, restore the original state and trace
-            once more with recursive moves enabled. Each fastSearch() and
-            localSearch() root renews the connection timer and starts its
-            own search timer. Each slot submitted for fixed
-            retracing counts toward the placement limit, even on the same Tile.
+At a reached Crossbar, fastSearch() uses localSearch() to check the
+local path and invoke the packing callback. The callback retraces
+the route with the proposed position fixed and reconnects the
+affected inputs and outputs. A refusal consumes the current choice.
+The trace advances to a different node. Success ends the search.
+
+First hold neighboring cells fixed. If an incident connection
+needs a neighbor to move, restore the original state and trace
+once more with recursive moves enabled. Each fastSearch() and
+localSearch() root renews the connection timer and starts its
+own search timer. Each slot submitted for fixed
+retracing counts toward the placement limit, even on the same Tile.
 
 #### 2.4.2.2. Follow incoming JUMPs
 
-            Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
-            the same direction. Use existing numeric mappings, not wire-name lookups.
+A DST deadend mark limits backward transit. Besides checking for an
+existing source or anchor, the backward trace can consider a marked
+arrival if placing the driver there could finish the connection.
+
+Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
+the same direction. Use existing numeric mappings, not wire-name lookups.
 
 #### 2.4.2.3. Prefer free input Landing
 
@@ -290,13 +457,17 @@ starts. Basic is called Generic routing in the implementation.
 
 #### 2.4.2.6. Check Takeoff and preemption
 
-            Test free Takeoff first at each reached driver candidate. An occupied
-            first jump requires an exact route to the selected Landing.
-            A completed output at an unchanged placement keeps its existing Takeoff.
-            A new placement must show that each connected output can reach the fabric.
-            Preemption validates eligible transit owners and any same-Tile Const
-            bypass before releasing nodes. Prove each displaced binding before the
-            selected trunk takes ownership.
+Occupancy is independent of deadend marks. Even if the next Tile can
+host the endpoint, an occupied hop still requires valid ownership
+reuse or preemption.
+
+Test free Takeoff first at each reached driver candidate. An occupied
+first jump requires an exact route to the selected Landing.
+A completed output at an unchanged placement keeps its existing Takeoff.
+A new placement must show that each connected output can reach the fabric.
+Preemption validates eligible transit owners and any same-Tile Const
+bypass before releasing nodes. Prove each displaced binding before the
+selected trunk takes ownership.
 
 #### 2.4.2.7. Resume the active backward frame
 

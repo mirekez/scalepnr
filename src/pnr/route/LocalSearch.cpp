@@ -29,6 +29,51 @@ std::vector<LocalEndpointNode> localSearch(
         (root_type != CB_NODE_LOCAL && root_type != CB_NODE_JOINT && root_type != CB_NODE_DST))
         return {};
 
+    // This is a multi-source, unweighted breadth-first search
+    // of the local routing graph.
+    //
+    // All mapped starting resources belong to the initial
+    // search layer. Each subsequent layer represents one
+    // additional routing arc. Short paths are therefore
+    // considered naturally, without a separate short-path
+    // search or a fixed maximum preferred path length.
+    //
+    // The first discovery of a resource determines its
+    // parent. Alternative paths to an already encountered
+    // resource are not retained or compared.
+    //
+    // IMPORTANT: The visited-resource representation assumes
+    // that resource availability is a stable, node-based
+    // property for the duration of this search.
+    //
+    // In particular, a successor is marked as seen before
+    // its availability is tested. A resource rejected through
+    // one predecessor will not be reconsidered through a
+    // different predecessor.
+    //
+    // Do not introduce predecessor-dependent permissions,
+    // path-dependent resource availability or accumulated
+    // routing costs without revisiting the search state,
+    // visited-resource representation and parent selection.
+    //
+    // Breadth-first traversal minimizes the number of arcs
+    // for a reachable destination within this search, subject
+    // to the applicable execution limits. It does not compare
+    // paths returned by separate search invocations.
+    //
+    // LOCAL successors are enumerated before JOINT successors
+    // for each parent. This ordering is not a resource
+    // scarcity policy and does not guarantee preservation
+    // of JOINTs needed by other routing tasks.
+    //
+    // If resource scarcity or congestion becomes part of
+    // the routing objective, the search must support the
+    // corresponding cost comparison and reconsideration of
+    // previously discovered resources.
+    //
+    // Graph connectivity is supplied by numeric adjacency
+    // masks. Keep architecture-specific resource names and
+    // textual classification out of the traversal algorithm.
     RouteSearchBudget budget{"localSearch"};
     RouteSearchBudget::enterSearch(&budget);
     const auto &cb = *tile.cb_type;
