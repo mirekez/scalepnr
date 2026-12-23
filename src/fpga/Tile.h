@@ -182,7 +182,10 @@ bool constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, i
 // inside a packed chain; the caller owns atomic route unlease and retargeting.
 bool preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_port,
                                       rtl::Inst*& to, std::string& to_port,
-                                      rtl::Net*& net, bool allow_new_source_passthrough = true);
+                                      rtl::Net*& net, bool allow_new_source_passthrough = true,
+                                      bool keep_source_output = false);
+// Prepare the packed endpoints while retaining an explicitly selected fabric output.
+// Called by RouteDesign::prepareRouteTaskEndpoints(), local routing and FPGA regressions.
 
 // Repack an existing generated endpoint beside its newly placed connected cell.
 bool rehomeGeneratedPassthrough(rtl::Inst& inst, std::string* fail_reason = nullptr);

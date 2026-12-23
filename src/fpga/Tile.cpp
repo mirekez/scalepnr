@@ -3771,8 +3771,9 @@ NodeMask fpga::packedInputJointReservations(Tile& route_tile, rtl::Inst* except_
 }
 
 bool fpga::preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_port,
-                                            rtl::Inst*& to, std::string& to_port,
-                                            rtl::Net*& net, bool allow_new_source_passthrough)
+                                           rtl::Inst*& to, std::string& to_port,
+                                           rtl::Net*& net, bool allow_new_source_passthrough,
+                                           bool keep_source_output)
 {
     bool changed = false;
     bool trace = std::getenv("SCALEPNR_PASSTHROUGH_TRACE") != nullptr;
@@ -3786,9 +3787,11 @@ bool fpga::preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_
         PNR_LOG1("FPGA", "passthrough source start: from='{}'/'{}'",
             from ? from->makeName() : std::string{}, from_port);
     }
-    if (ensureSourcePassthrough(from, from_port, net, allow_new_source_passthrough)) {
+    if (!keep_source_output && ensureSourcePassthrough(from, from_port, net, allow_new_source_passthrough))
+    {
         changed = true;
     }
+
     if (trace) {
         PNR_LOG1("FPGA", "passthrough source done: changed={}, from='{}'/'{}'",
             changed, from ? from->makeName() : std::string{}, from_port);
@@ -3804,8 +3807,10 @@ bool fpga::preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_
             from ? from->makeName() : std::string{}, from_port,
             to ? to->makeName() : std::string{}, to_port);
     }
-  return changed;
+    return changed;
 }
+// Prepare packed endpoints while retaining a previously selected fabric source.
+// Called by RouteDesign::prepareRouteTaskEndpoints(), RouteVCC and passthrough_test.cpp.
 
 bool fpga::rehomeGeneratedPassthrough(rtl::Inst& inst, std::string* fail_reason)
 {

@@ -4691,9 +4691,13 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
     rtl::Net *original_net = task.net;
     std::string original_from_port = task.from_port;
     std::string original_to_port = task.to_port;
+    const auto selected = source_endpoint_retargets.find(sourceRouteKey(task.from, task.from_port));
+    const bool keep_source_output = selected != source_endpoint_retargets.end() &&
+        selected->second.first == task.from && selected->second.second == task.from_port &&
+        rtl::routeSourceEndpoint(task.from, task.from_port).first == task.from;
     bool changed = fpga::preparePassthroughRouteEndpoints(
         task.from, task.from_port, task.to, task.to_port, task.net,
-        allow_new_source_passthrough);
+        allow_new_source_passthrough, keep_source_output);
     bool source_changed =
         original_from != task.from || original_from_port != task.from_port;
     if (source_changed && original_from && original_net && task.from)
@@ -8672,8 +8676,21 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     if (binding.from && route && routeIsComplete(*route))
                     {
                         indexSourceRoute(&net, binding.from, binding.from_port);
-                        source_route_marks.insert(
-                            sourceRouteKey(binding.from, binding.from_port));
+                        const auto key = sourceRouteKey(binding.from, binding.from_port);
+                        source_route_marks.insert(key);
+                        if (!net.distributed_source && binding.from->cell_ref.peer &&
+                            binding.from->cell_ref->type.starts_with("LUT"))
+                        {
+                            const auto *pin = findInstPort(binding.from, binding.from_port);
+                            if (!pin || std::ranges::contains(net.designators, pin->designator) ||
+                                rtl::routeSourceEndpoint(binding.from, binding.from_port).first != binding.from)
+                                continue;
+                            // A direct fabric binding can leave the generated
+                            // passthrough attached to the LUT's local net.
+                            auto *local_net = findNetByDesignator(*binding.from, pin->designator);
+                            if (local_net && local_net->designatorIsVoid(pin->designator))
+                                source_endpoint_retargets.try_emplace(key, binding.from, binding.from_port);
+                        }
                     }
 
                 }

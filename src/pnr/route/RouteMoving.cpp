@@ -178,7 +178,7 @@ enum class MoveElementClass
 };
 
 // Classify a placed cell for the dedicated LUT, MUX and register packing chain.
-// Called by strictClusterDrivers(), strictClusterSinks() and strictMoveCluster().
+// Called by strictClusterDrivers(), strictClusterSinks(), strictMoveCluster() and selectOriginalTrunkOutput().
 static MoveElementClass moveElementClass(rtl::Inst *inst)
 {
     if (!inst || !inst->cell_ref.peer)
@@ -12341,6 +12341,60 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and RouteDesign::routeWithDriverMoving().
 // Each queue entry has independent endpoint placement, stage and route storage.
 
+static bool selectOriginalTrunkOutput(RouteDesign &router, RouteDesign::RouteTask &task)
+{
+    if (!task.net || !task.from)
+        return false;
+    auto [upstream, port] = rtl::routeSourceEndpoint(task.from, task.from_port);
+    auto *original = const_cast<rtl::Inst *>(upstream);
+    if (!original || original == task.from || !original->tile.peer ||
+        moveElementClass(original) != MoveElementClass::lut ||
+        routeTileCandidates(*original, port, true).empty())
+        return false;
+
+    router.indexSourceRoute(task.net, task.from, task.from_port);
+    const auto key = sourceRouteKey(task.from, task.from_port);
+    const auto &nets = router.source_route_nets.at(key);
+    const auto request = task.net->findRouteBinding(
+        task.from, task.to, task.from_port, task.to_port, task.net_name);
+    bool release_prefix = false;
+    for (auto *net : nets)
+        for (auto &binding : net->routes)
+        {
+            const auto *path = fpga::routeBindingStorage(binding);
+            if (!path || path->empty() ||
+                !samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port))
+                continue;
+            if (net != task.net || request.count != 1 ||
+                &binding != &net->routes[request.index] || routeIsComplete(*path))
+                return false;
+            release_prefix = true;
+        }
+
+    if (release_prefix)
+    {
+        MovingRollback::changing(task.net);
+        fpga::unrouteNetRoute(*task.net, request.index);
+    }
+
+    MovingRollback::changingSourceRetarget(router, key);
+    router.source_endpoint_retargets.insert_or_assign(key, std::pair{original, port});
+    for (auto *net : nets)
+    {
+        MovingRollback::changing(net);
+        fpga::retargetNetRouteSourceBindings(*net, task.from, task.from_port, original, port);
+    }
+
+    task.from = original;
+    task.from_port = std::move(port);
+    task.endpoints_prepared = false;
+    task.fanout = false;
+    task.search.clear();
+    return true;
+}
+// Select the original LUT output while only the request's unfinished prefix can use the old output.
+// Called by RouteDesign::routeWithDriverMoving() after the generated output's attempts fail.
+
 bool RouteDesign::routeWithDriverMoving(
     RouteTask &task, std::vector<RouteTask> *moved_tasks, std::string *fail_reason,
     size_t *released_prefixes, bool *source_moved, bool *candidate_retryable,
@@ -12715,6 +12769,38 @@ bool RouteDesign::routeWithDriverMoving(
         original.restore();
         *source_moved = false;
         input_failure.published_move = false;
+        if (moving_trunks_stage && !fixed_endpoints && !routeStageSearchCancelled())
+        {
+            RouteTask direct = task;
+            if (selectOriginalTrunkOutput(*this, direct))
+            {
+                logRouteTaskDecision("source.placement.original_output", direct);
+                std::string direct_failure;
+                bool connected = reconnectPlacedConnection(direct, MovingForwardProbe::protected_endpoint);
+                if (!connected && allow_sink_move && !routeStageSearchCancelled())
+                {
+                    const bool protect = moving_input_cells.insert(direct.from).second;
+                    const on_return release([&]
+                    {
+                        if (protect)
+                            moving_input_cells.erase(direct.from);
+                    });
+                    connected = moveSinkAndReconnect(direct, moved_tasks, &direct, &direct_failure,
+                        false, nullptr, nullptr, nullptr, sink_origin);
+                }
+                if (connected)
+                {
+                    std::swap(task, direct);
+                    if (repair.finish(true))
+                        return true;
+                    std::swap(task, direct);
+                }
+
+                original.restore();
+                if (!direct_failure.empty())
+                    logRouteTaskDecision("source.placement.original_output_reject", direct, direct_failure);
+            }
+        }
         // Keep the placement stop condition alongside the more specific
         // incident connection failure that we return to the caller.
         std::string search_detail;

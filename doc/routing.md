@@ -3177,6 +3177,14 @@ for future searches.
         already tried in that pass. A successful move must finish all affected
         connections before returning.
 
+### 14.5.2. Try the LUT output after a generated source fails
+
+        When Moving Trunks exhausts its placement attempts, try the original
+        LUT output if the generated source has no other routed branches. Check
+        the placed sink first and use the same sink-moving search if needed.
+        A successful connection selects the LUT output for later fanouts of
+        the signal. An existing route keeps its own fabric source and leases.
+
 ## 14.6. Nested driver inputs and held sources
 
     At the root of Moving Trunks, a sink can also drive an input of the
