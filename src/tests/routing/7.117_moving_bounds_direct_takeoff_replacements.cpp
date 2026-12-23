@@ -28,7 +28,14 @@ void case7117()
     mesh.ground(original, owner_sink, anchor_node);
     addReplacementWork(mesh, driver, 70, {10, 8});
     for (int lane = 0; lane < 8; ++lane)
+    {
         mesh.jump(retained, {11, 5}, anchor_node, 80 + lane, lane);
+        // The reverse isolation check must run out of work before it can prove
+        // that this sink has no connection to either retained origin.
+        mesh.arc(owner_sink, CB_NODE_DST, 100 + lane, CB_NODE_LOCAL, input_local);
+        for (int x = 8; x < owner_sink.x; ++x)
+            mesh.jump({x, 8}, owner_sink, 80 + lane, 100 + lane, lane);
+    }
     mesh.finalize();
     mesh.store(owner, original);
 
@@ -49,6 +56,6 @@ void case7117()
 }
 // Check that one direct occupied JUMP leaves work for a second, replaceable owner.
 // Called by runRoutingEngineRegression() for 7.117_moving_bounds_direct_takeoff_replacements.
-// Each lane has an independent physical JUMP into the disconnected replacement corridor.
+// Each lane needs separate JUMPs from the retained origin and from the disconnected sink predecessors.
 
 } // namespace routing_engines
