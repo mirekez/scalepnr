@@ -1,14 +1,22 @@
 ## 3.2. Forward tracing (test family 2) - to fixed anchor or moving sink
 
-    Forward tracing is universal engine used in all routing algorithms to execute a routing search from some source anchor to some destination anchor.
+Forward tracing starts at a source or retained branch and searches toward
+a fixed destination or a proposed sink placement.
 
 ### 3.2.1. Exit order and sink validation
 
-        Earlier JUMPs iterate the reachable SRCs in external numeric order.
-        Validate the collected sink entries in their
-        existing order. A placed Moving trace can still try a direct JUMP
-        from the reached DST into the mapped sink after a failed reverse probe.
-        The search then returns to the parent frame's next exit if it has work left.
+`TraceRouteForward::fastSearch()` calls `fastForwardSearch()` once per
+Crossbar. The engine tests an exact root join when required, followed by
+direct SRCs in angle order, eligible LOCAL terminals and finally paths
+through intermediate LOCALs and JOINTs. A trace restricted to a mapped
+arrival ends after the direct phase.
+
+`localSearch()` calls the departure callback while its path is live.
+The physical JUMP overload of `fastForwardSearch()` then calls the trace
+for one resolved target at a time. Each target can enter another recursive
+search, try sink placement or reject the route. On refusal the parent
+continues from the next choice with its original heading and STEP.
+A successful callback ends the traversal immediately.
 
 ### 3.2.2. Fixed Landing and nearby Takeoff
 

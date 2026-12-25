@@ -26,21 +26,9 @@ struct TakeoffLandingBudget
 };
 
 // Trace one source-connected anchor toward a movable destination.
-// Moving callers try anchors per connection; Basic and Fanouts use the
-// forward candidate selector below.
+// Moving, Basic and Fanouts use the same blocking forward search.
 struct TraceRouteForward
 {
-    // Select angle-ranked candidates for the shared Basic/Fanouts trace.
-    // No in-tree callers.
-    // The angle-ranked cursor yields one candidate SRC at a time.
-    //
-    // The caller owns leasing, deadend marking, and unresolved diagnostics.
-    static void candidates(fpga::CBType &type, fpga::CBNodeNameType from_type,
-                           int from_node, fpga::Coord angle,
-                           const NodeMask &allowed,
-                           std::vector<uint16_t> &active,
-                           std::vector<uint16_t> &unresolved);
-
     // Each descent leases exact bits in the live tile and restores only those
     // bits as its recursive call unwinds. Committed SRC deadends remain set.
     struct LeaseScope

@@ -472,8 +472,9 @@ selected trunk takes ownership.
 #### 2.4.2.7. Resume the active backward frame
 
             A failed child resumes its parent's next incoming source or local transit
-            choice. Each frame retains its direction, source and node cursors; returning
-            to a parent must not repeat its earlier placement probes. Keep all blocked
+            choice. The blocking search retains its heading and untried choices
+            on the stack. A rejected child resumes the current search without
+            repeating earlier placement probes. Keep all blocked
             arrivals encountered during free tracing, because a protected first owner
             must not hide another eligible transit edge.
 

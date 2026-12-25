@@ -1,13 +1,11 @@
 # Angle priority
 
-The requested direction determines priority before numeric node identity.
+Order reachable exits by direction before considering their numeric identities.
 Shorter JUMPs precede longer ones with the same angle.
-Every exit must be reachable from the typed entry.
 
-## Cursor contract
+## Blocking callbacks
 
-Each call consumes one SRC from the available connectivity mask.
-Opposite directions remain available after the preferred choices.
+One search offers each reachable SRC in turn, including opposite directions.
 A remapped destination preserves the SRC's encoded angle.
 The Example 1 case checks a 24-Tile eastward JUMP against the overshoot
 limit and verifies the shorter alternative. Angle buckets cover -7 to +7.
@@ -15,15 +13,16 @@ An encoded displacement of -8 uses numeric fallback.
 
 ## Ordering coverage
 
-Dense masks must yield the complete filtered order exactly once.
-DST, LOCAL and JOINT masks exclude occupied and deadend SRCs.
-A live mask change can remove an untried choice.
+Dense DST, LOCAL and JOINT masks must skip busy and deadend SRCs.
+Recheck the available mask after rejection and offer each eligible SRC once.
 Try direct exits first, then remaining exits in angle order.
 Skip each rejected SRC, DST or terminal JOINT until the next scan.
 A new scan can use a different path through a JOINT or LOCAL.
 An occupied JOINT, a leased LOCAL and a reverse-only arc block transit.
-Test all incoming lanes for a single offset and order multiple offsets
-by angle and then distance.
+Keep every lane at one offset. Rank different offsets by angle, then distance.
+Reject the first incoming SRC after a nested search with a different heading.
+The parent must resume its original heading and finish direct paths first.
+Acceptance and cancellation must both prevent further callbacks.
 
 ## History
 

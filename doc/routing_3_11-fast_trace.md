@@ -1,8 +1,13 @@
 ## 3.11. Angle-guided fast tracing
 
-    Fast trace is a function which builds a route for a net based on angle-aimed JUMPs in both forward and backward directions by a need.
-    Angle-aimed JUMPs (through 1-2 JOINTs) are in priority while all possibilities are considered including localSearch when there is no other step available.
-    When fast tracing switches to a local search to exit a crossbar it should bypass angle direction information for next fast trace calling by a local search.
+The forward and backward engines own JUMP order. Each calls `localSearch()`
+to cross a Tile and receives reached nodes synchronously. The next Tile
+search runs inside the callback, while the previous heading, live path
+and leases are still on the stack. On rejection, the engine continues
+with its remaining choices. No tracer advances a JUMP cursor.
+
+See [backward tracing](routing_3_01-backward_trace.md) and
+[forward tracing](routing_3_02-forward_trace.md) for the call sequences.
 
 ### 3.10.1. Target direction
 

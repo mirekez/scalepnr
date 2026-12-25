@@ -307,13 +307,12 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
             "node-specific priority retained another local node's source");
     cb.ensureDerivedMasks();
     const auto exits = cb.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
-    pnr::FastSearchCursor cursor;
-    require(pnr::fastSearch(cb, {-20, 0}, cursor, exits) == west_short,
-            "next-hop selector lost the first angle-ranked source");
-    require(pnr::fastSearch(cb, {-20, 0}, cursor, exits) == west_long,
-            "next-hop selector lost the second angle-ranked source");
-    require(pnr::fastSearch(cb, {-20, 0}, cursor, exits) < 0,
-            "next-hop selector repeated a source after exhaustion");
+    std::vector<int> seen;
+    const auto record = [&](int src) { seen.push_back(src); return false; };
+    const auto running = [] { return false; };
+    require(!pnr::fastForwardSearch(cb, {-20, 0}, exits, record, running) &&
+            seen == std::vector<int>{west_short, west_long},
+            "blocking search lost or repeated an angle-ranked source");
 
     // A remapped physical jump leaves the encoded SRC order intact. The
     // selected numeric ID still indexes its original loaded anchor entry.
@@ -329,21 +328,15 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
 
     remapped.ensureDerivedMasks();
     const auto remapped_exits = remapped.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
-    pnr::FastSearchCursor remapped_cursor;
-    const int first = pnr::fastSearch(
-        remapped, {0, -8}, remapped_cursor, remapped_exits);
-    require(first == encoded_north,
-            "resolved displacement overrode the SRC's encoded offset");
-    require(remapped.dst_by_src.get(first).front().delta == north_anchor,
+    seen.clear();
+    require(!pnr::fastForwardSearch(remapped, {0, -8}, remapped_exits, record, running) &&
+            seen == std::vector<int>{encoded_north, encoded_west, unranked},
+            "remapped SRCs lost encoded priority or repeated an exhausted exit");
+    require(remapped.dst_by_src.get(seen.front()).front().delta == north_anchor,
             "angle selection changed the SRC used to resolve its anchor");
-    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor, remapped_exits) == encoded_west,
-            "encoded fallback lost a reachable remapped SRC");
-    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor, remapped_exits) == unranked,
-            "unranked encoded offset was lost after angle buckets exhausted");
-    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor, remapped_exits) < 0,
-            "remapped cursor repeated an exhausted SRC");
-
 }
+// Verify angle order for reachable and remapped physical departures.
+// Called by main().
 
 // Former iterate-only mask test.
 #if 0
@@ -428,40 +421,38 @@ void testTypedAvailabilityMasks()
     {
         require(cb.sourceMask(type, entry) == connected,
                 "typed source mask changed direct connectivity");
-        pnr::FastSearchCursor cursor;
-        NodeMask occupied, deadends;
-        auto available = [&]()
+        auto available = connected;
+        std::vector<int> seen;
+        const auto run = [&]
         {
-            return cb.sourceMask(type, entry) & ~(occupied | deadends);
+            seen.clear();
+            return pnr::fastForwardSearch(cb, {10, 0}, available, [&](int src)
+            {
+                seen.push_back(src);
+                if (src == east)
+                    available.clearBit(north);
+                return false;
+            }, [] { return false; });
         };
-
-        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == east,
-                "available exact-angle exit was not first");
-        deadends.setBit(north);
-        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == west,
+        // Simulate a live dead end appearing during the first refused callback.
+        // Called by the typed source mask test.
+        require(!run() && seen == std::vector<int>{east, west},
                 "live deadend did not yield to the opposite-angle exit");
-        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) < 0,
-                "mask cursor repeated a SRC or selected an unrelated one");
         for (bool block_by_deadend : {false, true})
         {
-            cursor = {};
-            occupied = block_by_deadend ? NodeMask{} : bit(east);
-            deadends = block_by_deadend ? bit(east) : NodeMask{};
-            require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == north,
+            const auto occupied = block_by_deadend ? NodeMask{} : bit(east);
+            const auto deadends = block_by_deadend ? bit(east) : NodeMask{};
+            available = cb.sourceMask(type, entry) & ~(occupied | deadends);
+            require(!run() && seen == std::vector<int>{north, west},
                     "blocked preferred angle hid a free alternative");
-            require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == west,
-                    "angle priority excluded the opposite direction");
-            require(pnr::fastSearch(cb, {10, 0}, cursor, available()) < 0,
-                    "filtered source mask did not exhaust");
         }
-
-        cursor = {};
-        occupied = connected;
-        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) < 0,
-                "fully occupied source mask returned an exit");
+        available = {};
+        require(!run() && seen.empty(), "fully occupied source mask returned an exit");
     }
-
 }
+// Verify that changing occupancy during a callback excludes newly blocked departures.
+// Called by main().
+// Each input kind and rejection condition uses a separate search with distinct live masks.
 
 // Verify that a free single-bridge SRC competes by angle with a direct SRC.
 // Used by the angle_priority executable for forward Tile-hop selection.
@@ -771,17 +762,19 @@ static void testSingleIncomingDirection()
     const std::array jumps{
         fpga::CBType::ResolvedJump{.delta = {0, -1}, .node = 20},
         fpga::CBType::ResolvedJump{.delta = {0, -1}, .node = 21}};
-    pnr::BackwardIncomingCursor cursor{
+    const pnr::BackwardIncoming incoming{
         .jumps = jumps, .arrival = {4, 4},
         .tile_at = [](fpga::Device *, fpga::Coord at) { return at == source.coord ? &source : nullptr; }};
-    const auto *first = pnr::fastSearch(cursor, {0, 1});
-    require(first && first->tile == &source && first->src == 20 && first->route_jump == 20,
-            "reverse scan skipped the sole direction when it pointed away");
-    const auto *second = pnr::fastSearch(cursor, {0, 1});
-    require(second && second->tile == &source && second->src == 21 && second->route_jump == 21,
-            "reverse scan skipped the second lane of the sole direction");
-    require(pnr::fastSearch(cursor, {0, 1}) == nullptr,
-            "reverse scan repeated a lane after exhausting the sole direction");
+    std::vector<int> lanes;
+    const bool found = pnr::fastBackwardSearch(incoming, {0, 1}, [&](const auto &candidate, auto)
+    {
+        require(candidate.tile == &source && candidate.route_jump == candidate.src,
+                "incoming search lost the exact source");
+        lanes.push_back(candidate.src);
+        return false;
+    }, [] { return false; });
+    require(!found && lanes == std::vector<int>{20, 21},
+            "reverse search lost or repeated a lane pointing away from the target");
 }
 // Verify that a sole incoming offset returns every SRC in its loaded mask.
 // Called by main().
@@ -800,19 +793,43 @@ static void testLoadedIncomingAngleOrder()
         sources[at].coord = arrival + jumps[at].delta;
         sources[at].cb_type = &type;
     }
-    pnr::BackwardIncomingCursor cursor{
+    const pnr::BackwardIncoming incoming{
         .jumps = jumps, .arrival = arrival, .tile_at = [](fpga::Device *, fpga::Coord at) -> fpga::Tile *
         {
             const auto match = std::ranges::find(sources, at, &fpga::Tile::coord);
             return match == sources.end() ? nullptr : &*match;
         }};
-    for (int expected : {100, 5, 9})
+    std::vector<int> seen;
+    bool cancelled = false;
+    const auto stopped = [&] { return cancelled; };
+    const auto accept = [&](const pnr::BackwardResolveSource &source, pnr::CrossbarTransit pass)
     {
-        const auto *source = pnr::fastSearch(cursor, {-6, 0});
-        require(source && source->src == expected,
-                "reverse JUMPs did not follow angle and distance priority");
-    }
-    require(!pnr::fastSearch(cursor, {-6, 0}), "reverse JUMP order repeated a row");
+        const bool direct = pass == pnr::CrossbarTransit::direct;
+        seen.push_back(direct ? source.src : -source.src);
+        if (direct && source.src == 100)
+        {
+            require(pnr::fastBackwardSearch(incoming, {0, -1}, [&](const auto &nested, auto)
+            {
+                seen.push_back(nested.src);
+                return true;
+            }, stopped), "nested search did not propagate acceptance");
+            require(source.src == 100, "nested search overwrote the active source");
+        }
+        return !direct && source.src == 5;
+    };
+    // Reject all direct departures and accept the second bridged callback.
+    // Called by fastBackwardSearch() with a nested search at a different angle.
+    require(pnr::fastBackwardSearch(incoming, {-6, 0}, accept, stopped, pnr::CrossbarTransit::all) &&
+            seen == std::vector<int>{100, 9, 5, 9, -100, -5},
+            "nested search lost the original heading, phase or continuation");
+    seen.clear();
+    require(!pnr::fastBackwardSearch(incoming, {-6, 0}, [&](const auto &source, auto)
+    {
+        seen.push_back(source.src);
+        cancelled = true;
+        return false;
+    }, stopped, pnr::CrossbarTransit::all) && seen == std::vector<int>{100},
+            "cancellation allowed another incoming JUMP or transit phase");
 }
 // Check physical offset ranking across multiple loaded reverse JUMPs.
 // Called by main().

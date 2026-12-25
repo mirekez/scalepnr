@@ -5023,11 +5023,11 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         // Called before finding an internal bridge and before appending a physical JUMP.
         const auto allow_bridged_exit = [&](int src)
         {
-            Device::JumpTargetCursor cursor;
-            TileJumpTarget target;
-            while (!stop_transit() && device.nextJumpTarget(*tile, src, cursor, target))
-                if (can_follow_jump(*target.tile, {target.tile->coord, CB_NODE_DST, target.dst_node}, depth - 1))
-                    return true;
+            if (fastForwardSearch(device, *tile, src, [&](const TileJumpTarget &target)
+            {
+                return can_follow_jump(*target.tile, {target.tile->coord, CB_NODE_DST, target.dst_node}, depth - 1);
+            }, stop_transit))
+                return true;
             if (diagnostic_work)
                 ++diagnostic_work->skipped_bridged_exits;
             return false;
@@ -5039,15 +5039,13 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
             locals, joints, sources, [&](int src, const CrossbarPath *bridge)
             {
                 const size_t remaining = depth - 1 - (bridge ? bridge->depth : 0);
-                Device::JumpTargetCursor cursor;
-                TileJumpTarget target;
-                while (!stop_transit() && device.nextJumpTarget(*tile, src, cursor, target))
+                return fastForwardSearch(device, *tile, src, [&](const TileJumpTarget &target)
                 {
                     if (diagnostic_work)
                         ++diagnostic_work->jump_targets;
                     const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
                     if (!can_follow_jump(*target.tile, arrived, remaining + 1))
-                        continue;
+                        return false;
                     const auto size = path.size();
                     ReplacementEndpoint previous = at;
                     const auto append = [&](const auto &emit, const CrossbarPath *relay) -> void
@@ -5083,8 +5081,11 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                     for (size_t i = size; i + 1 < path.size(); ++i)
                         visit.nodes[path[i].to_node_type].clearBit(path[i].to_node);
                     path.resize(size);
-                }
-                return false;
+                    return false;
+                }, stop_transit);
+                // Try the replacement with the current Crossbar chain still active.
+                // Called by fastForwardSearch() once per resolved target.
+                // Each path fragment marks a distinct node and must be undone on rejection.
             }, stop_transit, CrossbarTransit::all, allow_bridged_exit,
                {depth - 1, &cutoff});
     };

@@ -577,35 +577,6 @@ void RouteDiagnostic::speculative_skip(fpga::Tile &tile, int src,
                << " depth=" << depth << " state=" << cursor << '\n';
 }
 
-// Cross-check the shared fast selector against the loaded angle order.
-// Called by TraceRouteForward::candidates().
-// Candidate SRCs have separate ranks, availability and rejection reasons to report.
-void RouteDiagnostic::audit_candidates(
-    fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
-    fpga::Coord angle, const NodeMask &allowed,
-    const std::vector<uint16_t> &active,
-    const std::vector<uint16_t> &unresolved)
-{
-
-    static const bool enabled = std::getenv("SCALEPNR_AUDIT_FORWARD_SELECTION");
-    if (!enabled)
-        return;
-    std::vector<uint16_t> expected_active, expected_unresolved;
-    for (uint16_t src : pnr::RouteEndpoints::orderedSrcNodes(type, from_type, from_node, angle))
-    {
-        if (!allowed.testBit(src))
-            continue;
-        if (src >= CB_MAX_NODES || type.dst_by_src.get(src).empty())
-            expected_unresolved.push_back(src);
-        else
-            expected_active.push_back(src);
-    }
-
-    PNR_ASSERT(active == expected_active && unresolved == expected_unresolved,
-               "angle-ranked forward source selection changed for node {}",
-               from_node);
-}
-
 // Return the Manhattan distance to the diagnostic aim, or a sentinel for an unset aim.
 // Called by RouteDiagnostic::enter(), RouteDiagnostic::jump() and RouteDiagnostic::source_outcomes().
 int RouteDiagnostic::distance(fpga::Coord aim, fpga::Coord point)

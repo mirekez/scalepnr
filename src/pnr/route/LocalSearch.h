@@ -18,15 +18,19 @@ namespace pnr
 {
 
 // Enumerate each choice in numeric order until a visitor succeeds.
-// Called by RouteEndpoints::TerminalSearch::trace(), RouteEndpoints::TerminalSearch::tried_compact_path(),
-// reverseFastSearchToAnchor(), fastSearch(),
-// routeBackwardToTakeoff() and visitBackwardPhysicalSources().
+// Called by visitLocalPath(), RouteEndpoints::TerminalSearch::triedCompactPath() and visitBackwardPhysicalSources().
 // Each visitor result determines whether the remaining numeric interval must be searched.
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit);
 // Enumerate a typed numeric candidate set in the Crossbar's selected mask width.
 // Called by localSearch(), RouteEndpoints and the trace searches.
 bool visitSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
                 const NodeMask &mask, absl::FunctionRef<bool(int)> visit);
+
+// Offer compact Landing paths at a given DST while the sink search stays on the stack.
+// Called by fastBackwardSearch() for compact Landing.
+bool localSearch(fpga::CBType &type, int pin, int dst,
+                 absl::FunctionRef<bool(const fpga::CBType::TerminalEntry &)> visit,
+                 absl::FunctionRef<bool()> stopped);
 
 // Collect the LOCAL nodes unavailable as transit, including packed inputs.
 // Called by both traces, Moving and preemption.

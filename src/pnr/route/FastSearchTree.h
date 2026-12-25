@@ -1,0 +1,43 @@
+#pragma once
+
+#include "FastSearch.h"
+
+namespace pnr
+{
+
+struct TreeSearchNode
+{
+    fpga::Tile *tile = nullptr;
+    fpga::CBNodeNameType type = fpga::CB_NODE_LOCAL;
+    int value = -1;
+};
+
+// Visit local arcs and physical links from one clock tree node.
+// Called by the multi-root fastForwardSearch() and clock tree diagnostics.
+bool fastForwardSearch(const fpga::Device &device, const TreeSearchNode &node,
+                       absl::FunctionRef<bool(const TreeSearchNode &)> visit);
+
+// Expand a multi-root clock tree in increasing edge count until its targets are reached.
+// Called by extendTree() and routeTaskTreeBatch().
+bool fastForwardSearch(const fpga::Device &device, std::span<const TreeSearchNode> roots,
+                       absl::FunctionRef<SearchStep(const TreeSearchNode &)> reached,
+                       absl::FunctionRef<bool(const TreeSearchNode &, const TreeSearchNode &)> admit);
+
+// A dedicated link can cross a corridor that excludes ordinary JUMPs.
+enum class LandingLinks { jumps, dedicated_local, remote_local };
+
+using VisitComponentNode = absl::FunctionRef<SearchStep(fpga::Tile &, fpga::CBNodeNameType, int, LandingLinks)>;
+using CheckComponentLink = absl::FunctionRef<SearchStep(const LocalSearchNode &, fpga::Coord,
+                                                        fpga::CBNodeNameType, LandingLinks &)>;
+
+// Traverse a reverse component with a path-local dedicated-link status.
+// Called by the placed Landing, free-start and occupied Takeoff checks.
+bool fastBackwardSearch(BackwardResolveIndex &index, const LocalSearchNode &from,
+                        LandingLinks links, VisitComponentNode enter, CheckComponentLink follow);
+
+// Visit neighboring Tiles without occupancy filtering for the fixed-driver depth bound.
+// Called by TraceRouteBackward::run() when the distance bound needs another layer.
+void fastForwardSearch(const fpga::Device &device, const fpga::Tile &tile,
+                       absl::FunctionRef<void(const fpga::Tile *)> visit);
+
+} // namespace pnr

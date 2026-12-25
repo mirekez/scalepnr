@@ -161,7 +161,7 @@ BackwardResolveIndex buildBackwardResolveIndex(
     const std::function<bool(const fpga::Coord &)> &include_source = {});
 
 // Borrow incoming JUMPs in their indexed physical order.
-// Called by TraceRouteBackward::incomingCursor(), canPlaceAtReverseAnchor() and recordBackwardDstBlock().
+// Called by TraceRouteBackward::incomingJumps(), canPlaceAtReverseAnchor() and recordBackwardDstBlock().
 std::span<const BackwardResolveSource> indexedBackwardSources(
     const BackwardResolveIndex &index, const BackwardResolveKey &key);
 
@@ -571,7 +571,7 @@ struct RouteEndpoints
     }
 
     // Retrieve SRCs reachable from the typed node in departure-angle order.
-    // Called by RouteDiagnostic::audit_candidates(), with calls in angle_priority.cpp, dst_by_src_test.cpp,
+    // Called by angle_priority.cpp, dst_by_src_test.cpp,
     // fanout_gap_replay.cpp, fanout_search_budget.cpp, moving_test.cpp and source_order_collision.cpp.
     static const std::vector<uint16_t> &
     orderedSrcNodes(fpga::CBType &type, fpga::CBNodeNameType from_type,
@@ -831,7 +831,7 @@ bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &ou
 using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
 
 // Visit the exact JUMP or LOCAL predecessors of an endpoint at its grid coordinates.
-// Called by visitReverseComponent(), traceMovingConnectionImpl() and backwards_resolve.cpp.
+// Called by fastBackwardSearch(), traceMovingConnectionImpl() and backwards_resolve.cpp.
 void visitBackwardPhysicalSources(
     BackwardResolveIndex &index, fpga::Coord at, fpga::CBNodeNameType type,
     int node, const VisitIncomingSource &visit);

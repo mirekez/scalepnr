@@ -274,14 +274,6 @@ struct RouteDiagnostic
     // No in-tree callers.
     void speculative_skip(fpga::Tile &tile, int src, size_t depth,
                           size_t cursor);
-    // Cross-check the shared fast selector against the loaded angle order.
-    // Called by TraceRouteForward::candidates().
-    // Candidate SRCs have separate ranks, availability and rejection reasons to report.
-    static void audit_candidates(fpga::CBType &type,
-                                 fpga::CBNodeNameType from_type, int from_node,
-                                 fpga::Coord angle, const NodeMask &allowed,
-                                 const std::vector<uint16_t> &active,
-                                 const std::vector<uint16_t> &unresolved);
     // Report the occupied node against the saved and current Crossbar states.
     // Called by RouteDiagnostic::busy_exits() and TraceRouteForward::blocked().
     void

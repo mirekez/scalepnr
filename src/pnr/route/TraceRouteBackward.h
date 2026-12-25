@@ -189,7 +189,7 @@ struct TraceRouteBackward
         const BackwardResolveIndex &index, const fpga::Tile &tile);
     // Borrow the incoming JUMPs for one Tile and DST.
     // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::fastSearch() and TraceRouteBackward::tryBlockedTakeoff().
-    static BackwardIncomingCursor incomingCursor(const BackwardResolveIndex &index,
+    static BackwardIncoming incomingJumps(const BackwardResolveIndex &index,
                                                  const fpga::Tile &arrival, int dst);
     // Read direct inverse masks already prepared for this immutable CB type.
     // Called by TraceRouteBackward::fastSearch().

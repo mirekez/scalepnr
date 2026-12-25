@@ -454,16 +454,19 @@ void checkTypedSearchNodeBanks(bool wide)
     require(path && path->joint == second_terminal && path->joint2 == -1,
             "localSearch skipped the only free JOINT in its selected bank");
 
-    pnr::FastSearchCursor cursor;
     NodeMask available = sources;
-    require(pnr::fastSearch(type, {0, 1}, cursor, available) == first_src,
-            "fastSearch did not preserve numeric lane order within one direction");
-    available.clearBit(second_src);
-    require(pnr::fastSearch(type, {0, 1}, cursor, available) == third_src &&
-                pnr::fastSearch(type, {0, 1}, cursor, available) == -1,
-            "fastSearch retried a consumed or newly occupied SRC");
-
     std::vector<int> visited;
+    require(!pnr::fastForwardSearch(type, {0, 1}, available, [&](int src)
+        {
+            visited.push_back(src);
+            available.clearBit(second_src);
+            return false;
+        }, [] { return false; }) && visited == std::vector<int>{first_src, third_src},
+        "fastSearch changed lane order or retried a consumed or newly occupied SRC");
+    // Occupy a remaining lane before rejecting the first choice.
+    // Called by fastForwardSearch() in each mask width.
+
+    visited.clear();
     require(pnr::visitSearchNodes(type, CB_NODE_SRC, sources, [&](int src)
         {
             visited.push_back(src);

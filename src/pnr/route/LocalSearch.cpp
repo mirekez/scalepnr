@@ -366,6 +366,24 @@ std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst)
 // Return every physical input path independently of routing callback refusals.
 // Called by route diagnostics in RouteDesign.cpp and RouteDump.cpp.
 
+bool localSearch(fpga::CBType &type, int pin, int dst,
+                 absl::FunctionRef<bool(const fpga::CBType::TerminalEntry &)> visit,
+                 absl::FunctionRef<bool()> stopped)
+{
+    bool accepted = false;
+    visitCompactLocalPaths(type, LocalSearchDirection::input, pin, dst, {}, [&](LocalPath path)
+    {
+        if (stopped())
+            return true;
+        accepted = visit({static_cast<uint16_t>(dst), static_cast<int16_t>(path.joint),
+                          static_cast<int16_t>(path.joint2)});
+        return accepted;
+    }, LocalPathOrder::shortest_first, /*enumerate_all=*/true);
+    return accepted;
+}
+// Keep each compact Landing path live while its upstream continuation runs.
+// Called by fastBackwardSearch() for compact Landing.
+
 bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
                       LocalPath path, bool reuse_dst)
 {
@@ -1886,9 +1904,7 @@ bool localSearch(const LocalPathSearch &search, const LocalNodePath &path)
 #endif
 
 // Exhaust numeric alternatives in order.
-// Called by RouteEndpoints::TerminalSearch::trace(), RouteEndpoints::TerminalSearch::tried_compact_path(),
-// reverseFastSearchToAnchor(), fastSearch(),
-// routeBackwardToTakeoff() and visitBackwardPhysicalSources().
+// Called by visitLocalPath(), RouteEndpoints::TerminalSearch::triedCompactPath() and visitBackwardPhysicalSources().
 // Test the callback in numeric order because each candidate can end the scan.
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
 {

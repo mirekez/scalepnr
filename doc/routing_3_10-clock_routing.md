@@ -6,3 +6,18 @@
     goes through `TraceRouteForward` and its complete next-Tile SRC-mask condition.
     A direct destination anchor does not need an outgoing jump. Dedicated
     LOCAL-only pass-through edges have no SRC to mark.
+
+### Tree traversal
+
+Both a single sink and a batch of sinks use the multi-root
+`fastForwardSearch()` in `FastSearch.cpp`. The clock tree supplies its
+starting nodes and two callbacks. The first callback recognizes a reached
+sink. The second checks each proposed edge for occupancy and Tile visits
+and records the first parent of an admitted node.
+
+The engine visits nodes in increasing edge count from the current tree.
+`localSearch()` offers local arcs first. A dedicated LOCAL link or a
+physical JUMP can then enter a different Tile. Each edge is checked as
+it is found. The distance layers exist only during this blocking call.
+The single-sink search stops at the first eligible endpoint. A batch
+records the first endpoint for each sink and stops once all are reached.
