@@ -408,6 +408,7 @@ void case8197();
 void case8198();
 void case8199();
 void case8200();
+void case8201();
 void case8100();
 void case91();
 void case92();
@@ -834,6 +835,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.198_moving_reconnects_leaf_at_blocked_fork", case8198},
         Test{"8.199_moving_tries_original_lut_output", case8199},
         Test{"8.200_moving_replaces_landing_with_eight_siblings", case8200, Bounds::twelve},
+        Test{"8.201_moving_prefers_connected_sink_after_blocked_driver", case8201},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

@@ -6531,6 +6531,7 @@ public:
 struct RouteDesign::SinkLandingOrder
 {
     bool skipped_transit = false;
+    size_t held_trigger_routes = 0;
     absl::flat_hash_set<uint64_t> free_sites;
     absl::flat_hash_set<uint64_t> connected_input_sites;
 
@@ -6718,6 +6719,8 @@ bool RouteDesign::moveSinkAndReconnect(
     const auto finish_placement = [&](MovedRouteConnections &connections,
                                       const std::vector<RouteTask> &affected)
     {
+        if (held_neighbors && parent_landing_order)
+            ++parent_landing_order->held_trigger_routes;
         std::optional<MovingCandidateTiming> timing;
         if (sink && sink->tile.peer && routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
             timing.emplace("sink", sink, held_neighbors != nullptr);
@@ -6789,7 +6792,7 @@ bool RouteDesign::moveSinkAndReconnect(
             timing->report("rollback");
         return false;
     };
-    // Finish the incident routes or release this branch to try another placement for its inputs or outputs.
+    // Count installed trigger routes before reconnecting the sink's other inputs and outputs.
     // Called by sinkMoving() before advancing from the reached placement.
     const auto trace_sink = [&]
     {
@@ -6833,7 +6836,7 @@ bool RouteDesign::moveSinkAndReconnect(
     }
     return completed;
 }
-// Restore a rejected or timed-out held sink placement before enabling child moves.
+// Report reached sink placements and restore rejected sites before enabling child moves.
 // Called by moveUnfinishedDestinationImpl(), routeWithDriverMoving(), Fanout routing and the Moving regressions.
 
 static std::optional<RoutePlacementBounds> distantInputGroup(
@@ -12323,6 +12326,7 @@ bool RouteDesign::routeWithDriverMoving(
 
     bool traced_sink = false;
     SinkLandingOrder sink_landing_order;
+    bool prefer_reached_sink = false;
     bool current_site_unreachable = false;
     const auto trace_sink = [&](RouteTask &trigger)
     {
@@ -12362,7 +12366,7 @@ bool RouteDesign::routeWithDriverMoving(
             !driver->pnr_completed && !driver->pnr_reopened;
         const bool movable_sink = allow_sink_move && placed_sink &&
             (!task.to->outline.fixed || task.to->pnr_completed || task.to->pnr_reopened);
-        if (movable_sink && (fixed_driver || task.fanout) && trace_sink(task))
+        if (movable_sink && (fixed_driver || task.fanout || prefer_reached_sink) && trace_sink(task))
             return true;
         bool completed = false;
         if (probe_current_site && !current_site_unreachable && driver && driver->tile.peer &&
@@ -12511,7 +12515,13 @@ bool RouteDesign::routeWithDriverMoving(
                     !traced_sink && !*source_moved && !routeStageSearchCancelled())
                 {
                     std::string driver_reason = *fail_reason;
+                    const bool driver_blocked = held_neighbors && blocked_by_owner && !needs_child_moves;
                     completed = trace_sink(task);
+                    // Prefer moving the sink only if every allowed trial installed
+                    // the trigger while the driver was blocked by another owner.
+                    // A failed sink still leaves the backward trace available.
+                    prefer_reached_sink = driver_blocked && needs_child_moves &&
+                        sink_landing_order.held_trigger_routes == moving_depth_limit;
                     if (!completed && !input_failure.task && !driver_reason.empty())
                         *fail_reason = std::move(driver_reason);
                 }
@@ -12519,7 +12529,7 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return completed;
     };
-    // Trace each direction at most once per policy, always from the fixed endpoint.
+    // Order the two traces by which endpoint reached incident routing with neighbors held.
     // Called by routeWithDriverMoving() with neighbors held and then, if needed, movable.
 
     bool completed = tryFirstMovingAttempt(*this, task, original, !fixed_endpoints,
@@ -12543,6 +12553,8 @@ bool RouteDesign::routeWithDriverMoving(
         held_neighbors = nullptr;
         fail_reason->clear();
         finish_candidate.child_pass = true;
+        if (prefer_reached_sink)
+            logRouteTaskDecision("source.placement.prefer_reached_sink", task);
         logRouteTaskDecision("source.placement.restart_allow_child_moves", task);
         completed = search_placements();
     }
@@ -12620,7 +12632,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Restore held placements before enabling child moves and retain this call's fixed output failures.
+// Restore held placements and use their routing results to order the pass with child moves.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 

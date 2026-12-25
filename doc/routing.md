@@ -1206,11 +1206,13 @@ for future searches.
     phase records also go directly to stdout so later history eviction cannot
     erase its expansion and accepted-fragment counts.
 
-## 13.2. Profiling an individual task
+## 13.2. Profiling selected tasks
 
-    For a slow individual task, set `SCALEPNR_PROFILE_TASK_NET` to its name or a
-    distinctive substring. `TASK_TIME_BEGIN` / `TASK_TIME_END` records cover that
-    task and its nested input routing, with parent IDs, inclusive/exclusive times,
+    Set `SCALEPNR_PROFILE_TASK_NET` before startup to a route name or a distinctive
+    substring. Separate several names with semicolons or newlines. Empty entries
+    are ignored. A single `*` selects every task. `TASK_TIME_BEGIN` and
+    `TASK_TIME_END` cover selected tasks and their nested input routing,
+    with parent IDs, inclusive and exclusive times,
     candidate coordinates, anchor, cache result and search counters. These emit
     one pair per operation, not one record per expanded node. Candidate rejection
     records describe the failed input without enabling full tile-state tracing.
@@ -1325,10 +1327,20 @@ for future searches.
         pass of Moving Trunks, unwind the backward trace and try tracing forward from
         the placed driver to a movable sink once. Skip this attempt if the
         input comparison already selected a forward trace.
-        On the pass allowing child moves, continue the backward search after
-        a refusal. If it fails, a forward trace is still available unless
-        already tried in that pass. A successful move must finish all affected
-        connections before returning.
+        When another owner blocks the driver, count how many times the
+        forward trace installs the triggering connection with neighbors
+        held. Count it only when the sink reaches the callback that
+        reconnects its other inputs and outputs. If every allowed trial
+        reaches that callback and another connection needs a child move,
+        start the second pass with the sink. Restore the original placement
+        first and check each new route against the live leases.
+
+        If the sink fails, the driver can still move. On the pass allowing
+        child moves, continue the backward search after a refusal. If it
+        fails, try the forward trace unless already tried in that pass.
+        Finish all affected connections before returning success.
+        Regression 8.201 checks this order for a blocked driver and a
+        reachable sink with five inputs.
 
 ### 14.5.2. Try the LUT output after a generated source fails
 

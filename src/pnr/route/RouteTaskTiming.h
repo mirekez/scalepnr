@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ElapsedClock.h"
+#include "RouteDebugFilter.h"
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -14,15 +15,13 @@
 namespace pnr
 {
 
-// Opt-in timing of one task and its nested proofs, never per-node output.
+// Time selected tasks and their nested proofs without per-node output.
 // Exclusive time excludes nested scopes; disabled scopes do not read the clock.
 class RouteTaskTiming
 {
   public:
     inline static thread_local RouteTaskTiming *current = nullptr;
 
-    // Start a nested timing record for the selected route task and phase.
-    // Called by TaskCongestionDiagnostic::TaskCongestionDiagnostic(), with calls in task_timing.cpp.
     RouteTaskTiming(std::string_view phase, std::string_view route = {})
         : parent(current), phase(phase),
           route(route.empty() && parent ? parent->route : route)
@@ -32,8 +31,7 @@ class RouteTaskTiming
             const char *value = std::getenv("SCALEPNR_PROFILE_TASK_NET");
             return value ? std::string(value) : std::string{};
         }();
-        active = parent || (!selected.empty() && this->route.find(selected) !=
-                                                     std::string_view::npos);
+        active = parent || matchesRouteFilter(selected, this->route);
         if (!active)
             return;
         id = ++sequence;
@@ -44,6 +42,8 @@ class RouteTaskTiming
                   << " phase=" << std::quoted(phase)
                   << " route=" << std::quoted(this->route) << '\n';
     }
+    // Start a timing record for a selected route or a nested operation.
+    // Called by task, placement and search diagnostics and fpga.task_timing.
 
     // Report elapsed task time and restore the enclosing timing record.
     // Called on scope exit in TaskCongestionDiagnostic::TaskCongestionDiagnostic(), with calls in task_timing.cpp.

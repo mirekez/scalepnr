@@ -401,6 +401,7 @@ set(routing_engine_cases
     8.198_moving_reconnects_leaf_at_blocked_fork
     8.199_moving_tries_original_lut_output
     8.200_moving_replaces_landing_with_eight_siblings
+    8.201_moving_prefers_connected_sink_after_blocked_driver
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -471,6 +472,7 @@ set_tests_properties(8.146_moving_reconnects_shared_input_after_changing_driver_
 set_tests_properties(8.144_moving_rebuilds_seventy_outputs_from_central_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.141_moving_preserves_eight_branches_before_retrying_sink PROPERTIES TIMEOUT 90)
 set_tests_properties(8.200_moving_replaces_landing_with_eight_siblings PROPERTIES TIMEOUT 90)
+set_tests_properties(8.201_moving_prefers_connected_sink_after_blocked_driver PROPERTIES TIMEOUT 90)
 set_tests_properties(8.98_moving_replays_shared_fanout_preemption PROPERTIES TIMEOUT 90)
 set_tests_properties(8.99_moving_preserves_checked_feedback_source PROPERTIES TIMEOUT 90)
 set_tests_properties(8.101_moving_limits_input_landing_replacements PROPERTIES TIMEOUT 90)

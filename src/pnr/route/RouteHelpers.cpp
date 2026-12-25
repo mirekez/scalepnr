@@ -1,4 +1,5 @@
 #include "RouteHelpers.h"
+#include "RouteDebugFilter.h"
 
 #include "Device.h"
 #include "RouteEndpoints.h"
@@ -1467,46 +1468,13 @@ bool routeHasSharedFragments(const std::vector<Wire> *route)
                                 [](const Wire &wire) { return wire.shared; });
 }
 
-// Diagnostic names and counts.
-// Called by RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
-// RouteDesign::preemptTakeoff(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
-// RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskDebugMatches(),
-// RouteDesign::unrouteSourceTree(), auditMovingInputFailure(), extendPartialRoute(), routeTileCandidates(),
-// traceFixedConnection() and traceMovingConnection().
-// Filters are variable-length strings with separators and independent matches.
 bool routeDebugMatches(const char *env_name, const std::string &text)
 {
     const char *value = std::getenv(env_name);
-    if (!value || !*value)
-    {
-        return false;
-    }
-
-    std::string_view filters{value};
-    if (filters == "*")
-    {
-        return true;
-    }
-
-    while (!filters.empty())
-    {
-        size_t separator = filters.find_first_of(";\n");
-        std::string_view filter = filters.substr(0, separator);
-        if (!filter.empty() && text.find(filter) != std::string::npos)
-        {
-            return true;
-        }
-
-        if (separator == std::string_view::npos)
-        {
-            break;
-        }
-
-        filters.remove_prefix(separator + 1);
-    }
-
-    return false;
+    return value && matchesRouteFilter(value, text);
 }
+// Select route diagnostics using the current environment setting.
+// Called by route design, Moving, Fanout, preemption and placement diagnostics.
 
 // Resolve a typed Crossbar node's physical name for diagnostics.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
