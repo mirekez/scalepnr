@@ -115,7 +115,7 @@ void case22AttemptBudget()
                 "the forward root inherited the connection's original deadline");
         const auto forward_deadline = Budget::Clock::now() + allowance;
         std::this_thread::sleep_for(1ms);
-        require(pnr::localSearch(*mesh.tile(sink).cb_type, pnr::LocalSearchDirection::input,
+        require(pnr::findLocalPinPath(*mesh.tile(sink).cb_type, pnr::LocalSearchDirection::input,
                     input_local, anchor_node).has_value() && !Budget::expiredAt(forward_deadline),
                 "the LOCAL root inherited the forward root's connection deadline");
 
@@ -199,10 +199,10 @@ void case22AttemptBudget()
         wait_past_deadline();
         return true;
     };
-    require(expect_timeout([&] { pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
+    require(expect_timeout([&] { pnr::visitLocalPinPaths(crossbar, pnr::LocalSearchDirection::input,
                 input_local, anchor_node, {}, slow_local); }),
             "LOCAL search accepted a result after its root deadline");
-    require(pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
+    require(pnr::findLocalPinPath(crossbar, pnr::LocalSearchDirection::input,
                 input_local, anchor_node).has_value(),
             "a new LOCAL search inherited the previous timeout");
 
@@ -219,14 +219,14 @@ void case22AttemptBudget()
         [](const pnr::LocalNodePath &, const pnr::LocalSearchNode &) { return true; },
         [](const pnr::LocalNodePath &) {}, false};
     const pnr::LocalNodePath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
-    require(expect_timeout([&] { pnr::localSearch(endpoint, root); }),
+    require(expect_timeout([&] { pnr::searchLocalPaths(endpoint, root); }),
             "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;
-    require(pnr::localSearch(endpoint, root), "a new typed endpoint search inherited the previous timeout");
+    require(pnr::searchLocalPaths(endpoint, root), "a new typed endpoint search inherited the previous timeout");
     auto nested_endpoint = endpoint;
     nested_endpoint.dst_callback_runs_nested_search = true;
     delay_typed = true;
-    require(pnr::localSearch(nested_endpoint, root),
+    require(pnr::searchLocalPaths(nested_endpoint, root),
             "the typed ingress timer counted a separate backward trace");
 
     mesh.audit();

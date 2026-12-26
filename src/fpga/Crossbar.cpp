@@ -1968,7 +1968,7 @@ const CBType::OrderedJumpIds& CBType::orderedJumpIds(Coord angle)
     return jumpOrder(angle).ids;
 }
 // Return the numeric lookup tables for the requested heading.
-// Called by anglePriorityRank(), visitSourcesByAngle(), visitForwardJoinNodes(), fastBackwardSearch() and orderBackwardIncoming().
+// Called by anglePriorityRank(), visitSourcesByAngle(), visitForwardJoinNodes(), visitRankedDstRow() and orderBackwardIncoming().
 
 // Read direct typed connectivity for the trace's single LOCAL/JOINT choice.
 NodeMask CBType::sourceMask(CBNodeNameType from_type, int from_value) const

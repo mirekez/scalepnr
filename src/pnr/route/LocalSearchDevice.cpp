@@ -19,10 +19,10 @@
 namespace pnr
 {
 
-bool localSearch(fpga::Tile &tile, int src, fpga::CBState &live,
-                 BackwardResolveIndex &index,
-                 RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
-                 absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth)
+bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
+                               BackwardResolveIndex &index,
+                               RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
+                               absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth)
 {
     if (live.src_busy.nodes.testBit(src))
         return false;
@@ -35,7 +35,7 @@ bool localSearch(fpga::Tile &tile, int src, fpga::CBState &live,
     std::array<NodeMask, CB_NODE_DST + 1> attempted{};
     NodeMask joints_before_local, sources_before_local;
     // Walk one reverse arc while keeping this frame marked until its visitor returns.
-    // Called by localSearch() at the SRC and recursively for each available relay.
+    // Called by visitTakeoffPathsViaLocal() at the SRC and recursively for each available relay.
     const auto search = [&](const auto &self, const LocalNodePath &current,
                             bool has_local) -> bool
     {
@@ -233,19 +233,19 @@ bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
 // Hold the current relay until the rest of the Crossbar path and JUMP return.
 // Called by TraceRouteBackward::fastSearch() and both withTransitLeases() overloads.
 
-// Reach a mapped pin by increasing recursion depth within the remaining STEP.
-// Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
-bool localSearch(
+bool searchMappedPin(
     fpga::Tile &tile, int local, LocalSearchDirection direction,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
     absl::FunctionRef<SearchStep(const LocalNodePath &)> visit, LocalSearchDepth depth)
 {
     const auto endpoint = direction == LocalSearchDirection::output ? fpga::CB_NODE_SRC : fpga::CB_NODE_DST;
-    return localSearch(tile, local, direction, {endpoint, -1}, available, visit, depth,
-                       tile.cb.joint_dst_deadend.nodes);
+    return searchLocalEndpoint(tile, local, direction, {endpoint, -1}, available, visit, depth,
+                               tile.cb.joint_dst_deadend.nodes);
 }
+// Search from a mapped pin toward any SRC or DST using the live JOINT deadends.
+// Called by Moving input and output placement checks and the shared STEP regression.
 
-bool localSearch(
+bool searchLocalEndpoint(
     fpga::Tile &tile, int local, LocalSearchDirection direction, LocalEndpointNode endpoint,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
     absl::FunctionRef<SearchStep(const LocalNodePath &)> visit, LocalSearchDepth depth,
@@ -315,10 +315,10 @@ bool localSearch(
     return !RouteSearchBudget::expired(&budget) && accepted;
 }
 // Visit shorter LOCAL and JOINT paths before a longer path can mark their shared nodes.
-// Called by the mapped-pin localSearch() overload and searchReplacementPath().
+// Called by searchMappedPin() and searchReplacementPath().
 
 // Track typed node visits in two independently sized banks for each Tile.
-// Created by localSearch() and markJointDstDeadend().
+// Created by searchLocalPaths() and markJointDstDeadend().
 class LocalSearchNodes
 {
     // The common single-Crossbar search needs no heap allocation for its active masks.
@@ -332,7 +332,7 @@ public:
     using Banks = std::array<__uint128_t *, 2>;
 
     // Get stable mask storage for the Tile's two banks.
-    // Called by localSearch(), visitLocalPath() and markJointDstDeadend().
+    // Called by searchLocalPaths(), visitLocalPath() and markJointDstDeadend().
     Banks banks(Tile &tile)
     {
         auto &type = *tile.cb_type;
@@ -349,7 +349,7 @@ public:
     }
 
     // Visit an exact typed node once along a path or across a whole predecessor component.
-    // Called by localSearch(), visitLocalPath() and markJointDstDeadend().
+    // Called by searchLocalPaths(), visitLocalPath() and markJointDstDeadend().
     template<bool ClearOnReturn = true, typename Visit>
     bool visit(const LocalSearchNode &node, const Banks &masks, Visit &&then, const bool *keep = nullptr)
     {
@@ -376,7 +376,7 @@ public:
         return found;
     }
     // Leave an admitted node marked for the scan and release temporary marks on return.
-    // Called by localSearch(), visitLocalPath() and markJointDstDeadend().
+    // Called by searchLocalPaths(), visitLocalPath() and markJointDstDeadend().
 };
 
 void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *index,
@@ -433,10 +433,10 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
         deadends.setBit(joint);
 }
 // Mark a JOINT only after ruling out all incoming paths, ignoring temporary path occupancy.
-// Called by localSearch(), visitLocalPath() and fastBackwardSearch().
+// Called by searchLocalPaths(), visitLocalPath() and searchBackwardCrossbar().
 
 // Keep attempted nodes marked during a scan. Only sibling assignments backtrack over lease choices.
-// Called by localSearch() and recursively for every available adjacent node.
+// Called by searchLocalPaths() and recursively for every available adjacent node.
 static bool visitLocalPath(const LocalPathSearch &search,
                            const LocalNodePath &path, RouteSearchBudget &budget,
                            RouteSearchBudget::ProbeTimer &timer,
@@ -565,9 +565,9 @@ static bool visitLocalPath(const LocalPathSearch &search,
     return false;
 }
 // Visit admitted nodes once per typed search, or once per active sibling assignment.
-// Called by localSearch() and recursively by visitLocalPath().
+// Called by searchLocalPaths() and recursively by visitLocalPath().
 
-bool localSearch(const LocalPathSearch &search, const LocalNodePath &path)
+bool searchLocalPaths(const LocalPathSearch &search, const LocalNodePath &path)
 {
     RouteSearchBudget budget{search.direction == LocalSearchDirection::output
         ? "localSearchForward" : "localSearchBackward"};

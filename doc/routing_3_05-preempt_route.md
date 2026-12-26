@@ -17,7 +17,7 @@
             Preemption supplies the surviving endpoints and projected leases.
             fastSearchReplacement() starts the one-second timer and sets the
             state allowance. It calls searchReplacementPath() to trace JUMPs
-            and use localSearch() for paths inside each Crossbar.
+            and use searchLocalEndpoint() for paths inside each Crossbar.
             The default is 32,768 states. A smaller caller
             allowance takes priority. Recursive continuations, reverse checks
             and STEP retries do not renew that allowance.
@@ -143,7 +143,7 @@
             participate in a deeper STEP pass.
 
             To check the final JUMP, use the exact retained DST for a downstream
-            fork. For an input LOCAL, use backward `localSearch()` once per suffix
+            fork. For an input LOCAL, use `searchLocalEndpoint()` in reverse once per suffix
             to find every available DST that can reach it. Apply the proposed releases,
             requester leases, earlier replacements and packed input reservations.
             Reaching another DST in that Tile can still help on a deeper pass.
@@ -177,7 +177,7 @@
 ### 3.5.9. Local detours
 
         A contested Landing JOINT can leave a surviving arrival on the
-        input Crossbar. Try localSearch() there first. A path that leaves
+        input Crossbar. Try searchLocalEndpoint() there first. A path that leaves
         and returns must keep that arrival and respect the Tile visit cap.
 
 ### 3.5.10. Sharing proved replacements

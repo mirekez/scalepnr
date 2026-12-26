@@ -74,7 +74,7 @@ bool visitClockTreeEdges(const Device &device, const TreeSearchNode &node,
 {
     if (!node.tile || !node.tile->cb_type || node.value < 0)
         return false;
-    if (localSearch(*node.tile->cb_type, LocalSearchDirection::output, {node.type, node.value},
+    if (visitAdjacentLocalNodes(*node.tile->cb_type, LocalSearchDirection::output, {node.type, node.value},
             [&](CBNodeNameType kind, int id) { return visit({node.tile, kind, id}); }, true))
         return true;
     if (node.type == CB_NODE_LOCAL)
@@ -175,7 +175,7 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
                 auto locals = blockedTransitLocals(tile);
                 auto joints = tile.cb.joint_busy.nodes | packedInputJointReservations(tile);
                 (step->bridge.type == CB_NODE_LOCAL ? locals : joints).setBit(step->bridge.node);
-                if (localSearch(type, from.type, from.node, locals, joints, angle, {},
+                if (visitBridgedSources(type, from.type, from.node, locals, joints, angle, {},
                         [&](int exit, const CrossbarPath *alternative)
                         {
                             return depart(exit, alternative, false, false) == DepartureResult::accepted;
@@ -185,7 +185,7 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
             return false;
         }, stopped, CrossbarTransit::bridged, depth);
         // Exclude one conflicting relay only when a Landing depended on that path.
-        // Called by localSearch() through the bridged departure search.
+        // Called by visitBridgedSources() through the bridged departure search.
         // Each relay exclusion can expose a different internal path to the same SRC.
 }
 // Trace forward from a live arrival and keep the same heading and STEP across LOCALs.
@@ -225,7 +225,7 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
             decision = visit(takeoff, *target.tile);
             return decision != TakeoffDecision::skip;
         }, stopped);
-        // Materialize the exact Takeoff selected by localSearch().
+        // Materialize the exact Takeoff selected by selectTakeoffPath().
         // Called by visitForwardJumpTargets() while its departure remains active.
         return decision;
     }, reserved_joints);
@@ -234,12 +234,12 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
 // Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and ForwardJoinSearch::blockedStart(), with calls in case42().
 // One SRC can have several Tile targets with different reachability and occupancy.
 
-bool fastBackwardSearch(const LocalSearchNode &from, const BackwardCrossbarMasks &masks,
-                        const DirectionMasks *directions, Coord angle, int preferred,
-                        const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                        absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                        absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                        LocalSearchDepth depth, const BackwardResolveIndex &index, RouteSearchBudget *budget)
+bool searchBackwardCrossbar(const LocalSearchNode &from, const BackwardCrossbarMasks &masks,
+                            const DirectionMasks *directions, Coord angle, int preferred,
+                            const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                            absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                            absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
+                            LocalSearchDepth depth, const BackwardResolveIndex &index, RouteSearchBudget *budget)
 {
     auto &tile = *from.tile;
     if (preferred >= 0 && !stopped() && visit(preferred, nullptr))

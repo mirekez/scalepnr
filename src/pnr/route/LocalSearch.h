@@ -22,15 +22,15 @@ namespace pnr
 // Each visitor result determines whether the remaining numeric interval must be searched.
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit);
 // Enumerate a typed numeric candidate set in the Crossbar's selected mask width.
-// Called by localSearch(), RouteEndpoints and the trace searches.
+// Called by visitBridgedSources(), RouteEndpoints and the trace searches.
 bool visitSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
                 const NodeMask &mask, absl::FunctionRef<bool(int)> visit);
 
 // Offer compact Landing paths at a given DST while the sink search stays on the stack.
-// Called by fastBackwardSearch() for compact Landing.
-bool localSearch(fpga::CBType &type, int pin, int dst,
-                 absl::FunctionRef<bool(const fpga::CBType::TerminalEntry &)> visit,
-                 absl::FunctionRef<bool()> stopped);
+// Called by visitLandingEntriesByAngle() for compact Landing.
+bool visitCompactLandingEntries(fpga::CBType &type, int pin, int dst,
+                                absl::FunctionRef<bool(const fpga::CBType::TerminalEntry &)> visit,
+                                absl::FunctionRef<bool()> stopped);
 
 // Collect the LOCAL nodes unavailable as transit, including packed inputs.
 // Called by both traces, Moving and preemption.
@@ -44,7 +44,7 @@ struct LocalEndpointNode
 
 // Find a path from an existing LOCAL, JOINT or DST to an input through free LOCALs and JOINTs.
 // Called by appendLocalLanding(), findDistributedLocalPath() and proveConstCanUseOtherWay().
-std::vector<LocalEndpointNode> localSearch(
+std::vector<LocalEndpointNode> findLocalInputPath(
     const fpga::Tile &tile, fpga::CBNodeNameType root_type, const NodeMask &roots,
     const NodeMask &pins, absl::FunctionRef<bool(const LocalEndpointNode &)> available,
     size_t *root_count = nullptr, size_t *visited_count = nullptr);
@@ -90,7 +90,7 @@ struct LocalSearchDepth
     bool *cutoff = nullptr;
 
     // Propagate a depth rejection to the recursive pass that can retry it.
-    // Called by localSearch() and the forward and backward endpoint checks.
+    // Called by searchLocalPaths() and the forward and backward endpoint checks.
     bool allows(size_t intermediates) const
     {
         if (intermediates <= remaining)
@@ -118,10 +118,10 @@ struct LocalNodePath
 
 // Follow reverse SRC paths through at least one LOCAL after compact predecessors failed.
 // Called by routeBackwardToTakeoff() with the occupancy of the enclosing reverse path.
-bool localSearch(fpga::Tile &tile, int src, fpga::CBState &live,
-                 BackwardResolveIndex &index,
-                 RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
-                 absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth);
+bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
+                               BackwardResolveIndex &index,
+                               RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
+                               absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth);
 
 // Share one depth limit across the backward Landing and the forward Takeoff.
 struct BackwardRouteDepth
@@ -167,12 +167,12 @@ struct LocalPathSearch
 struct CrossbarTraversal
 {
     // Visit direct successor arcs in numeric order.
-    // Called by localSearch(), visitLocalPath() and route validation tests.
+    // Called by searchLocalPaths(), visitLocalPath() and route validation tests.
     static bool visitSuccessors(
         const fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
         absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit);
     // Visit typed predecessors inside one CB, stopping on the first acceptance.
-    // Called by localSearch(), visitLocalPath() and markJointDstDeadend().
+    // Called by searchLocalPaths(), visitLocalPath() and markJointDstDeadend().
     // Each sparse row owns a distinct predecessor number to emit.
     static bool predecessors(
         const fpga::CBType &type, fpga::CBNodeNameType to_type, int to_node,
@@ -201,7 +201,7 @@ struct CrossbarTraversal
 
 // Consume each typed node once per scan. Sibling assignment checks distinct lease combinations.
 // Called by RouteEndpoints, visitTypedLandingEntries() and placementInputsCanGround().
-bool localSearch(const LocalPathSearch &search, const LocalNodePath &path);
+bool searchLocalPaths(const LocalPathSearch &search, const LocalNodePath &path);
 // Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
 // Called by visitLocalPath() and TraceRouteBackward::fastSearch().
 void markJointDstDeadend(fpga::Tile &tile, int joint,
@@ -237,9 +237,9 @@ int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
 
 // Visit JOINTs and LOCALs after direct SRCs have failed.
 // Called by visitForwardJoinNodes() for a typed arrival.
-bool localSearch(const LocalSearchNode &from, const ForwardSearchMasks &links,
-                 absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
-                 absl::FunctionRef<bool()> stopped);
+bool visitForwardRelays(const LocalSearchNode &from, const ForwardSearchMasks &links,
+                        absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
+                        absl::FunctionRef<bool()> stopped);
 
 // Find a free relay for an exact DST to SRC connection at the anchor.
 // Called by reverseFastSearchToAnchor() and canReachLandingSource().
@@ -283,24 +283,24 @@ bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
 
 // Visit a mapped LOCAL's typed paths inside the current Moving Crossbar.
 // Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
-bool localSearch(
+bool searchMappedPin(
     fpga::Tile &tile, int local, LocalSearchDirection direction,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
     absl::FunctionRef<SearchStep(const LocalNodePath &)> visit, LocalSearchDepth depth = {});
 
 // Reach one or all endpoints using the caller's projected occupancy and applicable deadends.
-// Called by searchReplacementPath() and the mapped-pin localSearch() overload.
-bool localSearch(
+// Called by searchReplacementPath() and searchMappedPin().
+bool searchLocalEndpoint(
     fpga::Tile &tile, int local, LocalSearchDirection direction, LocalEndpointNode endpoint,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
     absl::FunctionRef<SearchStep(const LocalNodePath &)> visit, LocalSearchDepth depth,
     const NodeMask &deadends = {});
 
 // Offer each adjacent node when the caller also has inter-Tile choices to compare.
-// Called by localSearch(), the Moving connection trace, retained Landing probes and clock routing.
-bool localSearch(const fpga::CBType &type, LocalSearchDirection direction, LocalEndpointNode from,
-                 absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit,
-                 bool locals_first = false);
+// Called by traverseLocalArcs(), the Moving connection trace, retained Landing probes and clock routing.
+bool visitAdjacentLocalNodes(const fpga::CBType &type, LocalSearchDirection direction, LocalEndpointNode from,
+                             absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit,
+                             bool locals_first = false);
 
 // The component visitor can inspect the exact route to this node during the callback.
 struct LocalArcPath
@@ -312,40 +312,40 @@ struct LocalArcPath
 
 // Follow directed arcs with the parent path available for proofs and path reconstruction.
 // Called by findInputPath(), searchReplacementPath() and TerminalSearch::buildDepthBounds().
-bool localSearch(const fpga::CBType &type, LocalSearchDirection direction, const LocalArcPath &root,
-                 absl::FunctionRef<SearchStep(const LocalArcPath &)> enter,
-                 absl::FunctionRef<bool(const LocalArcPath &)> exhausted =
-                     +[](const LocalArcPath &) { return false; });
+bool traverseLocalArcs(const fpga::CBType &type, LocalSearchDirection direction, const LocalArcPath &root,
+                       absl::FunctionRef<SearchStep(const LocalArcPath &)> enter,
+                       absl::FunctionRef<bool(const LocalArcPath &)> exhausted =
+                       +[](const LocalArcPath &) { return false; });
 
 // Find a constant input route without traversing a JUMP or entering an SRC.
 // Called by mandatoryConstantInputJoints() and constantInputPathAvailable().
-bool localSearch(const fpga::CBType &crossbar, const NodeMask &roots, const NodeMask &targets,
-                 absl::FunctionRef<bool(bool, int)> available, NodeMask *path_joints = nullptr);
+bool findConstantInputPath(const fpga::CBType &crossbar, const NodeMask &roots, const NodeMask &targets,
+                           absl::FunctionRef<bool(bool, int)> available, NodeMask *path_joints = nullptr);
 
 // Explore one Crossbar in either direction. The caller controls pruning with its own visited masks.
 // Called by Moving, trace reachability checks, preemption proofs and fanout connectivity checks.
-bool localSearch(const fpga::CBType &type, LocalSearchDirection direction,
-                 fpga::CBNodeNameType kind, int node,
-                 absl::FunctionRef<SearchStep(fpga::CBNodeNameType, int)> enter,
-                 absl::FunctionRef<bool(fpga::CBNodeNameType, int)> exhausted =
-                     +[](fpga::CBNodeNameType, int) { return false; });
+bool traverseLocalNodes(const fpga::CBType &type, LocalSearchDirection direction,
+                        fpga::CBNodeNameType kind, int node,
+                        absl::FunctionRef<SearchStep(fpga::CBNodeNameType, int)> enter,
+                        absl::FunctionRef<bool(fpga::CBNodeNameType, int)> exhausted =
+                        +[](fpga::CBNodeNameType, int) { return false; });
 
 // Try one angle-selected DST on the live reverse rows and retain the path during its continuation.
 // Called by visitBackwardTransit().
-bool localBackwardSearch(const fpga::CBType &type, const BackwardCrossbarMasks &reverse, int src, int dst,
-                         const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                         absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                         absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
+bool visitBridgedDestination(const fpga::CBType &type, const BackwardCrossbarMasks &reverse, int src, int dst,
+                             const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                             absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                             absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
 
 // Follow internal paths to indirect SRCs, optionally restricted to one exit.
 // Called by fastSearch() and searchForwardCrossbar().
-bool localSearch(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
-                 const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                 fpga::Coord angle, const NodeMask &blocked_sources,
-                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                 absl::FunctionRef<bool()> stopped,
-                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit,
-                 LocalSearchDepth depth, int required_src = -1);
+bool visitBridgedSources(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
+                         const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                         fpga::Coord angle, const NodeMask &blocked_sources,
+                         absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                         absl::FunctionRef<bool()> stopped,
+                         std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit,
+                         LocalSearchDepth depth, int required_src = -1);
 
 enum class LocalPathOrder
 {
@@ -363,34 +363,34 @@ struct LocalPath
 enum class TakeoffDecision { skip, reject, accept };
 
 // Find a compact DST-to-SRC path around occupied JOINTs in the selected Crossbar state.
-// Called by CBType::canJump(), localSearch() and routeBackwardToTakeoff().
-std::optional<LocalPath> localSearch(fpga::CBType &type, int dst, int src, const NodeMask &blocked);
+// Called by CBType::canJump(), findCompactPathToSrc() and routeBackwardToTakeoff().
+std::optional<LocalPath> findCompactTransitPath(fpga::CBType &type, int dst, int src, const NodeMask &blocked);
 
 // Find the compact path to the requested Takeoff SRC.
 // Called by fastSearch() and selectPreferredJointToSrc().
-std::optional<LocalPath> localSearch(const fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
-                                     int src, const NodeMask &rejected, bool allow_occupied);
+std::optional<LocalPath> selectTakeoffPath(const fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
+                                           int src, const NodeMask &rejected, bool allow_occupied);
 
 // Visit short LOCAL-to-SRC or DST-to-LOCAL paths until one is accepted.
 // Called by RouteDesign::sinkMoving(),
-// attachSharedDestinationLocalFanout(), localInputPaths(), localSearch(),
+// attachSharedDestinationLocalFanout(), localInputPaths(), findLocalPinPath(),
 // localSearchEntries() and traceMovingConnection().
-bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
-                 int local, int jump, const NodeMask &blocked_joints,
-                 absl::FunctionRef<bool(LocalPath)> visit,
-                 LocalPathOrder order = LocalPathOrder::shortest_first);
+bool visitLocalPinPaths(fpga::CBType &type, LocalSearchDirection direction,
+                        int local, int jump, const NodeMask &blocked_joints,
+                        absl::FunctionRef<bool(LocalPath)> visit,
+                        LocalPathOrder order = LocalPathOrder::shortest_first);
 
 // Return the first eligible path between a LOCAL and an exact SRC or DST.
 // Called by CBType::canIn(), CBType::canOut(), RouteDesign::routeOutTry(),
-// dumpTaskLastHopOptions(), localSearch(), targetDstCanEnterPin() and traceFixedConnection(), with calls
+// dumpTaskLastHopOptions(), findCompactPathToSrc(), targetDstCanEnterPin() and traceFixedConnection(), with calls
 // in 7.1_moving_destination_find_place.cpp.
-std::optional<LocalPath> localSearch(
+std::optional<LocalPath> findLocalPinPath(
     fpga::CBType &type, LocalSearchDirection direction, int local, int jump,
     const NodeMask &blocked_joints = {});
 
 // Find whether an output LOCAL can reach any free SRC with a resolved jump.
 // Called by CBState::hasFreeOut() and anyFreeRoutableOutputCandidate().
-bool localSearch(const fpga::CBState &state, int local);
+bool hasFreeTakeoff(const fpga::CBState &state, int local);
 
 // Read the loaded SRC candidates reachable from the output LOCAL.
 // Called by CrossbarTraversal::srcNodes() and isRoutableOutputLocal().

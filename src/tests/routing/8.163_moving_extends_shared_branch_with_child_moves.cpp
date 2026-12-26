@@ -80,7 +80,7 @@ static void checkLocalFanouts()
     require(new_joints > 2, "the shared branch must extend beyond the compact two-JOINT path");
     mesh.audit();
 }
-// Force localSearch to extend the shared prefix even when Moving retained both remote branches.
+// Force visitLocalPinPaths() to extend the shared prefix even when Moving retained both remote branches.
 // Called by case8163() independently of the placement selected by the full replay.
 
 void case8163()

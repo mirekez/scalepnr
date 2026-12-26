@@ -2178,9 +2178,9 @@ NodeMask mandatoryConstantInputJoints(const CBType& crossbar, const NodeMask& ta
     if (targets == NodeMask{}) return {};
     const auto& roots = one ? crossbar.constant_one_nodes : crossbar.constant_zero_nodes;
     NodeMask path_joints, mandatory;
-    if (pnr::localSearch(crossbar, roots, targets, [](bool, int) { return true; }, &path_joints)) {
+    if (pnr::findConstantInputPath(crossbar, roots, targets, [](bool, int) { return true; }, &path_joints)) {
         path_joints.for_each_set_bit([&](int joint) {
-            if (!pnr::localSearch(crossbar, roots, targets,
+            if (!pnr::findConstantInputPath(crossbar, roots, targets,
                     [&](bool is_joint, int node) { return !is_joint || node != joint; }))
                 mandatory.setBit(joint);
             return false;
@@ -2344,7 +2344,7 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
                 return owner.net->distributed_source && owner.net->distributed_one == one;
             });
     };
-    if (pnr::localSearch(cb, roots, targets, available)) return true;
+    if (pnr::findConstantInputPath(cb, roots, targets, available)) return true;
     if (packDebugEnabled())
         std::fprintf(packDebugOutput(),
             "pack-debug   constant-input-path-conflict route_tile=(%d,%d) value=%d\n",

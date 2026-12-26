@@ -11,7 +11,7 @@ Crossbar. The engine tests an exact root join when required, then calls
 arrival ends after the direct phase. Otherwise the engine tries eligible
 LOCAL terminals and finally paths through intermediate LOCALs and JOINTs.
 
-`localSearch()` calls the departure callback while its path is live.
+`visitBridgedSources()` calls the departure callback while its path is live.
 `visitForwardJumpTargets()` calls the trace for one resolved target at
 a time. Each target can enter another recursive search, try sink placement
 or reject the route. On refusal the parent

@@ -1,6 +1,6 @@
 ## 3.11. Angle-guided fast tracing
 
-The forward and backward engines own JUMP order. Each calls `localSearch()`
+The forward and backward engines own JUMP order. Each calls the [Crossbar searches](routing_3_12-local_search.md)
 to cross a Tile and receives reached nodes synchronously. The next Tile
 search runs inside the callback, while the previous heading, live path
 and leases are still on the stack. On rejection, the engine continues
@@ -12,7 +12,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
 ### 3.10.1. Target direction
 
         `fastSearch()` tries the target direction first, then nearby angles. At the
-        same angle it prefers shorter JUMPs. `localSearch()` uses `tryJoint()`
+        same angle it prefers shorter JUMPs. `visitBridgedSources()` uses `tryJoint()`
         to walk connected LOCALs and JOINTs. It excludes busy or reserved nodes
         and tracks the active chain with masks. If a child fails, the parent
         tries its next choice. Hops away from the destination remain eligible.
@@ -44,7 +44,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         A branch cut off by that bound can be tried again under 2 × STEP,
         3 × STEP, and up to 10 × STEP, within the enclosing depth limit.
 
-        For a mapped pin, localSearch checks every reachable node at one
+        For a mapped pin, searchMappedPin() checks every reachable node at one
         depth before descending to the next. A longer path cannot claim a
         shared node before a shorter one. Placement and fixed retrace both
         charge the intermediate nodes on the selected path. A search wholly
@@ -126,7 +126,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
 ### 3.10.6. Local and compact endpoint searches
 
         For each Crossbar transit pass, try direct exits first. For the remaining
-        exits, localSearch() visits each available LOCAL and JOINT at most once.
+        exits, visitBridgedSources() visits each available LOCAL and JOINT at most once.
         It expands one layer per recursive call and records the first path to
         each exit. A layer with no new nodes ends the recursion. Cycles and
         converging chains cannot multiply the number of node visits.
@@ -139,15 +139,15 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         When a chain reaches a possible exit, check eligibility before signaling
         that the path to that exit would need another STEP.
 
-        `localSearch()` follows directed arcs inside a Crossbar without filtering
+        `searchLocalPaths()` follows directed arcs inside a Crossbar without filtering
         them by angle. Takeoff starts at the output LOCAL and follows successors
         to a SRC. Landing starts at the input LOCAL and follows predecessors to
         a DST. Both can cross any number of LOCALs and JOINTs within the search
         budget. The compact endpoint table covers paths with up to two JOINTs.
 
-        For transit, `localSearch()` finds the reachable exits. `fastSearch()`
+        For transit, the fast search selects the reachable exits and
         orders the JUMPs by angle and distance. For each selected exit,
-        `localSearch()` can supply the chain of internal nodes in either direction.
+        use `visitBridgedSources()` forward or `visitBridgedDestination()` backward.
 
         A reachability check can visit each node once while occupancy stays fixed.
         When assigning several inputs together, the search marks nodes on the
@@ -208,7 +208,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         alternatives. All these masks belong to the current packing check.
 
         For a shared fanout, the router checks that the existing branch point belongs
-        to the same driver. It asks `localSearch()` for the remaining path and commits
+        to the same driver. It asks `findLocalInputPath()` for the remaining path and commits
         only the new arcs and input pin. If a lease fails, the sibling keeps its route.
 
         When several fanout branches compete for search time,

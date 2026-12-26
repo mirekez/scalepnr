@@ -102,7 +102,7 @@
 #### 3.4.6.1. Prove a replacement for occupied Landing
 
             Moving Trunks checks the compact Landing entries first. When those
-            fail, localSearch() walks backward from each mapped input through
+            fail, searchLocalPaths() walks backward from each mapped input through
             JOINTs and intermediate LOCALs in increasing depth order. Each
             intermediate node consumes one level of the enclosing trace's
             current depth. The trace can try longer Landings when STEP grows.
@@ -596,7 +596,7 @@
 
 #### 3.4.35.1. Translate topology nodes to dense search IDs
 
-            `fastSearch()` and `localSearch()` use the same selected
+            Fast and local searches use the same selected
             bank width when iterating typed candidates. In the 256-bit case, the
             in-bank ID is a one-byte `CBNode`. Each Crossbar stores jump geometry by
             DST/SRC bank number for angle ranking. The searches translate candidate numbers
@@ -605,7 +605,7 @@
 
 #### 3.4.35.2. Preserve traversal order and clear active paths
 
-            `localSearch()` walks the Crossbar in either direction. It considers
+            `searchLocalPaths()` walks the Crossbar in either direction. It considers
             LOCAL and JOINT paths in every direction, including alternative paths
             after a visitor rejects an exit. For a trace between Tiles, `fastSearch()`
             ranks the eligible JUMPs by angle. The reverse endpoint search holds

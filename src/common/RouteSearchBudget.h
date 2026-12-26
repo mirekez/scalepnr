@@ -136,7 +136,7 @@ struct RouteSearchBudget
     {
     }
     // Give each root a fresh stack counter before its first expansion starts the clock.
-    // Called by fastSearch() and localSearch() roots, including nested searches.
+    // Called by fastSearch() and local search roots, including nested searches.
 
     bool consumeState()
     {
@@ -146,7 +146,7 @@ struct RouteSearchBudget
         return true;
     }
     // Spend one state without refilling on recursion, STEP retries or repeated timer checks.
-    // Called by fastSearch(), localSearch() and the root budget regression.
+    // Called by fastSearch(), local searches and the root budget regression.
 
     static bool enterSearch(RouteSearchBudget *budget)
     {
@@ -161,7 +161,7 @@ struct RouteSearchBudget
         return true;
     }
     // Renew a live connection once per search root. Recursive expansions and STEP retries reuse its budget.
-    // Called by enterExpansion(), FastSearchEndpoints, localSearch(), TraceRouteBackward and Moving searches.
+    // Called by enterExpansion(), FastSearchEndpoints, local searches, TraceRouteBackward and Moving searches.
 
     static bool enterExpansion(RouteSearchBudget *budget, bool root, size_t expanded)
     {

@@ -32,8 +32,8 @@ using CheckComponentLink = absl::FunctionRef<SearchStep(const LocalSearchNode &,
 
 // Traverse a reverse component with a path-local dedicated-link status.
 // Called by the placed Landing, free-start and occupied Takeoff checks.
-bool fastBackwardSearch(BackwardResolveIndex &index, const LocalSearchNode &from,
-                        LandingLinks links, VisitComponentNode enter, CheckComponentLink follow);
+bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode &from,
+                             LandingLinks links, VisitComponentNode enter, CheckComponentLink follow);
 
 // Visit neighboring Tiles without occupancy filtering for the fixed-driver depth bound.
 // Called by TraceRouteBackward::run() when the distance bound needs another layer.

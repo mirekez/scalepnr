@@ -2015,10 +2015,10 @@ static NodeMask occupiedHeldLandingJoints(Tile &tile, const NodeMask &pins,
         return SearchStep::expand;
     };
     // Stop each chain at its first busy JOINT, keeping the others available.
-    // Called by localSearch() for each predecessor of a held pin.
+    // Called by traverseLocalNodes() for each predecessor of a held pin.
     pins.for_each_set_bit([&](int pin)
     {
-        return localSearch(*tile.cb_type, LocalSearchDirection::input, CB_NODE_LOCAL, pin, visit);
+        return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, CB_NODE_LOCAL, pin, visit);
     });
     return candidates;
 }
@@ -2030,14 +2030,14 @@ static bool replaceHeldLocalLanding(RouteDesign &router, const RouteDesign::Rout
 {
     const auto reserved_joints = packedInputJointReservations(tile, task.to, task.to_port);
     const auto blocked_locals = blockedTransitLocals(tile);
-    const auto path_nodes = localSearch(tile, CB_NODE_LOCAL, NodeMask{0, 1} << source, pins,
+    const auto path_nodes = findLocalInputPath(tile, CB_NODE_LOCAL, NodeMask{0, 1} << source, pins,
         [&](const LocalEndpointNode &node)
         {
             return node.type == CB_NODE_JOINT ? !reserved_joints.testBit(node.value)
                 : pins.testBit(node.value) || !blocked_locals.testBit(node.value);
         });
     // Find a typed local path while allowing unreserved JOINTs with replaceable owners.
-    // Called by localSearch() for each reachable LOCAL or JOINT.
+    // Called by findLocalInputPath() for each reachable LOCAL or JOINT.
     if (path_nodes.size() < 2)
         return false;
 
@@ -2323,7 +2323,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         return false;
                     const auto reserved =
                         fpga::packedInputJointReservations(tile, task.to, task.to_port);
-                    if (localSearch(*tile.cb_type, LocalSearchDirection::input,
+                    if (visitLocalPinPaths(*tile.cb_type, LocalSearchDirection::input,
                         pin, dst, reserved | tile.cb.joint_dst_deadend.nodes, [&](LocalPath entry)
                         {
                             if (!terminal_depth.allows((entry.joint >= 0) + (entry.joint2 >= 0)) ||
@@ -2349,7 +2349,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const auto &backward_expansions = route_search_expansions[
                         static_cast<size_t>(RouteSearchEngine::backward_join)];
                     const auto before = backward_expansions.load(std::memory_order_relaxed);
-                    const bool grounded = localSearch(
+                    const bool grounded = searchLocalEndpoint(
                         tile, pin, LocalSearchDirection::input, {CB_NODE_DST, dst},
                         [&](const LocalSearchNode &node)
                         {
@@ -3155,8 +3155,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         return SearchStep::expand;
                     };
                     // At a DST, continue from each eligible predecessor Tile.
-                    // Called by localSearch() while checking retained endpoints.
-                    return localSearch(*tile.cb_type, LocalSearchDirection::input, type, node, enter);
+                    // Called by traverseLocalNodes() while checking retained endpoints.
+                    return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, type, node, enter);
                 };
                 // Ignore path-specific leases and visit each reachable numeric node once.
                 // Called from the selected Landing DST and recursively for its predecessors.
@@ -3376,7 +3376,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 }
                                 continue;
                             }
-                            if (localSearch(*from->cb_type, LocalSearchDirection::input, {CB_NODE_SRC, source.src},
+                            if (visitAdjacentLocalNodes(*from->cb_type, LocalSearchDirection::input, {CB_NODE_SRC, source.src},
                                     [&](CBNodeNameType kind, int predecessor)
                                     {
                                         if (kind != CB_NODE_DST)
@@ -3493,9 +3493,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 return result.success;
                             };
                             // Hold the one contested JUMP and trace its free predecessors to a retained DST.
-                            // Called by localSearch() for the selected final SRC in try_entry().
+                            // Called by visitAdjacentLocalNodes() for the selected final SRC in try_entry().
                             // Every predecessor DST has a distinct incoming physical graph.
-                            localSearch(*tile.cb_type, LocalSearchDirection::input,
+                            visitAdjacentLocalNodes(*tile.cb_type, LocalSearchDirection::input,
                                         {CB_NODE_SRC, departure.src}, trace_predecessor);
                             const size_t spent = initial_work - pair_work;
                             paired_work_left -= spent;
@@ -4053,7 +4053,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return SearchStep::expand;
             };
             // Stop at an eligible retained endpoint, a held driver or the search limit.
-            // Called by localSearch() while checking placed Landing.
+            // Called by searchBackwardComponent() while checking placed Landing.
             const auto follow = [&](const LocalSearchNode &from, Coord at, CBNodeNameType previous,
                                     LandingLinks &links)
             {
@@ -4084,11 +4084,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return SearchStep::expand;
             };
             // Apply the placed endpoint corridor to this branch's physical link.
-            // Called by fastBackwardSearch() with a private copy of the parent link status.
+            // Called by searchBackwardComponent() with a private copy of the parent link status.
             return visitSearchNodes(*input_tile.cb_type, CB_NODE_LOCAL, pins_for(input_tile), [&](int pin)
             {
                 return terminal_available(input_tile, pin) &&
-                       fastBackwardSearch(index, {input, CB_NODE_LOCAL, pin}, LandingLinks::jumps, enter, follow);
+                       searchBackwardComponent(index, {input, CB_NODE_LOCAL, pin}, LandingLinks::jumps, enter, follow);
             });
         });
         // Check each eligible input with the same component search used by fixed Takeoffs.
@@ -5906,7 +5906,7 @@ static bool placementInputsCanGround(
                (placement_timer.due() && router.routeStageSearchCancelled());
     };
     // Check the remaining input work on every probe and poll the stage timer periodically.
-    // Called by ground_next(), try_paths() and localSearch() for this packing candidate.
+    // Called by ground_next(), try_paths() and searchLocalPaths() for this packing candidate.
     // Repeated signals can share a path. In that case a different choice
     // can help a later pin even if it did not conflict with this one.
     const bool distinct_signals = inputs.size() == signal_order.size();
@@ -6127,7 +6127,7 @@ static bool placementInputsCanGround(
                 return node.type == CB_NODE_DST ? SearchStep::stop : SearchStep::expand;
             };
             // Offer Landing only at an incoming DST, a driver output or a local constant.
-            // Called by localSearch() for each predecessor of this candidate input.
+            // Called by searchLocalPaths() for each predecessor of this candidate input.
             const auto available_predecessor = [&](const LocalNodePath &, const LocalSearchNode &node)
             {
                 if (node.tile == tile)
@@ -6154,7 +6154,7 @@ static bool placementInputsCanGround(
                 return shared;
             };
             // Check dedicated links and remember the off-Tile nodes that blocked this assignment.
-            // Called by localSearch() before visiting a predecessor inside or outside the candidate Crossbar.
+            // Called by searchLocalPaths() before visiting a predecessor inside or outside the candidate Crossbar.
             const LocalPathSearch search{
                 .target = tile->coord,
                 .radius = index.radius,
@@ -6171,7 +6171,7 @@ static bool placementInputsCanGround(
                 .interrupted = selected_nodes ? &interrupted : &independent_check_interrupted,
                 .assign_sibling_inputs = next + 1 < end,
             };
-            localSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
+            searchLocalPaths(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
             return assigned;
         };
         // Try this input's free paths before paths that need a transit replacement.
@@ -8293,7 +8293,7 @@ bool RouteDesign::sinkMoving(
                     }
                     if (!canUseLocalInput(reached_tile->cb, reached_dst, pin, {}, reached_owned))
                         return false;
-                    const bool grounded = localSearch(
+                    const bool grounded = searchMappedPin(
                         *reached_tile, pin, LocalSearchDirection::input,
                         [&](const LocalSearchNode &node)
                         {
@@ -8581,8 +8581,8 @@ bool RouteDesign::sinkMoving(
                         return SearchStep::expand;
                     };
                     // Collect reachable input LOCALs without filtering by current leases.
-                    // Called by localSearch() for a single register placement.
-                    if (!localSearch(*tile.cb_type, LocalSearchDirection::output, CB_NODE_DST, dst, visit))
+                    // Called by traverseLocalNodes() for a single register placement.
+                    if (!traverseLocalNodes(*tile.cb_type, LocalSearchDirection::output, CB_NODE_DST, dst, visit))
                         reachable_inputs = seen[CB_NODE_LOCAL];
                 }
 
@@ -11078,7 +11078,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                         CBState state = states.contains(route_tile)
                                             ? states[route_tile] : initial_state(route_tile);
                         const NodeMask reserved_joints = fpga::packedInputJointReservations(*route_tile);
-                        const bool found = localSearch(
+                        const bool found = searchMappedPin(
                             *route_tile, local, LocalSearchDirection::output,
                             [&](const LocalSearchNode &node)
                             {
@@ -11143,7 +11143,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                         const bool found = use_full_takeoff();
                         if (!found)
                             required_topology_candidate |=
-                                localSearch(*route_tile->cb_type, LocalSearchDirection::output,
+                                findLocalPinPath(*route_tile->cb_type, LocalSearchDirection::output,
                                             local, required_src).has_value();
                         return found;
                     }
@@ -12714,7 +12714,7 @@ static bool visitTrunkLanding(
     const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
     const auto stopped = [&] { return !work || cancelled() || router.routeStageSearchCancelled(); };
     // Stop the local walk when the enclosing occupied scan has no work left.
-    // Called by visitTrunkLanding() and localSearch().
+    // Called by visitTrunkLanding() and searchLocalPaths().
     const auto offer = [&](BackwardTerminalIngress ingress)
     {
         TrunkLanding landing{std::move(ingress), std::nullopt};
@@ -12745,7 +12745,7 @@ static bool visitTrunkLanding(
         return false;
     };
     // Offer an occupied Landing with its exact internal path and optional incoming SRC.
-    // Called by the compact entry scan and the localSearch callback in visitTrunkLanding().
+    // Called by the compact entry scan and the searchLocalPaths() callback in visitTrunkLanding().
     // Each physical predecessor can have a different owner and replacement route.
     const auto pin_free = [&](int pin)
     {
@@ -12773,7 +12773,7 @@ static bool visitTrunkLanding(
     }))
         return true;
 
-    // localSearch handles the remaining paths, including chains through intermediate LOCALs.
+    // searchLocalPaths() handles the remaining paths, including chains through intermediate LOCALs.
     // The pin occupies one stack level. Only intermediate nodes consume route depth.
     // A retained branch can start at the DST, so leave the JUMP check to the trace.
     BackwardRouteDepth depth{.limit = 2};
@@ -12808,7 +12808,7 @@ static bool visitTrunkLanding(
                 return offer(std::move(ingress)) || stopped() ? SearchStep::done : SearchStep::stop;
             };
             // Offer each noncompact path once at its first eligible depth.
-            // Called by localSearch() at every predecessor of this pin.
+            // Called by searchLocalPaths() at every predecessor of this pin.
             const auto available = [&](const LocalNodePath &, const LocalSearchNode &node)
             {
                 if (node.type == CB_NODE_LOCAL)
@@ -12818,14 +12818,14 @@ static bool visitTrunkLanding(
                 return node.type == CB_NODE_DST;
             };
             // Leave busy transit nodes visible for preemption while respecting packing reservations.
-            // Called by localSearch() before entering each predecessor.
+            // Called by searchLocalPaths() before entering each predecessor.
             const LocalPathSearch search{
                 .target = target.coord, .radius = 0, .incoming = nullptr, .enter = enter,
                 .available = available, .exhausted = [](const LocalNodePath &) {},
                 .count_root = false, .stopped = stopped, .root_reserved_joints = &reserved,
                 .check_joint_deadends = false,
                 .dst_callback_runs_nested_search = true, .depth = &depth};
-            return localSearch(search, {{&target, CB_NODE_LOCAL, pin}, nullptr});
+            return searchLocalPaths(search, {{&target, CB_NODE_LOCAL, pin}, nullptr});
         });
         if (finished || stopped())
             return true;

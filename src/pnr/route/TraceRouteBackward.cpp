@@ -79,7 +79,7 @@ bool hasExternalLanding(const RouteEndpoints &endpoints, fpga::Tile &sink, const
                 return SearchStep::done;
             return SearchStep::expand;
         };
-        return localSearch(*sink.cb_type, LocalSearchDirection::input, CB_NODE_LOCAL, pin, enter);
+        return traverseLocalNodes(*sink.cb_type, LocalSearchDirection::input, CB_NODE_LOCAL, pin, enter);
     };
     // Follow resolved LOCAL links that also begin in this Crossbar.
     // Called for each mapped pin and recursively for a linked LOCAL.
@@ -112,7 +112,7 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
             return resolveBackwardSources(index, {at.x, at.y, node}, true) ? SearchStep::done : SearchStep::stop;
         return SearchStep::expand;
     };
-    return localSearch(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, may_feed);
+    return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, may_feed);
 }
 // Check whether a departure from a non-driver Tile has any physical ingress.
 // Called by mayFeedTakeoffAnchor() for each immediate predecessor SRC.
@@ -128,7 +128,7 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
     const auto &local_incoming = index.incomingLocals();
     if (local_incoming.contains({at.x, at.y, fpga::CB_NODE_DST, dst}))
         return true;
-    return fastBackwardSearch(TraceRouteBackward::incomingJumps(index, anchor, dst), driver.coord - at,
+    return visitIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, anchor, dst), driver.coord - at,
                               [&](const auto &source, CrossbarTransit)
     {
         if (!source.tile)
@@ -143,7 +143,7 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
                mayFeedTakeoffSource(source, driver, index, budget);
     }, [] { return false; });
     // Check every resolved predecessor against the live leases and Takeoff bounds.
-    // Called by fastBackwardSearch() when the exact DST has no dedicated LOCAL ingress.
+    // Called by visitIncomingJumpsByAngle() when the exact DST has no dedicated LOCAL ingress.
 }
 // Check whether an exact DST has an eligible physical ingress in the active lease view.
 // Called by TraceRouteBackward::fastSearch() at the direction switch.
@@ -194,7 +194,7 @@ bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
         return false;
     RouteEndpoints::prepareBackwardTrace(index);
     const auto *resource = fpga::Device::current().getTile(destination.x, destination.y);
-    return !fastBackwardSearch(incomingJumps(index, tile, dst), {0, 0},
+    return !visitIncomingJumpsByAngle(incomingJumps(index, tile, dst), {0, 0},
         [&](const BackwardResolveSource &source, CrossbarTransit)
         {
             return source.tile->coord == destination ||
@@ -214,7 +214,7 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
         return false;
 
     bool reached = false;
-    const bool live = fastBackwardSearch(incomingJumps(index, tile, dst), {0, 0},
+    const bool live = visitIncomingJumpsByAngle(incomingJumps(index, tile, dst), {0, 0},
         [&](const BackwardResolveSource &source, CrossbarTransit)
     {
         reached = true;
@@ -458,10 +458,10 @@ bool TraceRouteBackward::tryBlockedTakeoff(
         return try_occupied_slot();
     };
     // Test a single source without restarting the incoming search.
-    // Called for the known source or by fastBackwardSearch().
+    // Called for the known source or by visitIncomingJumpsByAngle().
     if (known_source)
         return !stopped() && try_source(*known_source, CrossbarTransit::direct);
-    return fastBackwardSearch(incomingJumps(index, arrival_tile, arrival_dst),
+    return visitIncomingJumpsByAngle(incomingJumps(index, arrival_tile, arrival_dst),
                               source_hint - arrival_tile.coord, try_source, stopped);
 }
 // Check an occupied Takeoff at a packable driver within the active relocation corridor.
@@ -693,9 +693,9 @@ static int preferredRetainedPredecessor(
 
     int preferred = -1;
     int best_distance = std::numeric_limits<int>::max();
-    fastBackwardSearch(*tile.cb_type, nullptr, source_hint - tile.coord, free_arrivals, [&](int dst)
+    visitDestinationsByAngle(*tile.cb_type, nullptr, source_hint - tile.coord, free_arrivals, [&](int dst)
     {
-        return fastBackwardSearch(TraceRouteBackward::incomingJumps(index, tile, dst), source_hint - tile.coord,
+        return visitIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, tile, dst), source_hint - tile.coord,
                                   [&](const auto &source, CrossbarTransit)
         {
             if (!source.tile || source.tile->cb.src_busy.nodes.testBit(source.src) ||
@@ -1287,7 +1287,7 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
             return joined_branch && !exhausted_share;
         };
         // Test a predecessor and restore its temporary path and leases on every return.
-        // Called by fastBackwardSearch() for the preferred approach and by localSearch() for transit.
+        // Called by searchBackwardCrossbar() for the preferred approach and by visitBridgedDestination() for transit.
 
         const int preferred = remote_retained && depth + 1 < depth_limit
             ? preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
@@ -1297,14 +1297,14 @@ bool TraceRouteBackward::fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
         if (preferred >= 0 && decisions && !search_stopped())
             *decisions << "RETAINED_BACKWARD_PREFERRED tile=(" << tile.coord.x << ',' << tile.coord.y
                        << ") dst=" << preferred << '\n';
-        return fastBackwardSearch({&tile, fpga::CB_NODE_SRC, source->src}, *masks,
+        return searchBackwardCrossbar({&tile, fpga::CB_NODE_SRC, source->src}, *masks,
             backwardDirections(index, tile), predecessor_hint - tile.coord, preferred,
             blocked_locals, blocked_joints, visit_predecessor, search_stopped, transit,
             {depth_limit - depth - 1, &cutoff}, index, root_budget);
     };
-    // Check placement and enter localSearch with the predecessor's heading and active leases.
-    // Called synchronously by fastBackwardSearch() for each source and transit phase.
-    if (fastBackwardSearch(incomingJumps(index, arrival_tile, arrival_dst),
+    // Check placement and enter visitBridgedDestination with the predecessor's heading and active leases.
+    // Called synchronously by visitIncomingJumpsByAngle() for each source and transit phase.
+    if (visitIncomingJumpsByAngle(incomingJumps(index, arrival_tile, arrival_dst),
                            source_hint - arrival_tile.coord, follow, search_stopped, CrossbarTransit::all))
         return true;
 

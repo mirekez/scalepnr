@@ -62,18 +62,18 @@ using DirectionMasks = fpga::CBType::StateTable;
 
 // Visit upstream JUMPs in heading order, finishing direct transit before bridged transit.
 // Called by backward trace, blocked Takeoff, reverse Landing and angle_priority.
-bool fastBackwardSearch(const BackwardIncoming &incoming, fpga::Coord angle,
-                        absl::FunctionRef<bool(const BackwardResolveSource &, CrossbarTransit)> visit,
-                        absl::FunctionRef<bool()> stopped, CrossbarTransit transit = CrossbarTransit::direct);
+bool visitIncomingJumpsByAngle(const BackwardIncoming &incoming, fpga::Coord angle,
+                               absl::FunctionRef<bool(const BackwardResolveSource &, CrossbarTransit)> visit,
+                               absl::FunctionRef<bool()> stopped, CrossbarTransit transit = CrossbarTransit::direct);
 
 // Visit the eligible DSTs of a terminal or compact reverse path in heading order.
 // Called by reverseFastSearchToAnchor() and RouteEndpoints::visitBackwardTerminals().
-bool fastBackwardSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
-                        const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
-                        absl::FunctionRef<bool()> stopped);
+bool visitDestinationsByAngle(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
+                              const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
+                              absl::FunctionRef<bool()> stopped);
 
 // Offer direct departures in angle order and recheck the live mask after each refusal.
-// Called by forward trace, Takeoff, localSearch(), Moving and the forward search regressions.
+// Called by forward trace, Takeoff, visitBridgedSources(), Moving and the forward search regressions.
 bool visitSourcesByAngle(const fpga::CBType &type, fpga::Coord angle, const NodeMask &allowed,
                          absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped);
 
@@ -121,7 +121,7 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle, fpga::CBNodeNameTyp
                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth = {});
 
 // Rank reverse predecessors by angle and offer each eligible DST once.
-// Called by fastBackwardSearch(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
+// Called by searchBackwardCrossbar(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
 bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, fpga::Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
@@ -132,12 +132,12 @@ bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks 
 
 // Pass through a predecessor Crossbar and learn exhausted JOINTs after the last refusal.
 // Called by TraceRouteBackward::fastSearch().
-bool fastBackwardSearch(const LocalSearchNode &from, const BackwardCrossbarMasks &masks,
-                        const DirectionMasks *directions, fpga::Coord angle, int preferred,
-                        const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                        absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                        absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                        LocalSearchDepth depth, const BackwardResolveIndex &index, RouteSearchBudget *budget);
+bool searchBackwardCrossbar(const LocalSearchNode &from, const BackwardCrossbarMasks &masks,
+                            const DirectionMasks *directions, fpga::Coord angle, int preferred,
+                            const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                            absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                            absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
+                            LocalSearchDepth depth, const BackwardResolveIndex &index, RouteSearchBudget *budget);
 
 // Compute the hop increment at the current Tile.
 // Called by both traces and iterativeFastSearch().

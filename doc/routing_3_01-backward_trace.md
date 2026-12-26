@@ -6,6 +6,15 @@ predecessors. The Landing connects the destination ingress to the input LOCAL.
 The Takeoff connects the driver's output LOCAL to the route. An anchor is an
 existing routing node at which the search can stop.
 
+| Operation | Function |
+|---|---|
+| Try the compact Landing entries of each angle-ranked DST at the sink | `visitLandingEntriesByAngle()` |
+| Follow incoming JUMPs from a DST to upstream SRCs | `visitIncomingJumpsByAngle()` |
+| Check a preferred predecessor and then search the upstream Crossbar | `searchBackwardCrossbar()` |
+| Visit the eligible DSTs in heading order | `visitDestinationsByAngle()` |
+| Scan a DST row by direction, optionally skipping the direct DSTs | `visitRankedDstRow()` |
+| Check reverse reachability across JUMPs and dedicated LOCAL links | `searchBackwardComponent()` |
+
 ### 3.1.1. Purpose and search modes
 
 **Problem.** Build a possible route backward from the destination to the source
@@ -104,7 +113,7 @@ distance walk and defines `within_driver_hops()`
 **Problem.** Find the upstream SRCs that can reach this DST and try each
 continuation in the direction of the driver.
 
-**Solution.** The trace calls `fastBackwardSearch()` once at a reached DST.
+**Solution.** The trace calls `visitIncomingJumpsByAngle()` once at a reached DST.
 `incomingJumps()` borrows the Tile type's `src_by_dst` row or the fixture's
 indexed sources. The search ranks that row once by angle and distance.
 It calls `follow(source, transit)` for direct transit across all incoming
@@ -119,7 +128,7 @@ including the first callback of the second pass.
 **Locations.** `TraceRouteBackward.cpp` defines `incomingJumps()`,
 `TraceRouteBackward::fastSearch()` and its `follow()` callback.
 `FastSearch.cpp` defines `orderBackwardIncoming()` and the blocking
-`fastBackwardSearch(const BackwardIncoming &, ...)` overload.
+`visitIncomingJumpsByAngle()` function.
 `tryBlockedTakeoff()` uses the current SRC when supplied and otherwise
 calls the same incoming search in direct mode.
 
@@ -153,17 +162,17 @@ the backward search and attaches the suffix at
 
 **Problem.** Find an available path from a predecessor DST to the selected SRC.
 
-**Solution.** For an eligible SRC, `follow()` calls the Crossbar overload of
-`fastBackwardSearch()`. A direct retained predecessor may be preferred.
+**Solution.** For an eligible SRC, `follow()` calls
+`searchBackwardCrossbar()`. A direct retained predecessor may be preferred.
 `visitBackwardTransit()` tries direct DSTs in angle order first. For each
-indirect DST in angle order, it calls `localBackwardSearch()` with the
+indirect DST in angle order, it calls `visitBridgedDestination()` with the
 remaining STEP depth. That search follows the Crossbar arcs backwards
 and calls `visit_predecessor(dst, path)` while the path is still available.
 A rejected DST is consumed for this pass.
 An occupied retained DST can be a valid endpoint.
 
 **Locations.** `FastSearch.cpp` orders DSTs. `FastSearchDevice.cpp` checks
-the preferred DST. `LocalSearch.cpp` implements `localBackwardSearch()`
+the preferred DST. `LocalSearch.cpp` implements `visitBridgedDestination()`
 and `LocalSearchDevice.cpp` implements `markJointDstDeadend()`.
 `TraceRouteBackward.cpp` defines the callbacks
 that test placement, apply path leases and enter the next Tile.
@@ -178,15 +187,20 @@ current STEP. The following calls remain active during the next Tile search.
 
 ```text
 TraceRouteBackward::fastSearch(arrival DST)
-  fastBackwardSearch(incoming JUMPs)
+  visitIncomingJumpsByAngle(incoming JUMPs)
     follow(upstream SRC, transit)
-      fastBackwardSearch(upstream Crossbar)
+      searchBackwardCrossbar(upstream Crossbar)
         visitBackwardTransit()
-          fastBackwardSearch(DSTs in angle order)
-            localBackwardSearch()    [indirect DST only]
+          visitDestinationsByAngle(direct DSTs)
+            visitRankedDstRow()
+              visit_predecessor(DST, nullptr)
+          visitRankedDstRow(indirect DSTs)
+            visitBridgedDestination()
               visit_predecessor(DST, path)
-                advance()
-                  TraceRouteBackward::fastSearch(predecessor DST)
+
+visit_predecessor(DST, path)
+  advance()
+    TraceRouteBackward::fastSearch(predecessor DST)
 ```
 
 The predecessor callback leases the SRC, DST and intermediate nodes.
@@ -399,7 +413,7 @@ insufficient work returns true. Fanout and preemption routing use a
 false result to rule out unreachable targets. A true result does not
 supply a route.
 
-**Locations.** `fastBackwardSearch(BackwardResolveIndex &, ...)` in
+**Locations.** `searchBackwardComponent()` in
 `FastSearchEndpoints.cpp`.
 `fastSearchCanReachStart()` `FastSearchEndpoints.cpp:2056–2126`. Callers:
 `TraceRouteForward::run()` `TraceRouteForward.cpp:342`;

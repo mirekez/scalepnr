@@ -291,7 +291,7 @@ void checkLongEndpointPath(bool extra_joint)
 }
 
 // Reject a path that consumes the only JOINT for a second input and retry through the same LOCAL.
-// Called by case32() to check localSearch() in both directions.
+// Called by case32() to check searchLocalPaths() in both directions.
 void checkCompetingLocalPaths()
 {
     using namespace fpga;
@@ -350,18 +350,18 @@ void checkCompetingLocalPaths()
                 entry.node.node == second_dst ? SearchStep::done : SearchStep::stop;
         };
         const LocalPathSearch second{tile.coord, 0, nullptr, finish, available, exhausted, false};
-        return localSearch(second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr})
+        return searchLocalPaths(second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr})
             ? SearchStep::done : SearchStep::stop;
     };
     // Keep the first path's JOINT unavailable while searching for the sibling's entry.
-    // Called by localSearch() at each node along an input path.
+    // Called by searchLocalPaths() at each node along an input path.
     LocalPathSearch input{tile.coord, 0, nullptr, try_input, free, exhausted, false};
     input.assign_sibling_inputs = true;
     // Run both assignments so exactly one needs backtracking, regardless of adjacency order.
     for (int choice : {shared, other})
     {
         required_joint = choice;
-        require(localSearch(input, {{&tile, CB_NODE_LOCAL, sink}, nullptr}),
+        require(searchLocalPaths(input, {{&tile, CB_NODE_LOCAL, sink}, nullptr}),
                 "input search failed to reconsider a shared LOCAL after a sibling conflict");
     }
     require(attempts == 3, "expected one rejected and two accepted input paths");
@@ -381,7 +381,7 @@ void checkCompetingLocalPaths()
     };
     const LocalPathSearch forward{tile.coord, 0, nullptr, takeoff, free, exhausted, false,
                                   LocalSearchDirection::output};
-    require(!localSearch(forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}) &&
+    require(!searchLocalPaths(forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}) &&
             takeoffs == 1 && choices.testBit(shared) != choices.testBit(other),
             "a rejected SRC was retried through a different JOINT");
 }
@@ -435,7 +435,7 @@ void checkTypedSearchNodeBanks(bool wide)
     };
     const pnr::LocalPathSearch search{tile.coord, 0, nullptr, enter,
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
-    require(!pnr::localSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 1,
+    require(!pnr::searchLocalPaths(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 1,
             "a rejected typed DST was offered again via a second JOINT");
     require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == (wide ? 270 : 0) &&
                 type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0) &&
@@ -449,10 +449,10 @@ void checkTypedSearchNodeBanks(bool wide)
 
     NodeMask blocked;
     blocked.setBit(first_terminal);
-    const auto path = pnr::localSearch(type, pnr::LocalSearchDirection::input,
+    const auto path = pnr::findLocalPinPath(type, pnr::LocalSearchDirection::input,
                                       local_pin, dst, blocked);
     require(path && path->joint == second_terminal && path->joint2 == -1,
-            "localSearch skipped the only free JOINT in its selected bank");
+            "findLocalPinPath skipped the only free JOINT in its selected bank");
 
     NodeMask available = sources;
     std::vector<int> visited;

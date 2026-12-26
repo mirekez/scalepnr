@@ -319,7 +319,7 @@ void testRejectedNodes()
     for (auto direction : {pnr::LocalSearchDirection::input, pnr::LocalSearchDirection::output})
     {
         std::vector<int> offered;
-        const bool found = pnr::localSearch(cb, direction, local,
+        const bool found = pnr::visitLocalPinPaths(cb, direction, local,
             direction == pnr::LocalSearchDirection::input ? dst : src, {},
             [&](pnr::LocalPath path)
             {
@@ -487,7 +487,7 @@ void testOrderedDirections()
             for (const auto &bucket : buckets)
                 expected.push_back(fpga::CBType::hopDirectionIndex({bucket.dx, bucket.dy}));
             if (x || y) expected.push_back(zero);
-            require(!pnr::fastBackwardSearch(type, &directions, angle, arrivals, record, running) &&
+            require(!pnr::visitDestinationsByAngle(type, &directions, angle, arrivals, record, running) &&
                         actual == expected, "backward search changed the DST direction order");
         }
 }
@@ -553,7 +553,7 @@ void testForwardNodeOrder()
         return kind == fpga::CB_NODE_LOCAL;
     };
     // Block the next lane during a rejected departure and accept the first LOCAL.
-    // Called by visitForwardJoinNodes() and localSearch() below.
+    // Called by visitForwardJoinNodes() and visitForwardRelays() below.
     const auto running = [] { return false; };
     const pnr::LocalSearchNode arrival{&tile, fpga::CB_NODE_DST, dst};
     require(pnr::visitForwardJoinNodes(arrival, {1, 0}, follow, running) &&
@@ -570,7 +570,7 @@ void testForwardNodeOrder()
                 seen == std::vector<Node>{{fpga::CB_NODE_JOINT, joint}},
             "starting at a SRC lost the outgoing JOINT");
 }
-// Check direct SRC priority, live occupancy and the handoff to localSearch().
+// Check direct SRC priority, live occupancy and the handoff to visitForwardRelays().
 // Called by main().
 
 static void testResolvedJumpOvershoot()
@@ -615,7 +615,7 @@ static void testSingleIncomingDirection()
         .jumps = jumps, .arrival = {4, 4},
         .tile_at = [](fpga::Device *, fpga::Coord at) { return at == source.coord ? &source : nullptr; }};
     std::vector<int> lanes;
-    const bool found = pnr::fastBackwardSearch(incoming, {0, 1}, [&](const auto &candidate, auto)
+    const bool found = pnr::visitIncomingJumpsByAngle(incoming, {0, 1}, [&](const auto &candidate, auto)
     {
         require(candidate.tile == &source && candidate.route_jump == candidate.src,
                 "incoming search lost the exact source");
@@ -657,7 +657,7 @@ static void testLoadedIncomingAngleOrder()
         seen.push_back(direct ? source.src : -source.src);
         if (direct && source.src == 100)
         {
-            require(pnr::fastBackwardSearch(incoming, {0, -1}, [&](const auto &nested, auto)
+            require(pnr::visitIncomingJumpsByAngle(incoming, {0, -1}, [&](const auto &nested, auto)
             {
                 seen.push_back(nested.src);
                 return true;
@@ -667,12 +667,12 @@ static void testLoadedIncomingAngleOrder()
         return !direct && source.src == 5;
     };
     // Reject all direct departures and accept the second bridged callback.
-    // Called by fastBackwardSearch() with a nested search at a different angle.
-    require(pnr::fastBackwardSearch(incoming, {-6, 0}, accept, stopped, pnr::CrossbarTransit::all) &&
+    // Called by visitIncomingJumpsByAngle() with a nested search at a different angle.
+    require(pnr::visitIncomingJumpsByAngle(incoming, {-6, 0}, accept, stopped, pnr::CrossbarTransit::all) &&
             seen == std::vector<int>{100, 9, 5, 9, -100, -5},
             "nested search lost the original heading, phase or continuation");
     seen.clear();
-    require(!pnr::fastBackwardSearch(incoming, {-6, 0}, [&](const auto &source, auto)
+    require(!pnr::visitIncomingJumpsByAngle(incoming, {-6, 0}, [&](const auto &source, auto)
     {
         seen.push_back(source.src);
         cancelled = true;

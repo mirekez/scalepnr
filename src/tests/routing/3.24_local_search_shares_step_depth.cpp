@@ -30,7 +30,7 @@ static void checkLandingDepth(bool blocked)
     {
         if (tile.coord != sink || dst != anchor_node)
             return false;
-        return localSearch(tile, input_local, LocalSearchDirection::input,
+        return searchMappedPin(tile, input_local, LocalSearchDirection::input,
             [&](const LocalSearchNode &node)
             {
                 if (node.type == CB_NODE_DST)

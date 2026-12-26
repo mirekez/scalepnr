@@ -16,7 +16,7 @@ sink. The second checks each proposed edge for occupancy and Tile visits
 and records the first parent of an admitted node.
 
 The engine visits nodes in increasing edge count from the current tree.
-`visitClockTreeEdges()` calls `localSearch()` for local arcs first.
+`visitClockTreeEdges()` calls `visitAdjacentLocalNodes()` for local arcs first.
 A dedicated LOCAL link or a physical JUMP can then enter a different
 Tile. The search checks each edge as it finds it. The distance layers
 exist only during this blocking call.

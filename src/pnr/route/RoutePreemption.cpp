@@ -4670,9 +4670,9 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
         return SearchStep::expand;
     };
     // Stop at a retained origin or a free arrival under the proposed releases.
-    // Called by localSearch() for each predecessor of the incumbent input.
+    // Called by traverseLocalArcs() for each predecessor of the incumbent input.
     seen[CB_NODE_LOCAL].setBit(pin);
-    return localSearch(*tile.cb_type, LocalSearchDirection::input, {CB_NODE_LOCAL, pin}, visit);
+    return traverseLocalArcs(*tile.cb_type, LocalSearchDirection::input, {CB_NODE_LOCAL, pin}, visit);
 }
 // Reject a disconnected victim input using the proposed releases and any proved requester leases.
 // Called by preemptLandingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
@@ -6795,7 +6795,7 @@ static std::vector<Wire> proveConstCanUseOtherWay(
                                                           binding.to_port);
     NodeMask pins;
     pins.setBit(pin);
-    const auto nodes = localSearch(tile, fpga::CB_NODE_LOCAL, NodeMask{0, 1} << root, pins,
+    const auto nodes = findLocalInputPath(tile, fpga::CB_NODE_LOCAL, NodeMask{0, 1} << root, pins,
         [&](const LocalEndpointNode &node)
         {
             if ((node.type == fpga::CB_NODE_JOINT && reserved.testBit(node.value)) ||

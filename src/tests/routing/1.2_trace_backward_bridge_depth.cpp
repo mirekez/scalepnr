@@ -144,7 +144,7 @@ void case12BridgeDepth()
             return reached.size() == 2;
         }, {}, nullptr, nullptr, 32768, {}, Engine::moving_trunk);
     // Reject the first driver lane and check the parent's live chain during both visits.
-    // Called by the backward Takeoff probe while the relay's localSearch() is active.
+    // Called by the backward Takeoff probe while the relay's visitTakeoffPathsViaLocal() is active.
     // Each layer occupies a distinct JOINT in the six-level chain.
     require(reached.size() == 2 && reached[0] != reached[1] &&
             std::ranges::find(reached, takeoff.jump) != reached.end() &&

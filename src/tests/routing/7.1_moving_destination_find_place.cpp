@@ -294,7 +294,7 @@ void case71()
 
         packed.push_back(tile.coord);
         const int pin = tile.getPinNodes(sink.cell_ref->type, "I0", pos).firstSetBit();
-        const auto path = pnr::localSearch(*tile.cb_type, pnr::LocalSearchDirection::input,
+        const auto path = pnr::findLocalPinPath(*tile.cb_type, pnr::LocalSearchDirection::input,
                                           pin, dst, tile.cb.joint_busy.nodes);
         if (!path || !pnr::canUseLocalInput(tile.cb, dst, pin, *path, reuse_dst))
         {

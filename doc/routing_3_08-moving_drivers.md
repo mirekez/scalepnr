@@ -254,7 +254,7 @@
 
         When a retained fork still needs a path from the moved output,
         `fastSearchCanReachStart()` checks the exact DST backward first.
-        It follows incoming JUMPs and uses `localSearch()` inside each Tile.
+        It follows incoming JUMPs and uses `traverseLocalNodes()` inside each Tile.
         It sees the old trunk released and the retained branches reserved.
         The check examines up to 50 nodes within the output's state budget.
         If all incoming paths end before reaching any mapped output LOCAL,

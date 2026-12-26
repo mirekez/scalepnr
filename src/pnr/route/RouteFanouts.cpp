@@ -1430,7 +1430,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             const auto &arrival = branch_index.branches[index];
             return pins.for_each_set_bit([&](int pin)
             {
-                return localSearch(*tile->cb_type, LocalSearchDirection::input,
+                return findLocalPinPath(*tile->cb_type, LocalSearchDirection::input,
                     pin, arrival.dst, unavailable | tile->cb.joint_dst_deadend.nodes).has_value();
             });
         });
@@ -1926,7 +1926,7 @@ bool pnr::hasRetainedFanoutPrefix(const std::vector<Wire> *route)
 
 namespace pnr
 {
-// Reuse an owned fanout prefix and commit its localSearch connection to the new pin.
+// Reuse an owned fanout prefix and commit its local connection to the new pin.
 // Called by RouteDesign::routeFanoutConnection().
 bool attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
@@ -2052,7 +2052,7 @@ bool attachSharedDestinationLocalFanout(
                                 return false;
                             }
 
-                            const bool shares_terminal = localSearch(
+                            const bool shares_terminal = visitLocalPinPaths(
                                 *to_route_tile->cb_type, LocalSearchDirection::input,
                                 pin, terminal.local, {}, [&](LocalPath entry)
                                 {
@@ -2086,7 +2086,7 @@ bool attachSharedDestinationLocalFanout(
                             ~to_route_tile->pin_state.leased_nodes;
                         free_pins.for_each_set_bit([&](int pin)
                         {
-                            return localSearch(*to_route_tile->cb_type, LocalSearchDirection::input,
+                            return visitLocalPinPaths(*to_route_tile->cb_type, LocalSearchDirection::input,
                                 pin, terminal.local, {}, [&](LocalPath path)
                                 {
                                     const int shared_joint = path.joint2 >= 0 ? path.joint2 : path.joint;
@@ -2116,7 +2116,7 @@ bool attachSharedDestinationLocalFanout(
                 {
                     const NodeMask reserved = fpga::packedInputJointReservations(
                         *to_route_tile, task.to, task.to_port);
-                    // Enumerate retained prefixes only. localSearch chooses every new arc.
+                    // Enumerate retained prefixes only. visitLocalPinPaths() chooses every new arc.
                     for (size_t end = fragment_index; end > 1; --end)
                     {
                         const Wire &edge = base[end - 1];

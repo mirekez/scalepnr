@@ -389,7 +389,7 @@ sink callback may inspect such an arrival without accepting the Tile
 as a placement site. The preferred-site search temporarily disables
 this inspection.
 
-At a reached Crossbar, fastSearch() uses localSearch() to check the
+At a reached Crossbar, the trace calls `searchMappedPin()` to check the
 local path and invoke the packing callback. The callback retraces
 the route with the proposed position fixed and reconnects the
 affected inputs and outputs. A refusal consumes the current choice.
@@ -397,8 +397,8 @@ The trace advances to a different node. Success ends the search.
 
 First hold neighboring cells fixed. If an incident connection
 needs a neighbor to move, restore the original state and trace
-once more with recursive moves enabled. Each fastSearch() and
-localSearch() root renews the connection timer and starts its
+once more with recursive moves enabled. Each fast or
+local search root renews the connection timer and starts its
 own search timer. Each slot submitted for fixed
 retracing counts toward the placement limit, even on the same Tile.
 
@@ -412,12 +412,12 @@ Trace backward from the mapped input through the loaded incoming JUMPs. Prioriti
 the same direction. Use existing numeric mappings, not wire-name lookups.
 
 At an SRC, try the directly connected DSTs first. For indirect transit,
-`fastBackwardSearch()` reads `CBType::dsts_reaching_src` in angle order,
+`visitRankedDstRow()` reads `CBType::dsts_reaching_src` in angle order,
 skipping the direct DSTs. Crossbar population includes paths through
 arbitrary LOCAL and JOINT chains in this table. The table describes
 connectivity without considering leases.
 
-For one selected DST, `localBackwardSearch()` checks the live LOCAL and
+For one selected DST, `visitBridgedDestination()` checks the live LOCAL and
 JOINT rows against the blocked nodes and remaining STEP depth. It calls
 the next JUMP while the current path is still on the stack. Acceptance
 ends the search. Refusal advances to the next DST. If STEP stopped a
@@ -940,7 +940,7 @@ selected trunk takes ownership.
 # 4. Remote Fanouts with fixed endpoints
 
 Use the ordinary `fastSearch()` trace from the mapped output LOCALs.
-Use `localSearch()` for the internal arcs in each Crossbar. The trace
+Use `visitBridgedSources()` for indirect SRCs inside each Crossbar. The trace
 keeps both placements and all completed sibling leases in place.
 A blocked JUMP stays occupied. The forward trace records the SRC and DST
 together. If the trace switches direction first, the backward Landing check
@@ -1010,7 +1010,7 @@ stack bounds and leases still apply on every probe.
     checks and replacement state budget still apply.
     The caller suspends its search timer while a nested search or placement probe is active.
     This includes the packing eligibility check at a reached or marked anchor.
-    When a moved cell's input reaches a DST, its localSearch timer pauses
+    When a moved cell's input reaches a DST, its local search timer pauses
     while Moving assigns the remaining inputs and proves any transit
     replacements. Those searches keep their own timers. The connection
     deadline and the shared input state budget remain active.
@@ -1022,7 +1022,7 @@ stack bounds and leases still apply on every probe.
 The outer routing request starts a connection timer of twenty seconds by default.
 Set `SCALEPNR_ROUTE_CONNECTION_TIMEOUT` before startup to select a positive
 whole number of seconds. Empty, zero and invalid values keep the default.
-Each new fastSearch() or localSearch() root first checks the current
+Each new fast or local search root first checks the current
 connection deadline. If it is still live, the root gives the connection
 the full configured interval from this point. This includes nested roots
 in Moving and preemption. Returning to the caller keeps the latest deadline.
@@ -1030,7 +1030,7 @@ Recursive expansions and STEP retries using the same search budget leave
 it unchanged. A connection with many roots can exceed the configured
 interval in total. The stage deadline stays fixed.
 
-Each fastSearch() or localSearch() root holds its state counter and timer
+Each fast or local search root holds its state counter and timer
 in one stack-local `RouteSearchBudget`. The caller can supply an explicit
 state limit. The default is 32,768 states. Recursive steps, STEP retries
 and overshoot retries spend the same allowance. A new child search gets
@@ -1094,7 +1094,7 @@ for future searches.
 ## 10.2. Numeric masks and resolved JUMPs
 
     **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
-    Forward and backward searches share ordered arrays of SRC offsets and DST directions for each heading. The forward search iterates offsets and lanes directly. When a route fails, the loop checks the next lane against current occupancy. For a typed arrival, localSearch() tries JOINTs and then LOCALs after the direct SRCs fail. For a filtered SRC mask, compact Crossbars use a 256-bit mask of the ranks present in that row, while wide Crossbars scan the ordered offsets directly.
+    Forward and backward searches share ordered arrays of SRC offsets and DST directions for each heading. The forward search iterates offsets and lanes directly. When a route fails, the loop checks the next lane against current occupancy. For a typed arrival, visitForwardRelays() tries JOINTs and then LOCALs after the direct SRCs fail. For a filtered SRC mask, compact Crossbars use a 256-bit mask of the ranks present in that row, while wide Crossbars scan the ordered offsets directly.
     Population resolves each SRC against the actual target Tile and its valid DSTs. It keeps the first wire annotation for each distinct (Tile, DST) in the loaded order.
     Forward tracing iterates `dst_by_src` directly. Backward tracing reads `src_by_dst`. Both tables use offsets from the current Tile, including attached resource Tiles.
     Two Tiles need distinct CBTypes if their incoming or outgoing JUMPs differ. Until deferred types are active, the loader retains the original mappings for later resolution.
@@ -1419,7 +1419,7 @@ for future searches.
         A cycle by itself cannot supply the input.
 
         A dedicated LOCAL link can lead to a disconnected chain. At each
-        linked Tile, `localSearch()` follows predecessors until it reaches
+        linked Tile, `searchLocalPaths()` follows predecessors until it reaches
         the driving output or a DST with an incoming JUMP.
 
 ### 14.7.2. Bounds and leases for remote Landing paths
@@ -1513,7 +1513,7 @@ for future searches.
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
         For compact Takeoffs, `fastSearch()` orders SRCs by angle and resolves
-        their JUMP targets. `localSearch()` chooses the Crossbar path to each
+        their JUMP targets. `selectTakeoffPath()` chooses the Crossbar path to each
         SRC, preferring free JOINTs and excluding reserved JOINTs.
         Moving and Fanouts check placement, leases and replacement routes
         in callbacks. Skipping an ineligible target leaves its JOINTs available.

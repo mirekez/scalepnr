@@ -2444,7 +2444,7 @@ bool traceFixedConnection(
             if (to.isPinNodeLeased(pin) ||
                 !canUseLocalInput(to.cb, dst, pin, {}, owns_dst))
                 return false;
-            const auto entry = localSearch(*to.cb_type, LocalSearchDirection::input,
+            const auto entry = findLocalPinPath(*to.cb_type, LocalSearchDirection::input,
                 pin, dst, reserved_joints | to.cb.joint_busy.nodes | to.cb.joint_dst_deadend.nodes);
             if (!entry)
                 return false;
@@ -3296,7 +3296,7 @@ bool anyFreeRoutableOutputCandidate(const std::vector<Tile *> &route_tiles,
             {
                 return !sourceLocalOwnedByDifferentEndpoint(*tile, local, inst,
                                                             port, net) &&
-                       localSearch(tile->cb, local);
+                       hasFreeTakeoff(tile->cb, local);
             });
         if (has_free_takeoff)
         {
@@ -3910,7 +3910,7 @@ std::vector<LocalRouteNode> findDistributedLocalPath(
 {
     NodeMask pins;
     pins.setBit(target_local);
-    return pnr::localSearch(
+    return pnr::findLocalInputPath(
         tile, fpga::CB_NODE_LOCAL, root_nodes, pins,
         [&](const LocalRouteNode &node)
         {

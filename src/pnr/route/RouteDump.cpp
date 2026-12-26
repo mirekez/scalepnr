@@ -821,7 +821,7 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
         pin_nodes.for_each_set_bit(
             [&](int pin)
             {
-                const auto path = localSearch(*tile->cb_type, LocalSearchDirection::input,
+                const auto path = findLocalPinPath(*tile->cb_type, LocalSearchDirection::input,
                                               pin, endpoint_dst);
                 const bool lease_ok = path && canUseLocalInput(tile->cb, endpoint_dst, pin, *path);
                 out << "  target_pin bit=" << pin << " name='"

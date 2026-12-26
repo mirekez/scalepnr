@@ -708,7 +708,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                (expansion_end < max_expansions && used() >= expansion_end) ||
                probe_timer.expired(net_budget);
     };
-    // Open placement already checks the complete local path from the root through localSearch().
+    // Open placement already checks the complete local path from the root through searchMappedPin().
     // A terminal accepted outside that callback would skip installation and incident routing.
     const bool probe_local_terminal = !docking->commit_reached_sink && terminal_within_bounds && docking->hasLocalTerminal() &&
         (docking->terminal_tiles.empty() ||

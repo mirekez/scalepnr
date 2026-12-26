@@ -57,7 +57,7 @@ bool visitSearchMask(const fpga::CBType &type, fpga::CBNodeNameType kind,
 }
 
 // Visit eligible nodes in numeric order and pass the external ID to the caller.
-// Called by localSearch(), its terminal table and the fast bridge search.
+// Called by searchLocalPaths(), its terminal table and the fast bridge search.
 // Every surviving node must be tested until the caller accepts one.
 template<typename Visit>
 bool forEachSearchNode(const fpga::CBType &type, fpga::CBNodeNameType kind,

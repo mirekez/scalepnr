@@ -127,7 +127,7 @@ bool appendLocalLanding(Tile &tile, CBNodeNameType kind, int start,
         return false;
 
     const auto busy_joints = tile.cb.joint_busy.nodes | reserved_joints;
-    const auto nodes = localSearch(tile, kind, NodeMask{0, 1} << start, free_pins,
+    const auto nodes = findLocalInputPath(tile, kind, NodeMask{0, 1} << start, free_pins,
         [&](const LocalEndpointNode &node)
         {
             if (node.type == CB_NODE_JOINT)
@@ -155,7 +155,7 @@ bool appendLocalLanding(Tile &tile, CBNodeNameType kind, int start,
 
     return true;
 }
-// Materialize the free LOCAL and JOINT suffix returned by localSearch().
+// Materialize the free LOCAL and JOINT suffix returned by findLocalInputPath().
 // Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
 // Each arc must record its two typed nodes in route order.
 namespace
@@ -185,7 +185,7 @@ bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming
         return false;
 
     std::array<NodeMask, CB_NODE_DST> visited{};
-    return localSearch(cb, LocalSearchDirection::input, CB_NODE_LOCAL, local,
+    return traverseLocalNodes(cb, LocalSearchDirection::input, CB_NODE_LOCAL, local,
         [&](CBNodeNameType type, int node)
         {
             if (type == CB_NODE_DST)
