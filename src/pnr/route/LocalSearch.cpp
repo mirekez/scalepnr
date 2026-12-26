@@ -647,10 +647,7 @@ NodeMask mandatoryInputJoints(const CBType& cb_type, int local, const NodeMask& 
     return mandatory;
 }
 
-// Choose the first free compact path to a specific SRC in direct, one- and two-JOINT order.
-// Called by CBType::canJump() and localSearch().
-// Every first JOINT has its own mask of possible second JOINTs.
-static std::optional<LocalPath> localSearch(CBType &type, int dst, int src, const NodeMask &blocked)
+std::optional<LocalPath> localSearch(CBType &type, int dst, int src, const NodeMask &blocked)
 {
     type.ensureDerivedMasks();
     if (type.dst_src.get(dst).nodes.testBit(src))
@@ -672,6 +669,9 @@ static std::optional<LocalPath> localSearch(CBType &type, int dst, int src, cons
     });
     return path;
 }
+// Choose the first free compact path to a specific SRC in direct, one- and two-JOINT order.
+// Called by CBType::canJump(), localSearch() and routeBackwardToTakeoff().
+// Every first JOINT has its own mask of possible second JOINTs.
 
 static std::optional<LocalPath> localSearch(CBType &type, CBNodeNameType kind,
                                              int node, int src, const NodeMask &blocked)

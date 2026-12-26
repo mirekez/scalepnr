@@ -709,7 +709,7 @@ BackwardTakeoffRoute routeBackwardToTakeoff(
     BackwardResolveIndex *backward_index = nullptr,
     const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768,
     size_t probe_offset = 0, size_t max_probes = 64,
-    const BackwardTakeoffStateView *state_view = nullptr,
+    BackwardTakeoffStateView *state_view = nullptr,
     const RouteAnchorOffsets *anchors = nullptr,
     const BackwardTakeoffProbe &preferred_probe = {},
     const BackwardTakeoffPathProbe &path_probe = {},
@@ -721,7 +721,7 @@ BackwardTakeoffRoute routeBackwardToInput(
     fpga::Tile &target_tile, NodeMask pin_nodes, fpga::Coord source_hint,
     int radius, const BackwardTakeoffProbe &source_probe,
     BackwardResolveIndex *backward_index, const BackwardTakeoffCancel &cancel,
-    const BackwardTakeoffStateView *state_view,
+    BackwardTakeoffStateView *state_view,
     const RouteAnchorOffsets *anchors, int max_depth = 0);
 
 // Search destination-to-source until a free suffix reaches an existing partial-route anchor; no placement or source-local probe is performed.

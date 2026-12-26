@@ -608,9 +608,11 @@
             `localSearch()` walks the Crossbar in either direction. It considers
             LOCAL and JOINT paths in every direction, including alternative paths
             after a visitor rejects an exit. For a trace between Tiles, `fastSearch()`
-            ranks the eligible JUMPs by angle. The reverse search keeps its node
-            masks active through the next Tile and clears them on return so sibling
-            paths can reuse those nodes.
+            ranks the eligible JUMPs by angle. The reverse endpoint search holds
+            each Crossbar lease through the next recursive call. If the caller
+            supplies a projected state for a Tile, the search checks and leases
+            that state. Other Tiles use their live Crossbar state. Returning
+            releases the temporary leases in the same state that acquired them.
 
 ### 3.4.36. Terminal and moving exceptions
 

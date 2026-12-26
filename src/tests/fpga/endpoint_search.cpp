@@ -2307,8 +2307,6 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
           "backward routing seeded a nonphysical terminal destination");
 }
 
-// Reject an intra-Crossbar cycle and accept a free bridge in both bank widths.
-// Called by the aggregate RouteEndpoints regression.
 void backward_anchor_masks_bound_local_bridge_cycles() {
   constexpr int anchor_dst = 7, relay_dst = 20, sink_dst = 21, pin = 50;
   constexpr int relay_local = 30, relay_joint = 30;
@@ -2339,9 +2337,16 @@ void backward_anchor_masks_bound_local_bridge_cycles() {
       auto &target = *tiles[2];
       anchor.cb.dst_busy.nodes.setBit(anchor_dst);
       int cancellation_checks = 0;
+      bool saw_bridge = false;
       const auto result = pnr::routeBackwardToAnchor(
           target, bit(pin), anchor, anchor_dst, 5, 3, nullptr,
-          [&] { return ++cancellation_checks >= 64; });
+          [&] {
+            saw_bridge |= relay.cb.joint_busy.nodes.testBit(relay_joint) &&
+                          relay.cb.local_busy.nodes.testBit(relay_local) &&
+                          relay.cb.src_busy.nodes.testBit(relay_src);
+            return ++cancellation_checks >= 64;
+          });
+      require(saw_bridge, "reverse search did not hold LOCAL and JOINT leases together");
       require(cancellation_checks < 64 && result.success == open,
               "backward RouteEndpoints did not exhaust the cycle or lost its legal exit");
       if (open)
@@ -2362,6 +2367,9 @@ void backward_anchor_masks_bound_local_bridge_cycles() {
     }
   }
 }
+
+// Reject a cycle and observe simultaneous leases of a LOCAL and JOINT with the same ID.
+// Called by main() in the aggregate and backward_endpoint_leases regressions.
 
 void backward_anchor_search_does_not_starve_free_terminal_entries() {
   constexpr int pin = 20;
@@ -3028,8 +3036,115 @@ void endpoint_preserves_interned_edge_names() {
   }
 }
 
+void backward_landing_revisits_tile() {
+  constexpr int local = 40, pin = 50, shared = 7, alternate = 8;
+  constexpr int middle = 20, arrival = 21;
+  const int east = encodedJump(1, 0), west = encodedJump(-1, 0);
+  for (bool alternative : {false, true}) {
+    fpga::CBType cb;
+    cb.type_id = cb.base_type_id = 0;
+    cb.local_joint[local].nodes.setBit(shared);
+    cb.joint_src[shared].nodes.setBit(east);
+    if (alternative) {
+      cb.local_joint[local].nodes.setBit(alternate);
+      cb.joint_src[alternate].nodes.setBit(east);
+    }
+    rememberJumpTarget(cb, east, middle, {1, 0});
+    cb.dst_src[middle].nodes.setBit(west);
+    rememberJumpTarget(cb, west, arrival, {-1, 0});
+    cb.dst_joint[arrival].nodes.setBit(shared);
+    cb.joint_local[shared].nodes.setBit(pin);
+    cb.rebuildOutgoingSrcs();
+    const auto tiles = resetGrid(2, 1, cb);
+    auto &tile = *tiles[0];
+    const auto result = pnr::fastSearchToLandingAnchor(tile, local, {}, tile, bit(pin),
+                                                        6, 3, false, {}, nullptr, true, true);
+    require(result.success == alternative, "Landing reused a JOINT or missed the free alternative");
+    require(result.blocked_bridges.empty(), "Landing proposed preempting its own temporary JOINT");
+    if (alternative)
+      require(result.fragments.front().joint == alternate, "Takeoff did not avoid the Landing JOINT");
+    require(tile.cb.joint_busy.nodes == NodeMask{} && tile.cb.local_busy.nodes == NodeMask{} &&
+            tile.cb.dst_busy.nodes == NodeMask{} && tiles[1]->cb.src_busy.nodes == NodeMask{} &&
+            tiles[1]->cb.dst_busy.nodes == NodeMask{}, "Landing left a temporary lease behind");
+  }
+}
+// Return to the sink Tile with a Takeoff that must avoid the JOINT used by Landing.
+// Called by main() in the backward_endpoint_leases regression.
+// The two topologies distinguish a real alternative from preempting the search's own JOINT.
+
+void backward_endpoint_leases() {
+  constexpr int root_dst = 7, transit_dst = 20, sink_dst = 21, pin = 50;
+  constexpr int first = 30, second = 31, landing = 32, occupied = 33;
+  const int driver_src = encodedJump(1, 0, 0);
+  const int relay_src = encodedJump(1, 0, 1);
+  fpga::CBType cb;
+  cb.type_id = cb.base_type_id = 0;
+  cb.dst_src[root_dst].nodes.setBit(driver_src);
+  rememberJumpTarget(cb, driver_src, transit_dst, {1, 0});
+  cb.dst_joint[transit_dst].nodes.setBit(first);
+  cb.joint_joint[first].nodes.setBit(second);
+  cb.joint_src[second].nodes.setBit(relay_src);
+  rememberJumpTarget(cb, relay_src, sink_dst, {1, 0});
+  cb.dst_joint[sink_dst].nodes.setBit(landing);
+  cb.joint_local[landing].nodes.setBit(pin);
+  cb.rebuildOutgoingSrcs();
+  auto tiles = resetGrid(3, 1, cb);
+  auto &driver = *tiles[0], &relay = *tiles[1], &sink = *tiles[2];
+  driver.cb.dst_busy.nodes.setBit(root_dst);
+  relay.cb.joint_busy.nodes.setBit(occupied);
+  const auto restored = [&] {
+    require(driver.cb.dst_busy.nodes == bit(root_dst) && driver.cb.src_busy.nodes == NodeMask{} &&
+            relay.cb.src_busy.nodes == NodeMask{} && relay.cb.dst_busy.nodes == NodeMask{} &&
+            relay.cb.joint_busy.nodes == bit(occupied) && sink.cb.local_busy.nodes == NodeMask{} &&
+            sink.cb.dst_busy.nodes == NodeMask{} && sink.cb.joint_busy.nodes == NodeMask{},
+            "backtracking leaked a temporary lease or released a pre-existing lease");
+  };
+  // Verify restoration after each search, including early returns.
+  // Called by backward_endpoint_leases().
+  const auto joined = pnr::fastSearchToLandingAnchor(driver, root_dst, {}, sink, bit(pin), 8, 3);
+  require(joined.success, "Landing could not use the compact two-JOINT path");
+  restored();
+  for (bool projected : {false, true}) {
+    pnr::BackwardTakeoffStateView view;
+    if (projected) view.emplace(&relay, relay.cb);
+    const auto &live = projected ? view.at(&relay) : relay.cb;
+    for (int mode = 0; mode < 3; ++mode) {
+      bool reached = false;
+      const auto result = pnr::routeBackwardToTakeoff(sink, bit(pin), driver.coord, 8, 3, -1,
+          [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
+            if (&tile != &driver || src != driver_src) return false;
+            reached = true;
+            require(live.src_busy.nodes == bit(relay_src) && live.dst_busy.nodes == bit(transit_dst) &&
+                    live.joint_busy.nodes == (bit(first) | bit(second) | bit(occupied)) &&
+                    sink.cb.local_busy.nodes == bit(pin) && sink.cb.dst_busy.nodes == bit(sink_dst) &&
+                    sink.cb.joint_busy.nodes == bit(landing),
+                    "driver probe cannot see the complete active path in Crossbar occupancy");
+            if (projected)
+              require(relay.cb.joint_busy.nodes == bit(occupied) && relay.cb.src_busy.nodes == NodeMask{},
+                      "projected search modified the live Crossbar");
+            choice = {40, -1, -1};
+            return mode == 0;
+          }, nullptr, [&] { return reached && mode == 2; }, 32768, 0, 64, projected ? &view : nullptr);
+      require(reached && result.success == (mode == 0), "unexpected reverse Takeoff result");
+      restored();
+      require(live.src_busy.nodes == NodeMask{} && live.dst_busy.nodes == NodeMask{} &&
+              live.joint_busy.nodes == bit(occupied), "projected Crossbar retained a path lease");
+    }
+  }
+}
+// Observe the entire reverse route during a driver probe and after unwinding.
+// Called by the backward_endpoint_leases regression in main().
+
 int main(int argc, char **argv) {
   try {
+    if (argc == 2 && std::string(argv[1]) == "backward_endpoint_leases") {
+      backward_endpoint_leases();
+      backward_landing_revisits_tile();
+      backward_anchor_masks_bound_local_bridge_cycles();
+      endpoint_reports_busy_bridge_at_committed_forward_anchor();
+      endpoint_preserves_and_checks_both_terminal_joints();
+      return EXIT_SUCCESS;
+    }
     if (argc == 2 && std::string(argv[1]) == "backward_closed_cycle_deadend") {
       backward_closed_cycle_preserves_deadend_masks();
       return EXIT_SUCCESS;
@@ -3098,3 +3213,5 @@ int main(int argc, char **argv) {
   }
   return EXIT_SUCCESS;
 }
+// Run the requested endpoint regression or the aggregate checks.
+// Called by CTest and standalone invocations.

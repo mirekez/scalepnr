@@ -973,10 +973,12 @@ and every displaced route can reconnect before the leases change.
 
 # 5. Active path marks
 
-A recursive search frame owns its active path marks. Allow three visits to
-a Tile on one candidate path. The forward and reverse directions share the
-visit count at their join. A backward frame removes its trial edges on every
-return so a full retry starts from the same Landing ingress with a clean path.
+A candidate path can visit one Tile up to three times. The forward and
+reverse directions share that count at their join. A revisit must use
+different nodes. Backward endpoint searches reserve SRCs, DSTs, JOINTs
+and LOCALs in the Crossbar busy masks while following a branch. Each frame
+releases only its own temporary leases on return, including when the search
+succeeds or is cancelled. Existing route leases stay in place.
 
 # 6. Timing search work
 

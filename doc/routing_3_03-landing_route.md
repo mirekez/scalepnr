@@ -81,6 +81,8 @@
 
 ### 3.3.8. Typed Landing active paths
 
-        Typed Landing keeps active-path membership in two independent node masks
-        per visited Tile. LOCALs precede JOINTs in one numbering, and DSTs precede SRCs
-        in the other. `CBType::size` selects 256 bits or 1024 bits per mask.
+        The reverse endpoint search leases the sink LOCAL, intermediate nodes
+        and incoming DST before tracing the next JUMP. A recursive call sees
+        those leases in the Crossbar busy masks. A LOCAL and a JOINT with
+        the same number use separate bits. A proposed Takeoff cannot preempt
+        any resource used by its own Landing path.

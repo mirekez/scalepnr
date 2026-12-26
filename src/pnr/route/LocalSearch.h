@@ -116,12 +116,10 @@ struct LocalNodePath
     size_t size = parent ? parent->size + 1 : 1;
 };
 
-class ActiveReversePath;
-
 // Follow reverse SRC paths through at least one LOCAL after compact predecessors failed.
-// Called by routeBackwardToTakeoff() with the active marks of the enclosing reverse path.
-bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
-                 BackwardResolveIndex &index, ActiveReversePath &active_path,
+// Called by routeBackwardToTakeoff() with the occupancy of the enclosing reverse path.
+bool localSearch(fpga::Tile &tile, int src, fpga::CBState &live,
+                 BackwardResolveIndex &index,
                  RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
                  absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth);
 
@@ -245,8 +243,7 @@ bool localSearch(const LocalSearchNode &from, const ForwardSearchMasks &links,
 
 // Find a free relay for an exact DST to SRC connection at the anchor.
 // Called by reverseFastSearchToAnchor() and canReachLandingSource().
-int findLandingLocalRelay(fpga::Tile &tile, int dst, int src,
-                          absl::FunctionRef<bool(int)> already_used);
+int findLandingLocalRelay(fpga::Tile &tile, int dst, int src);
 
 // Test the compact internal paths to one SRC whose JUMP reaches the destination.
 // Called by mark_short_arrivals() when only one JUMP remains.
@@ -364,6 +361,10 @@ struct LocalPath
 
 // A skipped target did not test the path. A failed proof rules out its busy JOINTs in this call.
 enum class TakeoffDecision { skip, reject, accept };
+
+// Find a compact DST-to-SRC path around occupied JOINTs in the selected Crossbar state.
+// Called by CBType::canJump(), localSearch() and routeBackwardToTakeoff().
+std::optional<LocalPath> localSearch(fpga::CBType &type, int dst, int src, const NodeMask &blocked);
 
 // Find the compact path to the requested Takeoff SRC.
 // Called by fastSearch() and selectPreferredJointToSrc().

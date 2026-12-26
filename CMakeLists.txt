@@ -853,6 +853,8 @@ target_include_directories(endpoint_search
 
 add_test(NAME fpga.bounded_deadend COMMAND endpoint_search bounded_deadend)
 set_tests_properties(fpga.bounded_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+add_test(NAME fpga.backward_endpoint_leases COMMAND endpoint_search backward_endpoint_leases)
+set_tests_properties(fpga.backward_endpoint_leases PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.backward_closed_cycle_deadend COMMAND endpoint_search backward_closed_cycle_deadend)
 set_tests_properties(fpga.backward_closed_cycle_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_executable(backwards_resolve_test

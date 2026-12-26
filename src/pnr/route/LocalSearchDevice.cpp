@@ -1,7 +1,7 @@
 #include "LocalSearch.h"
 #include <absl/container/inlined_vector.h>
 #include "RouteEndpoints.h"
-#include "ActiveReversePath.h"
+#include "EndpointNodeLease.h"
 #include "InputRepairBudget.h"
 #include "RouteDiagnostic.h"
 #include "RouteTileVisit.h"
@@ -19,8 +19,8 @@
 namespace pnr
 {
 
-bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
-                 BackwardResolveIndex &index, ActiveReversePath &active_path,
+bool localSearch(fpga::Tile &tile, int src, fpga::CBState &live,
+                 BackwardResolveIndex &index,
                  RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
                  absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth)
 {
@@ -57,19 +57,17 @@ bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
             const LocalNodePath child{{&tile, kind, node}, &current};
             if (kind == fpga::CB_NODE_DST && (!has_local || live.dst_busy.nodes.testBit(node)))
                 return false;
-            const ActiveReversePath::NodeMark path_node{active_path, tile, kind, node};
-            if (!path_node)
-                return false;
             auto &seen = !has_local && kind == CB_NODE_JOINT ? joints_before_local :
                          !has_local && kind == CB_NODE_SRC ? sources_before_local : attempted[kind];
             if (seen.testBit(node) || (kind != CB_NODE_DST && !depth.allows(current.size)))
                 return false;
             seen.setBit(node);
+            const EndpointNodeLease lease{RouteEndpoints::terminalMask(live, kind), node};
             if (kind == CB_NODE_DST)
                 return visit(child);
             return self(self, child, has_local || kind == fpga::CB_NODE_LOCAL);
         };
-        // Follow the inverse arcs with this frame's occupancy and path marks.
+        // Follow the inverse arcs with the current Crossbar leases.
         // Called for each reachable predecessor of SRC, LOCAL and JOINT.
         const auto visit_row = [&](fpga::CBNodeNameType kind, const CBType::StateTable &rows)
         {
@@ -105,17 +103,13 @@ bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,
         return found;
     };
 
-    const ActiveReversePath::TileScope tile_path{active_path, tile};
-    const ActiveReversePath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, src};
-    return path_src && search(search, LocalNodePath{{&tile, fpga::CB_NODE_SRC, src}, nullptr}, false);
+    const EndpointNodeLease departure{live.src_busy.nodes, src};
+    return search(search, LocalNodePath{{&tile, fpga::CB_NODE_SRC, src}, nullptr}, false);
 }
 // Offer each DST once when a reverse chain must contain an intervening LOCAL.
 // Called by routeBackwardToTakeoff() after compact predecessors fail.
 
-// Find a free relay for an exact DST to SRC connection at the anchor.
-// Called by reverseFastSearchToAnchor() and canReachLandingSource().
-int findLandingLocalRelay(fpga::Tile &tile, int dst, int src,
-                          absl::FunctionRef<bool(int)> already_used)
+int findLandingLocalRelay(fpga::Tile &tile, int dst, int src)
 {
     const auto &cb = *tile.cb_type;
     const auto &locals = cb.dst_local.get(dst).nodes;
@@ -123,12 +117,12 @@ int findLandingLocalRelay(fpga::Tile &tile, int dst, int src,
         return -1;
     return firstSearchNode(cb, fpga::CB_NODE_LOCAL, locals & ~blockedTransitLocals(tile), 0, [&](int local)
     {
-        return cb.local_src.get(local).nodes.testBit(src) && !already_used(local);
+        return cb.local_src.get(local).nodes.testBit(src);
     });
 }
+// Find an unleased LOCAL between the anchor DST and an outgoing SRC.
+// Called by reverseFastSearchToAnchor() and canReachLandingSource().
 
-// Test the compact internal paths to one SRC whose JUMP reaches the destination.
-// Called by mark_short_arrivals() when only one JUMP remains.
 bool canReachLandingSource(fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
                            int src, bool allow_local)
 {
@@ -137,8 +131,10 @@ bool canReachLandingSource(fpga::Tile &tile, fpga::CBNodeNameType kind, int node
     return links.sources.testBit(src) ||
            ((links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{} &&
             selectPreferredJointToSrc(tile, kind, node, src, second_joint, false) != -2) ||
-           (allow_local && findLandingLocalRelay(tile, node, src, [](int) { return false; }) >= 0);
+           (allow_local && findLandingLocalRelay(tile, node, src) >= 0);
 }
+// Check whether the selected SRC has a free compact or LOCAL path.
+// Called by mark_short_arrivals() when only one JUMP remains.
 
 // Collect free compact departures from this node, allowing LOCAL relays at the anchor.
 // Called by hasFreeDstDepartureSrc() and mark_short_arrivals().
@@ -214,8 +210,6 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst)
 // Exclude live leases and packed inputs from the SRCs reachable at a retained DST.
 // Called by countAvailableForkExits() before ranking Fanout branch points.
 
-// Keep this intermediate node's lease until the remaining path and physical hop return.
-// Called by the trace frames and recursively by withTransitLeases().
 bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit)
 {
@@ -233,25 +227,12 @@ bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
         return visit();
     auto &occupied = path->bridge.type == fpga::CB_NODE_LOCAL
         ? state.local_busy.nodes : state.joint_busy.nodes;
-    const int node = path->bridge.node;
-    struct IntermediateLease
-    {
-        NodeMask &occupied;
-        int node;
-        bool was_leased;
-
-        // Release this node when the recursive hop returns.
-        // Called on scope exit from withTransitLeases().
-        ~IntermediateLease()
-        {
-            if (!was_leased)
-                occupied.clearBit(node);
-        }
-    };
-    const IntermediateLease lease{occupied, node, occupied.testBit(node)};
-    occupied.setBit(node);
+    const EndpointNodeLease lease{occupied, path->bridge.node};
     return withTransitLeases(state, path->previous, visit);
 }
+// Hold the current relay until the rest of the Crossbar path and JUMP return.
+// Called by TraceRouteBackward::fastSearch() and both withTransitLeases() overloads.
+
 // Reach a mapped pin by increasing recursion depth within the remaining STEP.
 // Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
 bool localSearch(
