@@ -285,6 +285,8 @@ NodeMask mandatoryInputJoints(const fpga::CBType &type, int local, const NodeMas
 // Read the free SRCs reachable from a connected DST for Fanout branch selection.
 // Called by RouteFanouts.cpp.
 NodeMask freeTransitSources(fpga::Tile &tile, int dst);
+NodeMask freeTransitSources(const fpga::CBType &type, int dst,
+                            const NodeMask &blocked_locals, const NodeMask &blocked_joints);
 
 // Keep all intermediate leases active through a physical hop.
 // Called by TraceRouteForward::fastSearch() and TraceRouteBackward::fastSearch().

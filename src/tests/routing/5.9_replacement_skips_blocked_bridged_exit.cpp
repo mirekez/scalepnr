@@ -17,6 +17,7 @@ void case59()
     mesh.arc(origin, CB_NODE_JOINT, extra_joint, CB_NODE_SRC, blocked.jump);
     mesh.arc(origin, CB_NODE_DST, anchor_node, CB_NODE_JOINT, free_joint);
     mesh.arc(origin, CB_NODE_JOINT, free_joint, CB_NODE_SRC, free.jump);
+    mesh.arc(direct.to, CB_NODE_DST, direct.dst, CB_NODE_LOCAL, input_local);
     mesh.arc(blocked.to, CB_NODE_DST, blocked.dst, CB_NODE_LOCAL, input_local);
     mesh.arc(free.to, CB_NODE_DST, free.dst, CB_NODE_LOCAL, input_local);
     mesh.tile({5, 4}).cb.dst_busy.nodes.setBit(blocked.dst);

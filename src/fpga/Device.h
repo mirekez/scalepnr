@@ -177,6 +177,14 @@ struct Device
     // Classify physical crossbar neighborhoods and propagate to attached resource tiles.
     void rebuildSparseRoutingMap();
     Tile* getTile(int x, int y);
+    Tile* getTile(Coord coord) const;
+    bool hasResolvedJumpTables() const
+    {
+        return reverse_topology_ready && !deferred_cb_types_pending && neighbor_grid == tile_grid.data();
+    }
+    // Check whether both directions have exact Tile offsets for the current grid.
+    // Called by nextJumpTarget() and fastForwardSearch().
+
     // Return the unique grid tile that owns this tile's crossbar state.
     Tile* routeTile(const Tile& tile);
     TileJumpTarget resolveJump(const Tile& from, int src_node) const;
@@ -197,7 +205,7 @@ struct Device
     std::vector<TileLocalTarget> resolveLocalTargets(const Tile& from, int local_node) const;
     std::optional<RoutingTileNeighbors> routingTileNeighbors(const Tile& from) const;
 
-    // Populate incoming JUMPs after resolving forward topology.
+    // Populate both JUMP tables after resolving Crossbar topology.
     // Called by TileType population, deferred type activation and the captured fanout fixture.
     size_t populateReverseRoutingTopology();
 

@@ -11,6 +11,7 @@ void case729()
     const auto expected = mesh.line({source, anchor, relay, sink});
     const auto victim = occupyJump(mesh, expected[1]);
     mesh.jump(source, {1, 6}, output_local, 46, 1, true);
+    mesh.arc({1, 6}, fpga::CB_NODE_DST, 46, fpga::CB_NODE_JOINT, 47);
     mesh.finalize();
 
     auto &router = mesh.router;

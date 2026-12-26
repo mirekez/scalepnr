@@ -52,6 +52,7 @@ void case24()
     const auto task = connection(mesh, source, sink);
     constexpr int first_joint = 40, joint_count = 8, detour_joint = 70;
     const auto overshoot = mesh.jump(source, beyond, output_local, anchor_node, 1, true, first_joint);
+    mesh.arc(beyond, CB_NODE_DST, overshoot.dst, CB_NODE_LOCAL, input_local);
     for (int joint = first_joint + 1; joint < first_joint + joint_count; ++joint)
     {
         mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
@@ -90,6 +91,6 @@ void case24()
 }
 // Check that alternate JOINT chains cannot keep an overshooting SRC ahead of a usable Takeoff.
 // Called by runRoutingEngineRegression() for 2.4_forward_skips_bridges_to_overshooting_anchor.
-// Each fixture JOINT requires its own directed pair of arcs to the same physical SRC.
+// Each JOINT needs two directed arcs to the same SRC, which a single reachability mask cannot encode.
 
 } // namespace routing_engines

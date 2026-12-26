@@ -1789,10 +1789,6 @@ add_library(scalepnr_search_hash STATIC
     libs/abseil-cpp/absl/hash/internal/city.cc
 )
 target_include_directories(scalepnr_search_hash PUBLIC libs/abseil-cpp)
-# Small Crossbar fixtures use the local selectors without linking the Device search.
-set_property(SOURCE src/pnr/route/LocalSearch.cpp src/pnr/route/FastSearch.cpp APPEND PROPERTY
-    COMPILE_DEFINITIONS
-        "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_DEVICE_SEARCH>>:SCALEPNR_DEVICE_ROUTE_SEARCH>")
 # Scheduler-facing preemption also needs RouteDesign's task queue and stage state.
 set_property(SOURCE src/pnr/route/RoutePreemption.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS
@@ -1818,8 +1814,10 @@ foreach(target IN LISTS scalepnr_targets)
             src/pnr/route libs/abseil-cpp)
     endif()
     if("src/fpga/Wire.cpp" IN_LIST target_sources)
-        set_property(TARGET ${target} PROPERTY SCALEPNR_WITH_DEVICE_SEARCH TRUE)
-        foreach(route_source FastSearchEndpoints RouteHelpers RoutePreemption TraceRouteForward RouteDiagnostic RouteDump TraceRouteBackward)
+        # Only targets that route through a Device need the inter-Tile search callbacks.
+        foreach(route_source FastSearchDevice LocalSearchDevice FastSearchEndpoints
+                RouteHelpers RoutePreemption TraceRouteForward
+                RouteDiagnostic RouteDump TraceRouteBackward)
             set(route_file "src/pnr/route/${route_source}.cpp")
             if(NOT route_file IN_LIST target_sources)
                 target_sources(${target} PRIVATE ${route_file})

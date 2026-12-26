@@ -1190,13 +1190,8 @@ TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int sr
     const CBType* expected_cb_type = cbTypeById(device.cb_types, jump.target_cb_type_id);
     const Coord source_cb_coord = crossbarCoord(from);
     const Coord next = (jump.target_tile_coord ? from.coord : source_cb_coord) + jump.delta;
-    auto tile_at = [&](Coord coord) -> Tile* {
-        if (coord.x < 0 || coord.y < 0 || coord.x >= device.size_width || coord.y >= device.size_height)
-            return nullptr;
-        return const_cast<Referable<Tile>*>(&device.tile_grid[coord.y * device.size_width + coord.x]);
-    };
     Tile* next_tile = jump.target_tile_coord
-        ? tile_at(next)
+        ? device.getTile(next)
         : attachedRouteTileForCbCoord(const_cast<Device&>(device).tile_grid, next, expected_cb_type);
     if (!next_tile || !next_tile->cb_type || crossbarCoord(*next_tile) == source_cb_coord || !expected_cb_type ||
         cbBaseTypeId(next_tile->cb_type) != cbBaseTypeId(expected_cb_type)) {
@@ -2864,16 +2859,16 @@ void Device::rebuildSparseRoutingMap()
 
 namespace {
 
-struct IncomingJump
+struct JumpEndpoint
 {
-    uint16_t dst;
+    uint16_t local_node;
     int dx;
     int dy;
-    uint16_t source_base_type;
-    uint16_t src;
-    std::string_view source_wire;
+    uint16_t remote_base_type;
+    uint16_t remote_node;
+    std::string_view remote_wire;
 
-    auto operator<=>(const IncomingJump&) const = default;
+    auto operator<=>(const JumpEndpoint&) const = default;
 };
 
 struct TileNeighborCollector
@@ -2891,7 +2886,7 @@ struct TileNeighborCollector
         for (const Tile* target : earlier) nearby.setBit(nearbyBit(target->coord - source.coord));
     }
     // Start an ordered set of neighbors, retaining JUMPs when collecting LOCAL links.
-    // Called by collectIncomingJumps() and Device::populateIncomingLocalSources().
+    // Called by collectJumpTables() and Device::populateIncomingLocalSources().
     // A separate bit records the offset of each existing nearby JUMP destination.
 
     void append(const Tile& target)
@@ -2920,16 +2915,26 @@ struct TileNeighborCollector
     // Called by TileNeighborCollector() and append().
 };
 
-std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device,
+struct TileJumpTables
+{
+    CBType::ResolvedJumpTable outgoing;
+    std::vector<JumpEndpoint> incoming;
+};
+
+std::vector<TileJumpTables> collectJumpTables(Device& device,
     std::vector<size_t>& neighbor_offsets, std::vector<const Tile*>& neighbors)
 {
     device.maximum_jump_span = {0, 0};
     device.jumps_stay_on_routing_tiles = true;
-    std::vector<std::vector<IncomingJump>> incoming(device.tile_grid.size());
+    std::vector<TileJumpTables> tiles(device.tile_grid.size());
+    std::map<std::vector<JumpEndpoint>, CBType::ResolvedJumpTable> forward_tables;
+    std::vector<JumpEndpoint> outgoing;
     neighbor_offsets.clear();
     neighbor_offsets.reserve(device.tile_grid.size() + 1);
     neighbors.clear();
-    for (Tile& source : device.tile_grid) {
+    for (size_t index = 0; index < tiles.size(); ++index) {
+        Tile& source = device.tile_grid[index];
+        outgoing.clear();
         neighbor_offsets.push_back(neighbors.size());
         if (!source.cb_type) continue;
         const bool routing_tile = device.routeTile(source) == &source;
@@ -2942,9 +2947,16 @@ std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device,
             TileJumpTarget target;
             while (device.nextJumpTarget(source, src, cursor, target)) {
                 collect.append(*target.tile);
-                if (!routing_tile) continue;
-                // Use exact Tile coordinates in both directions, including resource-side anchors.
                 const Coord at = target.tile->coord;
+                const Coord delta = at - source.coord;
+                if (!device.deferred_cb_types_pending) {
+                    const auto& entry = entries[cursor.entry - 1];
+                    const auto* wire = entry.wire.empty()
+                        ? target.tile->cb_type->internedNodeName(CB_NODE_DST, entry.node) : &entry.wire;
+                    outgoing.push_back({src, delta.x, delta.y, cbBaseTypeId(target.tile->cb_type),
+                                        entry.node, wire ? wire->view() : std::string_view{}});
+                }
+                if (!routing_tile) continue;
                 const Coord backward = source.coord - at;
                 auto& span = device.maximum_jump_span;
                 span.x = std::max(span.x, std::abs(backward.x));
@@ -2953,22 +2965,37 @@ std::vector<std::vector<IncomingJump>> collectIncomingJumps(Device& device,
                     device.routeTile(*target.tile) != target.tile) {
                     device.jumps_stay_on_routing_tiles = false;
                 }
-                incoming[at.y * device.grid_spec.size.x + at.x].push_back({
+                tiles[at.y * device.grid_spec.size.x + at.x].incoming.push_back({
                     static_cast<uint16_t>(target.dst_node), backward.x, backward.y,
                     cbBaseTypeId(source.cb_type), src, source_wire});
             }
         }
+        // Deferred Tiles can make an unavailable destination valid on activation.
+        if (device.deferred_cb_types_pending) {
+            tiles[index].outgoing = source.cb_type->dst_by_src;
+            continue;
+        }
+        auto [layout, added] = forward_tables.try_emplace(outgoing);
+        if (added && !outgoing.empty()) {
+            // Keep SRC traversal in the same order used to collect the Tile neighbors.
+            layout->second = source.cb_type->dst_by_src;
+            auto& rows = layout->second.values.write();
+            for (auto& [src, row] : rows) row.clear();
+            for (const auto& jump : outgoing)
+                rows.at(jump.local_node).push_back({{jump.dx, jump.dy}, jump.remote_base_type,
+                    jump.remote_node, jump.remote_wire, true});
+            std::erase_if(rows, [](const auto& row) { return row.second.empty(); });
+        }
+        tiles[index].outgoing = layout->second;
     }
     neighbor_offsets.push_back(neighbors.size());
-    return incoming;
+    return tiles;
 }
-// Resolve outgoing JUMPs once to build incoming routing entries and ordered Tile neighbors.
+// Resolve each SRC once for both directions and for the ordered Tile neighbors.
 // Called by Device::populateReverseRoutingTopology().
 // Each SRC can resolve several physical destinations using different coordinate mappings.
 
-// Assign each Tile a CB type with its exact incoming JUMPs, sharing equal tables across types.
-// Called by Device::populateReverseRoutingTopology().
-void assignIncomingJumpTables(Device& device, std::vector<std::vector<IncomingJump>>& incoming)
+void assignJumpTables(Device& device, std::vector<TileJumpTables>& tiles)
 {
     auto& types = device.cb_types;
     std::vector<uint16_t> type_ids(device.tile_grid.size(), CB_INVALID_TYPE_ID);
@@ -2988,24 +3015,26 @@ void assignIncomingJumpTables(Device& device, std::vector<std::vector<IncomingJu
         CBType::ResolvedJumpTable jumps;
         CBType::StateTable directions;
     };
-    std::map<std::vector<IncomingJump>, IncomingLayout> tables;
-    std::vector<std::unordered_map<const IncomingLayout*, uint16_t>> variants(types.size());
+    std::map<std::vector<JumpEndpoint>, IncomingLayout> tables;
+    using LayoutKey = std::pair<const IncomingLayout*, const void*>;
+    std::vector<std::map<LayoutKey, uint16_t>> variants(types.size());
+    std::vector<std::pair<uint16_t, size_t>> assignments;
     for (CBType& type : types) {
         type.src_by_dst.clear();
         type.incoming_dsts_by_direction.clear();
     }
     for (size_t index : tile_order) {
         const uint16_t id = type_ids[index];
-        auto& jumps = incoming[index];
+        auto& jumps = tiles[index].incoming;
         std::ranges::sort(jumps);
         auto [layout, new_layout] = tables.try_emplace(std::move(jumps));
         auto& table = layout->second;
         if (new_layout) {
-            for (const IncomingJump& jump : layout->first) {
+            for (const auto& jump : layout->first) {
                 const Coord offset{jump.dx, jump.dy};
-                CBType::ResolvedJumpTable::insert(table.jumps[jump.dst], CBType::ResolvedJump{
-                    offset, jump.source_base_type, jump.src, jump.source_wire, true});
-                table.directions[CBType::hopDirectionIndex(offset)].nodes.setBit(jump.dst);
+                CBType::ResolvedJumpTable::insert(table.jumps[jump.local_node], CBType::ResolvedJump{
+                    offset, jump.remote_base_type, jump.remote_node, jump.remote_wire, true});
+                table.directions[CBType::hopDirectionIndex(offset)].nodes.setBit(jump.local_node);
             }
             for (auto& [dst, arrivals] : table.jumps.values.write()) {
                 std::ranges::sort(arrivals, {}, [](const CBType::ResolvedJump& entry) {
@@ -3016,7 +3045,8 @@ void assignIncomingJumpTables(Device& device, std::vector<std::vector<IncomingJu
         }
 
         auto& by_layout = variants[id];
-        auto [variant, new_variant] = by_layout.try_emplace(&table, id);
+        const LayoutKey key{&table, &tiles[index].outgoing.values.read()};
+        auto [variant, new_variant] = by_layout.try_emplace(key, id);
         if (new_variant) {
             if (by_layout.size() > 1) {
                 PNR_ASSERT(types.size() < CB_INVALID_TYPE_ID, "too many CB subtypes: {}", types.size());
@@ -3026,18 +3056,33 @@ void assignIncomingJumpTables(Device& device, std::vector<std::vector<IncomingJu
                 variant->second = copy.type_id;
                 types.push_back(std::move(copy));
             }
+            assignments.emplace_back(variant->second, index);
             types[variant->second].src_by_dst = table.jumps;
             types[variant->second].incoming_dsts_by_direction = table.directions;
         }
         type_ids[index] = variant->second;
     }
 
+    // Finish copying variants before pruning any source from the original type.
+    for (const auto& [id, index] : assignments) {
+        auto& type = types[id];
+        const auto& outgoing = tiles[index].outgoing;
+        if (type.dst_by_src.values.read() == outgoing.values.read()) continue;
+        const bool removed_sources = outgoing.values.size() < type.dst_by_src.values.size();
+        type.dst_by_src = outgoing;
+        if (removed_sources) pruneUnresolvedRouteSources(type);
+        type.rebuildPrioritySrcsByDelta();
+        type.ordered_srcs_by_target.clear();
+        type.ordered_node_srcs_by_target.clear();
+    }
     for (size_t index = 0; index < type_ids.size(); ++index) {
         if (type_ids[index] == CB_INVALID_TYPE_ID) continue;
         auto& tile = device.tile_grid[index];
         tile.cb_type = tile.cb.type = &types[type_ids[index]];
     }
 }
+// Share a CBType only when its incoming and outgoing Tile mappings agree.
+// Called by Device::populateReverseRoutingTopology().
 
 // Invert each distinct set of Crossbar arcs once and share it across loaded subtypes.
 // Called by Device::populateReverseRoutingTopology().
@@ -3094,15 +3139,15 @@ size_t Device::populateReverseRoutingTopology()
 {
     reverse_topology_ready = false;
     const size_t original_types = cb_types.size();
-    auto incoming = collectIncomingJumps(*this, jump_neighbor_offsets, jump_neighbors);
-    assignIncomingJumpTables(*this, incoming);
+    auto tiles = collectJumpTables(*this, jump_neighbor_offsets, jump_neighbors);
+    assignJumpTables(*this, tiles);
     populateBackwardCrossbarMasks(*this);
     populateIncomingLocalSources();
     neighbor_grid = tile_grid.data();
     reverse_topology_ready = true;
     return cb_types.size() - original_types;
 }
-// Populate reverse fabric topology and ordered Tile neighbors, returning the number of subtype splits.
+// Populate both directions of the fabric and ordered Tile neighbors, returning the number of subtype splits.
 // Called by Device::applyTileConnSubtypes() and Device::activateDeferredCBTypes().
 
 std::optional<RoutingTileNeighbors> Device::routingTileNeighbors(const Tile& from) const
@@ -3990,19 +4035,30 @@ void Device::activateDeferredCBTypes()
         tile.cb_full_name = tile.full_name;
         ++activated_tiles;
     }
-    populateReverseRoutingTopology();
     deferred_cb_types_pending = false;
+    populateReverseRoutingTopology();
     PNR_LOG("FPGA", "activateDeferredCBTypes deferred={} matching_tiles={} activated_tiles={}",
         deferred_cb_types.size(), matching_tiles, activated_tiles);
 }
+// Bind deferred resource Tiles before finalizing the two JUMP tables.
+// Called by RouteClocks::routeDesign() and the subtype regression.
+// Each deferred Tile needs its own exact CBType and coordinates.
+
+Tile* Device::getTile(Coord coord) const
+{
+    if (coord.x < 0 || coord.y < 0 || coord.x >= size_width || coord.y >= size_height)
+        return nullptr;
+    return const_cast<Referable<Tile>*>(&tile_grid[coord.y * size_width + coord.x]);
+}
+// Look up a mutable routing Tile without changing the grid or its topology.
+// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and fastForwardSearch().
 
 Tile* Device::getTile(int x, int y)
 {
-    if (x < 0 || y < 0 || x >= size_width || y >= size_height) {
-        return nullptr;
-    }
-    return &tile_grid[y*grid_spec.size.x + x];
+    return getTile(Coord{x, y});
 }
+// Return a grid Tile by its column and row.
+// Called by device population, placement, routing, visualization, Tcl and tests.
 
 // Collapse resource-side crossbar views onto the physical routing tile that owns the leases.
 Tile* Device::routeTile(const Tile& tile)
@@ -4067,6 +4123,12 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
     if (!from.cb_type || src_node < 0 || src_node >= CB_MAX_NODES)
         return false;
     const auto& entries = from.cb_type->dst_by_src.get(src_node);
+    if (hasResolvedJumpTables()) {
+        if (cursor.entry >= entries.size()) return false;
+        const auto& entry = entries[cursor.entry++];
+        target = {getTile(from.coord + entry.delta), entry.node, src_node, entry.wire.str()};
+        return target.tile != nullptr;
+    }
     while (cursor.entry < entries.size())
     {
         const size_t position = cursor.entry++;
@@ -4090,7 +4152,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
     return false;
 }
 // Stream distinct physical anchors in loaded order and preserve the first wire annotation.
-// Called by forward and backward routing, RouteEndpoints, Repair, Device::rebuildIncomingDstMasks() and Device::resolveJumpTargets().
+// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and fastForwardSearch() on raw grids.
 // Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 
 std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src_node) const

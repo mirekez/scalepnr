@@ -1089,7 +1089,9 @@ for future searches.
 ## 10.2. Numeric masks and resolved JUMPs
 
     **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
-    After selecting a SRC, `dst_by_src` resolves its numeric destination and grid displacement. Backward tracing reads the incoming JUMPs for a DST from `src_by_dst`.
+    Population resolves each SRC against the actual target Tile and its valid DSTs. It keeps the first wire annotation for each distinct (Tile, DST) in the loaded order.
+    Forward tracing iterates `dst_by_src` directly. Backward tracing reads `src_by_dst`. Both tables use offsets from the current Tile, including attached resource Tiles.
+    Two Tiles need distinct CBTypes if their incoming or outgoing JUMPs differ. Until deferred types are active, the loader retains the original mappings for later resolution.
     Each resolved JUMP stores one numeric endpoint in `node`. During topology loading, a SRC with multiple candidate DSTs produces a warning and candidates on its own Crossbar are ignored.
     Numeric jump IDs encode a nominal Tile offset and a lane. The name parser uses the technology map's representative offsets. Resolved jumps can span extra grid columns or rows and can exceed the encoded range. The synthetic routing puzzle packs its physical mesh offsets directly into the IDs.
 

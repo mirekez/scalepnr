@@ -14,13 +14,14 @@ add_executable(placing_synth_test placing_synth.cpp ${sources} "${CMAKE_SOURCE_D
 target_sources(placing_synth_test PRIVATE
     "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/LocalSearch.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearchDevice.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/LocalSearchDevice.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteDump.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteFanouts.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteHelpers.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteMoving.cpp"
     )
 target_compile_definitions(placing_synth_test PRIVATE
-    SCALEPNR_DEVICE_ROUTE_SEARCH
     SCALEPNR_ROUTE_DESIGN_DUMP
     SCALEPNR_ROUTE_DESIGN_REPAIR
     SCALEPNR_ROUTE_DESIGN_PREEMPTION)

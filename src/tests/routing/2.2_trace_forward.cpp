@@ -352,9 +352,13 @@ void checkOtherAnchorsWithinExpansionLimit()
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
             "the trace skipped the distinct anchor while it still had states");
     const auto distinct_anchor_cost = trace.expansions_used;
-    auto alias = anchors.front();
+    auto &loaded = mesh.tile(source).cb_type->dst_by_src[takeoff.jump];
+    auto alias = loaded.front();
     alias.target_tile_coord = false;
-    anchors.insert(anchors.begin() + 1, std::move(alias));
+    loaded.insert(loaded.begin() + 1, std::move(alias));
+    mesh.finalize();
+    require(mesh.tile(source).cb_type->dst_by_src.get(takeoff.jump).size() == 2,
+            "population kept a duplicate Tile and DST");
     trace.max_expansions = distinct_anchor_cost;
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
             "a duplicate physical anchor spent the states needed for the distinct anchor");

@@ -1,4 +1,5 @@
 #include "RouteEndpoints.h"
+#include "FastSearch.h"
 #include "Device.h"
 
 #include <memory>
@@ -197,6 +198,79 @@ void runSparseRoutingLookupsRegression()
         "sparse lookup changed the resolved destination");
 }
 
+void checkResolvedForwardRows()
+{
+    using namespace fpga;
+    Device device;
+    device.grid_spec.size = {4, 1};
+    device.size_width = 4;
+    device.size_height = 1;
+    device.tile_grid.resize(4);
+    device.cb_types.resize(2);
+    auto& source = device.cb_types[0];
+    auto& target = device.cb_types[1];
+    source.type_id = source.base_type_id = 0;
+    target.type_id = target.base_type_id = 1;
+    for (int x = 0; x < 4; ++x) {
+        auto& tile = device.tile_grid[x];
+        tile.coord = {x, 0};
+        tile.cb_coord = x == 1 ? Coord{0, 0} : tile.coord;
+        tile.cb_type = tile.cb.type = x < 2 ? &source : &target;
+    }
+    source.local_src[1].nodes = bit(12);
+    target.dst_local[7].nodes = bit(2);
+    target.rememberNodeName(CB_NODE_DST, 7, "input_7");
+    source.dst_by_src[12] = {
+        {{2, 0}, 1, 7, "first", false},
+        {{2, 0}, 1, 7, "second", true},
+        {{3, 0}, 1, 7, {}, false},
+        {{2, 0}, 1, 9, "unavailable", true},
+        {{5, 0}, 1, 7, "outside", true}};
+    source.rebuildOutgoingSrcs();
+    target.rebuildOutgoingSrcs();
+
+    auto& physical = device.tile_grid[0];
+    auto& attached = device.tile_grid[1];
+    const auto physical_targets = device.resolveJumpTargets(physical, 12);
+    const auto attached_targets = device.resolveJumpTargets(attached, 12);
+    require(physical_targets.size() == 2 && attached_targets.size() == 2 &&
+            physical_targets[1].dst_wire == "input_7" && attached_targets[1].dst_wire == "second",
+            "raw aliases did not retain their first annotation");
+    device.populateReverseRoutingTopology();
+    require(device.hasResolvedJumpTables() && physical.cb_type != attached.cb_type,
+            "the attached view needs distinct Tile-relative offsets");
+    const auto check = [&](const Tile& from, const std::vector<TileJumpTarget>& expected) {
+        const auto& row = from.cb_type->dst_by_src.get(12);
+        require(row.size() == expected.size(), "invalid or duplicate destination survived population");
+        size_t visited = 0;
+        const auto visit = [&](const TileJumpTarget& jump) {
+            require(visited < expected.size(), "forward search repeated a destination");
+            const auto& original = expected[visited];
+            const auto& entry = row[visited++];
+            require(entry.target_tile_coord && entry.delta == original.tile->coord - from.coord &&
+                    jump.tile == original.tile && jump.dst_node == original.dst_node &&
+                    jump.jump_node == 12 && jump.dst_wire == original.dst_wire,
+                    "forward search changed a resolved Tile, DST, wire or traversal order");
+            return false;
+        };
+        // Compare a forward continuation against the original Crossbar-relative lookup.
+        // Called by fastForwardSearch() for each destination in check().
+        require(!pnr::fastForwardSearch(device, from, 12, visit, [] { return false; }) &&
+                visited == expected.size(), "forward search skipped a resolved destination");
+        visited = 0;
+        require(!pnr::fastForwardSearch(device, from, 12, visit, [&] { return visited == 1; }) &&
+                visited == 1, "forward search ignored cancellation between destinations");
+    };
+    // Compare complete traversal and cancellation for one source Tile.
+    // Called by checkResolvedForwardRows() for both views of the same Crossbar.
+    check(physical, physical_targets);
+    check(attached, attached_targets);
+    require(device.populateReverseRoutingTopology() == 0, "reloading the same topology split more types");
+    check(attached, attached_targets);
+}
+// Verify exact forward rows for two source Tiles attached to one Crossbar.
+// Called by main() for the fpga.dst_by_src regression.
+
 void runInternalWireBecomesJointRegression()
 {
     fpga::Device device;
@@ -256,6 +330,7 @@ int main()
     runWideResolvedDeltaDoesNotDropSourceRegression();
     runPrefixedWireFamilyRegression();
     runSparseRoutingLookupsRegression();
+    checkResolvedForwardRows();
     runInternalWireBecomesJointRegression();
     return 0;
 }

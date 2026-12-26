@@ -35,11 +35,15 @@ void case47()
     second_departure.cb_type = second_departure.cb.type = &source_type;
     mesh.finalize();
 
-    const auto &loaded_departures = second_departure.cb_type->dst_by_src.get(jump.jump);
-    require(loaded_departures.size() == 2 && loaded_departures[0].node == first_dst &&
-                loaded_departures[1].node == second_dst &&
+    const auto &first_departure = mesh.tile(first_source);
+    const auto &first_row = first_departure.cb_type->dst_by_src.get(jump.jump);
+    const auto &second_row = second_departure.cb_type->dst_by_src.get(jump.jump);
+    require(first_departure.cb_type != second_departure.cb_type &&
+                first_row.size() == 1 && first_row.front().node == first_dst &&
+                second_row.size() == 1 && second_row.front().node == second_dst &&
+                first_departure.cb_type->src_by_dst.get(internal_dst).empty() &&
                 second_departure.cb_type->src_by_dst.get(internal_dst).empty(),
-            "the ambiguous source retained its same-Crossbar mapping");
+            "each departure must retain only the DST available on its target Tile");
     Device::JumpTargetCursor cursor;
     TileJumpTarget target;
     require(mesh.device.nextJumpTarget(second_departure, jump.jump, cursor, target) &&

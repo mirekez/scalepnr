@@ -17,6 +17,8 @@ Preserve a resolved anchor even when its offset exceeds the nominal lane.
 Keep source ordering independent of sparse table lookups.
 The scalar and enumerated jump lookups reject raw intra-Crossbar entries.
 The anchor cursor rejects the same entries.
+Compare populated forward rows with raw resolution for two views of one CB.
+Check exact offsets, first wire, callback order, cancellation and repeat loading.
 After population, the internal wire appears as a JOINT with its original PIPs.
 The incoming mask contains only resolved jump anchors.
 Directional lookup uses the same inter-Tile rule.
