@@ -4152,12 +4152,12 @@ static bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint las
     using ReverseNode = std::tuple<const Tile *, CBNodeNameType, int>;
     absl::flat_hash_map<ReverseNode, size_t> remaining_hops;
     size_t covered_hops = 0;
+    constexpr size_t bound_states = 256;
     const auto check_incoming = [&](bool measure_depth)
     {
         // An incomplete reverse check can only defer to the forward search.
         constexpr size_t component_limit = 64;
         constexpr size_t bound_radius = 4;
-        constexpr size_t bound_states = 256;
         const auto before = budget.states_left;
         remaining_hops.clear();
         const auto reverse = [&](const auto &self, Tile &tile, CBNodeNameType type, int id, size_t hops) -> bool
@@ -4344,7 +4344,10 @@ static bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint las
                 return false;
             }
             const auto jump_depth = available_depth - landing_depth;
-            if (!measured && inverse_available && failed_depth.size() >= 256 && budget.states_left >= 8192)
+            // Small replacement searches also need the four-JUMP bound. Spend at
+            // most a quarter of the remaining states measuring it, once per root.
+            if (!measured && inverse_available && failed_depth.size() >= 256 &&
+                budget.states_left >= 4 * bound_states)
             {
                 measured = true;
                 check_incoming(true);
@@ -4489,7 +4492,7 @@ static bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint las
     // Called once by the replacement fastForwardSearch() root.
     return search();
 }
-// Explore the reachability filters and recursive STEPs under a single active root.
+// Bound the recursive STEP passes using reachable arrivals under the same replacement budget.
 // Called by the public fastForwardSearch() replacement overload.
 
 bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint last,

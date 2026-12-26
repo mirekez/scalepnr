@@ -794,7 +794,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.156_moving_keeps_first_branching_sink_in_place", case8156},
         Test{"8.157_moving_retries_nearby_first_trunk_input", case8157},
         Test{"8.158_moving_bounds_held_fanout_input_scan", case8158},
-        Test{"8.100_moving_replays_rejected_input_preemptions", case8100, Bounds::twelve},
+        Test{"8.100_moving_replays_rejected_input_preemptions", case8100},
         Test{"8.159_moving_driver_restarts_placement_search", case8159},
         Test{"8.160_moving_preserves_input_driver_feedback", case8160},
         Test{"8.161_moving_preserves_larger_nearby_input_group", case8161},
@@ -870,5 +870,5 @@ void runRoutingEngineRegression(std::string_view name)
     else
         entry->run();
 }
-// Run a named regression with its declared geometry and unchanged production timers and budgets.
+// Run a named regression with production limits and any explicitly requested capture geometry.
 // Called by the landing_preemption executable's routing_engine mode.
