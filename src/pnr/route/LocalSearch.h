@@ -343,10 +343,16 @@ bool localSearch(const fpga::CBType &type, LocalSearchDirection direction,
                  absl::FunctionRef<bool(fpga::CBNodeNameType, int)> exhausted =
                      +[](fpga::CBNodeNameType, int) { return false; });
 
-// Find one eligible internal path per exit in the order selected by the mesh search.
-// Called by the forward fastSearch() selector and visitBackwardTransit().
-bool localSearch(const fpga::CBType &type, const BackwardCrossbarMasks *reverse,
-                 fpga::CBNodeNameType arrival_type, int arrival,
+// Try one angle-selected DST on the live reverse rows and retain the path during its continuation.
+// Called by visitBackwardTransit().
+bool localBackwardSearch(const fpga::CBType &type, const BackwardCrossbarMasks &reverse, int src, int dst,
+                         const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                         absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                         absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
+
+// Find one forward path per SRC in the order selected by the mesh search.
+// Called by fastSearch() and fastForwardSearch().
+bool localSearch(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
                  const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                  absl::FunctionRef<int(const NodeMask &, bool)> next,
                  absl::FunctionRef<bool(int, const CrossbarPath *)> visit,

@@ -1012,10 +1012,8 @@ void CBType::rebuildOutgoingSrcs()
 
     auto add_dst_through_joints = [&](int dst, const NodeMask &joints) {
         joints.for_each_set_bit([&](int joint) {
-            add_dst_to_src(dst, self.joint_reachable_srcs[joint].nodes);
             add_dst_to_local(dst, self.joint_local[joint].nodes);
             self.joint_joint[joint].nodes.for_each_set_bit([&](int next_joint) {
-                add_dst_to_src(dst, self.joint_reachable_srcs[next_joint].nodes);
                 add_dst_to_local(dst, self.joint_local[next_joint].nodes);
                 return false;
             });
@@ -1023,9 +1021,38 @@ void CBType::rebuildOutgoingSrcs()
         });
     };
 
+    const auto index_transit = [&](int dst) {
+        NodeMask pending_locals = self.dst_local[dst].nodes;
+        NodeMask pending_joints = self.dst_joint[dst].nodes;
+        NodeMask seen_locals, seen_joints;
+        while (true) {
+            const int local = pending_locals.firstSetBit();
+            if (local >= 0) {
+                pending_locals.clearBit(local);
+                seen_locals.setBit(local);
+                add_dst_to_src(dst, self.local_src[local].nodes);
+                pending_locals |= self.local_local[local].nodes & ~seen_locals;
+                pending_joints |= self.local_joint[local].nodes & ~seen_joints;
+                continue;
+            }
+            const int joint = pending_joints.firstSetBit();
+            if (joint < 0)
+                break;
+            pending_joints.clearBit(joint);
+            seen_joints.setBit(joint);
+            add_dst_to_src(dst, self.joint_reachable_srcs[joint].nodes);
+            pending_locals |= self.joint_local[joint].nodes & ~seen_locals;
+            pending_joints |= self.joint_joint[joint].nodes & ~seen_joints;
+        }
+    };
+    // Include all LOCAL and JOINT chains in the existing per-SRC predecessor table.
+    // Called by rebuildOutgoingSrcs() once per DST during topology population.
+    // Every newly reached relay has a different row and cycles must stop at seen nodes.
+
     valid_dst_nodes = destination_rows;
     destination_rows.for_each_set_bit([&](int dst) {
         add_dst_to_src(dst, self.dst_src[dst].nodes);
+        index_transit(dst);
         add_dst_to_local(dst, self.dst_local[dst].nodes);
         add_dst_through_joints(dst, self.dst_joint[dst].nodes);
         return false;
@@ -1082,6 +1109,8 @@ void CBType::rebuildOutgoingSrcs()
     rebuildNodeBanks();
     derived_masks_valid = true;
 }
+// Populate numeric routing indexes including all potential DSTs feeding each SRC.
+// Called by Crossbar loading, subtype population, ensureDerivedMasks() and numeric fixtures.
 
 // Assign dense IDs within the LOCAL/JOINT and DST/SRC banks without changing saved node numbers.
 // Called by rebuildOutgoingSrcs() and typed path search when a dedicated LOCAL was added.

@@ -95,7 +95,7 @@ int firstSearchNode(const fpga::CBType &type, fpga::CBNodeNameType kind,
 }
 
 // Own the remaining candidates for a traced hop in the active Crossbar width.
-// Used by FastSearchCursor and BackwardDstCursor.
+// Used by FastSearchCursor.
 class SearchNodeCandidates
 {
     NodeMask256 small;

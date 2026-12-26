@@ -5,9 +5,76 @@
 namespace routing_engines
 {
 
+static void checkShorterApproach()
+{
+    using namespace fpga;
+    CBType cb;
+    constexpr int src = 16, dst = 32;
+    cb.joint_src[1].nodes.setBit(src);
+    cb.joint_src[9].nodes.setBit(src);
+    cb.joint_joint[2].nodes.setBit(1);
+    cb.joint_joint[3].nodes.setBit(2);
+    cb.joint_joint[3].nodes.setBit(9);
+    cb.joint_joint[4].nodes.setBit(3);
+    cb.joint_joint[5].nodes.setBit(4);
+    cb.dst_joint[dst].nodes.setBit(5);
+    cb.rebuildOutgoingSrcs();
+    const auto reverse = cb.buildBackwardMasks();
+    bool cutoff = false;
+    int calls = 0;
+    const auto accept = [&](int reached, const pnr::CrossbarPath *path)
+    {
+        ++calls;
+        return reached == dst && path && path->depth == 4 &&
+               path->previous->previous->previous->bridge.node == 9;
+    };
+    const bool found = pnr::visitBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
+        [] { return false; }, pnr::CrossbarTransit::bridged, {4, &cutoff});
+    require(found && calls == 1, "a deeper approach to JOINT 3 hid the four-relay path via JOINT 9");
+}
+// A relay reached with too little STEP depth may still work through a shorter approach.
+// Called by case12BridgeDepth().
+
+static void checkReverseRelayOrder()
+{
+    using namespace fpga;
+    CBType cb;
+    constexpr int src = 3136, preferred = 3075, other = 261;
+    cb.local_src[140].nodes.setBit(src);
+    cb.local_src[165].nodes.setBit(src);
+    cb.local_local[183].nodes.setBit(140);
+    cb.joint_local[1].nodes.setBit(183);
+    cb.joint_local[1].nodes.setBit(165);
+    cb.dst_joint[preferred].nodes.setBit(1);
+    cb.dst_local[other].nodes.setBit(140);
+    cb.rebuildOutgoingSrcs();
+    const auto reverse = cb.buildBackwardMasks();
+    pnr::DirectionMasks directions;
+    directions[CBType::hopDirectionIndex({1, 0})].nodes.setBit(preferred);
+    directions[CBType::hopDirectionIndex({-1, 0})].nodes.setBit(other);
+    int calls = 0;
+    const auto reject_first = [&](int dst, const pnr::CrossbarPath *path)
+    {
+        if (++calls == 1)
+        {
+            require(dst == preferred && path && path->depth == 2 && path->bridge.node == 1 &&
+                    path->previous->bridge.node == 165, "the preferred DST lost its short path");
+            return false;
+        }
+        return dst == other && path && path->depth == 1 && path->bridge.node == 140;
+    };
+    require(pnr::visitBackwardTransit(cb, reverse, &directions, {1, 0}, src, {}, {}, reject_first,
+                [] { return false; }, pnr::CrossbarTransit::bridged, {3, nullptr}) && calls == 2,
+            "a rejected DST was retried through another relay or hid the next direction");
+}
+// Preserve the JUMP heading across relay depths and try the shorter path to the selected DST.
+// Called by case12BridgeDepth().
+
 void case12BridgeDepth()
 {
     using namespace fpga;
+    checkShorterApproach();
+    checkReverseRelayOrder();
     Mesh mesh;
     constexpr Coord source{4, 4}, relay{6, 4}, sink{8, 4};
     constexpr int layers = 6, lanes = 6, first_joint = 40;
@@ -95,7 +162,7 @@ void case12BridgeDepth()
             "the reverse trace did not finish through the two physical JUMPs");
     mesh.audit();
 }
-// Deepen the backward trace after one bridge reaches its hop limit.
+// Check converging reverse paths and deepen the trace after a bridge reaches its hop limit.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_bridge_depth.
 // Each directed JOINT hop contributes a distinct arc to the relay topology.
 

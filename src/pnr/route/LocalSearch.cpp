@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <unordered_map>
 
 #include "Tile.h"
 #include "RouteSearchBudget.h"
@@ -1141,7 +1142,7 @@ NodeMask reachableTransitExits(const ForwardSearchMasks &links, int words,
 // Called by visitTransitPaths() and freeTransitSources().
 
 // Test whether a Crossbar row contains an unblocked internal node.
-// Called by visitTransitPaths() before scanning internal chains.
+// Called by visitTransitPaths() and localBackwardSearch() before scanning internal chains.
 // Each word covers a separate range of node IDs and can end the scan early.
 bool hasUnblockedTransit(const NodeMask &links, const NodeMask &blocked, int words)
 {
@@ -1152,7 +1153,7 @@ bool hasUnblockedTransit(const NodeMask &links, const NodeMask &blocked, int wor
 }
 
 // Try all direct exits first, then walk the internal chains to remaining exits.
-// Called by the forward fastSearch() selector and visitBackwardTransit().
+// Called by the forward localSearch() overload.
 // Each exit has its own downstream routing attempt, whose result controls backtracking.
 bool visitTransitPaths(const ForwardSearchMasks &links, int words,
                        const NodeMask &blocked_locals, const NodeMask &blocked_joints,
@@ -1204,36 +1205,157 @@ bool visitTransitPaths(const ForwardSearchMasks &links, int words,
     }
     return false;
 }
-// A rejected SRC or DST advances the angle cursor without trying another chain to that exit.
-// Called by localSearch() for forward and backward transit.
+// A rejected SRC advances the angle cursor without trying another chain to that exit.
+// Called by localSearch() for forward transit.
 // Ordered exits have separate downstream callbacks that cannot be combined by a mask.
 
 } // namespace
 
-// Offer each exit once, using the first eligible LOCAL or JOINT path to a bridged exit.
-// Called by fastSearch() for forward transit and visitBackwardTransit() for reverse transit.
-bool localSearch(const CBType &type, const BackwardCrossbarMasks *reverse,
-                 CBNodeNameType arrival_type, int arrival,
+bool localBackwardSearch(const fpga::CBType &type, const BackwardCrossbarMasks &reverse, int src, int dst,
+                         const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                         absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                         absl::FunctionRef<bool()> stopped, LocalSearchDepth depth)
+{
+    const int words = type.backward_masks.get() == &reverse ? transitWordCount(type) : NodeMask::words_count;
+    const auto &dst_locals = type.dst_local.get(dst).nodes;
+    const auto &dst_joints = type.dst_joint.get(dst).nodes;
+    if (!hasUnblockedTransit(dst_locals, blocked_locals, words) &&
+        !hasUnblockedTransit(dst_joints, blocked_joints, words))
+        return false;
+    NodeMask seen_locals, seen_joints;
+    std::optional<bool> decision;
+    // Only an incomplete subtree needs a depth. Completed and active relays use one bit.
+    std::unordered_map<int, size_t> limited_at;
+    const auto descend = [&](const auto &self, const NodeMask &locals, const NodeMask &joints,
+                             const NodeMask *prior_locals, const NodeMask *prior_joints,
+                             const CrossbarPath *parent, bool &limited) -> bool
+    {
+        if (!routeSearchHasStackRoom())
+            return false;
+        const size_t level = parent ? parent->depth + 1 : 1;
+        const auto each_relay = [&](auto &&follow)
+        {
+            for (auto kind : {CB_NODE_LOCAL, CB_NODE_JOINT})
+            {
+                const bool local = kind == CB_NODE_LOCAL;
+                const auto &row = local ? locals : joints;
+                const auto &blocked = local ? blocked_locals : blocked_joints;
+                auto &seen = local ? seen_locals : seen_joints;
+                const auto *prior = local ? prior_locals : prior_joints;
+                for (int node = row.firstSetBit(); node >= 0; node = row.nextSetBit(node + 1))
+                {
+                    // The parent can take this relay directly, saving one level of STEP.
+                    if (blocked.testBit(node) || seen.testBit(node) || (prior && prior->testBit(node)))
+                        continue;
+                    const int key = node + (local ? 0 : CB_MAX_NODES);
+                    if (!limited_at.empty())
+                    {
+                        const auto previous = limited_at.find(key);
+                        if (previous != limited_at.end() && previous->second <= level)
+                        {
+                            limited = true;
+                            continue;
+                        }
+                    }
+                    if (!depth.allows(level))
+                    {
+                        limited = true;
+                        return false;
+                    }
+                    if (follow(CrossbarBridge{kind, node}, seen, key))
+                        return true;
+                }
+            }
+            return false;
+        };
+        // Borrow the current JOINT and LOCAL rows and skip blocked or exhausted relays.
+        // Called by descend() to try adjacent relays before extending their paths.
+        // The two node types have independent numbering, occupancy and outgoing arcs.
+        const auto finish = [&](const NodeMask &from_locals, const NodeMask &from_joints,
+                                const CrossbarPath *tail)
+        {
+            for (auto kind : {CB_NODE_LOCAL, CB_NODE_JOINT})
+            {
+                const bool local = kind == CB_NODE_LOCAL;
+                const auto &from = local ? from_locals : from_joints;
+                const auto &to = local ? dst_locals : dst_joints;
+                const auto &blocked = local ? blocked_locals : blocked_joints;
+                const auto &seen = local ? seen_locals : seen_joints;
+                for (int word = 0; word < words; ++word)
+                {
+                    const auto common = from.words[word] & to.words[word] &
+                                        ~(blocked.words[word] | seen.words[word]);
+                    if (!common)
+                        continue;
+                    const CrossbarPath path{{kind, word * 128 + NodeMask::ctz128(common)}, tail};
+                    if (depth.allows(path.depth))
+                        decision = visit(dst, &path);
+                    else
+                        limited = true;
+                    return true;
+                }
+            }
+            return false;
+        };
+        // Match an available predecessor directly to the chosen DST.
+        // Called at entry and on each adjacent relay before going deeper.
+        // The first shared bit in the two independent node spaces selects the actual relay.
+        if (finish(locals, joints, parent))
+            return decision.has_value();
+        if (each_relay([&](CrossbarBridge relay, NodeMask &, int)
+        {
+            const bool local = relay.type == CB_NODE_LOCAL;
+            const auto &next_locals = local ? reverse.local_locals : reverse.joint_locals;
+            const auto &next_joints = local ? reverse.local_joints : reverse.joint_joints;
+            const CrossbarPath path{relay, parent, level};
+            return finish(next_locals.get(relay.node).nodes, next_joints.get(relay.node).nodes, &path);
+        }))
+            return decision.has_value();
+        return each_relay([&](CrossbarBridge relay, NodeMask &seen, int key)
+        {
+            if (stopped())
+                return true;
+            seen.setBit(relay.node);
+            const bool local = relay.type == CB_NODE_LOCAL;
+            const auto &next_locals = local ? reverse.local_locals : reverse.joint_locals;
+            const auto &next_joints = local ? reverse.local_joints : reverse.joint_joints;
+            const CrossbarPath path{relay, parent, level};
+            bool child_limited = false;
+            if (self(self, next_locals.get(relay.node).nodes, next_joints.get(relay.node).nodes,
+                     &locals, &joints, &path, child_limited))
+                return true;
+            if (child_limited)
+            {
+                limited = true;
+                seen.clearBit(relay.node);
+                limited_at[key] = level;
+            }
+            return false;
+        });
+    };
+    // Keep one relay on the stack until its entire continuation returns.
+    // Called by localBackwardSearch() and recursively for the next JOINT or LOCAL.
+    // Each reverse row has different predecessors and each callback can end the search.
+    bool limited = false;
+    descend(descend, reverse.source_locals.get(src).nodes, reverse.source_joints.get(src).nodes,
+            nullptr, nullptr, nullptr, limited);
+    return decision.value_or(false);
+}
+// Walk incoming arcs from the SRC without materializing reachable exits or paths.
+// Called by visitBackwardTransit().
+
+bool localSearch(const CBType &type, CBNodeNameType arrival_type, int arrival,
                  const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                  absl::FunctionRef<int(const NodeMask &, bool)> next,
                  absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                  absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
                  std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
 {
-    if (!reverse && arrival_type == CB_NODE_SRC)
+    if (arrival_type == CB_NODE_SRC)
         return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
     const auto adjacency = [&](CBNodeNameType kind, int node) -> ForwardSearchMasks
     {
-        if (!reverse)
-            return forwardSearchMasks(type, kind, node);
-        if (kind == CB_NODE_SRC)
-            return {reverse->source_dsts.get(node).nodes, reverse->source_locals.get(node).nodes,
-                    reverse->source_joints.get(node).nodes};
-        if (kind == CB_NODE_LOCAL)
-            return {reverse->local_dsts.get(node).nodes, reverse->local_locals.get(node).nodes,
-                    reverse->local_joints.get(node).nodes};
-        return {reverse->joint_dsts.get(node).nodes, reverse->joint_locals.get(node).nodes,
-                reverse->joint_joints.get(node).nodes};
+        return forwardSearchMasks(type, kind, node);
     };
     // Resolve a row of directed arcs without applying the JUMP order.
     // Called by localSearch() and tryJoint() for each internal node.
@@ -1242,11 +1364,12 @@ bool localSearch(const CBType &type, const BackwardCrossbarMasks *reverse,
         locals.setBit(arrival);
     else if (arrival_type == CB_NODE_JOINT)
         joints.setBit(arrival);
-    const int words = reverse && reverse != type.backward_masks.get()
-        ? NodeMask::words_count : transitWordCount(type);
+    const int words = transitWordCount(type);
     return visitTransitPaths(adjacency(arrival_type, arrival), words, locals, joints,
                              adjacency, next, visit, stopped, transit, allow_bridged_exit, depth);
 }
+// Select forward SRCs from the live arrival row and its internal paths.
+// Called by fastSearch() and fastForwardSearch().
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
 bool localSearch(fpga::Tile &tile, int src, const fpga::CBState &live,

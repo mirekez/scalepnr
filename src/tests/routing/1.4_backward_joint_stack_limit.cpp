@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "FastSearch.h"
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <pthread.h>
@@ -19,13 +20,26 @@ void case14()
     crossbar.joint_src[last_joint].nodes.setBit(src);
     crossbar.dst_joint[short_arrival].nodes.setBit(short_joint);
     crossbar.joint_src[short_joint].nodes.setBit(src);
+    crossbar.rebuildOutgoingSrcs();
     const auto reverse = pnr::CrossbarTraversal::backwardMasks(crossbar);
+    pnr::DirectionMasks directions;
+    directions[CBType::hopDirectionIndex({1, 0})].nodes.setBit(short_arrival);
+    directions[CBType::hopDirectionIndex({-1, 0})].nodes.setBit(deep_arrival);
+    int checks = 0, offers = 0;
+    const bool accepted = pnr::visitBackwardTransit(crossbar, reverse, &directions, {1, 0}, src, {}, {},
+        [&](int dst, const pnr::CrossbarPath *path)
+        {
+            ++offers;
+            return dst == short_arrival && path && path->depth == 1 && path->bridge.node == short_joint;
+        }, [&] { return ++checks > 16; });
+    require(accepted && offers == 1 && checks <= 16,
+            "backward transit scanned the deep branch before accepting an adjacent JOINT");
 
     CBState state;
     std::vector<int> arrivals;
     auto search = [&]
     {
-        pnr::visitBackwardTransit(crossbar, reverse, nullptr, {1, 0}, src, {}, {},
+        pnr::visitBackwardTransit(crossbar, reverse, &directions, {-1, 0}, src, {}, {},
             [&](int dst, const pnr::CrossbarPath *path)
             {
                 return pnr::withTransitLeases(state, path, [&]
@@ -65,7 +79,7 @@ void case14()
             "the shorter route disappeared after the deep branch reached the stack limit");
 #endif
 }
-// Check that reverse transit can still enumerate a short branch when a longer branch reaches the stack limit.
+// Verify immediate acceptance and recovery after the first branch exhausts stack space.
 // Called by runRoutingEngineRegression() for 1.4_backward_joint_stack_limit.
 
 } // namespace routing_engines

@@ -411,6 +411,19 @@ arrival if placing the driver there could finish the connection.
 Trace backward from the mapped input through the loaded incoming JUMPs. Prioritize the angle toward the old source, then shorter hops within
 the same direction. Use existing numeric mappings, not wire-name lookups.
 
+At an SRC, try the directly connected DSTs first. For indirect transit,
+`fastBackwardSearch()` reads `CBType::dsts_reaching_src` in angle order,
+skipping the direct DSTs. Crossbar population includes paths through
+arbitrary LOCAL and JOINT chains in this table. The table describes
+connectivity without considering leases.
+
+For one selected DST, `localBackwardSearch()` checks the live LOCAL and
+JOINT rows against the blocked nodes and remaining STEP depth. It calls
+the next JUMP while the current path is still on the stack. Acceptance
+ends the search. Refusal advances to the next DST. If STEP stopped a
+branch before it reached the DST, a shorter path to that relay can
+still succeed within the same STEP.
+
 #### 2.4.2.3. Prefer free input Landing
 
             When choosing a new driver position, try sites within four JUMPs

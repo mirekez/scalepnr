@@ -24,16 +24,8 @@ struct FastSearchCursor
     bool initialized = false;
 };
 
-struct BackwardDstCursor
-{
-    SearchNodeCandidates remaining;
-    const NodeMask *bucket = nullptr;
-    uint16_t angle_rank = 0;
-    bool initialized = false;
-};
-
 // Seed a hop's compact mask, or remove candidates that became unavailable.
-// Called by the forward and backward fastSearch() selectors.
+// Called by selectSource().
 // Each remaining candidate can have become occupied since the previous call.
 template <typename Cursor, typename AvailableWord>
 void keepAvailable(const fpga::CBType &type, fpga::CBNodeNameType role,
@@ -66,28 +58,12 @@ void keepAvailable(const fpga::CBType &type, fpga::CBNodeNameType role,
 }
 
 // Consume a single candidate after its rank has been selected.
-// Called by nextDestination() and nextSource().
+// Called by nextSource().
 template <typename Cursor>
 int consume(Cursor &cursor, int node)
 {
     cursor.remaining.clear(node);
     return node;
-}
-
-// Find the first remaining node, optionally intersecting a direction mask.
-// Called by nextDestination().
-template <typename Cursor>
-int firstRemaining(const Cursor &cursor, const NodeMask *direction = nullptr)
-{
-    int first = -1;
-    cursor.remaining.forEach([&](int node, int)
-    {
-        if (direction && !direction->testBit(node))
-            return false;
-        first = node;
-        return true;
-    });
-    return first;
 }
 
 // Read SRC priority ranks indexed by the encoded offset bits of a node ID.
@@ -405,7 +381,7 @@ bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
                 auto locals = blockedTransitLocals(tile);
                 auto joints = tile.cb.joint_busy.nodes | packedInputJointReservations(tile);
                 (step->bridge.type == CB_NODE_LOCAL ? locals : joints).setBit(step->bridge.node);
-                if (localSearch(type, nullptr, from.type, from.node, locals, joints,
+                if (localSearch(type, from.type, from.node, locals, joints,
                         [&](const NodeMask &exits, bool) { return exits.testBit(src) ? src : -1; },
                         [&](int exit, const CrossbarPath *alternative)
                         {
@@ -419,7 +395,7 @@ bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
         // Called by localSearch() through the bridged departure search.
         // Each relay exclusion can expose a different internal path to the same SRC.
 }
-// Run one forward transit in the original heading with the same STEP and callbacks.
+// Trace forward from a live arrival and keep the same heading and STEP across LOCALs.
 // Called by TraceRouteForward::fastSearch().
 
 bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
@@ -467,7 +443,7 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
 #endif
 
 // Read one backward rank from the direction order selected for this scan.
-// Called by orderBackwardIncoming() and nextDestination().
+// Called by fastBackwardSearch() when a DST row has several candidates.
 static uint16_t backwardDirection(const std::array<fpga::CBType::AngleBucket, 224> &order,
                                   bool zero_angle, uint16_t rank)
 {
@@ -485,130 +461,71 @@ static uint16_t backwardDirection(const std::array<fpga::CBType::AngleBucket, 22
     return static_cast<uint16_t>((bucket.dx + 7) * 15 + bucket.dy + 7);
 }
 
-static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
-                           BackwardDstCursor &cursor)
+static bool fastBackwardSearch(const DirectionMasks *directions, Coord angle, const NodeMask &row,
+                               const NodeMask *direct,
+                               absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
 {
-    if (cursor.remaining.empty())
-        return -1;
-
-    if (cursor.bucket)
+    NodeMask tried;
+    const auto available = [&](int word)
     {
-        const int dst = firstRemaining(cursor, cursor.bucket);
-        if (dst >= 0)
-            return consume(cursor, dst);
-        cursor.bucket = nullptr;
-    }
-
-    if (directions && cursor.angle_rank < 225)
+        return row.words[word] & ~tried.words[word] & ~(direct ? direct->words[word] : 0);
+    };
+    // Read the current connectivity word without copying the row into an iterator.
+    // Called by fastBackwardSearch() before and after each continuation.
+    int first_word = 0;
+    const auto scan = [&](const NodeMask *bucket) -> std::optional<bool>
     {
-        int only = -1;
-        const bool has_another = cursor.remaining.forEach([&](int dst, int)
+        for (int word = first_word; word < NodeMask::words_count; ++word)
         {
-            if (only >= 0)
-                return true;
-            only = dst;
-            return false;
-        });
-        // Stop after two live DSTs. A single candidate needs no angle comparison.
-        // Called by the remaining mask scan before reading direction buckets.
-        if (!has_another)
-            return consume(cursor, only);
-
-        const auto &order = fpga::CBType::angleOrder(angle);
-        const bool zero_angle = angle.x == 0 && angle.y == 0;
+            const auto direction = bucket ? bucket->words[word] : ~__uint128_t{0};
+            while (const auto live = available(word) & direction)
+            {
+                const int dst = word * 128 + NodeMask::ctz128(live);
+                if (stopped())
+                    return false;
+                tried.setBit(dst);
+                if (visit(dst))
+                    return true;
+            }
+        }
+        return std::nullopt;
+    };
+    // A value ends the search. An exhausted bucket yields to the next direction.
+    // Called by fastBackwardSearch() for ranked DSTs and the unranked remainder.
+    // The callback may clear later candidates or finish the entire route.
+    const int first = row.firstSetBit();
+    if (first < 0)
+        return false;
+    if (directions && row.nextSetBit(first + 1) >= 0)
+    {
+        const auto &order = CBType::angleOrder(angle);
         const auto &entries = directions->values.read();
-        while (cursor.angle_rank < 225)
+        for (uint16_t rank = 0; rank <= order.size(); ++rank)
         {
-            const auto direction = backwardDirection(order, zero_angle, cursor.angle_rank++);
-            const auto entry = entries.find(direction);
-            if (entry == entries.end())
-                continue;
-            const int dst = firstRemaining(cursor, &entry->second.nodes);
-            if (dst >= 0)
-            {
-                cursor.bucket = &entry->second.nodes;
-                return consume(cursor, dst);
-            }
-
+            while (first_word < NodeMask::words_count && !available(first_word))
+                ++first_word;
+            if (first_word == NodeMask::words_count)
+                return false;
+            const auto entry = entries.find(backwardDirection(order, angle == Coord{0, 0}, rank));
+            if (entry != entries.end())
+                if (const auto result = scan(&entry->second.nodes))
+                    return *result;
         }
-
     }
-
-    return consume(cursor, firstRemaining(cursor));
+    return scan(nullptr).value_or(false);
 }
-// Select the next eligible DST by angle, using the numeric fallback for unranked nodes.
-// Called by both backward fastSearch() overloads.
-// Directions have distinct angle ranks and each can contain different remaining DSTs.
+// Read the shared DST row in angle order and call each continuation immediately.
+// Called by visitBackwardTransit() and the terminal fastBackwardSearch() overload.
+// Direction buckets overlap and a caller can reject one DST while accepting the next.
 
-static int selectDestination(const CBType &type, const DirectionMasks *directions, Coord angle,
-                             BackwardDstCursor &cursor, const NodeMask &allowed)
-{
-    keepAvailable(type, CB_NODE_DST, cursor, [&](int word) { return allowed.words[word]; });
-    return nextDestination(directions, angle, cursor);
-}
-// Consume one eligible predecessor inside the blocking search.
-// Called by fastBackwardSearch() and visitBackwardTransit().
-
-[[gnu::noinline]] static bool visitWideDestinations(const DirectionMasks *directions, Coord angle,
-    const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
-    absl::FunctionRef<bool()> stopped)
-{
-    // Intersect whole direction masks on wide Crossbars. A DST can
-    // appear in several directions, so remove it before the callback.
-    NodeMask remaining = allowed;
-    const auto &order = CBType::angleOrder(angle);
-    uint16_t rank = 0;
-    while (!stopped())
-    {
-        remaining &= allowed;
-        if (remaining == NodeMask{})
-            break;
-        int dst = -1;
-        while (directions && rank <= order.size())
-        {
-            const auto key = backwardDirection(order, angle == Coord{0, 0}, rank);
-            const auto &entries = directions->values.read();
-            const auto it = entries.find(key);
-            if (it != entries.end())
-            {
-                dst = (remaining & it->second.nodes).firstSetBit();
-                if (dst >= 0)
-                    break;
-            }
-            ++rank;
-        }
-        if (dst < 0)
-            dst = remaining.firstSetBit();
-        remaining.clearBit(dst);
-        if (visit(dst))
-            return true;
-    }
-    return false;
-}
-// Scan wide Crossbars by direction without reserving wide masks on the ordinary recursive path.
-// Called by fastBackwardSearch() for a wide Crossbar with eligible JUMPs.
-// Each live lane needs its own callback, which can change the remaining leases.
-
-bool fastBackwardSearch(const CBType &type, const DirectionMasks *directions, Coord angle,
+bool fastBackwardSearch(const CBType &, const DirectionMasks *directions, Coord angle,
                         const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
                         absl::FunctionRef<bool()> stopped)
 {
-    if (type.size)
-        return visitWideDestinations(directions, angle, allowed, visit, stopped);
-    BackwardDstCursor cursor;
-    while (!stopped())
-    {
-        const int dst = selectDestination(type, directions, angle, cursor, allowed);
-        if (dst < 0)
-            break;
-        if (visit(dst))
-            return true;
-    }
-    return false;
+    return fastBackwardSearch(directions, angle, allowed, nullptr, visit, stopped);
 }
-// Offer each eligible reverse DST while its caller's path remains live.
-// Called by reverseFastSearchToAnchor() and RouteEndpoints::visitBackwardTerminals().
-// Each predecessor can accept, reject or cancel the recursive continuation independently.
+// Track refused terminal DSTs for just this search.
+// Called by preferredRetainedPredecessor() and the compact Landing fastBackwardSearch() overload.
 
 // Return the row's angle rank and physical distance within that direction.
 // Called by orderBackwardIncoming().
@@ -694,13 +611,13 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
 {
     std::array<FastSearchCursor, 2> order;
-    return localSearch(type, nullptr, arrival_type, arrival, blocked_locals, blocked_joints,
+    return localSearch(type, arrival_type, arrival, blocked_locals, blocked_joints,
         [&](const NodeMask &endpoints, bool bridged)
         {
             return selectSource(type, angle, order[bridged], endpoints & ~blocked_sources);
         }, visit, stopped, transit, allow_bridged_exit, depth);
 }
-// Offer each forward SRC once in angle order after filtering blocked exits.
+// Offer each eligible forward SRC directly from the arrival row or through a relay.
 // Called by fastForwardSearch(), fastSearch() below and the transit regressions.
 
 // Visit angle-ranked departures through free internal nodes.
@@ -716,8 +633,6 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
 // Delegate forward departure selection without an additional eligibility filter.
 // Called by TraceRouteForward::fastSearch() and the angle priority tests.
 
-// Visit exact routes to reverse DSTs ordered by their incoming directions.
-// Called by fastBackwardSearch(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
 bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
@@ -725,14 +640,29 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
                           absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
                           LocalSearchDepth depth)
 {
-    std::array<BackwardDstCursor, 2> order;
-    return localSearch(type, &masks, CB_NODE_SRC, src, blocked_locals, blocked_joints,
-        [&](const NodeMask &endpoints, bool bridged)
-        {
-            return selectDestination(type, directions, angle, order[bridged], endpoints);
-        }, visit, stopped, transit, std::nullopt, depth);
+    const auto &direct = masks.source_dsts.get(src).nodes;
+    if (transit != CrossbarTransit::bridged &&
+        fastBackwardSearch(type, directions, angle, direct,
+                           [&](int dst) { return visit(dst, nullptr); }, stopped))
+        return true;
+    if (transit == CrossbarTransit::direct || stopped())
+        return false;
+    const auto &locals = masks.source_locals.get(src).nodes;
+    const auto &joints = masks.source_joints.get(src).nodes;
+    if ((locals & ~blocked_locals) == NodeMask{} && (joints & ~blocked_joints) == NodeMask{})
+        return false;
+    if (!depth.allows(1))
+        return false;
+    const auto try_dst = [&](int dst)
+    {
+        return localBackwardSearch(type, masks, src, dst, blocked_locals, blocked_joints, visit, stopped, depth);
+    };
+    // Search only the selected arrival, retaining each recursive relay through its callback.
+    // Called by fastBackwardSearch() for indirect transit.
+    const auto &arrivals = type.dsts_reaching_src.get(src).nodes;
+    return fastBackwardSearch(directions, angle, arrivals, &direct, try_dst, stopped);
 }
-// Offer each incoming DST once in angle order.
+// Select the DST by angle before entering the reverse Crossbar path.
 // Called by fastBackwardSearch(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
