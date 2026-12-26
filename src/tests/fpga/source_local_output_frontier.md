@@ -8,7 +8,7 @@ The eligible cut must still leave a complete route for its displaced owner.
 Reuse the typed Q, CE and data paths of the source output regression.
 Install 257 real protected branches before the eligible blocker.
 Use a single eligible transit owner at the legal driver position.
-Give that owner a bypass into its retained suffix.
+Give that owner a bypass from LOCAL 165 into its retained suffix.
 Preserve distinct protected owner leases.
 Invoke normal Moving Trunks with preemption enabled.
 
@@ -18,7 +18,7 @@ Require the register to choose the legal replacement slot.
 Complete its Q, CE and data connections.
 Require exactly one successful preemption.
 Keep every protected branch complete.
-Require blocking repair of the one cut owner.
+Require the displaced route to finish before the new driver is published.
 Audit resource ownership under the live bindings.
 Keep protected source and sink placements stable.
 Retain the narrow output witness used by the smaller control.
@@ -26,5 +26,5 @@ Distinguish a reachable candidate from the protected alternatives.
 
 ## History
 
-Give the displaced owner a legal bypass before checking completion.
+Move the bypass from DST 260 to the last surviving node, LOCAL 165.
 Use fixed-bound auxiliary CE and D detours while retaining all 257 protected branches and the captured Q path.

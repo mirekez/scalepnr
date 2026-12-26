@@ -142,9 +142,9 @@ struct LocalOutputFixture : SourceInputFixture {
         if(!connected && path==&q_path && a.x==26 && a.y==5 && a.kind==4 && b.kind==0)continue;
         arc(a,b);
       }
-    // A cut of the LOCAL bridge removes both transit CB visits. Give the
-    // victim an independent hop from its own arrival to its retained suffix.
-    arc({58,4,4,260},{58,4,3,4000});
+    // The contested SRC follows LOCAL 165. Keep the incoming DST-to-LOCAL
+    // fragment and offer the owner a separate departure from that LOCAL.
+    arc({58,4,0,165},{58,4,3,4000});
     arc({58,4,3,4000},{54,8,4,819});
     // The snapshot also has a free short CE entry through DST 738. It is
     // disconnected from this CE driver; only the longer three-JOINT entry
@@ -322,15 +322,20 @@ void moving_source_local_output_regression() {
     require(router.route_stats.preempt_success==(occupied?1:0),"unexpected transit preemption count");
     if (occupied) {
       const auto &route = f.victim_sink->wires.front();
-      require(fpga::isRouteComplete(route) && std::any_of(route.begin(),route.end(),[](const fpga::Wire &wire)
-        {
-          return wire.from == fpga::Coord{58,4} &&
-              ((wire.type == fpga::Wire::WIRE_CROSSBAR && wire.local == 260 && wire.jump == 4000) ||
-               (wire.type == fpga::Wire::WIRE_ROUTE_EDGE && wire.to == wire.from &&
-                wire.from_node_type == fpga::CB_NODE_DST && wire.from_node == 260 &&
-                wire.to_node_type == fpga::CB_NODE_SRC && wire.to_node == 4000));
-        }),
-        "Moving Trunks did not finish the cut LOCAL bridge owner");
+      const auto retained = std::adjacent_find(route.begin(),route.end(),[](const fpga::Wire &in,
+                                                                            const fpga::Wire &out)
+      {
+        return in.type == fpga::Wire::WIRE_ROUTE_EDGE && in.from == fpga::Coord{58,4} &&
+               in.to == in.from && in.from_node_type == fpga::CB_NODE_DST && in.from_node == 260 &&
+               in.to_node_type == fpga::CB_NODE_LOCAL && in.to_node == 165 &&
+               out.type == fpga::Wire::WIRE_ROUTE_EDGE && out.from == in.to && out.to == in.to &&
+               out.from_node_type == fpga::CB_NODE_LOCAL && out.from_node == 165 &&
+               out.to_node_type == fpga::CB_NODE_SRC && out.to_node == 4000;
+      });
+      // Check the last retained fragment and the first replacement edge in route order.
+      // Called by the occupied case of moving_source_local_output_regression().
+      require(fpga::isRouteComplete(route) && retained != route.end(),
+              "Moving Trunks lost the owner's DST 260 to LOCAL 165 before SRC 4000");
     }
     require(f.sink->tile.peer==&f.tile({22,7}) && f.control->tile.peer==&f.tile({75,12}) &&
         f.data_driver->tile.peer==&f.tile({41,3}),"moving changed a fixed endpoint");

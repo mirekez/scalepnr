@@ -17,7 +17,8 @@ Provide genuine ownership for every busy node.
 Discover the exact eligible reverse blocker.
 Move the register to the captured position.
 Complete the Q output and both recursive inputs.
-Verify the displaced transit's exact DST-to-SRC arc through its independent bypass.
+Require the displaced route to keep DST 260 → LOCAL 165 in (58,4).
+Check that the next edge reaches SRC 4000 from LOCAL 165.
 Require no cut in the free, protected or disconnected cases.
 Keep stationary loads and drivers in place.
 Audit all live route owners and leases.
@@ -26,5 +27,5 @@ Keep port mapping coordinated with the actual CB endpoints.
 
 ## History
 
-Provide a repair bypass for the exact occupied LOCAL bridge.
+The original bypass skipped LOCAL 165. Its replacement preserves the last fragment.
 Bound the auxiliary CE and D detours while preserving the captured Q bridge.

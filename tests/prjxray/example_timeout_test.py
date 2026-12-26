@@ -61,20 +61,34 @@ os.execv(sys.argv[3], sys.argv[3:])
         commands = [json.loads(s) for s in self.trace.read_text().splitlines()] if self.trace.exists() else []
         return result, commands
 
+    def assert_timeouts_through_pnr(self, commands, preparation, pnr):
+        self.assertEqual([(Path(c[2]).name, c[1]) for c in commands], [
+            ("yosys", preparation), ("yosys", preparation),
+            ("python", preparation), ("scalepnr", pnr),
+        ])
+        self.assertEqual(Path(commands[2][3]).name, "example_constraints.py")
+    # Check each wrapped command up to the simulated PnR failure.
+    # Called by both the default and explicit timeout tests.
+    # Command order and repeated tool names require comparing the sequence.
+
     def test_independent_default_routing_budget_and_failure_propagation(self):
         result, commands = self.run_example()
         self.assertEqual(result.returncode, 37, result.stderr)
-        self.assertEqual([c[1] for c in commands], ["600s"] * 4 + ["0s"])
-        self.assertIn("route_budget=600", result.stderr)
+        self.assert_timeouts_through_pnr(commands, "600s", "0s")
+        self.assertIn("route_budget=1200", result.stderr.splitlines())
         self.assertFalse(list(self.scripts.glob("1/build/run.*/design.bit")))
+    # Check independent default limits and propagation of the PnR exit code.
+    # Called by unittest discovery in backend.scripts.
 
     def test_explicit_whole_pnr_cap_is_separate(self):
         result, commands = self.run_example(SCALEPNR_EXAMPLE_TIMEOUT="12",
                                            SCALEPNR_EXAMPLE_PNR_TIMEOUT="2400",
                                            SCALEPNR_ROUTE_STAGE_TIMEOUT="17")
         self.assertEqual(result.returncode, 37, result.stderr)
-        self.assertEqual([c[1] for c in commands], ["12s"] * 4 + ["2400s"])
-        self.assertIn("route_budget=17", result.stderr)
+        self.assert_timeouts_through_pnr(commands, "12s", "2400s")
+        self.assertIn("route_budget=17", result.stderr.splitlines())
+    # Check that the whole-process cap leaves the routing stage override intact.
+    # Called by unittest discovery in backend.scripts.
 
     def test_invalid_whole_pnr_timeout_fails_before_execution(self):
         result, commands = self.run_example(SCALEPNR_EXAMPLE_PNR_TIMEOUT="-1")
