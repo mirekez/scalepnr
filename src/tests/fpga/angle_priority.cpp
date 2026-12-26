@@ -1,7 +1,7 @@
 #include "ElapsedClock.h"
 #include "FastSearch.h"
 #include "Crossbar.h"
-#include "RouteEndpoints.h"
+#include "Tile.h"
 
 #include <algorithm>
 #include <array>
@@ -57,54 +57,6 @@ fpga::Coord encodedJumpDelta(int src)
     return {decodeSigned4((src >> 8) & 0xf), decodeSigned4((src >> 4) & 0xf)};
 }
 
-// Legacy iterate-only reference helpers; orderedSrcNodes tests below stay
-// active.
-#if 0
-int scaledAxis(int value, int max_abs)
-{
-    if (value == 0 || max_abs == 0) {
-        return 0;
-    }
-
-    int scaled = (std::abs(value) * 7 + max_abs / 2) / max_abs;
-    return value < 0 ? -std::max(1, scaled) : std::max(1, scaled);
-}
-
-fpga::Coord targetBucket(fpga::Coord diff)
-{
-    int max_abs = std::max(std::abs(diff.x), std::abs(diff.y));
-    return {scaledAxis(diff.x, max_abs), scaledAxis(diff.y, max_abs)};
-}
-
-int expectedFirst(const std::vector<int>& sources, fpga::Coord from, fpga::Coord to)
-{
-    fpga::Coord target = targetBucket(to - from);
-    int selected = -1;
-    long double selected_angle = 0;
-    int selected_length = 0;
-    for (int src : sources) {
-        fpga::Coord delta = encodedJumpDelta(src);
-        long double cross = std::abs(static_cast<long double>(delta.x * target.y - delta.y * target.x));
-        long double dot = static_cast<long double>(delta.x * target.x + delta.y * target.y);
-        long double angle = std::atan2(cross, dot);
-        int length = std::abs(delta.x) + std::abs(delta.y);
-        if (selected < 0 || angle < selected_angle
-            || (angle == selected_angle && length < selected_length)
-            || (angle == selected_angle && length == selected_length && (src & 0xf) < (selected & 0xf))
-            || (angle == selected_angle && length == selected_length
-                && (src & 0xf) == (selected & 0xf) && src < selected)) {
-            selected = src;
-            selected_angle = angle;
-            selected_length = length;
-        }
-
-    }
-
-    return selected;
-}
-
-#endif
-
 fpga::CBType makeCrossbar(const std::vector<int> &sources, int local)
 {
     fpga::CBType cb{};
@@ -125,160 +77,6 @@ fpga::CBType makeCrossbar(const std::vector<int> &sources, int local)
     return cb;
 }
 
-// Legacy iterate-only tests; routing now calls orderedSrcNodes directly.
-#if 0
-void setResolvedDelta(fpga::CBType& cb, int src, fpga::Coord delta)
-{
-    auto& entries = cb.dst_by_src[src];
-    require(!entries.empty(), "test source has no resolved jump entry");
-    for (auto& entry : entries) {
-        entry.delta = delta;
-    }
-
-    cb.rebuildOutgoingSrcs();
-}
-
-void testLoadedDeltaOverridesEncodedShape()
-{
-    constexpr int local = 4;
-    int encoded_diagonal_loaded_north = encodeJump(2, -2, 0);
-    int encoded_east_loaded_east = encodeJump(1, 0, 0);
-    std::vector<int> sources{encoded_diagonal_loaded_north, encoded_east_loaded_east};
-    fpga::CBType cb = makeCrossbar(sources, local);
-    setResolvedDelta(cb, encoded_diagonal_loaded_north, {0, -1});
-    setResolvedDelta(cb, encoded_east_loaded_east, {1, 0});
-
-    fpga::CBState state{};
-    state.type = &cb;
-    int first = state.iterate(false, local, {0, 20}, {30, 10}, -1);
-    require(first == encoded_east_loaded_east,
-        std::format("loaded-delta priority did not override encoded source shape: actual={}, expected={}",
-            first, encoded_east_loaded_east));
-}
-
-void testAngleBeforeWrongDirection()
-{
-    constexpr int local = 5;
-    std::vector<int> sources{
-        encodeJump(-1, -1, 0),
-        encodeJump(1, 1, 0),
-        encodeJump(-1, 0, 0),
-        encodeJump(0, -1, 0),
-    };
-
-    fpga::CBType cb = makeCrossbar(sources, local);
-    fpga::CBState state{};
-    state.type = &cb;
-
-    int first = state.iterate(false, local, {10, 10}, {0, 0}, -1);
-    require(first == encodeJump(-1, -1, 0),
-        std::format("exact target angle was not first: actual={}, expected={}",
-            first, encodeJump(-1, -1, 0)));
-}
-
-void testShortBeforeLongForSameAngle()
-{
-    constexpr int local = 7;
-    std::vector<int> sources{
-        encodeJump(-7, -7, 0),
-        encodeJump(-1, -1, 0),
-        encodeJump(-3, -3, 0),
-    };
-
-    fpga::CBType cb = makeCrossbar(sources, local);
-    fpga::CBState state{};
-    state.type = &cb;
-
-    int first = state.iterate(false, local, {20, 20}, {0, 0}, -1);
-    int second = state.iterate(false, local, {20, 20}, {0, 0}, first);
-    int third = state.iterate(false, local, {20, 20}, {0, 0}, second);
-    require(first == encodeJump(-1, -1, 0), "short exact-angle line was not first");
-    require(second == encodeJump(-3, -3, 0), "medium exact-angle line was not second");
-    require(third == encodeJump(-7, -7, 0), "long exact-angle line was not third");
-}
-
-void testLongCorrectAngleBeforeShortWrongAngle()
-{
-    constexpr int local = 8;
-    int short_south = encodeJump(0, 1, 0);
-    int long_west = encodeJump(-5, 0, 0);
-    std::vector<int> sources{short_south, long_west};
-    fpga::CBType cb = makeCrossbar(sources, local);
-    setResolvedDelta(cb, short_south, {0, 1});
-    setResolvedDelta(cb, long_west, {-5, 0});
-
-    fpga::CBState state{};
-    state.type = &cb;
-    int first = state.iterate(false, local, {81, 85}, {0, 109}, -1);
-    require(first == long_west,
-        std::format("long line with better angle lost to short wrong-angle line: actual={}, expected={}",
-            first, long_west));
-}
-
-void testForwardDirectionBeforeOppositeAngle()
-{
-    constexpr int local = 12;
-    int east = encodeJump(1, 0, 0);
-    int north = encodeJump(0, -1, 0);
-    std::vector<int> sources{east, north};
-    fpga::CBType cb = makeCrossbar(sources, local);
-
-    fpga::CBState state{};
-    state.type = &cb;
-    int first = state.iterate(false, local, {49, 64}, {4, 23}, -1);
-    require(first == north,
-        std::format("forward north source lost to opposite east source: actual={}, expected={}",
-            first, north));
-}
-
-void testMostlyWestTargetPrefersWestBeforeNorth()
-{
-    constexpr int local = 13;
-    int west = encodeJump(-1, 0, 2);
-    int north_short = encodeJump(0, -1, 0);
-    int north_long = encodeJump(0, -6, 1);
-    int east = encodeJump(1, 0, 0);
-    int south = encodeJump(0, 6, 0);
-    std::vector<int> sources{north_short, north_long, west, east, south};
-    fpga::CBType cb = makeCrossbar(sources, local);
-    fpga::CBState state{};
-    state.type = &cb;
-
-    // Regression for the real failed fanout geometry: (-10,-2) is almost west,
-    // so an octant-based implementation must not exhaust north before west.
-    int first = state.iterate(false, local, {132, 117}, {122, 115}, -1);
-    int second = state.iterate(false, local, {132, 117}, {122, 115}, first);
-    int third = state.iterate(false, local, {132, 117}, {122, 115}, second);
-    int fourth = state.iterate(false, local, {132, 117}, {122, 115}, third);
-    int fifth = state.iterate(false, local, {132, 117}, {122, 115}, fourth);
-    require(first == west,
-        std::format("mostly-west target selected wrong first jump: actual={}, expected={}", first, west));
-    require(second == north_short, "short north line was not second after the west line");
-    require(third == north_long, "long north line did not follow its shorter equal-angle line");
-    require(fourth == south, "south line was not ordered before the opposite east line");
-    require(fifth == east, "opposite east line was not last");
-}
-
-void testBusyAndDeadendAreSkipped()
-{
-    constexpr int local = 9;
-    int best = encodeJump(1, 0, 0);
-    int next = encodeJump(2, 0, 0);
-    int dead = encodeJump(3, 0, 0);
-    std::vector<int> sources{dead, best, next};
-    fpga::CBType cb = makeCrossbar(sources, local);
-    fpga::CBState state{};
-    state.type = &cb;
-    state.src_busy.nodes |= bit(best);
-    state.src_deadend.nodes |= bit(dead);
-
-    int first = state.iterate(false, local, {0, 0}, {10, 0}, -1);
-    require(first == next,
-        std::format("busy/deadend source was not skipped: actual={}, expected={}", first, next));
-}
-
-#endif
-
 // Check angle order against reachable SRCs and deliberately remapped anchors.
 // Used by the angle_priority executable.
 void testNodeSpecificPriorityExcludesUnreachableSources()
@@ -294,17 +92,6 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     cb.local_src[unrelated_local].nodes = bit(exact_north_but_unreachable);
     cb.rebuildOutgoingSrcs();
 
-    const std::vector<uint16_t> &ordered = pnr::RouteEndpoints::orderedSrcNodes(
-        cb, fpga::CB_NODE_LOCAL, selected_local, fpga::Coord{-20, 0});
-    // Check: the hot-path cache preserves angle/length ordering while omitting
-    // a globally valid source that cannot be reached from this local node.
-    require(ordered.size() == 2 && ordered[0] == west_short &&
-                ordered[1] == west_long,
-            "node-specific priority included an unreachable source or lost "
-            "short-line order");
-    require(std::find(ordered.begin(), ordered.end(),
-                      exact_north_but_unreachable) == ordered.end(),
-            "node-specific priority retained another local node's source");
     cb.ensureDerivedMasks();
     const auto exits = cb.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
     std::vector<int> seen;
@@ -337,69 +124,6 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
 }
 // Verify angle order for reachable and remapped physical departures.
 // Called by main().
-
-// Former iterate-only mask test.
-#if 0
-void testRandomMasks()
-{
-    constexpr int local = 11;
-    std::mt19937 rng(0x51a1e5u);
-    std::uniform_int_distribution<int> coord_dist(-40, 40);
-    std::uniform_int_distribution<int> lane_dist(0, 15);
-    std::uniform_int_distribution<int> count_dist(8, 48);
-
-    for (int case_index = 0; case_index < 100; ++case_index) {
-        fpga::Coord from{coord_dist(rng), coord_dist(rng)};
-        fpga::Coord to{coord_dist(rng), coord_dist(rng)};
-        if (from.x == to.x && from.y == to.y) {
-            to.x += 13;
-        }
-
-        fpga::Coord target = targetBucket(to - from);
-        std::vector<int> sources;
-        sources.push_back(encodeJump(target.x == 0 ? 0 : (target.x < 0 ? -1 : 1),
-                                     target.y == 0 ? 0 : (target.y < 0 ? -1 : 1),
-                                     lane_dist(rng)));
-        int count = count_dist(rng);
-        for (int i = 0; i < count; ++i) {
-            int dx = (coord_dist(rng) % 15);
-            int dy = (coord_dist(rng) % 15);
-            if (dx < -7) {
-                dx += 15;
-            }
-
-            if (dx > 7) {
-                dx -= 15;
-            }
-
-            if (dy < -7) {
-                dy += 15;
-            }
-
-            if (dy > 7) {
-                dy -= 15;
-            }
-
-            if (dx == 0 && dy == 0) {
-                dx = target.x == 0 ? 1 : (target.x < 0 ? -1 : 1);
-            }
-
-            sources.push_back(encodeJump(dx, dy, lane_dist(rng)));
-        }
-
-        fpga::CBType cb = makeCrossbar(sources, local);
-        fpga::CBState state{};
-        state.type = &cb;
-        int expected = expectedFirst(sources, from, to);
-        int actual = state.iterate(false, local, from, to, -1);
-        require(actual == expected,
-            std::format("random priority mismatch case={}, actual={}, expected={}",
-                case_index, actual, expected));
-    }
-
-}
-
-#endif
 
 // Exercise direct DST/LOCAL/JOINT masks with the caller's live availability.
 // Used by the angle_priority executable.
@@ -612,10 +336,22 @@ void testRejectedNodes()
 // Called by main().
 // Input and output searches use different Crossbar rows.
 
-// Check that dense SRC masks keep length and lane priority.
-// Used by the angle_priority executable.
-// Each target direction and lane supplies an independent ordering case.
-void testDenseColdPriority()
+void checkForwardOrder(const fpga::CBType &type, fpga::Coord angle, const NodeMask &sources,
+                       const std::vector<uint16_t> &expected)
+{
+    size_t index = 0;
+    pnr::fastForwardSearch(type, angle, sources, [&](int src)
+    {
+        require(index < expected.size() && src == expected[index], "unexpected SRC in forward search");
+        ++index;
+        return false;
+    }, [] { return false; });
+    require(index == expected.size(), "forward search omitted a reachable SRC");
+}
+// Compare each actual SRC with its expected position as the search runs.
+// Called by testDensePriority() and testCompletePriorityOrderWithAndWithoutLoadedBuckets().
+
+void testDensePriority()
 {
     std::vector<int> sources;
     std::vector<uint16_t> expected;
@@ -641,24 +377,20 @@ void testDenseColdPriority()
     for (int x = -7; x <= 7; ++x)
         for (int y = -7; y <= 7; ++y)
         {
-            const auto &ordered = pnr::RouteEndpoints::orderedSrcNodes(cb, {x, y});
-            require(
-                ordered == expected,
-                "dense cold priority lost lanes, fallback order, or a source");
-            require(
-                pnr::RouteEndpoints::orderedSrcNodes(cb, fpga::CB_NODE_LOCAL, 17,
-                                              {x, y}) == expected,
-                "node-specific priority differs from the reachable full order");
+            checkForwardOrder(cb, {x, y}, cb.valid_src_nodes, expected);
+            checkForwardOrder(cb, {x, y}, cb.local_src.get(17).nodes, expected);
         }
 
-    std::printf("dense cold priority: %.3f ms\n",
+    std::printf("dense priority: %.3f ms\n",
                 std::chrono::duration<double, std::milli>(
                     scalepnr::ElapsedClock::now() - start)
                     .count());
 }
 
-// Compare the full SRC order across loaded, empty and partial offset tables.
-// Used by the angle_priority executable.
+// Check length and lane priority for both the full and the LOCAL row.
+// Called by main().
+// Each heading and lane provides an independent ordering case.
+
 void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 {
     std::mt19937 random(0x31415);
@@ -701,28 +433,20 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
             std::erase(remaining, next);
         }
 
-        // Loading physical priorities leaves the encoded angle order intact.
-        require(
-            pnr::RouteEndpoints::orderedSrcNodes(cb, target) == expected,
-            "loaded priority order changed when skipping the empty fallback");
+        checkForwardOrder(cb, target, cb.valid_src_nodes, expected);
         cb.priority_srcs_by_delta.clear();
-        cb.ordered_srcs_by_target.clear();
-        // An empty physical priority table preserves exactly the same order.
-        require(pnr::RouteEndpoints::orderedSrcNodes(cb, target) == expected,
-                "numeric fallback omitted or reordered source bits");
-        cb.ordered_srcs_by_target.clear();
+        checkForwardOrder(cb, target, cb.valid_src_nodes, expected);
         for (size_t i = 0; i < expected.size(); i += 2)
         {
             int src = expected[i];
             cb.priority_srcs_by_delta[src & ~0xf].nodes.setBit(src);
         }
 
-        require(
-            pnr::RouteEndpoints::orderedSrcNodes(cb, target) == expected,
-            "partially loaded priority masks affected the encoded order");
+        checkForwardOrder(cb, target, cb.valid_src_nodes, expected);
     }
-
 }
+// Verify encoded SRC priority with complete, empty and partial physical offset tables.
+// Called by main().
 
 void testOrderedDirections()
 {
@@ -966,22 +690,14 @@ int main()
 {
     try
     {
-        // testAngleBeforeWrongDirection();
-        // testLoadedDeltaOverridesEncodedShape();
-        // testShortBeforeLongForSameAngle();
-        // testLongCorrectAngleBeforeShortWrongAngle();
-        // testForwardDirectionBeforeOppositeAngle();
-        // testMostlyWestTargetPrefersWestBeforeNorth();
-        // testBusyAndDeadendAreSkipped();
         testNodeSpecificPriorityExcludesUnreachableSources();
-        // testRandomMasks();
         testTypedAvailabilityMasks();
         testOrderedDirections();
         testForwardIterationAfterRejection();
         testForwardNodeOrder();
         testForwardBridgePriority();
         testRejectedNodes();
-        testDenseColdPriority();
+        testDensePriority();
         testCompletePriorityOrderWithAndWithoutLoadedBuckets();
         testResolvedJumpOvershoot();
         testSingleIncomingDirection();

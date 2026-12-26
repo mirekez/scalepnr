@@ -3072,8 +3072,6 @@ void assignJumpTables(Device& device, std::vector<TileJumpTables>& tiles)
         type.dst_by_src = outgoing;
         if (removed_sources) pruneUnresolvedRouteSources(type);
         type.rebuildPrioritySrcsByDelta();
-        type.ordered_srcs_by_target.clear();
-        type.ordered_node_srcs_by_target.clear();
     }
     for (size_t index = 0; index < type_ids.size(); ++index) {
         if (type_ids[index] == CB_INVALID_TYPE_ID) continue;

@@ -350,11 +350,6 @@ struct CBType
     CBConnNameTable conn_names;
     std::unordered_map<CBNodeNameKey, std::vector<uint16_t>, CBNodeNameKeyHash> outgoing_srcs;
 
-    // Cache the loaded numeric SRC bits in angle order for each target direction.
-    std::unordered_map<uint16_t, std::vector<uint16_t>> ordered_srcs_by_target;
-    // Cache only SRCs reachable from one node in the same loaded priority.
-    std::unordered_map<uint32_t, std::vector<uint16_t>> ordered_node_srcs_by_target;
-
     struct TerminalEntry
     {
         uint16_t dst = 0;
@@ -514,9 +509,6 @@ struct CBState
         joint_dst_deadend.nodes |= learned_joints;
     }
 
-    // No production callers for iterateSrcMask or iterate.
-    // int iterateSrcMask(NodeMask candidates, const Coord& from, const Coord& to, int curr = 0);
-    // int iterate(bool jump, int pos, const Coord& from, const Coord& to, int curr = 0);
     // Check direct and joint-assisted free exits for placement takeoff checks.
     bool hasFreeOut(int pos);
     // No production callers for leaseOut or leaseJump.

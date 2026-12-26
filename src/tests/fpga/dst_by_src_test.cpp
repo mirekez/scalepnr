@@ -1,4 +1,3 @@
-#include "RouteEndpoints.h"
 #include "FastSearch.h"
 #include "Device.h"
 
@@ -186,9 +185,13 @@ void runSparseRoutingLookupsRegression()
     const auto priority_size = cb.priority_srcs_by_delta.values.size();
     for (int dx = -7; dx <= 7; ++dx) {
         for (int dy = -7; dy <= 7; ++dy) {
-            const auto& ordered = pnr::RouteEndpoints::orderedSrcNodes(cb, fpga::CB_NODE_LOCAL, 5, {dx, dy});
-            // Changing storage must not remove or reorder the available routing choice.
-            require(ordered.size() == 1 && ordered[0] == src, "sparse lookup changed source priority");
+            int visits = 0;
+            pnr::fastForwardSearch(cb, {dx, dy}, cb.local_src.get(5).nodes, [&](int candidate) {
+                require(candidate == src, "sparse lookup selected the wrong SRC");
+                ++visits;
+                return false;
+            }, [] { return false; });
+            require(visits == 1, "sparse lookup skipped or repeated the only SRC");
         }
     }
     require(cb.priority_srcs_by_delta.values.size() == priority_size,
@@ -197,6 +200,9 @@ void runSparseRoutingLookupsRegression()
     require(target.size() == 1 && target[0].tile == &device.tile_grid[1] && target[0].dst_node == dst,
         "sparse lookup changed the resolved destination");
 }
+// Check that sparse resolution preserves the only reachable SRC without adding map entries.
+// Called by main().
+// Each missing ID and each angle exercises a separate lookup or search.
 
 void checkResolvedForwardRows()
 {

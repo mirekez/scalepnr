@@ -14,10 +14,10 @@ The entries have disjoint sets of legal SRCs.
 
 ## Sweep
 
-- Query both entry types for every angle bucket.
+- Run fastForwardSearch() from each entry type for every angle bucket.
 - Repeat the sweep in reverse order on the same Crossbar.
-- Compute expected candidates by filtering the global angle order by connectivity.
-- Compare each per-entry query with that independent ordering.
+- Sort the known fixture exits by offset rank and then lane.
+- Compare each sequence of actual departure callbacks with that ordering.
 
 ## Failure covered
 
@@ -28,3 +28,4 @@ The entries have disjoint sets of legal SRCs.
 ## History
 
 2026-11-26 — encoded the east and west control exits in their numeric IDs.
+The test now observes the live search after removal of the per-node cache.

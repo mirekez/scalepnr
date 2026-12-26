@@ -562,24 +562,6 @@ struct RouteEndpoints
         return CrossbarTraversal::srcNodes(type, from_type, from_value);
     }
 
-    // Retrieve SRCs ordered by the requested departure angle.
-    // Used in angle_priority.cpp and source_order_collision.cpp.
-    static const std::vector<uint16_t> &orderedSrcNodes(fpga::CBType &type,
-                                                        fpga::Coord angle)
-    {
-        return CrossbarTraversal::orderedSrcNodes(type, angle);
-    }
-
-    // Retrieve SRCs reachable from the typed node in departure-angle order.
-    // Called by angle_priority.cpp, dst_by_src_test.cpp,
-    // fanout_gap_replay.cpp, fanout_search_budget.cpp, moving_test.cpp and source_order_collision.cpp.
-    static const std::vector<uint16_t> &
-    orderedSrcNodes(fpga::CBType &type, fpga::CBNodeNameType from_type,
-                    int from_value, fpga::Coord angle)
-    {
-        return CrossbarTraversal::orderedSrcNodes(type, from_type, from_value, angle);
-    }
-
     // Export and diagnostics read loaded aliases through RouteEndpoints's full view.
     // Called by fromWireName() and srcWireName(), with calls in cb_names_test.cpp, cb_sharing_test.cpp and conn_names_test.cpp.
     static const fpga::CBConnName *

@@ -73,7 +73,7 @@ bool fastBackwardSearch(const fpga::CBType &type, const DirectionMasks *directio
                         absl::FunctionRef<bool()> stopped);
 
 // Offer direct departures in angle order and recheck the live mask after each refusal.
-// Called by forward trace, orderedSrcNodes() and angle_priority.
+// Called by forward trace, Takeoff, localSearch(), Moving and the forward search regressions.
 bool fastForwardSearch(const fpga::CBType &type, fpga::Coord angle, const NodeMask &allowed,
                        absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped);
 

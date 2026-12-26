@@ -147,7 +147,7 @@ constexpr int scaledDirectionAxis(int value, int max_abs)
     return value < 0 ? -scaled : scaled;
 }
 
-// Bucket a route target displacement before orderedSrcNodes lookup.
+// Bucket a route target displacement for angle priority.
 void jumpTargetBucket(Coord diff, int& target_dx, int& target_dy)
 {
     int abs_x = std::abs(diff.x);
@@ -715,7 +715,7 @@ void CBType::rememberConnName(CBNodeNameType from_type, int from_value,
     rememberOutgoingSrc(*this, from_type, from_value, to_type, to_value);
 }
 
-// Rebuild angle-priority masks from resolved jumps for orderedSrcNodes;
+// Rebuild angle-priority masks from resolved jumps;
 // called by CBType::rebuildOutgoingSrcs.
 void CBType::rebuildPrioritySrcsByDelta()
 {
@@ -921,8 +921,6 @@ void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_
 void CBType::rebuildOutgoingSrcs()
 {
     outgoing_srcs.clear();
-    ordered_srcs_by_target.clear();
-    ordered_node_srcs_by_target.clear();
     terminal_entries_by_local.clear();
     derived_masks_valid = false;
     rebuildPrioritySrcsByDelta();
@@ -1209,7 +1207,7 @@ int CBType::externalNodeNumber(CBNodeNameType type, int bit) const
     return bank_node_ids[type == CB_NODE_SRC || type == CB_NODE_DST][bit];
 }
 
-// Refresh stale masks for orderedSrcNodes, terminalEntries, Tile's
+// Refresh stale masks for terminalEntries, Tile's
 // topology queries, and Device's loading checks.
 void CBType::ensureDerivedMasks()
 {
@@ -1856,42 +1854,6 @@ bool CBType::canInAvoidingJoint(int local, int blocked_joint)
             return (joint_joint.get(first_joint).nodes & direct_joints & ~blocked) != NodeMask{};
         });
     });
-}
-#endif
-
-// No production caller: iterateSrcMask and iterate were test-only.
-#if 0
-int CBState::iterateSrcMask(NodeMask candidates, const Coord& from, const Coord& to,
-                            int curr)
-{
-    if (!type) {
-        return -1;
-    }
-    candidates &= ~(src_busy.nodes | src_deadend.nodes);
-
-    bool past_curr = curr < 0;
-    for (uint16_t candidate : type->orderedSrcNodes(to - from)) {
-        if (!past_curr) {
-            if (candidate == curr) {
-                past_curr = true;
-            }
-            continue;
-        }
-        if ((candidates & (NodeMask{0,1} << candidate)) != NodeMask{}) {
-            return candidate;
-        }
-    }
-    return -1;
-}
-
-// Former direct DST or LOCAL exit selector.
-int CBState::iterate(bool jump, int pos, const Coord& from, const Coord& to, int curr)
-{
-    if (!type || pos < 0 || pos >= CB_MAX_NODES) {
-        return -1;
-    }
-    NodeMask candidates = jump ? type->dst_src.get(pos).nodes : type->local_src.get(pos).nodes;
-    return iterateSrcMask(candidates, from, to, curr);
 }
 #endif
 

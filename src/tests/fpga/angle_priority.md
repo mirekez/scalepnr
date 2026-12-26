@@ -13,7 +13,7 @@ An encoded displacement of -8 uses numeric fallback.
 
 Check all 4,096 SRC IDs and 225 DST directions for every target angle.
 Both sizes must resume the next live lane after a nested opposite search.
-Dense DST, LOCAL and JOINT masks must skip busy and deadend SRCs.
+Compare dense SRC callbacks with the expected order without a cached list.
 Recheck the available mask after rejection and offer each eligible SRC once.
 Try direct exits first, then remaining exits in angle order.
 Skip each rejected SRC, DST or terminal JOINT until the next scan.

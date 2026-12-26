@@ -1,48 +1,30 @@
-# Source ordering: LOCAL/DST cache collision
+# LOCAL and DST source order
 
-This regression isolates the candidate-enumeration failure from example 1,
-run 4 Basic routing. It uses only abstract names: `drive_161`, `arrival_161`,
-`exit_*` and `anchor_*`.
+Example 1 lost every free SRC during a Basic routing attempt.
+The recorded driver was at (54,68) and its sink was at (54,59).
+The fixture uses numeric routing nodes and synthetic names.
 
-The fixture preserves the source `(54,68)`, destination `(54,59)`, LOCAL ID
-161, all 24 numeric source alternatives, all 16 occupied SRC bits, and the
-empty deadend mask from the recorded failure. Among the 24 exits, 23 are free
-and only exit 248 is occupied. All exits have resolved synthetic jumps.
-This is a Crossbar-ordering unit test, not a full routing/ownership fixture.
+## Fixture
 
-The controlled earlier query is for DST161 in the same direction. Its two
-exits are disjoint from LOCAL161's exits. The real failure did not log which
-earlier query populated the cache, so this donor list is deliberately synthetic,
-not claimed to be an exact reconstruction of that earlier route.
+LOCAL 161 has the 24 recorded exits.
+The snapshot includes 16 busy SRCs and no SRC deadends.
+Only SRC 248 is both busy and reachable from LOCAL 161.
+DST 161 has two synthetic exits disjoint from the LOCAL exits.
+The original run did not record which earlier query caused the collision.
 
-The old production cache key overlapped node-role bits with direction bits:
-`(target_key << 14) | (role << 12) | node`. For this direction, target_key is
-105. LOCAL's role is 0 and DST's is 4; both requests get key 1720481.
+## Checks
 
-Four independently runnable checks are registered:
+The tests run fastForwardSearch() from each typed node.
+They reject each departure so the search visits every eligible SRC.
+The snapshot checks all 24 exits before applying the recorded leases.
+The next search must visit exactly the 23 free exits.
+The DST-first and LOCAL-first tests compare against separate Crossbars.
+A third search from the first role must repeat its original sequence.
+The direction sweep checks both roles across 225 headings twice.
 
-- `fpga.source_order_snapshot`: cold LOCAL/DST queries must have the correct
-  independent exit sets; the snapshot must have 24 eligible/23 free exits.
-- `fpga.source_order_dst_first`: query DST, then LOCAL. LOCAL's exact ordering
-  must match its independent cold control. The faulty implementation returns
-  the two DST exits and leaves zero active LOCAL candidates, as in the real
-  failure.
-- `fpga.source_order_local_first`: reverse the calls. DST's order must remain
-  independent too; the faulty implementation returns all 24 LOCAL exits.
-- `fpga.source_order_directions`: 900 LOCAL/DST queries across 225 directions,
-  repeated in reverse direction order, must match a global-order oracle that
-  bypasses the per-node cache.
+## History
 
-Both collision checks require correct behavior and fail on the buggy code.
-They are not marked `WILL_FAIL`; the snapshot control remains a passing test.
-The fix shifts the direction field by 15 instead of 14, leaving three separate
-bits for node role and twelve for node ID. Compile-time checks guard the field
-sizes. It changes no candidate ordering or routing policy and adds no runtime
-search work.
-
-2026-11-26 — encoded the controlled DST exits as east and west so the direction sweep has distinct priorities.
-
-```sh
-cmake --build build --target source_order_collision_test -j2
-ctest --test-dir build -R '^fpga.source_order_' --output-on-failure
-```
+The old cache used overlapping bits for the heading and node role.
+A DST query could replace a LOCAL's exits with its own.
+Separate key fields fixed that collision.
+The regression now checks live callbacks after removal of the cache.

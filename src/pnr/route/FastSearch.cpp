@@ -64,7 +64,7 @@ bool fastForwardSearch(const CBType &type, Coord angle, const NodeMask &allowed,
     return false;
 }
 // Run each live SRC continuation in angle order, checking changes after each refusal.
-// Called by forward trace, Takeoff, localSearch(), Moving, orderedSrcNodes() and angle_priority.
+// Called by forward trace, Takeoff, localSearch(), Moving and the forward search regressions.
 // Each departure can change live leases, cancel the search or finish a route.
 
 bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
@@ -425,33 +425,6 @@ bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 {
     return std::abs(candidate.x - target.x) <= radius &&
            std::abs(candidate.y - target.y) <= radius;
-}
-
-// Enumerate the mask selector's complete order for bounded RouteEndpoints callers.
-// Called by RouteEndpoints::orderedSrcNodes() and CrossbarTraversal::orderedSrcNodes().
-// Sparse SRC and jump records contribute distinct offsets to the angle ordering.
-const std::vector<uint16_t> &CrossbarTraversal::orderedSrcNodes(CBType &type,
-                                                         Coord angle)
-{
-    const uint16_t key = CBType::directionIndex(angle);
-    auto known = type.ordered_srcs_by_target.find(key);
-    if (known != type.ordered_srcs_by_target.end())
-        return known->second;
-    type.ensureDerivedMasks();
-    NodeMask valid;
-    for (const auto &[src, entries] : type.dst_by_src.values)
-        if (!entries.empty())
-            valid.setBit(src);
-    for (const auto &[node, sources] : type.outgoing_srcs)
-        for (uint16_t src : sources)
-            valid.setBit(src);
-    auto &ordered = type.ordered_srcs_by_target[key];
-    fastForwardSearch(type, angle, valid, [&](int src)
-    {
-        ordered.push_back(static_cast<uint16_t>(src));
-        return false;
-    }, [] { return false; });
-    return ordered;
 }
 
 } // namespace pnr

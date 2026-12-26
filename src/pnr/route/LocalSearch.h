@@ -191,21 +191,10 @@ struct CrossbarTraversal
     connNames(const fpga::CBType &type, fpga::CBNodeNameType from_type,
               int from_value, fpga::CBNodeNameType to_type, int to_value);
     // Read the loaded SRC candidates reachable from a typed Crossbar node.
-    // Called by RouteEndpoints::srcNodes(), CrossbarTraversal::orderedSrcNodes(), and localSearch(), with calls in fanout_gap_replay.cpp.
+    // Called by RouteEndpoints::srcNodes() and fastSearch().
     static const std::vector<uint16_t> *srcNodes(const fpga::CBType &type,
                                                  fpga::CBNodeNameType from_type,
                                                  int from_value);
-    // Enumerate the mask selector's complete order for bounded RouteEndpoints callers.
-    // Called by RouteEndpoints::orderedSrcNodes() and CrossbarTraversal::orderedSrcNodes().
-    // Sparse SRC and jump records contribute distinct offsets to the angle ordering.
-    static const std::vector<uint16_t> &orderedSrcNodes(fpga::CBType &type,
-                                                        fpga::Coord angle);
-    // Filter the complete numeric order for RouteEndpoints's typed-node enumeration.
-    // Called by RouteEndpoints::orderedSrcNodes().
-    // Reachability must be combined with the order of the angle-ranked SRC list.
-    static const std::vector<uint16_t> &
-    orderedSrcNodes(fpga::CBType &type, fpga::CBNodeNameType from_type,
-                    int from_value, fpga::Coord angle);
     // Invert only direct numeric arcs; backward hops do not enumerate CB paths.
     // Called by RouteEndpoints::prepareBackwardTrace().
     // Each typed adjacency row contributes different reverse links to the destination masks.

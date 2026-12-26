@@ -14,7 +14,7 @@ Keep a pair of unrelated roles that share a numeric ID.
 
 Resolve the first switchable inter-Tile destination.
 Preserve a resolved anchor even when its offset exceeds the nominal lane.
-Keep source ordering independent of sparse table lookups.
+For all 225 headings, fastForwardSearch() must visit the sole SRC once.
 The scalar and enumerated jump lookups reject raw intra-Crossbar entries.
 The anchor cursor rejects the same entries.
 Compare populated forward rows with raw resolution for two views of one CB.

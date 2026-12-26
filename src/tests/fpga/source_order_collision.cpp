@@ -1,10 +1,13 @@
-#include "RouteEndpoints.h"
+#include "FastSearch.h"
+#include "Tile.h"
 #include "Crossbar.h"
 #include "JumpEncoding.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <format>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -48,7 +51,7 @@ NodeMask mask(const std::vector<uint16_t>& nodes)
 
 struct Fixture {
     fpga::CBType cb;
-    fpga::CBState state{};
+    fpga::Tile tile{};
 
     Fixture()
     {
@@ -61,11 +64,13 @@ struct Fixture {
         for (int src : local_exits) addExit(src);
         for (int src : arrival_exits) addExit(src);
         cb.rebuildOutgoingSrcs();
-        state.type = &cb;
-        state.src_busy.nodes = mask(occupied_sources);
+        tile.cb_type = tile.cb.type = &cb;
     }
+    // Give the two entry roles separate connectivity on the same Tile.
+    // Called by snapshot(), collision() and directions().
+    // Each SRC needs its own resolved JUMP and endpoint ID.
 
-    // Give one fixture SRC a anchor at its encoded displacement.
+    // Give one fixture SRC an anchor at its encoded displacement.
     // Used by the LOCAL and DST setup in Fixture.
     void addExit(int src)
     {
@@ -75,100 +80,82 @@ struct Fixture {
                                       cb.type_id, uint16_t(src), {}, false});
     }
 
-    std::vector<uint16_t> ordered(fpga::CBNodeNameType role)
+    std::vector<uint16_t> trace(fpga::CBNodeNameType role, fpga::Coord angle = sink - source)
     {
-        return pnr::RouteEndpoints::orderedSrcNodes(cb, role, endpoint, sink - source);
+        std::vector<uint16_t> seen;
+        pnr::fastForwardSearch({&tile, role, endpoint}, angle, [&](fpga::CBNodeNameType kind, int node) {
+            require(kind == fpga::CB_NODE_SRC, "unexpected internal node in direct topology");
+            require(!cb.dst_by_src.get(node).empty(), "departure has no JUMP");
+            seen.push_back(node);
+            return false;
+        }, [] { return false; });
+        return seen;
     }
-
-    size_t active(const std::vector<uint16_t>& order, bool inspect_transit) const
-    {
-        NodeMask available = cb.local_src[endpoint].nodes & ~state.src_deadend.nodes;
-        if (!inspect_transit) available &= ~state.src_busy.nodes;
-        size_t count = 0;
-        for (int src : order) {
-            if (available.testBit(src) && !cb.dst_by_src[src].empty()) ++count;
-        }
-        return count;
-    }
+    // Record each attempted departure from a typed entry until the live search finishes.
+    // Called by snapshot(), collision() and directions().
 };
 
 void snapshot()
 {
-    Fixture local;
-    const auto order = local.ordered(fpga::CB_NODE_LOCAL);
-    require(order.size() == local_exits.size() && mask(order) == mask(local_exits),
-            "cold LOCAL order lost or duplicated reachable exits");
-    require(local.active(order, true) == 24 && local.active(order, false) == 23,
-            "snapshot must have 24 eligible exits, 23 free and one occupied");
-    require((mask(local_exits) & local.state.src_busy.nodes) == mask(std::array{248}),
-            "only exit_248 may be occupied among the source alternatives");
-    require(local.state.src_deadend.nodes == NodeMask{}, "snapshot has a deadend");
-    const auto* reachable = pnr::RouteEndpoints::srcNodes(local.cb, fpga::CB_NODE_LOCAL, endpoint);
-    require(reachable && reachable->size() == 24, "source topology is incomplete");
-
-    Fixture arrival;
-    const auto arrival_order = arrival.ordered(fpga::CB_NODE_DST);
-    require(arrival_order.size() == arrival_exits.size()
-                && mask(arrival_order) == mask(arrival_exits),
-            "cold DST query does not have the intended separate topology");
+    Fixture fixture;
+    const auto all = fixture.trace(fpga::CB_NODE_LOCAL);
+    require(all.size() == local_exits.size() && mask(all) == mask(local_exits),
+            "LOCAL search lost or duplicated reachable exits");
+    fixture.tile.cb.src_busy.nodes = mask(occupied_sources);
+    require(fixture.tile.cb.src_deadend.nodes == NodeMask{}, "snapshot has a deadend");
+    const auto available = fixture.trace(fpga::CB_NODE_LOCAL);
+    require(available.size() == 23 && mask(available) == (mask(local_exits) & ~mask(std::array{248})),
+            "live LOCAL search must skip only the occupied exit 248");
+    fixture.tile.cb.src_busy.nodes = {};
+    const auto arrivals = fixture.trace(fpga::CB_NODE_DST);
+    require(arrivals.size() == arrival_exits.size() && mask(arrivals) == mask(arrival_exits),
+            "DST search does not have the intended separate topology");
     require((mask(local_exits) & mask(arrival_exits)) == NodeMask{},
             "LOCAL and DST exits must be disjoint");
-    std::puts("snapshot: 24 reachable LOCAL exits; 23 free; 1 occupied; no deadends; cold queries pass");
 }
+// Check that applying the recorded leases removes exactly one reachable SRC.
+// Called by main() in snapshot mode.
 
 void collision(bool dst_first)
 {
-    // Compare with independent cold queries; never calculate an expected cache
-    // key here, so the test specifies behavior rather than the implementation.
-    Fixture cold_local, cold_dst, warmed;
-    const auto expected_local = cold_local.ordered(fpga::CB_NODE_LOCAL);
-    const auto expected_dst = cold_dst.ordered(fpga::CB_NODE_DST);
+    Fixture control_local, control_dst, shared;
+    const auto expected_local = control_local.trace(fpga::CB_NODE_LOCAL);
+    const auto expected_dst = control_dst.trace(fpga::CB_NODE_DST);
     const auto first_role = dst_first ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL;
     const auto second_role = dst_first ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
-    const auto first = warmed.ordered(first_role);
-    const auto second = warmed.ordered(second_role);
     const auto& expected_first = dst_first ? expected_dst : expected_local;
     const auto& expected_second = dst_first ? expected_local : expected_dst;
-    std::printf("%s: first=%zu second=%zu expected_second=%zu\n",
-                dst_first ? "DST then LOCAL" : "LOCAL then DST",
-                first.size(), second.size(), expected_second.size());
-    if (dst_first) {
-        std::printf("LOCAL after DST: active=%zu/24; free_active=%zu/23\n",
-                    warmed.active(second, true), warmed.active(second, false));
-    }
-    require(first == expected_first, "first query differs from its cold control");
-    require(second == expected_second,
-            "source ordering depends on an earlier query for a different node role");
-    require(warmed.ordered(first_role) == expected_first,
-            "second query corrupted the first role's cached order");
+    require(shared.trace(first_role) == expected_first, "first search differs from its control");
+    require(shared.trace(second_role) == expected_second, "search reused another role's exits");
+    require(shared.trace(first_role) == expected_first, "second search changed the first role's order");
 }
+// Check that switching roles on the same node ID preserves each departure sequence.
+// Called by main() in dst_first and local_first modes.
 
 void directions()
 {
     Fixture fixture;
-    Fixture east, west;
-    require(pnr::RouteEndpoints::orderedSrcNodes(east.cb, fpga::CB_NODE_DST, endpoint, {7, 0})
-                != pnr::RouteEndpoints::orderedSrcNodes(west.cb, fpga::CB_NODE_DST, endpoint, {-7, 0}),
+    require(fixture.trace(fpga::CB_NODE_DST, {7, 0}) != fixture.trace(fpga::CB_NODE_DST, {-7, 0}),
             "direction sweep needs a topology with direction-dependent ordering");
-    // Exercise both shared-role and adjacent-direction collisions. The oracle
-    // filters the global order directly, bypassing the per-node cache.
     for (int sweep = 0; sweep < 2; ++sweep) {
         for (int x = -7; x <= 7; ++x) for (int y = -7; y <= 7; ++y) {
             const fpga::Coord delta{sweep ? -x : x, sweep ? -y : y};
+            const auto& ranks = fpga::CBType::orderedJumpIds(delta).src_ranks;
             for (auto role : {fpga::CB_NODE_DST, fpga::CB_NODE_LOCAL}) {
-                const NodeMask reachable = role == fpga::CB_NODE_LOCAL
-                    ? mask(local_exits) : mask(arrival_exits);
-                std::vector<uint16_t> expected;
-                for (auto src : pnr::RouteEndpoints::orderedSrcNodes(fixture.cb, delta)) {
-                    if (reachable.testBit(src)) expected.push_back(src);
-                }
-                require(pnr::RouteEndpoints::orderedSrcNodes(fixture.cb, role, endpoint, delta) == expected,
-                        "per-node order aliases another role or direction");
+                const std::span<const int> exits = role == fpga::CB_NODE_LOCAL
+                    ? std::span<const int>(local_exits) : std::span<const int>(arrival_exits);
+                std::vector<uint16_t> expected(exits.begin(), exits.end());
+                std::ranges::sort(expected, {}, [&](int src) {
+                    return std::pair{ranks[src / 16], src % 16};
+                });
+                require(fixture.trace(role, delta) == expected, "search mixed entry roles or directions");
             }
         }
     }
-    std::puts("directions: 900 queries match the independent global-order oracle");
 }
+// Compare actual callbacks against the fixture IDs sorted by offset rank and lane.
+// Called by main() in directions mode.
+// The callback order depends on both the heading and the entry role for each search.
 
 } // namespace
 

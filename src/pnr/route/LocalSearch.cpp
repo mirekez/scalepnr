@@ -537,7 +537,7 @@ CrossbarTraversal::connNames(const CBType &type, CBNodeNameType from_type,
 }
 
 // Read the loaded SRC candidates reachable from a typed Crossbar node.
-// Called by RouteEndpoints::srcNodes(), CrossbarTraversal::orderedSrcNodes(), and localSearch(), with calls in fanout_gap_replay.cpp.
+// Called by RouteEndpoints::srcNodes() and fastSearch().
 const std::vector<uint16_t> *CrossbarTraversal::srcNodes(const CBType &type,
                                                   CBNodeNameType from_type,
                                                   int from_value)
@@ -1355,35 +1355,6 @@ bool visitSearchNodes(const CBType &type, CBNodeNameType kind, const NodeMask &m
                 absl::FunctionRef<bool(int)> visit)
 {
     return forEachSearchNode(type, kind, mask, visit);
-}
-
-// Filter the complete numeric order for RouteEndpoints's typed-node enumeration.
-// Called by RouteEndpoints::orderedSrcNodes().
-// Reachability must be combined with the order of the angle-ranked SRC list.
-const std::vector<uint16_t> &
-CrossbarTraversal::orderedSrcNodes(CBType &type, CBNodeNameType from_type,
-                            int from_value, Coord angle)
-{
-    static const std::vector<uint16_t> empty;
-    if (from_value < 0 || from_value >= CB_MAX_NODES)
-        return empty;
-    type.ensureDerivedMasks();
-    const uint32_t key = (uint32_t(CBType::directionIndex(angle)) << 15) |
-                         (uint32_t(from_type) << 12) | uint32_t(from_value);
-    auto known = type.ordered_node_srcs_by_target.find(key);
-    if (known != type.ordered_node_srcs_by_target.end())
-        return known->second;
-    auto &filtered = type.ordered_node_srcs_by_target[key];
-    const auto *reachable = srcNodes(type, from_type, from_value);
-    if (!reachable)
-        return filtered;
-    NodeMask allowed;
-    for (uint16_t src : *reachable)
-        allowed.setBit(src);
-    for (uint16_t src : orderedSrcNodes(type, angle))
-        if (allowed.testBit(src))
-            filtered.push_back(src);
-    return filtered;
 }
 
 } // namespace pnr
