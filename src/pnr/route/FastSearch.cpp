@@ -13,87 +13,59 @@ using namespace fpga;
 namespace
 {
 
-uint16_t sourceLanes(const NodeMask &mask, unsigned offset, const NodeMask *blocked)
+uint16_t sourceLanes(const NodeMask &sources, unsigned offset)
 {
-    auto word = mask.words[offset / 8];
-    if (blocked)
-        word &= ~blocked->words[offset / 8];
-    return static_cast<uint16_t>(word >> (offset % 8 * 16));
+    return static_cast<uint16_t>(sources.words[offset / 8] >> (offset % 8 * 16));
 }
-// Read all sixteen lanes of a single encoded offset from the connectivity mask.
-// Called by SourceCursor::next() when selecting or resuming a group.
-
-struct SourceCursor
-{
-    const CBType::OrderedJumpIds *order = nullptr;
-    NodeMask256 pending_ranks;
-    unsigned rank = 0;
-    unsigned offset = 0;
-    uint16_t lanes = 0;
-
-    int next(const CBType &type, Coord angle, const NodeMask &allowed, const NodeMask *blocked = nullptr)
-    {
-        if (!order)
-        {
-            const int first = allowed.firstSetBit();
-            if (first < 0)
-                return -1;
-            order = &CBType::orderedJumpIds(angle);
-            if (!type.size)
-            {
-                // Compact rows are sparse. Mark each live offset once to skip empty directions.
-                for (int src = first; src >= 0; src = allowed.nextSetBit((src | 15) + 1))
-                    pending_ranks.setBit(order->src_ranks[src / 16]);
-            }
-        }
-        else if (lanes)
-            lanes &= sourceLanes(allowed, offset, blocked);
-        while (!lanes)
-        {
-            if (!type.size)
-            {
-                const int first = pending_ranks.firstSetBit();
-                if (first < 0)
-                    return -1;
-                pending_ranks.clearBit(first);
-                offset = order->src_offsets[first];
-            }
-            else
-            {
-                if (rank == order->src_offsets.size())
-                    return -1;
-                offset = order->src_offsets[rank++];
-            }
-            lanes = sourceLanes(allowed, offset, blocked);
-        }
-        const int src = offset * 16 + std::countr_zero(lanes);
-        lanes &= lanes - 1;
-        return src;
-    }
-    // Resume at the next live lane or offset after a rejected SRC.
-    // Called by fastForwardSearch() and the Takeoff and transit overloads of fastSearch().
-    // Ordered offsets address separate groups of lanes in the caller's live mask.
-};
+// Read the live lanes for one offset without copying the complete SRC mask.
+// Called by the direct and typed fastForwardSearch() loops.
 
 } // namespace
 
 bool fastForwardSearch(const CBType &type, Coord angle, const NodeMask &allowed,
                        absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
 {
-    SourceCursor cursor;
-    while (!stopped())
+    if (stopped())
+        return false;
+    const int first = allowed.firstSetBit();
+    if (first < 0)
+        return false;
+    const auto &order = CBType::orderedJumpIds(angle);
+    NodeMask256 ranks;
+    if (!type.size)
     {
-        const int src = cursor.next(type, angle, allowed);
-        if (src < 0)
-            break;
-        if (visit(src))
-            return true;
+        // Most compact rows use only a few directions. Skip the other offsets.
+        for (int src = first; src >= 0; src = allowed.nextSetBit((src | 15) + 1))
+        {
+            const unsigned rank = order.src_ranks[src / 16];
+            ranks.words[rank / 128] |= __uint128_t{1} << (rank % 128);
+        }
+    }
+    for (int rank = 0; rank < std::ssize(order.src_offsets); ++rank)
+    {
+        if (!type.size)
+        {
+            rank = ranks.nextSetBit(rank);
+            if (rank < 0)
+                break;
+        }
+        const int offset = order.src_offsets[rank];
+        for (auto lanes = sourceLanes(allowed, offset); lanes; lanes &= lanes - 1)
+        {
+            const int src = offset * 16 + std::countr_zero(lanes);
+            if (!allowed.testBit(src))
+                continue;
+            if (visit(src))
+                return true;
+            if (stopped())
+                return false;
+        }
     }
     return false;
 }
-// Run each live SRC continuation in angle order until one accepts or search stops.
-// Called by forward trace, Moving, orderedSrcNodes() and angle_priority.
-// Each callback can change the remaining live exits and stop the search.
+// Run each live SRC continuation in angle order, checking changes after each refusal.
+// Called by forward trace, Takeoff, localSearch(), Moving, orderedSrcNodes() and angle_priority.
+// Each departure can change live leases, cancel the search or finish a route.
 
 bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
                 const NodeMask &excluded_srcs, int required_src,
@@ -101,31 +73,75 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
                 absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
                 const NodeMask &reserved_joints)
 {
-    SourceCursor exits;
-    return localSearch(tile, kind, node, excluded_srcs, [&](const NodeMask &remaining)
+    if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES || stopped())
+        return false;
+    tile.cb_type->ensureDerivedMasks();
+    const auto *connected = CrossbarTraversal::srcNodes(*tile.cb_type, kind, node);
+    if (!connected)
+        return false;
+    NodeMask rejected = reserved_joints;
+    const auto try_src = [&](int src)
     {
-        if (stopped())
-            return -1;
-        if (required_src >= 0)
-            return remaining.testBit(required_src) ? required_src : -1;
-        return exits.next(*tile.cb_type, angle, remaining);
-    }, visit, reserved_joints);
+        const auto path = localSearch(tile, kind, node, src, rejected, true);
+        if (!path)
+            return false;
+        const auto &busy = tile.cb.joint_busy.nodes;
+        const bool occupied = path->joint >= 0 && busy.testBit(path->joint);
+        const bool occupied2 = path->joint2 >= 0 && busy.testBit(path->joint2);
+        const auto decision = visit(src, *path);
+        if (decision == TakeoffDecision::reject)
+        {
+            if (occupied)
+                rejected.setBit(path->joint);
+            if (occupied2)
+                rejected.setBit(path->joint2);
+        }
+        return decision == TakeoffDecision::accept;
+    };
+    // Exclude occupied JOINTs only after a rejected replacement proof.
+    // Called for the requested SRC or by the angle-ordered loop below.
+    if (required_src >= 0)
+        return !excluded_srcs.testBit(required_src) && std::ranges::find(*connected, required_src) != connected->end()
+            && try_src(required_src);
+    NodeMask sources;
+    for (int src : *connected)
+        if (!excluded_srcs.testBit(src))
+            sources.setBit(src);
+    return fastForwardSearch(*tile.cb_type, angle, sources, try_src, stopped);
 }
-// Rank available departures while localSearch owns the paths and rejection masks.
+// Try a fixed Takeoff or follow each angle-ordered SRC through its exact local path.
 // Called by routeOutTry() and the physical JUMP overload of fastSearch().
+// The compact connectivity list contains individual SRC IDs at unrelated mask positions.
 
 bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
                        absl::FunctionRef<bool(CBNodeNameType, int)> follow,
                        absl::FunctionRef<bool()> stopped)
 {
-    SourceCursor cursor;
-    return localSearch(from, [&](const NodeMask &sources)
+    const auto &tile = *from.tile;
+    const auto links = forwardSearchMasks(*tile.cb_type, from.type, from.node);
+    if (stopped())
+        return false;
+    if (links.sources.firstSetBit() >= 0)
     {
-        return cursor.next(*from.tile->cb_type, angle, sources);
-    }, follow, stopped);
+        for (const int offset : CBType::orderedJumpIds(angle).src_offsets)
+        {
+            for (auto lanes = sourceLanes(links.sources, offset); lanes; lanes &= lanes - 1)
+            {
+                const int src = offset * 16 + std::countr_zero(lanes);
+                if (tile.cb.src_busy.nodes.testBit(src))
+                    continue;
+                if (follow(CB_NODE_SRC, src))
+                    return true;
+                if (stopped())
+                    return false;
+            }
+        }
+    }
+    return localSearch(from, links, follow, stopped);
 }
-// Keep the departure order private while localSearch follows the typed Crossbar arcs.
+// Follow direct SRCs first, then try intermediate JOINTs and LOCALs.
 // Called by ForwardJoinSearch::next().
+// Each SRC runs a separate recursive continuation that can accept, reject or cancel.
 
 static bool fastBackwardSearch(const DirectionMasks *directions, Coord angle, const NodeMask &row,
                                const NodeMask *direct,
@@ -267,8 +283,6 @@ bool fastBackwardSearch(const BackwardIncoming &incoming, Coord angle,
 // Traverse incoming JUMPs in angle order and propagate acceptance through both passes.
 // Called by backward trace, blocked Takeoff, reverse Landing and angle_priority.
 
-// Visit angle-ranked departures and only build internal chains for eligible bridged exits.
-// Called by fastSearch() and fastForwardSearch().
 bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                 const NodeMask &blocked_sources,
@@ -276,12 +290,16 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
                 absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
 {
-    std::array<SourceCursor, 2> order;
-    return localSearch(type, arrival_type, arrival, blocked_locals, blocked_joints,
-        [&](const NodeMask &endpoints, bool bridged)
-        {
-            return order[bridged].next(type, angle, endpoints, &blocked_sources);
-        }, visit, stopped, transit, allow_bridged_exit, depth);
+    if (arrival_type == CB_NODE_SRC)
+        return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
+    const auto links = forwardSearchMasks(type, arrival_type, arrival);
+    if (transit != CrossbarTransit::bridged && fastForwardSearch(type, angle, links.sources,
+            [&](int src) { return !blocked_sources.testBit(src) && visit(src, nullptr); }, stopped))
+        return true;
+    if (transit == CrossbarTransit::direct || stopped())
+        return false;
+    return localSearch(type, arrival_type, arrival, blocked_locals, blocked_joints, angle,
+                       blocked_sources, visit, stopped, allow_bridged_exit, depth);
 }
 // Offer each eligible forward SRC directly from the arrival row or through a relay.
 // Called by fastForwardSearch(), fastSearch() below and the transit regressions.

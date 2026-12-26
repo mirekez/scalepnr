@@ -27,4 +27,4 @@ Acceptance and cancellation must both prevent further callbacks.
 ## History
 
 Example 1 exposed repeated attempts through converging paths.
-The ordered cursor replaced repeated scans after rejected SRCs.
+Explicit loops now check live SRCs before following JOINTs and LOCALs.

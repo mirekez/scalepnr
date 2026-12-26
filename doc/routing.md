@@ -1089,7 +1089,7 @@ for future searches.
 ## 10.2. Numeric masks and resolved JUMPs
 
     **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
-    Forward and backward searches share ordered arrays of SRC offsets and DST directions for each heading. After a callback rejects a SRC, the current search resumes at the next live lane. Compact Crossbars use a 256-bit mask of the ranks present in that row, while wide Crossbars scan the ordered offsets directly.
+    Forward and backward searches share ordered arrays of SRC offsets and DST directions for each heading. The forward search iterates offsets and lanes directly. When a route fails, the loop checks the next lane against current occupancy. For a typed arrival, localSearch() tries JOINTs and then LOCALs after the direct SRCs fail. For a filtered SRC mask, compact Crossbars use a 256-bit mask of the ranks present in that row, while wide Crossbars scan the ordered offsets directly.
     Population resolves each SRC against the actual target Tile and its valid DSTs. It keeps the first wire annotation for each distinct (Tile, DST) in the loaded order.
     Forward tracing iterates `dst_by_src` directly. Backward tracing reads `src_by_dst`. Both tables use offsets from the current Tile, including attached resource Tiles.
     Two Tiles need distinct CBTypes if their incoming or outgoing JUMPs differ. Until deferred types are active, the loader retains the original mappings for later resolution.

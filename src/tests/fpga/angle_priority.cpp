@@ -724,7 +724,7 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 
 }
 
-void testOrderedDirectionCursors()
+void testOrderedDirections()
 {
     fpga::CBType type;
     const NodeMask all = ~NodeMask{};
@@ -755,7 +755,7 @@ void testOrderedDirectionCursors()
                     expected.push_back(src);
             }
             require(!pnr::fastForwardSearch(type, angle, all, record, running) && actual == expected,
-                    "forward cursor skipped, repeated or reordered an encoded SRC");
+                    "forward search skipped, repeated or reordered an encoded SRC");
             actual.clear();
             expected.clear();
             const int zero = fpga::CBType::hopDirectionIndex({0, 0});
@@ -764,14 +764,14 @@ void testOrderedDirectionCursors()
                 expected.push_back(fpga::CBType::hopDirectionIndex({bucket.dx, bucket.dy}));
             if (x || y) expected.push_back(zero);
             require(!pnr::fastBackwardSearch(type, &directions, angle, arrivals, record, running) &&
-                        actual == expected, "backward cursor changed the DST direction order");
+                        actual == expected, "backward search changed the DST direction order");
         }
 }
 // Compare all SRC lanes and DST directions with the Crossbar order for every heading.
 // Called by main().
 // Masks alone cannot verify the callback sequence or detect duplicate visits.
 
-void testForwardCursorAfterRejection()
+void testForwardIterationAfterRejection()
 {
     const int east = encodeJump(1, 0, 0), west = encodeJump(-1, 0, 0);
     auto type = makeCrossbar({east, east + 1, east + 15, west}, 1);
@@ -805,9 +805,49 @@ void testForwardCursorAfterRejection()
                 "a cancelled search offered a second lane");
     }
 }
-// Verify live lane removal and independent recursive cursors for both Crossbar sizes.
+// Verify live lane removal and independent recursive searches for both Crossbar sizes.
 // Called by main().
 // The two searches use different size settings and change availability inside a callback.
+
+void testForwardNodeOrder()
+{
+    const int east = encodeJump(1, 0, 0), west = encodeJump(-1, 0, 0);
+    const int dst = 1, joint = 3, local = 4;
+    fpga::CBType type;
+    type.dst_src[dst].nodes = bit(east) | bit(east + 1) | bit(east + 2) | bit(west);
+    type.dst_joint[dst].nodes = type.src_joint[east].nodes = bit(joint);
+    type.dst_local[dst].nodes = bit(local);
+    fpga::Tile tile;
+    tile.cb_type = &type;
+    using Node = std::pair<fpga::CBNodeNameType, int>;
+    std::vector<Node> seen;
+    const auto follow = [&](fpga::CBNodeNameType kind, int node)
+    {
+        seen.emplace_back(kind, node);
+        if (kind == fpga::CB_NODE_SRC && node == east)
+            tile.cb.src_busy.nodes.setBit(east + 1);
+        return kind == fpga::CB_NODE_LOCAL;
+    };
+    // Block the next lane during a rejected departure and accept the first LOCAL.
+    // Called by fastForwardSearch() and localSearch() below.
+    const auto running = [] { return false; };
+    const pnr::LocalSearchNode arrival{&tile, fpga::CB_NODE_DST, dst};
+    require(pnr::fastForwardSearch(arrival, {1, 0}, follow, running) &&
+                seen == std::vector<Node>{{fpga::CB_NODE_SRC, east}, {fpga::CB_NODE_SRC, east + 2},
+                                          {fpga::CB_NODE_SRC, west}, {fpga::CB_NODE_JOINT, joint},
+                                          {fpga::CB_NODE_LOCAL, local}},
+            "typed search lost SRC priority, visited a busy lane or reordered internal nodes");
+    seen.clear();
+    require(!pnr::fastForwardSearch(arrival, {1, 0}, follow, [&] { return !seen.empty(); }) &&
+                seen == std::vector<Node>{{fpga::CB_NODE_SRC, east}},
+            "a cancelled departure continued into another SRC or local search");
+    seen.clear();
+    require(!pnr::fastForwardSearch({&tile, fpga::CB_NODE_SRC, east}, {1, 0}, follow, running) &&
+                seen == std::vector<Node>{{fpga::CB_NODE_JOINT, joint}},
+            "starting at a SRC lost the outgoing JOINT");
+}
+// Check direct SRC priority, live occupancy and the handoff to localSearch().
+// Called by main().
 
 static void testResolvedJumpOvershoot()
 {
@@ -936,8 +976,9 @@ int main()
         testNodeSpecificPriorityExcludesUnreachableSources();
         // testRandomMasks();
         testTypedAvailabilityMasks();
-        testOrderedDirectionCursors();
-        testForwardCursorAfterRejection();
+        testOrderedDirections();
+        testForwardIterationAfterRejection();
+        testForwardNodeOrder();
         testForwardBridgePriority();
         testRejectedNodes();
         testDenseColdPriority();

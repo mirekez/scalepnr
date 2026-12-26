@@ -175,12 +175,11 @@ bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
                 auto locals = blockedTransitLocals(tile);
                 auto joints = tile.cb.joint_busy.nodes | packedInputJointReservations(tile);
                 (step->bridge.type == CB_NODE_LOCAL ? locals : joints).setBit(step->bridge.node);
-                if (localSearch(type, from.type, from.node, locals, joints,
-                        [&](const NodeMask &exits, bool) { return exits.testBit(src) ? src : -1; },
+                if (localSearch(type, from.type, from.node, locals, joints, angle, {},
                         [&](int exit, const CrossbarPath *alternative)
                         {
                             return depart(exit, alternative, false, false) == DepartureResult::accepted;
-                        }, stopped, CrossbarTransit::bridged, std::nullopt, depth))
+                        }, stopped, std::nullopt, depth, src))
                     return true;
             }
             return false;

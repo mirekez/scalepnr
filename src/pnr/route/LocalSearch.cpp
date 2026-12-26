@@ -1,4 +1,5 @@
 #include "LocalSearch.h"
+#include "FastSearch.h"
 #include <absl/container/inlined_vector.h>
 
 #include <algorithm>
@@ -693,8 +694,8 @@ static std::optional<LocalPath> localSearch(CBType &type, CBNodeNameType kind,
 // Resolve the compact path to one SRC under the current JOINT exclusions.
 // Called by selectJointToSrc() and localSearch().
 
-static std::optional<LocalPath> localSearch(const Tile &tile, CBNodeNameType kind, int node,
-                                             int src, const NodeMask &rejected, bool allow_occupied)
+std::optional<LocalPath> localSearch(const Tile &tile, CBNodeNameType kind, int node,
+                                      int src, const NodeMask &rejected, bool allow_occupied)
 {
     const auto &busy = tile.cb.joint_busy.nodes;
     auto path = localSearch(*tile.cb_type, kind, node, src, busy | rejected);
@@ -703,49 +704,7 @@ static std::optional<LocalPath> localSearch(const Tile &tile, CBNodeNameType kin
     return path;
 }
 // Prefer a free path and allow only untried occupied JOINTs in a replacement proof.
-// Called by selectPreferredJointToSrc() and the ordered Takeoff localSearch().
-
-bool localSearch(const Tile &tile, CBNodeNameType kind, int node,
-                 const NodeMask &excluded_srcs, absl::FunctionRef<int(const NodeMask &)> next,
-                 absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
-                 const NodeMask &reserved_joints)
-{
-    if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
-        return false;
-    tile.cb_type->ensureDerivedMasks();
-    const auto *connected = CrossbarTraversal::srcNodes(*tile.cb_type, kind, node);
-    if (!connected)
-        return false;
-    NodeMask remaining;
-    for (int src : *connected)
-        remaining.setBit(src);
-    remaining &= ~excluded_srcs;
-    NodeMask rejected = reserved_joints;
-    for (int src; (src = next(remaining)) >= 0 && remaining.testBit(src);)
-    {
-        remaining.clearBit(src);
-        const auto path = localSearch(tile, kind, node, src, rejected, true);
-        if (!path)
-            continue;
-        const auto &busy = tile.cb.joint_busy.nodes;
-        const bool occupied = path->joint >= 0 && busy.testBit(path->joint);
-        const bool occupied2 = path->joint2 >= 0 && busy.testBit(path->joint2);
-        const auto decision = visit(src, *path);
-        if (decision == TakeoffDecision::accept)
-            return true;
-        if (decision == TakeoffDecision::reject)
-        {
-            if (occupied)
-                rejected.setBit(path->joint);
-            if (occupied2)
-                rejected.setBit(path->joint2);
-        }
-    }
-    return false;
-}
-// Consume each SRC once and exclude busy JOINTs only after a failed replacement proof.
-// Called by fastSearch() for placement and preemption.
-// Sparse exits need angle ranking and a separate callback result for each attempted path.
+// Called by selectPreferredJointToSrc() and fastSearch().
 
 int selectJointToSrc(const Tile &tile, CBNodeNameType from_type, int from_node,
                      int src, int *joint2, bool free_joints_only)
@@ -1058,7 +1017,7 @@ struct ExitParents
         return indices[blocks[node / 128] - 1][node % 128];
     }
     // Resolve a selected exit to its first predecessor in constant time.
-    // Called by visitTransitPaths() for exits in the discovered mask.
+    // Called by localSearch() for exits in the discovered mask.
 };
 constexpr size_t no_parent = std::numeric_limits<size_t>::max();
 
@@ -1131,10 +1090,10 @@ NodeMask reachableTransitExits(const ForwardSearchMasks &links, int words,
     return exits;
 }
 // Keep one discovery mask per internal node type for this Crossbar scan.
-// Called by visitTransitPaths() and freeTransitSources().
+// Called by localSearch() and freeTransitSources().
 
 // Test whether a Crossbar row contains an unblocked internal node.
-// Called by visitTransitPaths() and localBackwardSearch() before scanning internal chains.
+// Called by localSearch() and localBackwardSearch() before scanning internal chains.
 // Each word covers a separate range of node IDs and can end the scan early.
 bool hasUnblockedTransit(const NodeMask &links, const NodeMask &blocked, int words)
 {
@@ -1143,63 +1102,6 @@ bool hasUnblockedTransit(const NodeMask &links, const NodeMask &blocked, int wor
             return true;
     return false;
 }
-
-// Try all direct exits first, then walk the internal chains to remaining exits.
-// Called by the forward localSearch() overload.
-// Each exit has its own downstream routing attempt, whose result controls backtracking.
-bool visitTransitPaths(const ForwardSearchMasks &links, int words,
-                       const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                       absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
-                       absl::FunctionRef<int(const NodeMask &, bool)> next,
-                       absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                       absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                       std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit,
-                       LocalSearchDepth depth)
-{
-    if (transit != CrossbarTransit::bridged)
-    {
-        NodeMask direct = links.sources;
-        for (int node; !stopped() && (node = next(direct, false)) >= 0;)
-        {
-            if (!direct.testBit(node))
-                break;
-            direct.clearBit(node);
-            if (visit(node, nullptr))
-                return true;
-        }
-    }
-    if (transit == CrossbarTransit::direct || stopped() ||
-        !(hasUnblockedTransit(links.locals, blocked_locals, words) ||
-          hasUnblockedTransit(links.joints, blocked_joints, words)))
-        return false;
-
-    if (!depth.allows(1))
-        return false;
-    TransitNodes nodes;
-    ExitParents parents;
-    NodeMask endpoints = reachableTransitExits(links, words, blocked_locals, blocked_joints,
-                                              adjacency, stopped, nodes, &parents) & ~links.sources;
-    // Only link pointers after the last possible reallocation.
-    for (auto &node : nodes)
-        if (node.parent != no_parent)
-            node.path.previous = &nodes[node.parent].path;
-    for (int node; !stopped() && (node = next(endpoints, true)) >= 0;)
-    {
-        if (!endpoints.testBit(node))
-            break;
-        endpoints.clearBit(node);
-        if (allow_bridged_exit && !(*allow_bridged_exit)(node))
-            continue;
-        // Only an eligible exit beyond STEP warrants another depth pass.
-        const auto &path = nodes[parents.at(node)].path;
-        if (depth.allows(path.depth) && visit(node, &path))
-            return true;
-    }
-    return false;
-}
-// A rejected SRC advances the angle cursor without trying another chain to that exit.
-// Called by localSearch() for forward transit.
-// Ordered exits have separate downstream callbacks that cannot be combined by a mask.
 
 } // namespace
 
@@ -1338,13 +1240,12 @@ bool localBackwardSearch(const fpga::CBType &type, const BackwardCrossbarMasks &
 
 bool localSearch(const CBType &type, CBNodeNameType arrival_type, int arrival,
                  const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                 absl::FunctionRef<int(const NodeMask &, bool)> next,
+                 Coord angle, const NodeMask &blocked_sources,
                  absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                 absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
+                 absl::FunctionRef<bool()> stopped,
+                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit,
+                 LocalSearchDepth depth, int required_src)
 {
-    if (arrival_type == CB_NODE_SRC)
-        return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
     const auto adjacency = [&](CBNodeNameType kind, int node) -> ForwardSearchMasks
     {
         return forwardSearchMasks(type, kind, node);
@@ -1357,11 +1258,35 @@ bool localSearch(const CBType &type, CBNodeNameType arrival_type, int arrival,
     else if (arrival_type == CB_NODE_JOINT)
         joints.setBit(arrival);
     const int words = transitWordCount(type);
-    return visitTransitPaths(adjacency(arrival_type, arrival), words, locals, joints,
-                             adjacency, next, visit, stopped, transit, allow_bridged_exit, depth);
+    const auto links = adjacency(arrival_type, arrival);
+    if (!(hasUnblockedTransit(links.locals, locals, words) ||
+          hasUnblockedTransit(links.joints, joints, words)) || !depth.allows(1))
+        return false;
+
+    TransitNodes nodes;
+    ExitParents parents;
+    const NodeMask endpoints = reachableTransitExits(links, words, locals, joints,
+                                                      adjacency, stopped, nodes, &parents) & ~links.sources;
+    // Only link pointers after the last possible reallocation.
+    for (auto &node : nodes)
+        if (node.parent != no_parent)
+            node.path.previous = &nodes[node.parent].path;
+    const auto follow = [&](int src)
+    {
+        if (blocked_sources.testBit(src) || (allow_bridged_exit && !(*allow_bridged_exit)(src)))
+            return false;
+        const auto &path = nodes[parents.at(src)].path;
+        return depth.allows(path.depth) && visit(src, &path);
+    };
+    // Continue through the path to one eligible SRC within STEP.
+    // Called by localSearch() for a fixed exit or by fastForwardSearch() in angle order.
+    if (required_src >= 0)
+        return !stopped() && endpoints.testBit(required_src) && follow(required_src);
+    return fastForwardSearch(type, angle, endpoints, follow, stopped);
 }
-// Select forward SRCs from the live arrival row and its internal paths.
+// Try indirect SRCs after the direct departures have failed.
 // Called by fastSearch() and fastForwardSearch().
+// Each path needs a pointer to its own parent after the node array stops growing.
 
 int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
                               int node, int src, int &joint2, bool allow_occupied)
@@ -1375,42 +1300,31 @@ int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
 // Prefer a free path to the selected SRC and retain the original JOINTs for an optional replacement proof.
 // Called by reverseFastSearchToAnchor() and canReachLandingSource().
 
-// Try direct SRCs in caller order, then visit JOINTs and LOCALs without a direction filter.
-// Called by ForwardJoinSearch::next() for every typed step toward its anchor.
-// Each reachable departure can fail on a different continuation in the next Tile.
-bool localSearch(const LocalSearchNode &from, absl::FunctionRef<int(const NodeMask &)> next_src,
+bool localSearch(const LocalSearchNode &from, const ForwardSearchMasks &links,
                  absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
                  absl::FunctionRef<bool()> stopped)
 {
-    auto &tile = *from.tile;
-    const auto &cb = *tile.cb_type;
-    const auto masks = forwardSearchMasks(cb, from.type, from.node);
-    NodeMask sources = masks.sources & ~tile.cb.src_busy.nodes;
-    while (!stopped())
+    const auto &cb = *from.tile->cb_type;
+    const auto &joints = from.type == CB_NODE_SRC ? cb.src_joint.get(from.node).nodes : links.joints;
+    for (int joint = joints.firstSetBit(); joint >= 0; joint = joints.nextSetBit(joint + 1))
     {
-        const int src = next_src(sources);
-        if (src < 0 || !sources.testBit(src))
-            break;
-        sources.clearBit(src);
-        if (follow(fpga::CB_NODE_SRC, src))
+        if (stopped())
+            return false;
+        if (follow(CB_NODE_JOINT, joint))
             return true;
     }
-    const auto &joints = from.type == fpga::CB_NODE_SRC ? cb.src_joint.get(from.node).nodes : masks.joints;
-    bool joined = false;
-    const auto visit = [&](fpga::CBNodeNameType kind, const NodeMask &nodes)
+    for (int local = links.locals.firstSetBit(); local >= 0; local = links.locals.nextSetBit(local + 1))
     {
-        return visitSearchNodes(cb, kind, nodes, [&](int id)
-        {
-            if (stopped())
-                return true;
-            joined = follow(kind, id);
-            return joined;
-        });
-    };
-    if (!visit(fpga::CB_NODE_JOINT, joints))
-        visit(fpga::CB_NODE_LOCAL, masks.locals);
-    return joined;
+        if (stopped())
+            return false;
+        if (follow(CB_NODE_LOCAL, local))
+            return true;
+    }
+    return false;
 }
+// Follow each JOINT and then each LOCAL without a direction filter.
+// Called by fastForwardSearch() after it exhausts direct SRCs.
+// Each internal node starts a recursive continuation with a separate result.
 
 NodeMask freeTransitSources(const fpga::CBType &type, int dst,
                             const NodeMask &blocked_locals, const NodeMask &blocked_joints)

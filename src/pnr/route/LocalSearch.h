@@ -90,7 +90,7 @@ struct LocalSearchDepth
     bool *cutoff = nullptr;
 
     // Propagate a depth rejection to the recursive pass that can retry it.
-    // Called by localSearch(), visitTransitPaths() and the forward and backward endpoint checks.
+    // Called by localSearch() and the forward and backward endpoint checks.
     bool allows(size_t intermediates) const
     {
         if (intermediates <= remaining)
@@ -248,10 +248,9 @@ int selectJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType from_type, int
 int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
                               int node, int src, int &joint2, bool allow_occupied);
 
-// Try direct SRCs in caller order, then visit JOINTs and LOCALs without a direction filter.
-// Called by ForwardJoinSearch::next() for every typed step toward its anchor.
-// Each reachable departure can fail on a different continuation in the next Tile.
-bool localSearch(const LocalSearchNode &from, absl::FunctionRef<int(const NodeMask &)> next_src,
+// Visit JOINTs and LOCALs after direct SRCs have failed.
+// Called by fastForwardSearch() for a typed arrival.
+bool localSearch(const LocalSearchNode &from, const ForwardSearchMasks &links,
                  absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
                  absl::FunctionRef<bool()> stopped);
 
@@ -352,15 +351,15 @@ bool localBackwardSearch(const fpga::CBType &type, const BackwardCrossbarMasks &
                          absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                          absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
 
-// Find one forward path per SRC in the order selected by the mesh search.
+// Follow internal paths to indirect SRCs, optionally restricted to one exit.
 // Called by fastSearch() and fastForwardSearch().
 bool localSearch(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
                  const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                 absl::FunctionRef<int(const NodeMask &, bool)> next,
+                 fpga::Coord angle, const NodeMask &blocked_sources,
                  absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                 absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit = std::nullopt,
-                 LocalSearchDepth depth = {});
+                 absl::FunctionRef<bool()> stopped,
+                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit,
+                 LocalSearchDepth depth, int required_src = -1);
 
 enum class LocalPathOrder
 {
@@ -377,12 +376,10 @@ struct LocalPath
 // A skipped target did not test the path. A failed proof rules out its busy JOINTs in this call.
 enum class TakeoffDecision { skip, reject, accept };
 
-// Offer compact Takeoff paths in mesh order, retaining rejections across exits in this call.
-// Called by fastSearch() for placement checks and occupied departures.
-bool localSearch(const fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
-                 const NodeMask &excluded_srcs, absl::FunctionRef<int(const NodeMask &)> next,
-                 absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
-                 const NodeMask &reserved_joints);
+// Find the compact path to the requested Takeoff SRC.
+// Called by fastSearch() and selectPreferredJointToSrc().
+std::optional<LocalPath> localSearch(const fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
+                                     int src, const NodeMask &rejected, bool allow_occupied);
 
 // Visit short LOCAL-to-SRC or DST-to-LOCAL paths until one is accepted.
 // Called by RouteDesign::sinkMoving(),

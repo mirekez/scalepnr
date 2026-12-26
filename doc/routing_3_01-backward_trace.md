@@ -153,15 +153,17 @@ the backward search and attaches the suffix at
 
 **Solution.** For an eligible SRC, `follow()` calls the Crossbar overload of
 `fastBackwardSearch()`. A direct retained predecessor may be preferred.
-`visitBackwardTransit()` passes the reverse masks, the remaining STEP depth
-and the direction order to `localSearch()`. The local search follows the
-Crossbar arcs backwards and calls `visit_predecessor(dst, path)` while
-the path is still available. A rejected DST is consumed for this pass.
+`visitBackwardTransit()` tries direct DSTs in angle order first. For each
+indirect DST in angle order, it calls `localBackwardSearch()` with the
+remaining STEP depth. That search follows the Crossbar arcs backwards
+and calls `visit_predecessor(dst, path)` while the path is still available.
+A rejected DST is consumed for this pass.
 An occupied retained DST can be a valid endpoint.
 
-**Locations.** `FastSearch.cpp` owns both transit passes and the preferred
-DST check. `LocalSearch.cpp` implements `visitTransitPaths()` and
-`markJointDstDeadend()`. `TraceRouteBackward.cpp` defines the callbacks
+**Locations.** `FastSearch.cpp` orders DSTs. `FastSearchDevice.cpp` checks
+the preferred DST. `LocalSearch.cpp` implements `localBackwardSearch()`
+and `LocalSearchDevice.cpp` implements `markJointDstDeadend()`.
+`TraceRouteBackward.cpp` defines the callbacks
 that test placement, apply path leases and enter the next Tile.
 
 ### 3.1.7. Backward routing between anchors
@@ -178,10 +180,11 @@ TraceRouteBackward::fastSearch(arrival DST)
     follow(upstream SRC, transit)
       fastBackwardSearch(upstream Crossbar)
         visitBackwardTransit()
-          localSearch()
-            visit_predecessor(DST, path)
-              advance()
-                TraceRouteBackward::fastSearch(predecessor DST)
+          fastBackwardSearch(DSTs in angle order)
+            localBackwardSearch()    [indirect DST only]
+              visit_predecessor(DST, path)
+                advance()
+                  TraceRouteBackward::fastSearch(predecessor DST)
 ```
 
 The predecessor callback leases the SRC, DST and intermediate nodes.
