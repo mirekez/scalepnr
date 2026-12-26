@@ -39,19 +39,23 @@ void case8188()
             "expected the surviving branch to pass through (15,103)");
     const std::vector<fpga::Wire> tail(original->begin() + 5, original->end());
 
+    // Moving 6166 instead would leave the entire output fork untouched.
+    trigger.from->outline.fixed = true;
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest active(router, trigger, true);
     const bool connected = active.finish(router.routeTaskOrFail(trigger, "Basic routing", false, false, true));
     require(connected && router.routeTaskIsComplete(trigger) && !router.routeStageSearchCancelled(),
             "failed to reconnect 6166/Q to 28908/I3");
-    require(trigger.to->coord != Coord{55, 100} && leaf.from->coord == trigger.to->coord &&
-            router.routeTaskIsComplete(leaf) && router.routeTaskIsComplete(sibling),
+    require(trigger.from->coord == Coord{10, 64} && trigger.from->pos == 132 &&
+            trigger.to->coord != Coord{55, 100} && leaf.from->coord == trigger.to->coord,
+            "Moving must relocate 28908 and adapter 573 while keeping 6166 fixed");
+    require(router.routeTaskIsComplete(leaf) && router.routeTaskIsComplete(sibling),
             "Moving must reconnect both sinks of the relocated output");
     const auto *live = fpga::routeBindingStorage(output.routes.at(1));
     require(live && live->size() >= tail.size() &&
             std::equal(tail.begin(), tail.end(), live->end() - tail.size(), pnr::samePhysicalFragment),
             "rerouting the private leaf discarded the retained path to 12478/D");
 }
-// Require Moving to reconnect an unreachable private leaf while retaining its sibling's route.
+// Hold the driver fixed and require sink Moving to reconnect a private leaf and retain its sibling.
 // Called by runRoutingEngineRegression() for 8.188_moving_reroutes_private_leaf_after_fork_split.
 } // namespace routing_engines
