@@ -438,7 +438,15 @@ struct CBType
         uint16_t first_src;
     };
 
+    struct OrderedJumpIds
+    {
+        std::array<uint8_t, 256> src_offsets;
+        std::array<uint8_t, 256> src_ranks;
+        std::array<uint8_t, 225> dst_directions;
+    };
+
     static const std::array<AngleBucket, 224> &angleOrder(Coord angle);
+    static const OrderedJumpIds &orderedJumpIds(Coord angle);
 
     // Index resolved SRC displacements for angle ordering after loading.
     void rebuildPrioritySrcsByDelta();

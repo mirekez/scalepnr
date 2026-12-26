@@ -2,13 +2,11 @@
 
 #include "Crossbar.h"
 
-#include <memory>
-
 namespace pnr
 {
 
 // Project a caller's typed candidate set into the corresponding dense bank.
-// Called by visitSearchMask() and the fast search cursor initializer.
+// Called by visitSearchMask() for typed LOCAL, JOINT and terminal masks.
 // Each sparse candidate has its own Crossbar-specific bit number.
 template<typename Mask>
 bool packSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
@@ -93,82 +91,5 @@ int firstSearchNode(const fpga::CBType &type, fpga::CBNodeNameType kind,
     }, start);
     return result;
 }
-
-// Own the remaining candidates for a traced hop in the active Crossbar width.
-// Used by FastSearchCursor.
-class SearchNodeCandidates
-{
-    NodeMask256 small;
-    std::unique_ptr<NodeMask1024> wide;
-    std::unique_ptr<NodeMask> sparse;
-    const fpga::CBType *crossbar = nullptr;
-    fpga::CBNodeNameType kind = fpga::CB_NODE_LOCAL;
-
-public:
-    // Initialize one cursor from its first set of eligible nodes.
-    // Called by keepAvailable().
-    void assign(const fpga::CBType &type, fpga::CBNodeNameType role, const NodeMask &source)
-    {
-        crossbar = &type;
-        kind = role;
-        if (type.size == 0)
-        {
-            wide.reset();
-            small = {};
-            if (packSearchNodes(type, role, source, small, 0, CB_MAX_NODES))
-            {
-                sparse.reset();
-                return;
-            }
-        }
-        else
-        {
-            if (!wide) wide = std::make_unique<NodeMask1024>();
-            *wide = {};
-            if (packSearchNodes(type, role, source, *wide, 0, CB_MAX_NODES))
-            {
-                sparse.reset();
-                return;
-            }
-            wide.reset();
-        }
-        if (!sparse) sparse = std::make_unique<NodeMask>();
-        *sparse = source;
-    }
-
-    // Emit remaining candidates in numeric order with their dense number if available.
-    // Called by keepAvailable(), nextSource(), firstRemaining(), and forwardBridgeToSource().
-    template<typename Visit>
-    bool forEach(Visit &&visit) const
-    {
-        if (sparse)
-            return sparse->for_each_set_bit([&](int node) { return visit(node, -1); });
-        const auto decode = [&](int bit) { return visit(crossbar->externalNodeNumber(kind, bit), bit); };
-        return wide ? wide->for_each_set_bit(decode) : small.for_each_set_bit(decode);
-    }
-
-    // Remove one consumed or newly blocked candidate.
-    // Called by keepAvailable() and consume().
-    void clear(int node)
-    {
-        if (node < 0) return;
-        if (sparse)
-        {
-            sparse->clearBit(node);
-            return;
-        }
-        const int bit = crossbar->bankNodeNumber(kind, node);
-        if (wide) wide->clearBit(bit);
-        else small.clearBit(bit);
-    }
-
-    // Check whether the hop still has candidates.
-    // Called by nextSource() and nextDestination().
-    bool empty() const
-    {
-        if (sparse) return *sparse == NodeMask{};
-        return wide ? *wide == NodeMask1024{} : small == NodeMask256{};
-    }
-};
 
 } // namespace pnr

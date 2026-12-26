@@ -3,8 +3,6 @@
 Order reachable exits by direction before considering their numeric identities.
 Shorter JUMPs precede longer ones with the same angle.
 
-## Blocking callbacks
-
 One search offers each reachable SRC in turn, including opposite directions.
 A remapped destination preserves the SRC's encoded angle.
 The Example 1 case checks a 24-Tile eastward JUMP against the overshoot
@@ -13,6 +11,8 @@ An encoded displacement of -8 uses numeric fallback.
 
 ## Ordering coverage
 
+Check all 4,096 SRC IDs and 225 DST directions for every target angle.
+Both sizes must resume the next live lane after a nested opposite search.
 Dense DST, LOCAL and JOINT masks must skip busy and deadend SRCs.
 Recheck the available mask after rejection and offer each eligible SRC once.
 Try direct exits first, then remaining exits in angle order.
@@ -27,4 +27,4 @@ Acceptance and cancellation must both prevent further callbacks.
 ## History
 
 Example 1 exposed repeated attempts through converging paths.
-The search offers one callback while topology enumeration keeps all three paths.
+The ordered cursor replaced repeated scans after rejected SRCs.

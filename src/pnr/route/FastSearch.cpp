@@ -13,174 +13,77 @@ using namespace fpga;
 namespace
 {
 
-struct FastSearchCursor
+uint16_t sourceLanes(const NodeMask &mask, unsigned offset, const NodeMask *blocked)
 {
-    SearchNodeCandidates remaining;
-    bool initialized = false;
+    auto word = mask.words[offset / 8];
+    if (blocked)
+        word &= ~blocked->words[offset / 8];
+    return static_cast<uint16_t>(word >> (offset % 8 * 16));
+}
+// Read all sixteen lanes of a single encoded offset from the connectivity mask.
+// Called by SourceCursor::next() when selecting or resuming a group.
+
+struct SourceCursor
+{
+    const CBType::OrderedJumpIds *order = nullptr;
+    NodeMask256 pending_ranks;
+    unsigned rank = 0;
+    unsigned offset = 0;
+    uint16_t lanes = 0;
+
+    int next(const CBType &type, Coord angle, const NodeMask &allowed, const NodeMask *blocked = nullptr)
+    {
+        if (!order)
+        {
+            const int first = allowed.firstSetBit();
+            if (first < 0)
+                return -1;
+            order = &CBType::orderedJumpIds(angle);
+            if (!type.size)
+            {
+                // Compact rows are sparse. Mark each live offset once to skip empty directions.
+                for (int src = first; src >= 0; src = allowed.nextSetBit((src | 15) + 1))
+                    pending_ranks.setBit(order->src_ranks[src / 16]);
+            }
+        }
+        else if (lanes)
+            lanes &= sourceLanes(allowed, offset, blocked);
+        while (!lanes)
+        {
+            if (!type.size)
+            {
+                const int first = pending_ranks.firstSetBit();
+                if (first < 0)
+                    return -1;
+                pending_ranks.clearBit(first);
+                offset = order->src_offsets[first];
+            }
+            else
+            {
+                if (rank == order->src_offsets.size())
+                    return -1;
+                offset = order->src_offsets[rank++];
+            }
+            lanes = sourceLanes(allowed, offset, blocked);
+        }
+        const int src = offset * 16 + std::countr_zero(lanes);
+        lanes &= lanes - 1;
+        return src;
+    }
+    // Resume at the next live lane or offset after a rejected SRC.
+    // Called by fastForwardSearch() and the Takeoff and transit overloads of fastSearch().
+    // Ordered offsets address separate groups of lanes in the caller's live mask.
 };
 
-// Seed a hop's compact mask, or remove candidates that became unavailable.
-// Called by selectSource().
-// Each remaining candidate can have become occupied since the previous call.
-template <typename Cursor, typename AvailableWord>
-void keepAvailable(const fpga::CBType &type, fpga::CBNodeNameType role,
-                   Cursor &cursor, AvailableWord available)
-{
-    if (!cursor.initialized)
-    {
-        NodeMask source;
-        for (int word = 0; word < NodeMask::words_count; ++word)
-            source.words[word] = available(word);
-        cursor.remaining.assign(type, role, source);
-        cursor.initialized = true;
-        return;
-    }
-
-    int cached_word = -1;
-    __uint128_t allowed = 0;
-    cursor.remaining.forEach([&](int node, int)
-    {
-        const int word = node / 128;
-        if (word != cached_word)
-        {
-            cached_word = word;
-            allowed = available(word);
-        }
-        if (!(allowed & (__uint128_t{1} << (node % 128))))
-            cursor.remaining.clear(node);
-        return false;
-    });
-}
-
-// Consume a single candidate after its rank has been selected.
-// Called by nextSource().
-template <typename Cursor>
-int consume(Cursor &cursor, int node)
-{
-    cursor.remaining.clear(node);
-    return node;
-}
-
-// Read SRC priority ranks indexed by the encoded offset bits of a node ID.
-// Called by nextSource().
-// Building the inverse requires one write per offset at its distinct rank.
-const std::array<uint8_t, 256> &encodedOffsetRanks(fpga::Coord angle)
-{
-    static const auto tables = []
-    {
-        std::array<std::array<uint8_t, 256>, 225> result{};
-        for (int x = -7; x <= 7; ++x)
-            for (int y = -7; y <= 7; ++y)
-            {
-                const fpga::Coord target{x, y};
-                const auto &order = fpga::CBType::angleOrder(target);
-                auto &ranks = result[fpga::CBType::directionIndex(target)];
-                ranks.fill(static_cast<uint8_t>(order.size()));
-                for (size_t rank = 0; rank < order.size(); ++rank)
-                    ranks[order[rank].first_src >> 4] = static_cast<uint8_t>(rank);
-            }
-
-        return result;
-    }();
-
-    return tables[fpga::CBType::directionIndex(angle)];
-}
-
-// Pick the SRC with the best encoded offset, breaking ties by lane and ID.
-// Called by selectSource().
-// Each live offset has an independent rank, so compare its lowest live lane once.
-int nextSource(const fpga::CBType &type, fpga::Coord angle, FastSearchCursor &cursor)
-{
-    if (cursor.remaining.empty())
-        return -1;
-
-    constexpr int lane_bits = 4;
-    const auto &ranks = encodedOffsetRanks(angle);
-    int best_src = -1;
-    int best_rank = 256;
-    int previous_offset = -1;
-    cursor.remaining.forEach([&](int src, int bit)
-    {
-        int offset;
-        if (bit >= 0)
-        {
-            const auto &jump = type.node_to_deltanum[bit];
-            offset = fpga::jumpIndexForDelta(jump.delta_x, jump.delta_y, 0) >> lane_bits;
-        }
-        else
-        {
-            offset = src >> lane_bits;
-        }
-        if (offset == previous_offset)
-            return false;
-        previous_offset = offset;
-        const int rank = ranks[offset];
-        if (rank >= best_rank)
-            return false;
-        best_src = src;
-        best_rank = rank;
-        return rank == 0;
-    });
-
-    return consume(cursor, best_src);
-}
-
-int selectSource(const CBType &type, Coord angle, FastSearchCursor &cursor, const NodeMask &allowed)
-{
-    keepAvailable(type, CB_NODE_SRC, cursor, [&](int word) { return allowed.words[word]; });
-    return nextSource(type, angle, cursor);
-}
-// Consume one live SRC inside the blocking search.
-// Called by fastForwardSearch() and the Takeoff and transit overloads of fastSearch().
-
 } // namespace
-
-[[gnu::noinline]] static bool visitWideSources(Coord angle, const NodeMask &allowed,
-    absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
-{
-    // Wide Crossbars can have hundreds of SRCs. Walk each offset once
-    // and select the next live lane directly from its sixteen bits.
-    NodeMask remaining = allowed;
-    const auto &order = CBType::angleOrder(angle);
-    size_t rank = 0;
-    while (!stopped())
-    {
-        remaining &= allowed;
-        if (remaining == NodeMask{})
-            break;
-        int src = -1;
-        while (rank < order.size())
-        {
-            const int base = order[rank].first_src;
-            const auto lanes = static_cast<uint16_t>(remaining.words[base / 128] >> (base % 128));
-            if (lanes)
-            {
-                src = base + std::countr_zero(lanes);
-                break;
-            }
-            ++rank;
-        }
-        if (src < 0)
-            src = remaining.firstSetBit();
-        remaining.clearBit(src);
-        if (visit(src))
-            return true;
-    }
-    return false;
-}
-// Scan wide Crossbars by direction without reserving wide masks on the ordinary recursive path.
-// Called by fastForwardSearch() for a wide Crossbar with eligible JUMPs.
-// Each live lane needs its own callback, which can change the remaining leases.
 
 bool fastForwardSearch(const CBType &type, Coord angle, const NodeMask &allowed,
                        absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
 {
-    if (type.size)
-        return visitWideSources(angle, allowed, visit, stopped);
-    FastSearchCursor cursor;
+    SourceCursor cursor;
     while (!stopped())
     {
-        const int src = selectSource(type, angle, cursor, allowed);
+        const int src = cursor.next(type, angle, allowed);
         if (src < 0)
             break;
         if (visit(src))
@@ -188,8 +91,8 @@ bool fastForwardSearch(const CBType &type, Coord angle, const NodeMask &allowed,
     }
     return false;
 }
-// Run direct exits in order until one continuation accepts or search stops.
-// Called by forward trace, orderedSrcNodes() and angle_priority.
+// Run each live SRC continuation in angle order until one accepts or search stops.
+// Called by forward trace, Moving, orderedSrcNodes() and angle_priority.
 // Each callback can change the remaining live exits and stop the search.
 
 bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
@@ -198,14 +101,14 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
                 absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
                 const NodeMask &reserved_joints)
 {
-    FastSearchCursor exits;
+    SourceCursor exits;
     return localSearch(tile, kind, node, excluded_srcs, [&](const NodeMask &remaining)
     {
         if (stopped())
             return -1;
         if (required_src >= 0)
             return remaining.testBit(required_src) ? required_src : -1;
-        return selectSource(*tile.cb_type, angle, exits, remaining);
+        return exits.next(*tile.cb_type, angle, remaining);
     }, visit, reserved_joints);
 }
 // Rank available departures while localSearch owns the paths and rejection masks.
@@ -215,33 +118,14 @@ bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
                        absl::FunctionRef<bool(CBNodeNameType, int)> follow,
                        absl::FunctionRef<bool()> stopped)
 {
-    FastSearchCursor cursor;
+    SourceCursor cursor;
     return localSearch(from, [&](const NodeMask &sources)
     {
-        return selectSource(*from.tile->cb_type, angle, cursor, sources);
+        return cursor.next(*from.tile->cb_type, angle, sources);
     }, follow, stopped);
 }
 // Keep the departure order private while localSearch follows the typed Crossbar arcs.
 // Called by ForwardJoinSearch::next().
-
-// Read one backward rank from the direction order selected for this scan.
-// Called by fastBackwardSearch() when a DST row has several candidates.
-static uint16_t backwardDirection(const std::array<fpga::CBType::AngleBucket, 224> &order,
-                                  bool zero_angle, uint16_t rank)
-{
-    constexpr uint16_t zero_direction = 7 * 15 + 7;
-    if (zero_angle)
-    {
-        if (rank == 0)
-            return zero_direction;
-        --rank;
-    }
-
-    if (rank >= order.size())
-        return zero_direction;
-    const auto bucket = order[rank];
-    return static_cast<uint16_t>((bucket.dx + 7) * 15 + bucket.dy + 7);
-}
 
 static bool fastBackwardSearch(const DirectionMasks *directions, Coord angle, const NodeMask &row,
                                const NodeMask *direct,
@@ -280,15 +164,15 @@ static bool fastBackwardSearch(const DirectionMasks *directions, Coord angle, co
         return false;
     if (directions && row.nextSetBit(first + 1) >= 0)
     {
-        const auto &order = CBType::angleOrder(angle);
+        const auto &order = CBType::orderedJumpIds(angle).dst_directions;
         const auto &entries = directions->values.read();
-        for (uint16_t rank = 0; rank <= order.size(); ++rank)
+        for (const auto direction : order)
         {
             while (first_word < NodeMask::words_count && !available(first_word))
                 ++first_word;
             if (first_word == NodeMask::words_count)
                 return false;
-            const auto entry = entries.find(backwardDirection(order, angle == Coord{0, 0}, rank));
+            const auto entry = entries.find(direction);
             if (entry != entries.end())
                 if (const auto result = scan(&entry->second.nodes))
                     return *result;
@@ -325,7 +209,7 @@ static void orderBackwardIncoming(const BackwardIncoming &incoming, Coord angle,
     if (order.size() < 2)
         return;
     std::iota(order.begin(), order.end(), size_t{0});
-    const auto &ranks = encodedOffsetRanks(angle);
+    const auto &ranks = CBType::orderedJumpIds(angle).src_ranks;
     const auto key = [&](size_t at)
     {
         if (!incoming.jumps.empty())
@@ -392,11 +276,11 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
                 absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
                 std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
 {
-    std::array<FastSearchCursor, 2> order;
+    std::array<SourceCursor, 2> order;
     return localSearch(type, arrival_type, arrival, blocked_locals, blocked_joints,
         [&](const NodeMask &endpoints, bool bridged)
         {
-            return selectSource(type, angle, order[bridged], endpoints & ~blocked_sources);
+            return order[bridged].next(type, angle, endpoints, &blocked_sources);
         }, visit, stopped, transit, allow_bridged_exit, depth);
 }
 // Offer each eligible forward SRC directly from the arrival row or through a relay.

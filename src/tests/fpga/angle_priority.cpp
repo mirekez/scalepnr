@@ -724,6 +724,91 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 
 }
 
+void testOrderedDirectionCursors()
+{
+    fpga::CBType type;
+    const NodeMask all = ~NodeMask{};
+    pnr::DirectionMasks directions;
+    NodeMask arrivals;
+    for (int direction = 0; direction < 225; ++direction)
+    {
+        directions[direction].nodes.setBit(direction);
+        arrivals.setBit(direction);
+    }
+    std::vector<int> actual, expected;
+    for (int x = -7; x <= 7; ++x)
+        for (int y = -7; y <= 7; ++y)
+        {
+            const fpga::Coord angle{x, y};
+            const auto &buckets = fpga::CBType::angleOrder(angle);
+            const auto record = [&](int node) { actual.push_back(node); return false; };
+            const auto running = [] { return false; };
+            actual.clear();
+            expected.clear();
+            for (const auto &bucket : buckets)
+                for (int lane = 0; lane < 16; ++lane)
+                    expected.push_back(bucket.first_src + lane);
+            for (int src = 0; src < CB_MAX_NODES; ++src)
+            {
+                const auto delta = encodedJumpDelta(src);
+                if (delta == fpga::Coord{0, 0} || delta.x == -8 || delta.y == -8)
+                    expected.push_back(src);
+            }
+            require(!pnr::fastForwardSearch(type, angle, all, record, running) && actual == expected,
+                    "forward cursor skipped, repeated or reordered an encoded SRC");
+            actual.clear();
+            expected.clear();
+            const int zero = fpga::CBType::hopDirectionIndex({0, 0});
+            if (!x && !y) expected.push_back(zero);
+            for (const auto &bucket : buckets)
+                expected.push_back(fpga::CBType::hopDirectionIndex({bucket.dx, bucket.dy}));
+            if (x || y) expected.push_back(zero);
+            require(!pnr::fastBackwardSearch(type, &directions, angle, arrivals, record, running) &&
+                        actual == expected, "backward cursor changed the DST direction order");
+        }
+}
+// Compare all SRC lanes and DST directions with the Crossbar order for every heading.
+// Called by main().
+// Masks alone cannot verify the callback sequence or detect duplicate visits.
+
+void testForwardCursorAfterRejection()
+{
+    const int east = encodeJump(1, 0, 0), west = encodeJump(-1, 0, 0);
+    auto type = makeCrossbar({east, east + 1, east + 15, west}, 1);
+    for (int size : {0, 1})
+    {
+        type.size = size;
+        NodeMask available = bit(east) | bit(east + 1) | bit(east + 15) | bit(west);
+        std::vector<int> visited;
+        const auto running = [] { return false; };
+        const auto resume = [&](int src)
+        {
+            visited.push_back(src);
+            if (src == east)
+            {
+                available.clearBit(east + 1);
+                require(pnr::fastForwardSearch(type, {-1, 0}, available,
+                    [&](int nested) { return nested == west; }, running),
+                    "nested search failed to reach the opposite SRC");
+            }
+            return src == east + 15;
+        };
+        // Reject the first lane, block a sibling and enter a different heading before resuming.
+        // Called by fastForwardSearch() in the outer search.
+        require(pnr::fastForwardSearch(type, {1, 0}, available, resume, running) &&
+                    visited == std::vector<int>{east, east + 15},
+                "resumed search lost its lane, accepted a blocked SRC or continued after success");
+        visited.clear();
+        require(!pnr::fastForwardSearch(type, {1, 0}, available,
+                    [&](int src) { visited.push_back(src); return false; },
+                    [&] { return !visited.empty(); }) && visited == std::vector<int>{east},
+                "a cancelled search offered a second lane");
+    }
+}
+// Verify live lane removal and independent recursive cursors for both Crossbar sizes.
+// Called by main().
+// The two searches use different size settings and change availability inside a callback.
+
 static void testResolvedJumpOvershoot()
 {
     const fpga::Coord target{32, 90};
@@ -851,6 +936,8 @@ int main()
         testNodeSpecificPriorityExcludesUnreachableSources();
         // testRandomMasks();
         testTypedAvailabilityMasks();
+        testOrderedDirectionCursors();
+        testForwardCursorAfterRejection();
         testForwardBridgePriority();
         testRejectedNodes();
         testDenseColdPriority();
@@ -875,3 +962,5 @@ int main()
 
     return 0;
 }
+// Run the angle priority and live callback regressions.
+// Called by the fpga.angle_priority CTest entry.

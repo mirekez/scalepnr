@@ -1,6 +1,7 @@
 #include "Crossbar.h"
 #include "JumpEncoding.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cctype>
@@ -234,49 +235,55 @@ std::array<JumpBucket, 224> makeJumpBucketOrder()
     return order;
 }
 
-// Expose that base jump order to priorityBucketOrder initialization.
-const std::array<JumpBucket, 224>& jumpBucketOrder()
+struct JumpOrder
 {
-    static const std::array<JumpBucket, 224> order = makeJumpBucketOrder();
-    return order;
-}
+    std::array<JumpBucket, 224> buckets;
+    CBType::OrderedJumpIds ids;
+};
 
-// Build one target-direction order for orderedSrcNodes.
-std::array<JumpBucket, 224> makePriorityBucketOrder(int target_dx, int target_dy)
+std::array<JumpOrder, 225> buildJumpOrders()
 {
-    const std::array<JumpBucket, 224>& base = jumpBucketOrder();
-    std::array<JumpBucket, 224> ordered{};
-    std::array<bool, 224> used{};
-    for (size_t out = 0; out < ordered.size(); ++out) {
-        size_t best = base.size();
-        for (size_t index = 0; index < base.size(); ++index) {
-            if (!used[index]
-                && (best == base.size()
-                    || jumpBucketBefore(base[index], base[best], target_dx, target_dy))) {
-                best = index;
-            }
+    std::array<JumpOrder, 225> orders{};
+    const auto base = makeJumpBucketOrder();
+    constexpr int zero_direction = 7 * 15 + 7;
+    for (int direction = 0; direction < 225; ++direction) {
+        const Coord angle{direction / 15 - 7, direction % 15 - 7};
+        // directionIndex normalizes every nonzero heading to the perimeter.
+        if (CBType::directionIndex(angle) != direction) continue;
+        auto& [buckets, ids] = orders[direction];
+        buckets = base;
+        std::sort(buckets.begin(), buckets.end(), [angle](const JumpBucket& a, const JumpBucket& b) {
+            return jumpBucketBefore(a, b, angle.x, angle.y);
+        });
+        size_t src = 0, dst = 0;
+        if (direction == zero_direction)
+            ids.dst_directions[dst++] = zero_direction;
+        for (const auto& bucket : buckets) {
+            ids.src_offsets[src++] = bucket.first_src >> 4;
+            ids.dst_directions[dst++] = (bucket.dx + 7) * 15 + bucket.dy + 7;
         }
-        used[best] = true;
-        ordered[out] = base[best];
+        if (direction != zero_direction)
+            ids.dst_directions[dst++] = zero_direction;
+        // Zero and -8 have no directional SRC bucket. Keep their numeric order last.
+        for (unsigned offset = 0; offset < ids.src_offsets.size(); ++offset)
+            if (!offset || (offset >> 4) == 8 || (offset & 15) == 8)
+                ids.src_offsets[src++] = offset;
+        for (unsigned rank = 0; rank < src; ++rank)
+            ids.src_ranks[ids.src_offsets[rank]] = rank;
     }
-    return ordered;
+    return orders;
 }
+// Derive the forward offsets, inverse ranks and backward directions from one sort per heading.
+// Called once by jumpOrder().
+// Each heading has a distinct permutation that a connectivity mask cannot express.
 
-// Read the precomputed target-direction order during SRC selection.
-const std::array<JumpBucket, 224>& priorityBucketOrder(int target_dx, int target_dy)
+const JumpOrder& jumpOrder(Coord angle)
 {
-    static const std::array<std::array<JumpBucket, 224>, 225> orders = [] {
-        std::array<std::array<JumpBucket, 224>, 225> result{};
-        for (int dx = -7; dx <= 7; ++dx) {
-            for (int dy = -7; dy <= 7; ++dy) {
-                result[static_cast<size_t>((dx + 7) * 15 + (dy + 7))] =
-                    makePriorityBucketOrder(dx, dy);
-            }
-        }
-        return result;
-    }();
-    return orders[static_cast<size_t>((target_dx + 7) * 15 + (target_dy + 7))];
+    static const auto orders = buildJumpOrders();
+    return orders[CBType::directionIndex(angle)];
 }
+// Share one immutable order across all Crossbars and searches with the same heading.
+// Called by CBType::angleOrder() and CBType::orderedJumpIds().
 
 // Translate a parsed length code while parseNode builds jump IDs.
 // Used by parseNode for the indexed technology-map length list.
@@ -437,31 +444,16 @@ void rememberConnName(CBType& type, CBNodeNameType from_type, int from_value,
 
 }
 
-// Reuse the forward hop-shape order when ranking reverse physical arrivals.
 uint16_t CBType::anglePriorityRank(Coord target_delta, Coord hop_delta)
 {
-    int target_dx = 0, target_dy = 0;
-    int hop_dx = 0, hop_dy = 0;
-    jumpTargetBucket(target_delta, target_dx, target_dy);
-    jumpTargetBucket(hop_delta, hop_dx, hop_dy);
-    if (hop_dx == 0 && hop_dy == 0)
-        return target_dx == 0 && target_dy == 0 ? 0 : 224;
-    static const std::array<std::array<uint16_t, 225>, 225> ranks = [] {
-        std::array<std::array<uint16_t, 225>, 225> result{};
-        for (int dx = -7; dx <= 7; ++dx)
-            for (int dy = -7; dy <= 7; ++dy) {
-                auto &table = result[(dx + 7) * 15 + (dy + 7)];
-                const auto &order = priorityBucketOrder(dx, dy);
-                for (size_t rank = 0; rank < order.size(); ++rank)
-                    table[(order[rank].dx + 7) * 15 +
-                          (order[rank].dy + 7)] = static_cast<uint16_t>(rank);
-                table[7 * 15 + 7] = 224;
-            }
-        return result;
-    }();
-    return ranks[(target_dx + 7) * 15 + (target_dy + 7)]
-                [(hop_dx + 7) * 15 + (hop_dy + 7)];
+    if (hop_delta == Coord{0, 0})
+        return target_delta == Coord{0, 0} ? 0 : 224;
+    int dx = 0, dy = 0;
+    jumpTargetBucket(hop_delta, dx, dy);
+    return orderedJumpIds(target_delta).src_ranks[jumpIndexForDelta(dx, dy, 0) >> 4];
 }
+// Look up the rank of a normalized hop using the same order as forward routing.
+// Provided for callers comparing two normalized directions.
 
 namespace {
 
@@ -2002,13 +1994,19 @@ uint16_t CBType::hopDirectionIndex(Coord delta)
     return static_cast<uint16_t>((delta.x + 7) * 15 + delta.y + 7);
 }
 
-// Share the crossbar's precomputed ordering with the routing selectors.
-const std::array<CBType::AngleBucket, 224> &CBType::angleOrder(Coord angle)
+const std::array<CBType::AngleBucket, 224>& CBType::angleOrder(Coord angle)
 {
-    int dx = 0, dy = 0;
-    jumpTargetBucket(angle, dx, dy);
-    return priorityBucketOrder(dx, dy);
+    return jumpOrder(angle).buckets;
 }
+// Return the offset geometry in search order.
+// Called by the angle priority regression and the 8.86 fanout replay.
+
+const CBType::OrderedJumpIds& CBType::orderedJumpIds(Coord angle)
+{
+    return jumpOrder(angle).ids;
+}
+// Return the numeric lookup tables for the requested heading.
+// Called by anglePriorityRank(), SourceCursor::next(), fastBackwardSearch() and orderBackwardIncoming().
 
 // Read direct typed connectivity for the trace's single LOCAL/JOINT choice.
 NodeMask CBType::sourceMask(CBNodeNameType from_type, int from_value) const
