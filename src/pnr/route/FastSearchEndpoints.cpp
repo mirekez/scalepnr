@@ -702,9 +702,29 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             }
 
             tile.cb_type->ensureDerivedMasks();
-            const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).nodes;
+            auto dsts = tile.cb_type->dsts_reaching_src.get(source.src).nodes;
             if (dsts == NodeMask{})
                 ++result.backward_missing_prev_dst_count;
+            const auto *directions = index.incomingDirections(tile);
+            const auto offset = anchor_tile.coord - tile.coord;
+            // The first rejected predecessor may still request a deeper STEP.
+            // Once that is known, discard whole groups that cannot be used
+            // at this depth. Detailed tracing still visits each rejection.
+            if (depth_cutoff && !options.trace_backward_attempts)
+            {
+                if (tile.cb.src_busy.nodes.testBit(source.src))
+                    return false;
+                if (!options.allow_takeoff_preemption || blocked_terminal)
+                    dsts &= ~tile.cb.dst_busy.nodes;
+                if (static_cast<size_t>(node.depth + 2) == hop_limit && index.device && directions)
+                {
+                    // Only one JUMP can precede this one. The direction mask is
+                    // a superset. visit_dst still checks the exact source Tile.
+                    dsts &= directions->get(fpga::CBType::hopDirectionIndex(offset)).nodes;
+                }
+                if (dsts == NodeMask{})
+                    return false;
+            }
             const auto visit_dst = [&](int dst)
             {
                 if (!options.source_local && &tile == &anchor_tile && dst == anchor_node)
@@ -768,8 +788,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             };
             // Recurse only through a physically usable predecessor of this SRC.
             // Called by fastBackwardSearch() while the incoming JUMP remains on the stack.
-            return fastBackwardSearch(*tile.cb_type, index.incomingDirections(tile),
-                                      anchor_tile.coord - tile.coord, dsts, visit_dst,
+            return fastBackwardSearch(*tile.cb_type, directions, offset, dsts, visit_dst,
                                       [&] { return options.stopped(); });
         };
         // Test the next upstream Crossbar and recurse immediately from its selected DST.
@@ -873,6 +892,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     constexpr int screen_diameter = 2 * switch_distance + 1;
     NodeMask last_departure_tiles;
     std::array<std::optional<NodeMask1024>, screen_diameter * screen_diameter> checked_arrivals;
+    absl::flat_hash_map<const fpga::Tile *, NodeMask> checked_relay_sources;
     const auto departure_bit = [&](const fpga::Tile &tile)
     {
         const auto at = tile.coord - anchor_tile.coord;
@@ -880,6 +900,15 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     };
     // Locate a Tile inside the third-JUMP screen's bounded window.
     // Called by mark_last_departures() and mark_short_arrivals().
+
+    RouteSearchBudget::PeriodicProbeTimer<512> screen_timer;
+    const auto screen_stopped = [&]
+    {
+        return !options.net_budget->states_left || InputRepairBudget::stopped() ||
+               screen_timer.expired(options.net_budget);
+    };
+    // Sample the clock across read-only mask probes. Expansion and root checks stay independent.
+    // Called by the forward and backward scans in mark_last_departures() and mark_short_arrivals().
 
     const auto mark_last_departures = [&]
     {
@@ -892,7 +921,6 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         for (const auto &[direction, dsts] : directions->values)
             sink_arrivals |= dsts.nodes;
         sink_arrivals &= ~target_tile.cb.dst_busy.nodes;
-        const auto stopped = [&] { return options.stopped(); };
         const auto heading = anchor_tile.coord - target_tile.coord;
         fastBackwardSearch(*target_tile.cb_type, directions, heading, sink_arrivals, [&](int dst)
         {
@@ -904,8 +932,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     options.respectsForwardBounds(source.tile->coord, target_tile.coord, target_tile.coord))
                     last_departure_tiles.setBit(departure_bit(*source.tile));
                 return false;
-            }, stopped);
-        }, stopped);
+            }, screen_stopped);
+        }, screen_stopped);
     };
     // Find Crossbars with a free, resolved final JUMP to the sink.
     // Called before the three-JUMP screen when the incoming index is complete.
@@ -973,7 +1001,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     self(self, *anchor.tile, fpga::CB_NODE_DST, anchor.dst_node,
                          remaining - 1, arrivals);
                 return false;
-            }, [&] { return options.stopped(); });
+            }, screen_stopped);
         };
         // Collect mapped sink arrivals or follow a free JUMP to the next short-search depth.
         // Called by mark_short_arrivals() for each eligible departure SRC.
@@ -997,7 +1025,6 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 if (direction_arrivals != NodeMask{})
                     options.inspect(target_tile.coord);
                 const auto available = direction_arrivals & ~(target_tile.cb.dst_busy.nodes | arrivals);
-                const auto stopped = [&] { return options.stopped(); };
                 fastBackwardSearch(target_crossbar, nullptr, offset, available, [&](int dst)
                 {
                     if (fastBackwardSearch(TraceRouteBackward::incomingJumps(index, target_tile, dst),
@@ -1005,10 +1032,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                         {
                             return source.tile == &tile && !tile.cb.src_busy.nodes.testBit(source.src) &&
                                    can_reach_source(source.src);
-                        }, stopped))
+                        }, screen_stopped))
                         arrivals.setBit(dst);
                     return false;
-                }, stopped);
+                }, screen_stopped);
                 return;
             }
             const auto sources = shortLandingSources(tile, kind, node, anchored_dst);
@@ -1024,19 +1051,29 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                             arrivals.setBit(jump.dst_node);
                     }
                     return false;
-                }, [&] { return options.stopped(); });
-            }, [&] { return options.stopped(); });
+                }, screen_stopped);
+            }, screen_stopped);
             // Check actual resolved arrivals when the fixture lacks a complete reverse index.
             // Called by the last-JUMP check in mark_short_arrivals().
             return;
         }
-        const auto sources = shortLandingSources(tile, kind, node, anchored_dst);
+        auto sources = shortLandingSources(tile, kind, node, anchored_dst);
+        if (hop_limit == 3 && remaining == 2)
+        {
+            // Each incoming DST has its own reachable SRCs. Once reached, a SRC
+            // has the same targets for every entry during this read-only screen.
+            auto &checked = checked_relay_sources[&tile];
+            sources &= ~checked;
+            if (sources == NodeMask{})
+                return;
+            checked |= sources;
+        }
         fastForwardSearch(crossbar, target_tile.coord - tile.coord, sources, [&](int src)
         {
             if (!crossbar.dst_by_src.get(src).empty())
                 visit_departure(src);
             return false;
-        }, [&] { return options.stopped(); });
+        }, screen_stopped);
     };
     // Collect sink DSTs reachable from the anchor within the remaining short JUMPs.
     // Called before broad reverse Landing and recursively for short continuations.

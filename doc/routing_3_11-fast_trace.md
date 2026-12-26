@@ -17,6 +17,17 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         and tracks the active chain with masks. If a child fails, the parent
         tries its next choice. Hops away from the destination remain eligible.
 
+        On wide Crossbars, a forward scan reads the sixteen lane bits for
+        each offset in angle order. A backward scan intersects the remaining
+        DSTs with each incoming direction mask. Both remove a selected node
+        before its callback and exclude newly busy nodes when it returns.
+
+        When checking whether a sink can be reached in three JUMPs, each
+        arrival at the first relay has its own reachable SRCs. The check
+        follows each of those SRCs once per Tile. This is safe because the
+        check only collects reachable sink DSTs and leases nothing. The
+        subsequent route search still verifies the complete path.
+
 ### 3.10.2. Direct JUMPs and internal chains
 
         Each recursive Tile call tries its direct JUMPs before searching internal

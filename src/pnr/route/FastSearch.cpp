@@ -8,6 +8,7 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <numeric>
 
 namespace pnr
@@ -163,9 +164,48 @@ int selectSource(const CBType &type, Coord angle, FastSearchCursor &cursor, cons
 
 } // namespace
 
+[[gnu::noinline]] static bool visitWideSources(Coord angle, const NodeMask &allowed,
+    absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
+{
+    // Wide Crossbars can have hundreds of SRCs. Walk each offset once
+    // and select the next live lane directly from its sixteen bits.
+    NodeMask remaining = allowed;
+    const auto &order = CBType::angleOrder(angle);
+    size_t rank = 0;
+    while (!stopped())
+    {
+        remaining &= allowed;
+        if (remaining == NodeMask{})
+            break;
+        int src = -1;
+        while (rank < order.size())
+        {
+            const int base = order[rank].first_src;
+            const auto lanes = static_cast<uint16_t>(remaining.words[base / 128] >> (base % 128));
+            if (lanes)
+            {
+                src = base + std::countr_zero(lanes);
+                break;
+            }
+            ++rank;
+        }
+        if (src < 0)
+            src = remaining.firstSetBit();
+        remaining.clearBit(src);
+        if (visit(src))
+            return true;
+    }
+    return false;
+}
+// Scan wide Crossbars by direction without reserving wide masks on the ordinary recursive path.
+// Called by fastForwardSearch() for a wide Crossbar with eligible JUMPs.
+// Each live lane needs its own callback, which can change the remaining leases.
+
 bool fastForwardSearch(const CBType &type, Coord angle, const NodeMask &allowed,
                        absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
 {
+    if (type.size)
+        return visitWideSources(angle, allowed, visit, stopped);
     FastSearchCursor cursor;
     while (!stopped())
     {
@@ -509,10 +549,52 @@ static int selectDestination(const CBType &type, const DirectionMasks *direction
 // Consume one eligible predecessor inside the blocking search.
 // Called by fastBackwardSearch() and visitBackwardTransit().
 
+[[gnu::noinline]] static bool visitWideDestinations(const DirectionMasks *directions, Coord angle,
+    const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
+    absl::FunctionRef<bool()> stopped)
+{
+    // Intersect whole direction masks on wide Crossbars. A DST can
+    // appear in several directions, so remove it before the callback.
+    NodeMask remaining = allowed;
+    const auto &order = CBType::angleOrder(angle);
+    uint16_t rank = 0;
+    while (!stopped())
+    {
+        remaining &= allowed;
+        if (remaining == NodeMask{})
+            break;
+        int dst = -1;
+        while (directions && rank <= order.size())
+        {
+            const auto key = backwardDirection(order, angle == Coord{0, 0}, rank);
+            const auto &entries = directions->values.read();
+            const auto it = entries.find(key);
+            if (it != entries.end())
+            {
+                dst = (remaining & it->second.nodes).firstSetBit();
+                if (dst >= 0)
+                    break;
+            }
+            ++rank;
+        }
+        if (dst < 0)
+            dst = remaining.firstSetBit();
+        remaining.clearBit(dst);
+        if (visit(dst))
+            return true;
+    }
+    return false;
+}
+// Scan wide Crossbars by direction without reserving wide masks on the ordinary recursive path.
+// Called by fastBackwardSearch() for a wide Crossbar with eligible JUMPs.
+// Each live lane needs its own callback, which can change the remaining leases.
+
 bool fastBackwardSearch(const CBType &type, const DirectionMasks *directions, Coord angle,
                         const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
                         absl::FunctionRef<bool()> stopped)
 {
+    if (type.size)
+        return visitWideDestinations(directions, angle, allowed, visit, stopped);
     BackwardDstCursor cursor;
     while (!stopped())
     {
