@@ -1,6 +1,8 @@
 #include "RouteEndpoints.h"
 #include "on_return.h"
 #include "FastSearchTree.h"
+#include "FastSearchReplacement.h"
+#include "JumpDistance.h"
 #include "ActiveReversePath.h"
 #include "RouteDiagnostic.h"
 #include "RouteHelpers.h"
@@ -3855,5 +3857,631 @@ void visitBackwardPhysicalSources(
             return false;
         });
 }
+
+using namespace fpga;
+
+static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
+{
+    Wire edge;
+    edge.type = Wire::WIRE_ROUTE_EDGE;
+    edge.from = from.tile;
+    edge.to = to.tile;
+    edge.from_node_type = from.type;
+    edge.from_node = from.node;
+    edge.to_node_type = to.type;
+    edge.to_node = to.node;
+    return edge;
+}
+// Represent the proved numeric arc in the ordinary route format.
+// Called by fastForwardSearch() for Crossbar arcs and resolved JUMPs.
+
+bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previous,
+                                ReplacementTileVisits &visits)
+{
+    const auto append = [&](Coord coord)
+    {
+        const auto *tile = Device::current().getTile(coord.x, coord.y);
+        if (!tile || tile == previous)
+            return true;
+        previous = tile;
+        return ++visits[tile] <= RouteTileVisit::limit;
+    };
+    // Count a new entrance beyond the current Crossbar.
+    // Called for both ends of each retained fragment.
+    return std::ranges::all_of(route, [&](const Wire &fragment)
+    {
+        return append(fragment.from) && append(fragment.to);
+    });
+}
+// Count consecutive physical entrances in a retained prefix or tail once.
+// Called by fastForwardSearch() for the prefix and proveTransitReturn() for the tail.
+// Counting a new entrance requires the preceding fragment's last Crossbar.
+
+constexpr size_t quick_replacement_depth = 2;
+constexpr size_t short_replacement_depth = 12;
+
+static bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint last,
+    const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
+    const RouteMasksByTile &claimed, const RouteOvershoot &overshoot, std::vector<Wire> &path,
+    RouteSearchBudget &budget, absl::FunctionRef<bool()> cancelled, size_t max_depth,
+    ReplacementProofWork *diagnostic_work, ReplacementTileVisits retained_visits,
+    std::span<const std::span<const Wire>> shared_detours)
+{
+    if (cancelled())
+        return false;
+    // The current cut may affect multiple sinks with exactly the same original prefix.
+    // Expose their common detour to this root, checking each shared edge below.
+    RouteMasksByTile projected;
+    if (!shared_detours.empty())
+    {
+        projected = claimed;
+        for (const auto detour : shared_detours)
+            for (const auto &edge : detour)
+                projected[edge.to][edge.to_node_type].clearBit(edge.to_node);
+    }
+    const auto &reserved = shared_detours.empty() ? claimed : projected;
+    const size_t prefix = path.size();
+    const auto shares_prefix = [&](size_t begin)
+    {
+        if (shared_detours.empty())
+            return true;
+        for (size_t i = begin; i < path.size(); ++i)
+        {
+            const auto &edge = path[i];
+            const auto entry = claimed.find(edge.to);
+            if (entry == claimed.end() || !entry->second[edge.to_node_type].testBit(edge.to_node))
+                continue;
+            if (std::ranges::none_of(shared_detours, [&](auto detour)
+                {
+                    return detour.size() > i - prefix && samePhysicalFragment(edge, detour[i - prefix]);
+                }))
+                return false;
+        }
+        return true;
+    };
+    // Permit only identical directed edges of detours already proved for the very same cut.
+    // Called at each Landing and JUMP before continuing the forward search.
+    // Each fragment has its own parent, so node masks alone cannot establish identity.
+    RouteSearchBudget::NodeProbeTimer timer;
+    const auto stopped = [&]
+    {
+        return !budget.states_left || timer.expired(&budget) || cancelled();
+    };
+    // Keep one timer and counter across every STEP, Crossbar and physical continuation.
+    // Called by the reverse check, localSearch(), fastForwardSearch() and iterativeFastSearch().
+    auto &device = fpga::Device::current();
+    const auto *first_tile = device.getTile(first.tile.x, first.tile.y);
+    const bool use_jump_span = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
+        first_tile && device.routeTile(*first_tile) == first_tile;
+    // Without verified routing-Tile spans, allow any displacement in one JUMP.
+    constexpr int unlimited = std::numeric_limits<int>::max();
+    const JumpDistance distances{last.tile, use_jump_span ? device.maximum_jump_span
+                                                         : Coord{unlimited, unlimited}};
+    const size_t minimum_hops = distances.minDistance(first.tile);
+    if (minimum_hops == std::numeric_limits<size_t>::max() || minimum_hops > max_depth)
+        return false;
+
+    const auto finish = device.getTile(last.tile.x, last.tile.y);
+    if (!finish || !finish->cb_type)
+        return false;
+    const auto terminal_reservations = last.type == CB_NODE_LOCAL
+        ? fpga::packedInputJointReservations(*finish, binding.to, binding.to_port) : NodeMask{};
+    struct ActiveTile
+    {
+        RouteNodeMasks nodes;
+        NodeMask transit_joints;
+        NodeMask transit_locals;
+        unsigned visits = 0;
+    };
+    // Record failed continuations only for this origin, lease projection and overshoot.
+    absl::flat_hash_map<std::pair<const Tile *, int>, size_t> failed_depth;
+    size_t path_dependencies = 0;
+    const bool has_tail_visits = !retained_visits.empty();
+    const Tile *last_retained_tile = nullptr;
+    if (!countReplacementTileVisits(path, last_retained_tile, retained_visits))
+        return false;
+    // The first recursive frame counts the prefix's last entrance when the route continues there.
+    if (last_retained_tile && last_retained_tile->coord == first.tile)
+        --retained_visits[last_retained_tile];
+
+    std::map<const Tile *, ActiveTile> active;
+    const auto occupied = [&](Tile &tile, CBNodeNameType type)
+    {
+        NodeMask mask = fpga::congestionNodeMask(tile.cb, type);
+        if (type == CB_NODE_LOCAL)
+            mask |= tile.pin_state.leased_nodes;
+        if (const auto entry = released.find(tile.coord); entry != released.end())
+            mask &= ~entry->second[type];
+        if (const auto entry = reserved.find(tile.coord); entry != reserved.end())
+            mask |= entry->second[type];
+        return mask;
+    };
+    // Read the occupancy that would remain after admitting the complete requester and its replacements.
+    // Called for each departure, arrival, and terminal node during fastForwardSearch().
+
+    const auto node_occupied = [&](const Tile &tile, CBNodeNameType type, int node)
+    {
+        if (const auto claimed = reserved.find(tile.coord);
+            claimed != reserved.end() && claimed->second[type].testBit(node))
+            return true;
+        if (const auto freed = released.find(tile.coord);
+            freed != released.end() && freed->second[type].testBit(node))
+            return false;
+        if (type == CB_NODE_DST)
+            return tile.cb.dst_busy.nodes.testBit(node);
+        return fpga::congestionNodeMask(tile.cb, type).testBit(node) ||
+               (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node));
+    };
+    // Check a single typed node under the requester and victim leases.
+    // Called by find_arrivals(), check_incoming() and can_follow_jump().
+
+    const auto stop_transit = [&]
+    {
+        if (diagnostic_work)
+            ++diagnostic_work->transit_checks;
+        return stopped();
+    };
+    // Poll deadlines inside long Crossbar walks without rereading the clock on every arc.
+    // Called by fastSearch() and the direct and bridged JUMP scans in fastForwardSearch().
+
+    // This projection is fixed for one suffix. Active path leases can remove
+    // options from it, so the recursive trace still checks the chosen route.
+    NodeMask final_arrivals;
+    absl::flat_hash_set<const Tile *> final_departures;
+    size_t landing_depth = 0;
+    bool arrivals_known = false;
+    const auto find_arrivals = [&]
+    {
+        if (arrivals_known)
+            return;
+        arrivals_known = true;
+        if (last.type == CB_NODE_DST)
+        {
+            final_arrivals.setBit(last.node);
+            return;
+        }
+        const auto &reverse = finish->cb_type->backward_masks;
+        if (reverse && finish->cb_type->derived_masks_valid &&
+            reverse->local_joints.get(last.node).nodes == NodeMask{} &&
+            reverse->local_locals.get(last.node).nodes == NodeMask{})
+        {
+            final_arrivals = reverse->local_dsts.get(last.node).nodes & ~occupied(*finish, CB_NODE_DST);
+            return;
+        }
+        const auto locals = occupied(*finish, CB_NODE_LOCAL);
+        const auto joints = occupied(*finish, CB_NODE_JOINT) | terminal_reservations;
+        const auto available = [&](const LocalSearchNode &node)
+        {
+            if (stop_transit())
+                return false;
+            if (node.type == CB_NODE_DST)
+                return !node_occupied(*finish, CB_NODE_DST, node.node);
+            return (node.type == CB_NODE_LOCAL && !locals.testBit(node.node)) ||
+                   (node.type == CB_NODE_JOINT && !joints.testBit(node.node));
+        };
+        // Test the projected leases before searching for a replacement Landing.
+        // Called by localSearch() for each predecessor of the destination pin.
+        localSearch(*finish, last.node, LocalSearchDirection::input, {CB_NODE_DST, -1},
+            available, [&](const LocalNodePath &path)
+            {
+                if (final_arrivals == NodeMask{})
+                    landing_depth = path.size - 2;
+                final_arrivals.setBit(path.node.node);
+                return SearchStep::stop;
+            }, {});
+    };
+    // The first free DST in depth order gives a lower bound for every off-Tile prefix.
+    // Called by fastForwardSearch(), can_follow_jump() and can_finish().
+    if (first.tile != last.tile && last.type == CB_NODE_LOCAL)
+    {
+        find_arrivals();
+        if (final_arrivals == NodeMask{})
+            return false;
+        if (minimum_hops + landing_depth > max_depth)
+            return false;
+    }
+
+    const bool inverse_available = use_jump_span && device.routingTileNeighbors(*finish).has_value();
+    BackwardResolveIndex index;
+    index.device = &device;
+    bool departures_known = false;
+    const auto find_departures = [&]
+    {
+        if (departures_known)
+            return;
+        departures_known = true;
+        find_arrivals();
+        fastBackwardSearch(*finish->cb_type, nullptr, first.tile - last.tile, final_arrivals, [&](int dst)
+        {
+            return fastBackwardSearch(TraceRouteBackward::incomingJumps(index, *finish, dst),
+                first.tile - last.tile, [&](const BackwardResolveSource &source, CrossbarTransit)
+                {
+                    if (!node_occupied(*source.tile, CB_NODE_SRC, source.src))
+                        final_departures.insert(source.tile);
+                    return false;
+                }, stop_transit);
+        }, stop_transit);
+    };
+    // Collect the possible final SRC Tiles once under the proposed leases.
+    // Called by fastForwardSearch() before a deep trace and by can_finish() near the target.
+    // Each arrival can have several predecessors on different Tiles with independent leases.
+    if (inverse_available && first.tile != last.tile && max_depth > quick_replacement_depth)
+    {
+        find_departures();
+        if (final_departures.empty())
+            return false;
+    }
+
+    using ReverseNode = std::tuple<const Tile *, CBNodeNameType, int>;
+    absl::flat_hash_map<ReverseNode, size_t> remaining_hops;
+    size_t covered_hops = 0;
+    const auto check_incoming = [&](bool measure_depth)
+    {
+        // An incomplete reverse check can only defer to the forward search.
+        constexpr size_t component_limit = 64;
+        constexpr size_t bound_radius = 4;
+        constexpr size_t bound_states = 256;
+        const auto before = budget.states_left;
+        remaining_hops.clear();
+        const auto reverse = [&](const auto &self, Tile &tile, CBNodeNameType type, int id, size_t hops) -> bool
+        {
+            const auto enter = [&](CBNodeNameType kind, int value)
+            {
+                const ReplacementEndpoint point{tile.coord, kind, value};
+                if (stop_transit() || !routeSearchHasStackRoom() || (!measure_depth && point == first) ||
+                    before - budget.states_left >= bound_states)
+                    return SearchStep::done;
+                if (value < 0 || value >= CB_MAX_NODES ||
+                    (point != first && point != last && node_occupied(tile, kind, value)))
+                    return SearchStep::stop;
+                auto [pos, fresh] = remaining_hops.try_emplace(ReverseNode{&tile, kind, value}, hops);
+                if (!fresh && (!measure_depth || pos->second <= hops))
+                    return SearchStep::stop;
+                pos->second = hops;
+                if (!measure_depth && remaining_hops.size() >= component_limit)
+                    return SearchStep::done;
+                if (measure_depth && kind == CB_NODE_SRC)
+                {
+                    if (!budget.consumeState())
+                        return SearchStep::done;
+                    countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
+                }
+                return SearchStep::expand;
+            };
+            // A shorter approach to a previously reached node improves its lower bound.
+            // Called by localSearch() for the projected incoming component.
+            return localSearch(*tile.cb_type, LocalSearchDirection::input, type, id, enter,
+                [&](CBNodeNameType kind, int value)
+                {
+                    return kind == CB_NODE_DST && (!measure_depth || hops < bound_radius) &&
+                        fastBackwardSearch(TraceRouteBackward::incomingJumps(index, tile, value),
+                            first.tile - tile.coord, [&](const BackwardResolveSource &source, CrossbarTransit)
+                            {
+                                return self(self, *source.tile, CB_NODE_SRC, source.src, hops + 1);
+                            }, stop_transit);
+                });
+        };
+        // Follow incoming JUMPs while the local predecessor search stays on the stack.
+        // Called by check_incoming() and recursively from fastBackwardSearch().
+        const bool interrupted = reverse(reverse, *finish, last.type, last.node, 0);
+        if (diagnostic_work)
+            diagnostic_work->reverse_nodes += remaining_hops.size();
+        if (measure_depth && !interrupted && !stopped())
+            covered_hops = bound_radius;
+        return interrupted;
+    };
+    // Prove disconnection or compute short JUMP bounds, always under the active forward root.
+    // Called by fastForwardSearch() at entry and by can_follow_jump() on expensive STEP passes.
+    if (inverse_available && first.tile != last.tile && max_depth >= short_replacement_depth &&
+        !check_incoming(false))
+    {
+        if (diagnostic_work)
+            diagnostic_work->disconnected_target = true;
+        if (budget.consumeState())
+            countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
+        return false;
+    }
+
+    bool measured = false;
+    const auto can_finish = [&](const Tile &from, const fpga::RoutingTileNeighbors &neighbors, size_t remaining)
+    {
+        find_departures();
+        if (final_departures.contains(&from))
+            return true;
+        return remaining == 2 && std::ranges::any_of(neighbors.jumps, [&](const Tile *via)
+        {
+            return final_departures.contains(via);
+        });
+    };
+    // Check whether one or two JUMPs can reach a usable arrival under the projected leases.
+    // Called by can_follow_jump() only with complete reverse topology.
+    // Each arrival has distinct incoming offsets and each departure has its own SRC lease.
+
+    const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
+                           bool &cutoff) -> bool
+    {
+        if (stopped())
+            return false;
+        const size_t min_remaining_jumps = distances.minDistance(at.tile);
+        if (min_remaining_jumps > depth || (at.tile != last.tile && landing_depth > depth - min_remaining_jumps))
+        {
+            cutoff |= min_remaining_jumps != std::numeric_limits<size_t>::max();
+            return false;
+        }
+        if (!budget.consumeState())
+            return false;
+        countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
+        if (at == last && !has_tail_visits)
+        {
+            ++path_dependencies;
+            return combinatorialRouteVisitsValid(path);
+        }
+        auto *tile = device.getTile(at.tile.x, at.tile.y);
+        if (!tile || !tile->cb_type || at.node < 0)
+            return false;
+        auto [entry, inserted] = active.try_emplace(tile);
+        auto &visit = entry->second;
+        if (inserted)
+        {
+            // The projected leases are immutable for this root. Keep the transit masks
+            // separate because the destination can use its own packed input reservation.
+            visit.transit_joints = occupied(*tile, CB_NODE_JOINT) | fpga::packedInputJointReservations(*tile);
+            visit.transit_locals = occupied(*tile, CB_NODE_LOCAL);
+            for (const auto &reservation : tile->input_local_reservations)
+                visit.transit_locals.setBit(reservation.first);
+        }
+        if (visit.visits != 0 || at == last)
+            ++path_dependencies;
+        const auto retained = retained_visits.find(tile);
+        const unsigned prior_visits = retained != retained_visits.end() ? retained->second : 0;
+        const bool can_enter = prior_visits + visit.visits < RouteTileVisit::limit;
+        if (at == last)
+            return (can_enter || (!path.empty() && path.back().from == at.tile)) &&
+                   combinatorialRouteVisitsValid(path);
+        if (!can_enter || visit.nodes[at.type].testBit(at.node))
+            return false;
+        ++visit.visits;
+        visit.nodes[at.type].setBit(at.node);
+        const auto release_visit = on_return([&]
+        {
+            visit.nodes[at.type].clearBit(at.node);
+            --visit.visits;
+        });
+
+        if (tile == finish && last.type == CB_NODE_LOCAL)
+        {
+            const auto locals = occupied(*tile, CB_NODE_LOCAL) | visit.nodes[CB_NODE_LOCAL];
+            const auto blocked_joints = occupied(*tile, CB_NODE_JOINT) | visit.nodes[CB_NODE_JOINT] | terminal_reservations;
+            const auto available = [&](const LocalSearchNode &node)
+            {
+                if (diagnostic_work)
+                    ++diagnostic_work->landing_arcs;
+                if (stopped())
+                    return false;
+                if (node.type == at.type && node.node == at.node)
+                    return true;
+                return (node.type == CB_NODE_LOCAL && !locals.testBit(node.node)) ||
+                       (node.type == CB_NODE_JOINT && !blocked_joints.testBit(node.node));
+            };
+            // Use the projected leases, allowing the arrival already held by this frame.
+            // Called by localSearch() in the replacement trace at the sink.
+            const auto landing = [&](const LocalNodePath &arc)
+            {
+                for (auto *part = &arc; part->parent; part = part->parent)
+                    path.push_back(replacementEdge({tile->coord, part->node.type, part->node.node},
+                        {tile->coord, part->parent->node.type, part->parent->node.node}));
+                return SearchStep::done;
+            };
+            // Emit the Landing edges in signal order at the exact arrival.
+            // Called by localSearch() in the replacement trace at the sink.
+            // Each parent contributes a separate edge to the replacement route.
+            const auto size = path.size();
+            if (localSearch(*tile, last.node, LocalSearchDirection::input, {at.type, at.node},
+                            available, landing, {depth, &cutoff}))
+            {
+                if (shares_prefix(size) && combinatorialRouteVisitsValid(path))
+                    return true;
+                ++path_dependencies;
+            }
+            path.resize(size);
+        }
+        if (stopped())
+            return false;
+        if (depth == 0)
+        {
+            cutoff = true;
+            return false;
+        }
+        auto sources = occupied(*tile, CB_NODE_SRC) | visit.nodes[CB_NODE_SRC];
+        const auto joints = visit.transit_joints | visit.nodes[CB_NODE_JOINT];
+        const auto locals = visit.transit_locals | visit.nodes[CB_NODE_LOCAL];
+        const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived, size_t available_depth)
+        {
+            if ((arrived != last && node_occupied(destination, CB_NODE_DST, arrived.node)) ||
+                overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
+                return false;
+            const size_t min_remaining_jumps = distances.minDistance(arrived.tile);
+            if (min_remaining_jumps >= available_depth || landing_depth >= available_depth - min_remaining_jumps)
+            {
+                cutoff |= min_remaining_jumps != std::numeric_limits<size_t>::max();
+                return false;
+            }
+            const auto jump_depth = available_depth - landing_depth;
+            if (!measured && inverse_available && failed_depth.size() >= 256 && budget.states_left >= 8192)
+            {
+                measured = true;
+                check_incoming(true);
+            }
+            if (covered_hops && jump_depth <= covered_hops + 1)
+            {
+                const auto bound = remaining_hops.find({&destination, CB_NODE_DST, arrived.node});
+                if (bound == remaining_hops.end() || bound->second >= jump_depth)
+                {
+                    cutoff = true;
+                    return false;
+                }
+            }
+            if (jump_depth == 1 && &destination == finish)
+            {
+                find_arrivals();
+                if (!final_arrivals.testBit(arrived.node))
+                {
+                    cutoff = true;
+                    return false;
+                }
+            }
+            if (inverse_available && (jump_depth == 2 || jump_depth == 3) && &destination != finish)
+            {
+                const auto neighbors = device.routingTileNeighbors(destination);
+                if (neighbors && !can_finish(destination, *neighbors, jump_depth - 1))
+                {
+                    // Only a Tile with an available exit can benefit from a deeper pass.
+                    if (destination.cb_type && !neighbors->jumps.empty())
+                    {
+                        destination.cb_type->ensureDerivedMasks();
+                        cutoff |= (destination.cb_type->valid_src_nodes & ~occupied(destination, CB_NODE_SRC)) != NodeMask{};
+                    }
+                    return false;
+                }
+            }
+            const auto failed = failed_depth.find({&destination, arrived.node});
+            if (failed == failed_depth.end() || failed->second < available_depth - 1)
+                return true;
+            cutoff |= failed->second != std::numeric_limits<size_t>::max();
+            return false;
+        };
+        // Check leases and depth, including adjacency for the last two JUMPs.
+        // Called before finding an internal bridge and before appending a physical JUMP.
+        const auto allow_bridged_exit = [&](int src)
+        {
+            if (fastForwardSearch(device, *tile, src, [&](const TileJumpTarget &target)
+            {
+                return can_follow_jump(*target.tile, {target.tile->coord, CB_NODE_DST, target.dst_node}, depth - 1);
+            }, stop_transit))
+                return true;
+            if (diagnostic_work)
+                ++diagnostic_work->skipped_bridged_exits;
+            return false;
+        };
+        // Search for an admissible physical destination before building any internal route to the SRC.
+        // Called by fastSearch() after all direct departures fail.
+        // An SRC can resolve to several Tiles and each arrival has its own live leases and bounds.
+        return pnr::fastSearch(*tile->cb_type, last.tile - at.tile, at.type, at.node,
+            locals, joints, sources, [&](int src, const CrossbarPath *bridge)
+            {
+                const size_t remaining = depth - 1 - (bridge ? bridge->depth : 0);
+                return fastForwardSearch(device, *tile, src, [&](const TileJumpTarget &target)
+                {
+                    if (diagnostic_work)
+                        ++diagnostic_work->jump_targets;
+                    const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
+                    if (!can_follow_jump(*target.tile, arrived, remaining + 1))
+                        return false;
+                    const auto size = path.size();
+                    ReplacementEndpoint previous = at;
+                    const auto append = [&](const auto &emit, const CrossbarPath *relay) -> void
+                    {
+                        if (!relay)
+                            return;
+                        emit(emit, relay->previous);
+                        const ReplacementEndpoint node{at.tile, relay->bridge.type, relay->bridge.node};
+                        path.push_back(replacementEdge(previous, node));
+                        previous = node;
+                    };
+                    // Append the intermediate Crossbar arcs in the order the signal traverses them.
+                    // Called for the selected departure and recursively for its intermediate nodes.
+                    append(append, bridge);
+                    const ReplacementEndpoint departure{at.tile, CB_NODE_SRC, src};
+                    if (previous != departure)
+                        path.push_back(replacementEdge(previous, departure));
+                    auto jump = replacementEdge(departure, arrived);
+                    jump.route_jump = target.jump_node;
+                    jump.dst_wire_name = target.dst_wire;
+                    path.push_back(std::move(jump));
+                    if (!shares_prefix(size))
+                    {
+                        path.resize(size);
+                        return false;
+                    }
+                    for (size_t i = size; i + 1 < path.size(); ++i)
+                        visit.nodes[path[i].to_node_type].setBit(path[i].to_node);
+                    const size_t dependencies_before = path_dependencies;
+                    bool child_cutoff = false;
+                    if (next(next, arrived, remaining, child_cutoff))
+                        return true;
+                    cutoff |= child_cutoff;
+                    // A return to an active Tile or a rejected complete path may depend on this prefix.
+                    if (dependencies_before == path_dependencies && !stopped())
+                        failed_depth[{target.tile, arrived.node}] = child_cutoff
+                            ? remaining : std::numeric_limits<size_t>::max();
+                    for (size_t i = size; i + 1 < path.size(); ++i)
+                        visit.nodes[path[i].to_node_type].clearBit(path[i].to_node);
+                    path.resize(size);
+                    return false;
+                }, stop_transit);
+                // Try the replacement with the current Crossbar chain still active.
+                // Called by fastForwardSearch() once per resolved target.
+                // Each path fragment marks a distinct node and must be undone on rejection.
+            }, stop_transit, CrossbarTransit::all, allow_bridged_exit,
+               {depth - 1, &cutoff});
+    };
+    // Charge JUMPs and intermediate LOCALs and JOINTs to the same replacement depth.
+    // Called at the retained prefix and recursively for each resolved departure.
+    const auto search = [&]
+    {
+        bool cutoff = false;
+        if (first.tile == last.tile && trace(trace, first, 0, cutoff))
+            return true;
+        const size_t step = fastSearchStep(first.tile, last.tile);
+        const size_t depth = std::min(max_depth, 10 * step);
+        const size_t direct = std::max(quick_replacement_depth, minimum_hops + landing_depth);
+        if (direct < std::min(step, depth))
+        {
+            cutoff = false;
+            if (trace(trace, first, direct, cutoff))
+                return true;
+            if (!cutoff || stopped())
+                return false;
+        }
+        return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &more)
+        {
+            return trace(trace, first, limit, more);
+        }, stopped);
+    };
+    // Try a local join and the shortest feasible JUMP depth before the ordinary STEP passes.
+    // Called once by the replacement fastForwardSearch() root.
+    return search();
+}
+// Explore the reachability filters and recursive STEPs under a single active root.
+// Called by the public fastForwardSearch() replacement overload.
+
+bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint last,
+    const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
+    const RouteMasksByTile &reserved, const RouteOvershoot &overshoot, std::vector<Wire> &path,
+    size_t &work_left, absl::FunctionRef<bool()> cancelled, size_t max_depth,
+    ReplacementProofWork *diagnostic_work, ReplacementTileVisits retained_visits,
+    std::span<const std::span<const Wire>> shared_detours)
+{
+    const auto allowance = std::min(work_left, RouteSearchBudget::default_state_limit);
+    RouteSearchBudget budget("fastSearchReplacement", allowance);
+    RouteSearchBudget::enterSearch(&budget);
+    const on_return charge([&]
+    {
+        const auto used = allowance - budget.states_left;
+        work_left -= used;
+        if (RouteSearchBudget::timedOut(&budget))
+            std::fprintf(stderr, "REPLACEMENT_TIMEOUT owner='%s' start=(%d,%d)/%d:%d target=(%d,%d)/%d:%d "
+                         "states=%zu limit=%zu\n", binding.route_name.c_str(),
+                         first.tile.x, first.tile.y, int(first.type), first.node,
+                         last.tile.x, last.tile.y, int(last.type), last.node, used, allowance);
+    });
+    // Charge every exit and identify the displaced connection even during timeout unwinding.
+    // Called when the replacement fastForwardSearch() root leaves scope.
+    const bool joined = allowance && fastForwardSearch(first, last, binding, released, reserved,
+        overshoot, path, budget, cancelled, max_depth, diagnostic_work, std::move(retained_visits), shared_detours);
+    return !RouteSearchBudget::expired(&budget) && joined;
+}
+// Prove a detour from one retained origin using the shared blocking JUMP and local engines.
+// Called by replacePreemptionVictims(), proveTransitReturn() and MovedSourceTrunks::planReconnections().
 
 } // namespace pnr

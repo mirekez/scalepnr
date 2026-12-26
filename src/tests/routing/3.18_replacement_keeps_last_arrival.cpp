@@ -32,7 +32,9 @@ void checkRetainedReplacement(bool short_bypass)
     Route bypass{original[0], original[1], original[2]};
     if (short_bypass)
     {
-        bypass.push_back(mesh.jump(earlier, owner_sink, earlier_dst, finish));
+        mesh.jump(earlier, owner_sink, earlier_dst, finish);
+        bypass.push_back(original[3]);
+        bypass.push_back(mesh.jump(cut, owner_sink, cut_dst, finish));
         mesh.jump(cut, {8, 4}, cut_dst);
         for (int x = 8; x > 3; --x)
             mesh.jump({x, 4}, {x - 1, 4}, anchor_node);
@@ -49,7 +51,7 @@ void checkRetainedReplacement(bool short_bypass)
     }
     else
     {
-        constexpr Coord shortcut{4, 4}, outside{2, 4};
+        constexpr Coord shortcut{4, 4}, outside{0, 4};
         constexpr int shortcut_dst = 75;
         mesh.jump(cut, shortcut, cut_dst, shortcut_dst);
         mesh.jump(shortcut, outside, shortcut_dst, shortcut_dst);
@@ -77,7 +79,7 @@ void checkRetainedReplacement(bool short_bypass)
     require(mesh.router.route_stats.preempt_success == 1, "the requester did not use the proved cut");
     mesh.audit();
 }
-// Prove either an earlier short bypass or a twelve-JUMP suffix from the last retained arrival.
+// Prove either a short bypass or a twelve-JUMP suffix from the last retained arrival.
 // Called by case318().
 // Each lane needs its own physical arc through the decoy corridor.
 
@@ -88,7 +90,7 @@ void case318()
     checkRetainedReplacement(true);
     checkRetainedReplacement(false);
 }
-// Check short retained origins first and deepen a replacement only after the short pass.
-// Called by runRoutingEngineRegression() for 3.18_replacement_checks_short_retained_origins.
+// Ignore the earlier shortcut and deepen the search from the last retained arrival.
+// Called by runRoutingEngineRegression() for 3.18_replacement_keeps_last_arrival.
 
 } // namespace routing_engines

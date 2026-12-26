@@ -301,7 +301,8 @@ void checkRetainedLandingWithOccupiedJoint(bool overshooting_corridor)
         mesh.jump(victim_source, sink, output_local, victim_arrival, 1, true),
         mesh.jump(sink, victim_sink, victim_arrival, victim_terminal, 1, false, occupied_joint)};
     mesh.ground(original, victim_sink, victim_terminal);
-    const auto replacement = mesh.line({victim_source, victim_sink}, output_local, input_local, 2);
+    Route replacement{original[0], original[1], mesh.jump(sink, victim_sink, victim_arrival, victim_terminal, 2)};
+    mesh.ground(replacement, victim_sink, victim_terminal);
     mesh.finalize();
     mesh.store(seed, trunk);
     mesh.store(victim, original);

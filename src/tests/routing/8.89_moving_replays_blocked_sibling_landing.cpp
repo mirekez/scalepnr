@@ -82,7 +82,10 @@ void case889()
         require(!owners.empty(), "the capture lost a transit route at (53,88)");
         owners_before.insert(owners_before.end(), owners.begin(), owners.end());
     }
-    bool replaced_before_i0 = false;
+    std::vector<Route> originals;
+    for (const auto &owner : owners_before)
+        originals.push_back(*fpga::routeBindingStorage(owner.net->routes.at(owner.binding_index)));
+    bool incumbents_intact = false;
     std::vector<SiblingLanding> provisional_landings;
     std::optional<SiblingLanding> reservation;
     fpga::Coord observed_site;
@@ -98,16 +101,19 @@ void case889()
             return;
         if (placed_reconnect && entering && task.to_port == "I0")
         {
-            replaced_before_i0 = cell.coord == captured_site && cell.pos == 7 &&
-                std::ranges::all_of(transit_dsts, [&](int dst)
-                {
-                    return crossbar.cb.dst_busy.nodes.testBit(dst) &&
-                           fpga::findNetOwnersByNode(crossbar, fpga::CB_NODE_DST, dst).empty();
-                }) && std::ranges::all_of(owners_before, [](const auto &owner)
-                {
-                    const auto *route = fpga::routeBindingStorage(owner.net->routes.at(owner.binding_index));
-                    return route && fpga::isRouteComplete(*route);
-                });
+            const bool used_original_site = cell.coord == captured_site && cell.pos == 7;
+            incumbents_intact = std::ranges::all_of(transit_dsts, [&](int dst)
+            {
+                const auto owners = fpga::findNetOwnersByNode(crossbar, fpga::CB_NODE_DST, dst);
+                return crossbar.cb.dst_busy.nodes.testBit(dst) && owners.empty() == used_original_site;
+            });
+            for (size_t i = 0; i < owners_before.size(); ++i)
+            {
+                const auto &owner = owners_before[i];
+                const auto *route = fpga::routeBindingStorage(owner.net->routes.at(owner.binding_index));
+                incumbents_intact &= route && fpga::isRouteComplete(*route) &&
+                    (used_original_site || std::ranges::equal(*route, originals[i], pnr::samePhysicalFragment));
+            }
             provisional_landings = findReservedSiblingLandings(cell);
             reserved_before_i0 = !provisional_landings.empty();
             observed_site = cell.coord;
@@ -148,7 +154,9 @@ void case889()
     pnr::RouteDesign::MovingConnectionFailure failure;
     const bool completed = router.routeWithDriverMoving(move, nullptr, &reason, nullptr, nullptr, nullptr, &failure);
     require(completed, "the captured move did not complete: " + reason);
-    require(replaced_before_i0, "the four transit DSTs at (53,88) must be leased with all owners rerouted before I0");
+    require(incumbents_intact, "a transit owner was left disconnected or a refused cut changed its path");
+    require((cell.coord == captured_site && cell.pos == 7) || (cell.coord == Coord{52, 91} && cell.pos == 143),
+            "the driver missed both verified placements");
     require(cell.coord == observed_site && cell.pos == observed_pos && i0_completed,
             "I0 did not complete at the accepted placement");
     require(reserved_before_i0, "I5 had no provisional DST and pin at I0 entry");
@@ -165,7 +173,7 @@ void case889()
                 const auto &binding = owner.net->routes[owner.binding_index];
                 return binding.to == &cell && binding.to_port == "I5";
             }), "the completed I5 route does not own its input pin");
-    std::cout << std::format("29509 replaced four transit Landings and finished all six inputs at ({},{})/{}. "
+    std::cout << std::format("29509 preserved all transit owners and finished all six inputs at ({},{})/{}. "
                              "Moving held ({},{})/DST_{} for I5 through I0 reconnection.\n",
                              cell.coord.x, cell.coord.y, cell.pos, reservation->crossbar->coord.x,
                              reservation->crossbar->coord.y, reservation->arrival);

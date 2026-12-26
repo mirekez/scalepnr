@@ -5,33 +5,36 @@
 
 ### 3.5.1. Replacement depth and visit limits
 
-        owner's replacement before changing any existing route. A requester may
-        claim an occupied endpoint only after those proofs succeed. A rejected
-        candidate leaves routes and leases intact. Continue through the
-        requester's remaining candidates. Replacement search tries STEP depth
-        passes and preserves stack space for unwinding the active typed path.
+        Prove a detour for each displaced owner before changing any route.
+        The fragment immediately before the cut stays in place and supplies
+        the only start. A compact JUMP whose destination is requested belongs
+        to the cut, even when the following fragment holds its DST lease.
+        If any proof fails, keep the original routes and leases and let the
+        requester continue with its next candidate.
 
-#### 3.5.1.1. Shallow replacement search and reachability
+#### 3.5.1.1. Search roots
 
-            Try up to eight JUMPs from each retained origin before deepening the
-            replacement search within its remaining state budget. Use the physical JUMP spans
-            to skip origins that cannot reach the sink within that depth.
-            For ordinary Fanouts, measure reverse reachability within the active
-            retained origin's JUMP bounds. Origins with the same bounds can share
-            that measurement.
-            Check for a usable first JUMP before measuring reverse reachability in
-            the wider corridor.
+            Preemption supplies the surviving endpoints and projected leases.
+            fastForwardSearch() and localSearch() select the JUMPs and Crossbar
+            paths. A root starts the normal one-second timer and a finite
+            state allowance. The default is 32,768 states. A smaller caller
+            allowance takes priority. Recursive continuations, reverse checks
+            and STEP retries do not renew that allowance.
+
+            A reverse check can rule out a closed component at the target.
+            If the forward search encounters many failed arrivals, it can
+            also check the last four JUMPs backward. Apply these distance
+            bounds only if the check completes. An incomplete check leaves
+            the forward search responsible for deciding reachability.
 
 #### 3.5.1.2. Tile visits in replacement suffixes
 
             Count visits in the retained prefix before tracing the replacement suffix,
             so the search rejects a fourth Tile visit before following it.
 
-### 3.5.2. Retained DST retries and bridged SRCs
+### 3.5.2. Retained arrival and bridged SRCs
 
-        A retained DST on a different Tile from the input may retry within seven
-        Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
-        Both corridors use the enclosing connection and stage timers.
+        Keep the same origin through every STEP of the detour.
         Before constructing a LOCAL or JOINT path to a bridged SRC, check
         whether a JUMP from it can continue within the remaining depth and leases.
         A rejected SRC consumes that departure for this scan. Continue with
@@ -46,7 +49,7 @@
         terminal before tracing the requester's approaches. An incomplete check
         leaves the terminal eligible for the complete replacement proof.
         The complete proof can repeat this check with the requester's exact leases
-        included, before tracing a replacement from any retained prefix.
+        included, before tracing a replacement from the retained fragment.
 
 #### 3.5.3.1. Paired cuts through transit JUMPs
 
@@ -158,20 +161,11 @@
             if it depended on an active Tile visit, a complete path check, or an
             interruption. A deeper search can revisit a DST that reached a depth limit.
 
-### 3.5.8. Retained origins and replacement depths
+### 3.5.8. Replacement depth
 
-        Try retained origins, previously proved replacements and surviving sibling
-        branches at STEP depth limits of two, six and twelve before the full
-        search. Each intermediate LOCAL or JOINT uses one level, as does each
-        JUMP. For a remote origin, add the minimum Landing depth under the
-        projected leases to the lower bound on the remaining JUMPs.
-
-        At depth twelve share the available states across the origins tried
-        at depth six. Otherwise an early origin can leave the remaining
-        branches untested, as in regression 8.131. Keep an interrupted depth
-        eligible for the full search. Resume at the next depth only after a
-        completed pass under the same bounds and leases. All passes share
-        the replacement state budget.
+        Try the direct connection before the normal STEP passes. Each
+        intermediate LOCAL or JOINT and each JUMP consumes one level.
+        Add the minimum Landing depth to the remaining JUMP estimate.
 
         Before deepening an off-Tile replacement to an input LOCAL, check
         its incoming component under the requester and released route leases
@@ -179,24 +173,19 @@
         component is exhausted without reaching it. A bounded check that
         reaches its limit leaves the origin eligible for the forward proof.
 
-### 3.5.9. Arrival pruning and exact local repair
+### 3.5.9. Local detours
 
-        The final retained DST can be on the sink Crossbar while an earlier
-        retained DST still needs the wider corridor.
-        When a single complete route owns the cut Landing JOINT, a retained DST on
-        its input Crossbar can retry under wider bounds if its prefix already left
-        and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
+        A contested Landing JOINT can leave a surviving arrival on the
+        input Crossbar. Try localSearch() there first. A path that leaves
+        and returns must keep that arrival and respect the Tile visit cap.
 
 ### 3.5.10. Sharing proved replacements
 
-        A replacement that uses a surviving branch shares its source-connected
-        prefix and owns its new suffix.
-        A proved replacement from an earlier retained prefix can feed both logical
-        inputs when they share the same physical input, driver and preceding route.
-        A victim with a different input can also branch from the proved replacement
-        when its retained route shares the earlier prefix from the same driver.
-        Before searching those branches, try depth two from the victim's own
-        retained route. Resume at the next unsearched depth if a longer search is needed.
+        Two displaced bindings with the same physical driver and identical
+        retained prefix may use the same new edges from the cut. The second
+        path must follow the same directed edges until it branches away.
+        Store the common part once and attach the second binding at the fork.
+        A completed sibling outside this cut never supplies a new origin.
 
 ### 3.5.11. Publishing replacements and held endpoints
 

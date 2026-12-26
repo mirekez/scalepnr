@@ -9,7 +9,7 @@ void case517()
     using namespace pnr::route_detail;
     Mesh mesh(10, 10);
     constexpr Coord driver{7, 6}, branch{7, 4}, sink{8, 4};
-    constexpr Coord detour{0, 5}, requester{9, 4};
+    constexpr Coord detour{3, 5}, requester{9, 4};
     constexpr int occupied_joint = 60, return_dst = 81, alternate_dst = 82;
     auto request = connection(mesh, requester, sink);
     auto &victim_driver = mesh.cell(driver, "transit_driver", {{"O", true}});
@@ -21,7 +21,7 @@ void case517()
         mesh.jump(driver, branch, output_local, anchor_node, 0, true),
         mesh.jump(branch, sink, anchor_node)};
     mesh.ground(original, sink, anchor_node, secondary_local, occupied_joint);
-    Route replacement{original[0], original[1], mesh.jump(branch, detour, anchor_node),
+    Route replacement{original[0], original[1], original[2], mesh.jump(sink, detour, anchor_node),
         mesh.jump(detour, branch, anchor_node, return_dst),
         mesh.jump(branch, sink, return_dst, alternate_dst, 1)};
     mesh.ground(replacement, sink, alternate_dst, secondary_local);
@@ -36,13 +36,13 @@ void case517()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const std::vector<RouteCutNode> cuts{{sink, CB_NODE_JOINT, occupied_joint}};
     require(router.replacePreemptedRoutes(request, cuts, requested),
-            "an earlier retained DST could not try its free seven-Tile bypass");
+            "the last retained DST missed its five-Tile bypass");
     mesh.store(request, requested);
     expectPath(mesh.route(victim), replacement);
     expectPath(mesh.route(request), requested);
     mesh.audit();
 }
-// Prove a free wider bypass from an earlier DST when the final prefix arrives on the sink Crossbar.
-// Called by runRoutingEngineRegression() for 5.17_replacement_widens_earlier_retained_prefix.
+// Prove a bypass from the last DST when the final prefix arrives on the sink Crossbar.
+// Called by runRoutingEngineRegression() for 5.17_replacement_returns_from_last_arrival.
 
 } // namespace routing_engines

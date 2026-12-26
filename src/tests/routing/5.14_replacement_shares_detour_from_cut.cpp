@@ -34,8 +34,8 @@ static void checkRetainedAndSharedReplacement(bool independent_short_route)
     second_suffix.front().pos = ROUTE_POS_FORK;
     second_suffix.front().owns_dst = false;
     mesh.ground(second_suffix, sink_b, input_b);
-    Route bypass{shared_prefix[0], shared_prefix[1],
-                 mesh.jump(early, alternate, early_dst, alternate_dst)};
+    Route bypass{shared_prefix[0], shared_prefix[1], shared_prefix[2],
+                 mesh.jump(late, alternate, late_dst, alternate_dst)};
     Route first_replace = bypass;
     first_replace.push_back(mesh.jump(alternate, sink_a, alternate_dst, input_a));
     mesh.ground(first_replace, sink_a, input_a);
@@ -94,7 +94,7 @@ static void checkRetainedAndSharedReplacement(bool independent_short_route)
     const auto before = work(Engine::preemption_replacement);
     require(router.replacePreemptedRoutes(request, cuts, requester),
             independent_short_route ? "searching the first replacement used the second sink's short-route work" :
-                "the second sink could not join the first proved route from their earlier prefix");
+                "the second sink could not join the first proved route from their retained arrival");
     if (independent_short_route)
         require(work(Engine::preemption_replacement) - before < 100,
                 "short replacements searched the unrelated approach to the second sink");
@@ -112,5 +112,5 @@ void case514()
     checkRetainedAndSharedReplacement(true);
 }
 // Exercise shared replacement and the priority of a short route from the victim's own retained prefix.
-// Called by runRoutingEngineRegression() for 5.14_replacement_shares_earlier_retained_prefix.
+// Called by runRoutingEngineRegression() for 5.14_replacement_shares_detour_from_cut.
 }

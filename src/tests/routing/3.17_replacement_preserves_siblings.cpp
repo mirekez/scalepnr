@@ -67,24 +67,23 @@ static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven
     std::string reason;
     const bool connected = router.routeWithDriverMoving(requester, nullptr, &reason,
         nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
-    require(connected, "could not prove the replacement from an intact sibling branch: " + reason);
-    expectPath(mesh.route(requester), requested);
-    expectPath(mesh.route(victim), bypass);
+    require(!connected && !router.routeTaskIsComplete(requester) && !router.route_stats.preempt_success,
+            "a sibling was used in place of the last retained arrival");
+    expectPath(mesh.route(victim), original);
     expectPath(mesh.route(sibling), surviving);
-    require(mesh.route(sibling).front().type == Wire::WIRE_TILE_PIN &&
-                mesh.route(victim).front().type == Wire::WIRE_FORK &&
-                mesh.route(victim).front().to == sibling_relay,
-            "the surviving sibling must own the trunk up to the replacement fork");
+    require(mesh.route(victim).front().type == Wire::WIRE_TILE_PIN &&
+                mesh.route(sibling).front().type == Wire::WIRE_FORK,
+            "the refused cut changed the owner of the shared trunk");
     require(router.pending_route_todo.empty(), "replacement queued surviving routing work");
     mesh.audit();
 
     const auto sibling_binding = net.findRouteBinding(sibling.from, sibling.to, sibling.from_port,
                                                        sibling.to_port, sibling.net_name);
     require(fpga::unrouteNetRoute(net, sibling_binding.index), "could not remove the original sibling");
-    expectPath(mesh.route(victim), bypass);
+    expectPath(mesh.route(victim), original);
     mesh.audit();
 }
-// Verify that a sibling can supply a live prefix and later transfer its leases to the replacement.
+// Verify that a sibling cannot supply the origin even if it has a free path to the pin.
 // Called by case317() with a competing original prefix and with an outward sibling detour.
 
 static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
@@ -155,11 +154,11 @@ static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
     }
     router.route_preemption_enabled = true;
     const auto before = work(Engine::preemption_replacement);
-    require(router.routeNetTask(requester), "could not replace the victim from the earlier sibling arrival");
+    require(!router.routeNetTask(requester), "preemption restarted on a sibling");
     const auto expanded = work(Engine::preemption_replacement) - before;
     require(expanded < 200, "wider sibling replacement expanded " + std::to_string(expanded) + " states");
-    expectPath(mesh.route(requester), requested);
-    expectPath(mesh.route(victim), bypass);
+    require(!router.routeTaskIsComplete(requester), "a rejected cut published the requester");
+    expectPath(mesh.route(victim), original);
     expectPath(mesh.route(sibling), surviving);
     for (size_t index = 0; index < additional_tasks.size(); ++index)
         expectPath(mesh.route(additional_tasks[index]), additional_paths[index]);
@@ -218,10 +217,10 @@ static void checkDownstreamFork(bool connected)
     mesh.arc(load, CB_NODE_DST, 75, CB_NODE_LOCAL, input_local);
     mesh.jump(child, contested, anchor_node, 76);
     mesh.arc(contested, CB_NODE_DST, 76, CB_NODE_SRC, original[4].jump);
-    Route bypass{original[0], original[1], upstream_branch.front()};
+    Route bypass{original[0], original[1], original[2]};
     if (connected)
     {
-        bypass.push_back(mesh.jump(other, contested, anchor_node, 77));
+        bypass.push_back(mesh.jump(departure, contested, anchor_node, 77, 1));
         mesh.arc(contested, CB_NODE_DST, 77, CB_NODE_SRC, original[4].jump);
         bypass.push_back(original[4]);
         bypass.back().local = 77;
@@ -272,7 +271,7 @@ static void checkDownstreamFork(bool connected)
     const std::vector<RouteCutNode> cuts{{departure, CB_NODE_SRC, original[3].jump},
                                          {contested, CB_NODE_DST, anchor_node}};
     const bool proved = router.replacePreemptedRoutes(request, cuts, requested);
-    require(proved == connected, connected ? "missed the sibling path to the first downstream fork"
+    require(proved == connected, connected ? "missed the retained path to the first downstream fork"
                                           : "a disconnected child supplied its own source");
     if (connected)
         mesh.store(request, requested);
@@ -305,11 +304,11 @@ void case317()
     checkSurvivingSibling(false, true);
     const size_t one_sibling = checkWiderSiblingOriginBounds();
     const size_t six_siblings = checkWiderSiblingOriginBounds(5);
-    require(six_siblings <= one_sibling + 10,
+    require(six_siblings == one_sibling,
             "six siblings spent " + std::to_string(six_siblings) + " states after one spent " +
                 std::to_string(one_sibling));
 }
-// Check downstream fork preservation, sibling replacements and work on an unreachable origin.
-// Called by runRoutingEngineRegression() for 3.17_replacement_uses_surviving_sibling.
+// Check downstream fork preservation, sibling exclusion and work on an unreachable origin.
+// Called by runRoutingEngineRegression() for 3.17_replacement_preserves_siblings.
 
 } // namespace routing_engines

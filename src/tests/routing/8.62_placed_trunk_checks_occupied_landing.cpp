@@ -28,8 +28,8 @@ void case862()
                    mesh.jump(sink, after_cut, owner_arrival, owner_departure, 0, false, joint),
                    mesh.jump(after_cut, owner_sink, owner_departure)};
     mesh.ground(original, owner_sink, anchor_node);
-    Route bypass{original.begin(), original.begin() + 2};
-    bypass.push_back(mesh.jump(before_cut, {18, 7}, anchor_node));
+    Route bypass{original.begin(), original.begin() + 3};
+    bypass.push_back(mesh.jump(sink, {18, 7}, owner_arrival));
     bypass.push_back(mesh.jump({18, 7}, {18, 4}, anchor_node));
     bypass.push_back(mesh.jump({18, 4}, after_cut, anchor_node, owner_departure));
     bypass.insert(bypass.end(), original.begin() + 4, original.end());

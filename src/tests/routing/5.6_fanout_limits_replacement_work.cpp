@@ -1,5 +1,9 @@
 #include "ReplacementWork.h"
 #include "RouteReplacementBudget.h"
+#include "FastSearchReplacement.h"
+#include "RouteSearchBudget.h"
+
+#include <thread>
 
 namespace routing_engines
 {
@@ -21,17 +25,17 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
                    mesh.jump(cut, requester_arrival, entry),
                    mesh.jump(requester_arrival, owner_sink, anchor_node)};
     mesh.ground(original, owner_sink, anchor_node);
-    addReplacementWork(mesh, cut, entry, owner_sink);
+    addReplacementWork(mesh, cut, entry, owner_sink, moving_trunk ? 3 : 8);
     Route replacement;
     if (moving_trunk)
     {
-        // Thirteen JUMPs keep this earlier branch beyond the twelve-level replacement pass.
-        replacement = {original[0], original[1],
-                       mesh.jump(retained, {6, 3}, anchor_node),
-                       mesh.jump({6, 3}, {5, 3}, anchor_node),
-                       mesh.jump({5, 3}, {5, 4}, anchor_node),
-                       mesh.jump({5, 4}, {6, 4}, anchor_node),
-                       mesh.jump({6, 4}, {7, 4}, anchor_node),
+        // The detour starts at the retained arrival and needs a deeper STEP than the decoy lanes.
+        replacement = {original[0], original[1], original[2],
+                       mesh.jump(cut, {7, 2}, entry),
+                       mesh.jump({7, 2}, {8, 2}, anchor_node),
+                       mesh.jump({8, 2}, {8, 3}, anchor_node),
+                       mesh.jump({8, 3}, {9, 3}, anchor_node),
+                       mesh.jump({9, 3}, {7, 4}, anchor_node),
                        mesh.jump({7, 4}, {8, 4}, anchor_node),
                        mesh.jump({8, 4}, {8, 6}, anchor_node),
                        mesh.jump({8, 6}, {8, 7}, anchor_node),
@@ -72,7 +76,7 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
             return;
         }
         require(pnr::canTryPreemptingTakeoff(router, cuts, requested, false),
-                "the preview missed the replacement from the earlier branch");
+                "the preview missed the replacement from the retained arrival");
         const auto expanded = work(Engine::preemption_replacement) - before;
         require(expanded > allowance, "the preview used only " + std::to_string(expanded) + " states");
         expectPath(mesh.route(owner), original);
@@ -105,14 +109,64 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
                 "the fixed Takeoff did not exercise the former stage limit");
         expectPath(mesh.route(owner), replacement);
     }
+    else
+    {
+        const auto before = work(Engine::preemption_replacement);
+        require(!takeoff(), "the closed corridor admitted a replacement");
+        require(work(Engine::preemption_replacement) - before == pnr::RouteSearchBudget::default_state_limit,
+                "unscoped replacement did not stop at the default root budget");
+        expectPath(mesh.route(owner), original);
+    }
     require(!scope.finish(false), "the Takeoff alone reported a completed connection");
     mesh.audit();
 }
 // Verify that replacement proofs use the caller's budget and can finish without a stage cap.
 // Called by case56() and case848().
 
+static void checkReplacementDeadline()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord start{1, 3}, sink{3, 3};
+    const auto task = connection(mesh, start, sink);
+    const auto path = mesh.line({start, sink});
+    mesh.finalize();
+    const rtl::NetRouteBinding binding{.from = task.from, .to = task.to,
+                                      .from_port = task.from_port, .to_port = task.to_port};
+    size_t work_left = 2 * pnr::RouteSearchBudget::default_state_limit;
+    Route route{path.front()};
+    const auto search = [&](bool delay)
+    {
+        return pnr::fastForwardSearch({start, CB_NODE_LOCAL, output_local}, {sink, CB_NODE_LOCAL, input_local},
+            binding, {}, {}, {}, route, work_left, [&]
+            {
+                if (delay)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+                return delay;
+            }, 10, nullptr, {});
+    };
+    // Keep the first cancellation callback inside the search timer even on an early return.
+    // Called by checkReplacementDeadline() for the expired root and the fresh control.
+    bool expired = false;
+    try
+    {
+        search(true);
+    }
+    catch (const pnr::RouteSearchTimeout &)
+    {
+        expired = true;
+    }
+    require(expired && route.size() == 1 && work_left == 2 * pnr::RouteSearchBudget::default_state_limit,
+            "an interrupted root escaped the one-second deadline or published work");
+    require(search(false) && route.size() > 1 && work_left < 2 * pnr::RouteSearchBudget::default_state_limit,
+            "a new replacement root inherited the expired clock or skipped state accounting");
+}
+// Exercise the deadline before the first expansion and verify a new root starts with a fresh timer.
+// Called by case56() after the unscoped replacement limit.
+
 void case56()
 {
+    checkReplacementDeadline();
     checkPlacedReplacementBudget(false, false);
 }
 // Check the replacement cutoff in ordinary Fanouts.

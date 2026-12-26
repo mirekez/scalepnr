@@ -85,9 +85,9 @@
 
         In Moving Trunks, rank independent inputs at candidate driver sites
         by increasing free direct DST count. Driver probes have no
-        triggering input because the trunk leaves the cell. Keep the actual
-        Landing lease order unchanged. This ranking avoids spending
-        the check's state budget on flexible inputs before testing a blocked pin.
+        triggering input because the trunk leaves the cell. Apply the
+        same ranking when leasing the Landings at the accepted placement.
+        Recalculate availability with the new trunk reserved.
 
 #### 3.8.6.1. Free DST counts and signal order
 

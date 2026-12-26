@@ -5854,11 +5854,11 @@ static bool placementInputsCanGround(
     // Moving Trunks can exhaust the check on flexible pins before reaching a constrained pin.
     // For Fanouts keep the signal order used by MovingInputLandings::allocate() so a
     // placement does not depend on checking the same inputs in a different order.
-    // Rank pins in both sink and driver placement checks. Driver probes pass
-    // a refusal record without a trigger. Keep the actual lease order unchanged.
+    // Use the same ranking in placement checks and the actual Landing allocation.
+    // The fixed retrace has already leased the trigger when allocation runs.
     // Repeated signals keep their original grouping so their pins can share a path.
     if (router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
-        (trigger || refusal) && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
+        (trigger || refusal || confirm) && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
         inputs.size() == signal_order.size() && type.backward_masks)
     {
         const auto available = tile->incoming_dst_nodes & ~live[CB_NODE_DST] & ~(*selected_nodes)[CB_NODE_DST];
@@ -9451,16 +9451,34 @@ bool RouteDesign::sinkMoving(
                                     const auto check_takeoff = [&]
                                     {
                                         if (fixed_sink)
+                                        {
+                                            // Moving an owner can recurse through its entire input tree.
+                                            // First check that the packed sink can still feed its existing branches.
+                                            if (allow_child_moves && !external_outputs.empty())
+                                            {
+                                                MovedSourceTrunks outputs;
+                                                if (!outputs.planReconnections(*this, incident_route_nets,
+                                                                               moving_endpoint_set, true))
+                                                {
+                                                    if (profile_placement)
+                                                        std::cerr << std::format("MOVING_TAKEOFF_OUTPUT_REJECT net='{}' "
+                                                            "site=({},{})/{} from=({},{})/SRC_{}\n",
+                                                            route_task.net_name, inst->coord.x, inst->coord.y, inst->pos,
+                                                            takeoff.from.x, takeoff.from.y, takeoff.jump);
+                                                    return false;
+                                                }
+                                            }
                                             return commitPreparedRouteWithPreemption(route, released,
                                                 [&] { return preemptTakeoff(this, takeoff, route_task, true,
                                                     nullptr, false, false, route); });
+                                        }
                                         std::vector<fpga::RouteCutNode> cuts;
                                         return preemptTakeoff(this, takeoff, route_task, true, &released,
                                                    false, false, route, {}, &cuts) &&
                                                commitPreparedRouteWithPreemption(route, released) &&
                                                canTryPreemptingTakeoff(*this, cuts, route, decisions != nullptr);
                                     };
-                                    // Check placement eligibility first. Only the fixed retrace can move owners.
+                                    // Check the moved sink outputs before the fixed retrace displaces any owners.
                                     // Called by accept_takeoff() for each candidate sink route.
                                     size_t allowance = std::min(anchor_work_left, takeoff_replacement_work_left);
                                     const RouteReplacementBudget budget(allowance, RouteReplacementBudget::Limit::cap);

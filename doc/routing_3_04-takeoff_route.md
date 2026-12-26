@@ -7,18 +7,19 @@
         Ordinary routing may preempt eligible transit at Takeoff or Landing.
         `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
         requester's resources aside in its search masks, and proves replacement
-        suffixes from surviving source-connected prefixes. Each additional
-        replacement respects the previous proofs. Start with the longest usable
-        prefix and try earlier source-connected arrivals if needed. The replacement
-        trace uses the same STEP schedule and spends one shared state allowance.
+        paths from the fragment immediately before the first cut. Keep every
+        preceding fragment. When a cut takes the DST of an incoming JUMP,
+        the JUMP itself belongs to the cut. Another route from the same driver
+        cannot provide a different starting point.
 
 ### 3.4.2. Moving replacement allowances
 
         `replacePreemptionVictims()` shares any replacement budget supplied by
-        the caller across all displaced routes and starting points. Without
-        one, it adds no stage-specific state limit. The proof deadline and
-        individual search limits still apply. A fixed Takeoff can therefore
-        repeat a successful placement proof that took more than 4,000 states.
+        the caller across displaced routes. Without one it provides 32,768
+        states. Each replacement fastForwardSearch() starts a fresh one-second
+        timer and receives at most 32,768 states, reduced to the caller's
+        remaining allowance when that is smaller. Recursive calls and STEP
+        passes stay within that root.
 
         The normal placed connection search inherits an enclosing replacement
         allowance or starts one with 32,768 states. In particular, when a sink
@@ -73,11 +74,10 @@
         inside a Crossbar, retain the path from its incoming DST. Count the
         retained path's Tile visits when checking each possible replacement.
         A branch that depends on the missing connection cannot supply its own
-        replacement. Search from the intact prefix or an independent branch of
-        the same output. If no replacement works, reject the preemption without
+        replacement. Search only from the last intact fragment. If no replacement works, reject the preemption without
         changing the tree. Regression 3.17 covers both outcomes.
 
-### 3.4.5. Deeper sibling replacements
+### 3.4.5. Depth and reachability of the replacement
 
         The replacement trace estimates the minimum remaining JUMPs from the
         current Tile and each proposed arrival. It skips continuations that
@@ -88,21 +88,16 @@
         a path through one intermediate Tile. Skip a proven miss at this depth
         and keep the candidate eligible for deeper passes. If the topology
         is unavailable, let the ordinary trace decide.
-        A wider retry applies only when the held limit exceeds the ordinary
-        limit and a rejected JUMP fits the wider bounds. The retry shares
-        the replacement proof's timer. Siblings that contain the same physical
-        prefix share the completed search depths for that prefix at each width.
 
 ### 3.4.6. Publishing replacements and retaining owners
 
         After every proof succeeds, publish complete replacements, transfer shared
         claims to surviving bindings and release claims with no owner.
-        When the replacement uses a sibling, that sibling can take over the
-        intact driver path to its fork. Reject a replacement that would remove
+        Reject a replacement that would remove
         another surviving branch's departure node. A logical input sharing the
         same physical input pin can follow its owner's replacement when the pin
         stays fixed. Update that fork during publication and leave the pin lease
-        with the owner. Tests 3.3 and 3.17 check both ownership transfers.
+        with the owner. Tests 3.3 and 3.17 check ownership and rejection of a sibling origin.
 
 #### 3.4.6.1. Prove a replacement for occupied Landing
 

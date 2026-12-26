@@ -8,7 +8,11 @@
     exact packing position, input reservations, and output Takeoffs. Suspend
     the speculative Forward leases while retracing that fixed site. This retrace
     uses the reached path's JUMP count and proves any Takeoff replacements before
-    claiming their nodes.
+    claiming their nodes. When the retrace would take an occupied departure
+    and child moves are enabled, first check whether the proposed sink can
+    reconnect its existing output branches. If it cannot, refuse the departure
+    before moving its owner. Recheck the outputs with the new leases in place
+    before publishing the move.
 
 ### 3.7.1. Recursive completion and rollback
 
@@ -82,9 +86,9 @@
         order used when reserving their Landings. Changing that order can
         admit a placement where an existing driver then fails to reconnect.
         In Moving Trunks, rank independent inputs at candidate sink sites
-        by increasing free direct DST count. Keep the actual Landing
-        lease order unchanged. This ranking avoids spending the check’s
-        state budget on flexible inputs before testing a blocked pin.
+        by increasing free direct DST count. Use that rule again when
+        leasing the other inputs after the fixed route is in place. This
+        gives the least flexible pins first choice of the remaining DSTs.
 
 #### 3.7.7.1. Free DST counts and signal order
 

@@ -109,16 +109,16 @@ static void checkDisconnectedReplacementGuide(bool farther_origin_connected)
     const auto before = work(Engine::preemption_replacement);
     const bool replaced = router.replacePreemptedRoutes(requester,
         {{sink, CB_NODE_SRC, cut.jump}, {contested, CB_NODE_DST, contested_dst}}, requested);
-    require(replaced == farther_origin_connected, "the reverse guide misclassified the farther origin");
+    require(!replaced, "an earlier origin replaced the surviving arrival");
     const auto expanded = work(Engine::preemption_replacement) - before;
-    require(farther_origin_connected || expanded < 160,
+    require(expanded < 160,
             "the same closed replacement component was measured in " + std::to_string(expanded) + " states");
-    expectPath(mesh.route(incumbent), farther_origin_connected ? alternate : original);
+    expectPath(mesh.route(incumbent), original);
     if (replaced)
         mesh.store(requester, requested);
     mesh.audit();
 }
-// Verify that a closed guide covers all origins and that a corridor edge keeps farther origins eligible.
+// Verify that a route from an earlier origin cannot change a disconnected cut.
 // Called by case58() with and without a path from an earlier retained prefix.
 
 void case58()

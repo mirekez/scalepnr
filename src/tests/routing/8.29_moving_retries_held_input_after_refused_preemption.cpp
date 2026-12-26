@@ -47,8 +47,8 @@ void case829()
     Route second_route{mesh.pin(second_origin, output_local, true),
                        mesh.jump(second_origin, sink, output_local, second_owner_dst, 0, true)};
     mesh.ground(second_route, sink, second_owner_dst, third_input, second_joint);
-    Route replacement{second_route.front(),
-                      mesh.jump(second_origin, replacement_turn, output_local, replacement_dst, 0, true),
+    Route replacement{second_route[0], second_route[1],
+                      mesh.jump(sink, replacement_turn, second_owner_dst, replacement_dst, 0),
                       mesh.jump(replacement_turn, sink, replacement_dst, replacement_dst)};
     mesh.ground(replacement, sink, replacement_dst, third_input);
     mesh.finalize();

@@ -34,8 +34,8 @@ set(routing_engine_cases
     3.14_replacement_skips_equivalent_joint_chains
     3.15_replacement_rejects_unreachable_local_arrival
     3.16_replacement_skips_refused_tile_reentry
-    3.17_replacement_uses_surviving_sibling
-    3.18_replacement_checks_short_retained_origins
+    3.17_replacement_preserves_siblings
+    3.18_replacement_keeps_last_arrival
     3.19_replacement_skips_geometrically_unreachable_origins
     3.20_reverse_landing_keeps_sink_window
     3.21_forward_checks_direct_landing_after_reverse_probe
@@ -70,10 +70,10 @@ set(routing_engine_cases
     5.11_held_fanout_limits_replacement_work
     5.12_placed_moving_reconnection_limits_replacement_work
     5.13_fanout_shares_compact_landing_prefix
-    5.14_replacement_shares_earlier_retained_prefix
+    5.14_replacement_shares_detour_from_cut
     5.15_fanout_shares_landing_work_between_branches
     5.16_fanout_bounds_work_at_disconnected_sink
-    5.17_replacement_widens_earlier_retained_prefix
+    5.17_replacement_returns_from_last_arrival
     5.18_replacement_checks_remaining_jump_distance
     5.19_preemption_preserves_shared_trunk_tail
     5.20_preemption_rejoins_single_transit_tail

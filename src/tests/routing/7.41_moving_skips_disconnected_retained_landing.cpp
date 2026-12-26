@@ -395,8 +395,8 @@ void checkWiderOccupiedLanding(bool connected)
     Route original{mesh.pin(owner_driver, output_local, true),
                    mesh.jump(owner_driver, sink, output_local, 71, 0, true)};
     mesh.ground(original, sink, 71, secondary_local, shared_joint);
-    Route bypass{original.front(), mesh.jump(owner_driver, sink, output_local, 72, 1, true)};
-    mesh.ground(bypass, sink, 72, secondary_local);
+    Route bypass{original[0], original[1]};
+    mesh.ground(bypass, sink, 71, secondary_local);
     mesh.finalize();
     mesh.store(owner, original);
     mesh.store(sibling_task, trunk);
@@ -477,8 +477,8 @@ void checkLaterOccupiedLanding(bool protected_first)
     Route original{mesh.pin(owner_driver, output_local, true),
                    mesh.jump(owner_driver, sink, output_local, 71, 0, true)};
     mesh.ground(original, sink, 71, secondary_local, shared_joint);
-    Route bypass{original.front(), mesh.jump(owner_driver, sink, output_local, 72, 1, true)};
-    mesh.ground(bypass, sink, 72, secondary_local);
+    Route bypass{original[0], original[1]};
+    mesh.ground(bypass, sink, 71, secondary_local);
     mesh.finalize();
     mesh.store(owner, original);
     mesh.store(sibling_task, trunk);

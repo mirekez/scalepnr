@@ -14,7 +14,7 @@ void case879()
     constexpr Coord protected_arrival{11, 11}, valid_approach{12, 13};
     constexpr Coord incumbent_driver{17, 17}, incumbent_anchor{16, 16};
     constexpr int protected_output = 99, blocked_arrival = 70;
-    constexpr int occupied_dst = 76, incumbent_dst = 77, incumbent_alternate = 78, shared_joint = 51;
+    constexpr int occupied_dst = 76, incumbent_dst = 77, shared_joint = 51;
     auto request = connection(mesh, original_driver, sink);
     mesh.packable(selected_driver);
 
@@ -50,9 +50,8 @@ void case879()
         mesh.jump(incumbent_driver, incumbent_anchor, output_local, anchor_node, 0, true),
         mesh.jump(incumbent_anchor, sink, anchor_node, incumbent_dst)};
     mesh.ground(occupied_route, sink, incumbent_dst, secondary_local, shared_joint);
-    Route bypass{occupied_route[0], occupied_route[1],
-        mesh.jump(incumbent_anchor, sink, anchor_node, incumbent_alternate, 1)};
-    mesh.ground(bypass, sink, incumbent_alternate, secondary_local);
+    Route bypass{occupied_route[0], occupied_route[1], occupied_route[2]};
+    mesh.ground(bypass, sink, incumbent_dst, secondary_local);
     mesh.finalize();
     mesh.store(protected_route, protected_path);
     mesh.store(incumbent, occupied_route);

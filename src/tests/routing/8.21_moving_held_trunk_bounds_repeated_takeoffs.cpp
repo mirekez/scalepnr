@@ -193,7 +193,7 @@ static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
     Route second_route{mesh.pin(replaceable_owner, output_local, true),
                        mesh.jump(replaceable_owner, sink, output_local, replaceable_owner_dst, 0, true)};
     mesh.ground(second_route, sink, replaceable_owner_dst, third_input, replaceable_joint);
-    Route alternate{second_route.front(), mesh.jump(replaceable_owner, bypass, output_local, bypass_dst, 0, true),
+    Route alternate{second_route[0], second_route[1], mesh.jump(sink, bypass, replaceable_owner_dst, bypass_dst, 0),
                     mesh.jump(bypass, sink, bypass_dst, bypass_dst)};
     mesh.ground(alternate, sink, bypass_dst, third_input);
     std::optional<Transit> takeoff_owner;

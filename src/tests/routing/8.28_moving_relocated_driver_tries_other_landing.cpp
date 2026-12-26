@@ -52,8 +52,8 @@ void case828()
     Route replaceable_route{mesh.pin(replaceable_source, output_local, true),
                             mesh.jump(replaceable_source, sink, output_local, replaceable_owner_dst, 0, true)};
     mesh.ground(replaceable_route, sink, replaceable_owner_dst, third_input, replaceable_joint);
-    Route replacement{replaceable_route.front(),
-                      mesh.jump(replaceable_source, bypass, output_local, bypass_dst, 0, true),
+    Route replacement{replaceable_route[0], replaceable_route[1],
+                      mesh.jump(sink, bypass, replaceable_owner_dst, bypass_dst, 0),
                       mesh.jump(bypass, sink, bypass_dst, bypass_dst)};
     mesh.ground(replacement, sink, bypass_dst, third_input);
     mesh.finalize();

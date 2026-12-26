@@ -190,8 +190,8 @@ void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
     Route replacement;
     if (has_bypass)
     {
-        replacement = {original[0], original[1],
-                       mesh.jump(prefix, bypass_at, anchor_node),
+        replacement = {original[0], original[1], original[2],
+                       mesh.jump(sink, bypass_at, owner_dst),
                        mesh.jump(bypass_at, sink, anchor_node, bypass_dst)};
         mesh.ground(replacement, sink, bypass_dst, secondary_local);
     }
@@ -215,7 +215,7 @@ void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
 // Share a Crossbar between unrelated input pins only after proving the owner's alternate Landing.
 // Called by case33() with and without a path to the owner's existing pin.
 
-static void checkReplacementReusesEarlierPrefixForSharedPin()
+static void checkReplacementPreservesArrivalForSharedPin()
 {
     using namespace fpga;
     Mesh mesh;
@@ -240,8 +240,8 @@ static void checkReplacementReusesEarlierPrefixForSharedPin()
                    mesh.jump(branch, relay, anchor_node, relay_dst),
                    mesh.jump(relay, sink, relay_dst, owner_dst)};
     mesh.ground(original, sink, owner_dst, secondary_local, joint);
-    Route replacement{original[0], original[1],
-                      mesh.jump(branch, bypass, anchor_node, bypass_dst, 1),
+    Route replacement{original[0], original[1], original[2], original[3],
+                      mesh.jump(sink, bypass, owner_dst, bypass_dst, 1),
                       mesh.jump(bypass, sink, bypass_dst, bypass_dst)};
     mesh.ground(replacement, sink, bypass_dst, secondary_local);
     mesh.finalize();
@@ -255,7 +255,7 @@ static void checkReplacementReusesEarlierPrefixForSharedPin()
     std::string reason;
     const bool complete = router.routeWithDriverMoving(request, nullptr, &reason,
         nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
-    require(complete, "could not reuse a replacement from the owner's earlier shared prefix: " + reason);
+    require(complete, "could not reuse a replacement from the owner's retained arrival: " + reason);
     expectPath(mesh.route(request), requested);
     expectPath(mesh.route(first), replacement);
     expectPath(mesh.route(second), replacement);
@@ -272,8 +272,8 @@ static void checkReplacementReusesEarlierPrefixForSharedPin()
     expectPath(mesh.route(request), requested);
     mesh.audit();
 }
-// Reconnect two logical inputs through their one physical pin after a replacement backs up.
-// Called by case33() to exercise an alternate departure before the last retained arrival.
+// Reconnect two logical inputs through their one physical pin after a detour.
+// Called by case33() to exercise an alternate departure at the last retained arrival.
 
 // Check that an occupied Takeoff outside Landing range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.
@@ -315,7 +315,7 @@ void case33()
     checkReplacementTriesShortRouteBeforeDeepening();
     checkReplacementWithBothSinksOnOneCrossbar(true);
     checkReplacementWithBothSinksOnOneCrossbar(false);
-    checkReplacementReusesEarlierPrefixForSharedPin();
+    checkReplacementPreservesArrivalForSharedPin();
     checkExhaustionOutsideLandingWindow();
 }
 

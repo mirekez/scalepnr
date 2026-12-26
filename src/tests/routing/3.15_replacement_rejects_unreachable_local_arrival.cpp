@@ -7,7 +7,7 @@ static void rejectUnreachableReplacement(bool reserve_transit)
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord requester_at{5, 4}, target{8, 4}, owner_at{8, 8}, outside{1, 4};
+    constexpr Coord requester_at{5, 4}, target{8, 4}, owner_at{8, 8}, outside{0, 4};
     constexpr Coord decoy_first{7, 4}, decoy_last{7, 5};
     constexpr int requester_ingress = 41, owner_ingress = 42, remote_ingress = 44;
     constexpr int shared_joint = 43, reserved_joint = 64, transit_joint = 70;

@@ -302,7 +302,7 @@ bool localSearch(
     absl::FunctionRef<SearchStep(const LocalNodePath &)> visit, LocalSearchDepth depth = {});
 
 // Reach one or all endpoints using the caller's projected occupancy and applicable deadends.
-// Called by proveReplacementSuffix() and the mapped-pin localSearch() overload.
+// Called by fastForwardSearch() and the mapped-pin localSearch() overload.
 bool localSearch(
     fpga::Tile &tile, int local, LocalSearchDirection direction, LocalEndpointNode endpoint,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
@@ -324,7 +324,7 @@ struct LocalArcPath
 };
 
 // Follow directed arcs with the parent path available for proofs and path reconstruction.
-// Called by findInputPath(), proveReplacementSuffix() and TerminalSearch::buildDepthBounds().
+// Called by findInputPath(), fastForwardSearch() and TerminalSearch::buildDepthBounds().
 bool localSearch(const fpga::CBType &type, LocalSearchDirection direction, const LocalArcPath &root,
                  absl::FunctionRef<SearchStep(const LocalArcPath &)> enter,
                  absl::FunctionRef<bool(const LocalArcPath &)> exhausted =

@@ -28,8 +28,8 @@ static void checkFreeTakeoffToOccupiedLanding()
     Route original{mesh.pin(landing_driver, output_local, true),
                    mesh.jump(landing_driver, sink, output_local, 75, 0, true)};
     mesh.ground(original, sink, 75, secondary_local, shared_joint);
-    Route bypass{original.front(), mesh.jump(landing_driver, sink, output_local, 76, 1, true)};
-    mesh.ground(bypass, sink, 76, secondary_local);
+    Route bypass{original[0], original[1]};
+    mesh.ground(bypass, sink, 75, secondary_local);
     mesh.store(landing_owner, original);
 
     auto &blocked_sender = mesh.cell(blocked_driver, "blocked_owner", {{"O", true}});
@@ -50,8 +50,8 @@ static void checkFreeTakeoffToOccupiedLanding()
     Route extra{mesh.pin(extra_driver, output_local, true),
                 mesh.jump(extra_driver, sink, output_local, 78, 0, true)};
     mesh.ground(extra, sink, 78, extra_local, extra_joint);
-    Route extra_bypass{extra.front(), mesh.jump(extra_driver, sink, output_local, 79, 1, true)};
-    mesh.ground(extra_bypass, sink, 79, extra_local);
+    Route extra_bypass{extra[0], extra[1]};
+    mesh.ground(extra_bypass, sink, 78, extra_local);
     mesh.store(extra_owner, extra);
 
     mesh.jump(occupied_approach, sink, anchor_node, occupied_dst);
@@ -111,7 +111,7 @@ static void checkOccupiedLandingPlacements(bool held_input)
     constexpr std::array corridor{Coord{7, 2}, Coord{7, 3}, Coord{7, 4}, Coord{7, 5},
         Coord{7, 6}, Coord{7, 7}, Coord{7, 8}, Coord{6, 8}, Coord{6, 9}};
     constexpr int decoy_arrival = 27, short_arrival = 68, shared_joint = 63;
-    constexpr int incumbent_arrival = 69, incumbent_bypass = 71;
+    constexpr int incumbent_arrival = 69;
     constexpr int lanes = 8, first_lane_dst = 80;
     auto task = connection(mesh, original_driver, sink);
     task.to->outline.fixed = true;
@@ -144,9 +144,8 @@ static void checkOccupiedLandingPlacements(bool held_input)
     Route original{mesh.pin(incumbent_driver, output_local, true),
                    mesh.jump(incumbent_driver, sink, output_local, incumbent_arrival, 0, true)};
     mesh.ground(original, sink, incumbent_arrival, secondary_local, shared_joint);
-    Route bypass{original.front(),
-                 mesh.jump(incumbent_driver, sink, output_local, incumbent_bypass, 1, true)};
-    mesh.ground(bypass, sink, incumbent_bypass, secondary_local);
+    Route bypass{original[0], original[1]};
+    mesh.ground(bypass, sink, incumbent_arrival, secondary_local);
     mesh.store(incumbent, original);
     mesh.finalize();
 
@@ -223,8 +222,8 @@ static void checkHeldFanoutOccupiedLandingDepth()
     Route original{mesh.pin(owner_driver, output_local, true),
         mesh.jump(owner_driver, target, output_local, 75, 0, true)};
     mesh.ground(original, target, 75, secondary_local, joint);
-    Route bypass{original.front(), mesh.jump(owner_driver, target, output_local, 76, 1, true)};
-    mesh.ground(bypass, target, 76, secondary_local);
+    Route bypass{original[0], original[1]};
+    mesh.ground(bypass, target, 75, secondary_local);
     mesh.finalize();
     mesh.store(owner, original);
 
@@ -258,7 +257,7 @@ static void checkLaterOccupiedLandingFromPlacedDriver()
     Mesh mesh;
     constexpr Coord driver{1, 1}, sink{8, 1}, victim_driver{9, 1};
     constexpr int first_dst = 27, usable_dst = 68, joint = 63;
-    constexpr int victim_dst = 69, bypass_dst = 71;
+    constexpr int victim_dst = 69;
     constexpr int lanes = 8, lane_dst = 80;
     const std::array decoys{Coord{7, 5}, Coord{8, 5}, Coord{8, 4},
                             Coord{7, 4}, Coord{7, 3}, Coord{8, 3}, Coord{8, 2}};
@@ -290,8 +289,8 @@ static void checkLaterOccupiedLandingFromPlacedDriver()
     Route original{mesh.pin(victim_driver, output_local, true),
                    mesh.jump(victim_driver, sink, output_local, victim_dst, 0, true)};
     mesh.ground(original, sink, victim_dst, secondary_local, joint);
-    Route bypass{original.front(), mesh.jump(victim_driver, sink, output_local, bypass_dst, 1, true)};
-    mesh.ground(bypass, sink, bypass_dst, secondary_local);
+    Route bypass{original[0], original[1]};
+    mesh.ground(bypass, sink, victim_dst, secondary_local);
     mesh.store(owner, original);
     mesh.finalize();
 

@@ -31,8 +31,8 @@ void case870()
                    mesh.jump(owner_anchor, sink, owner_anchor_dst, owner_cut_dst),
                    mesh.jump(sink, owner_sink, owner_cut_dst, owner_sink_dst, 0, false, occupied_joint)};
     mesh.ground(original, owner_sink, owner_sink_dst);
-    Route bypass{original[0], original[1],
-                 mesh.jump(owner_anchor, {13, 6}, owner_anchor_dst, owner_cut_dst),
+    Route bypass{original[0], original[1], original[2],
+                 mesh.jump(sink, {13, 6}, owner_cut_dst, owner_cut_dst),
                  mesh.jump({13, 6}, owner_sink, owner_cut_dst, owner_sink_dst, 1)};
     mesh.ground(bypass, owner_sink, owner_sink_dst);
 

@@ -603,7 +603,7 @@ bool fastBackwardSearch(const BackwardIncoming &incoming, Coord angle,
 // Called by backward trace, blocked Takeoff, reverse Landing and angle_priority.
 
 // Visit angle-ranked departures and only build internal chains for eligible bridged exits.
-// Called by fastSearch() and proveReplacementSuffix().
+// Called by fastSearch() and fastForwardSearch().
 bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                 const NodeMask &blocked_sources,
@@ -619,7 +619,7 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
         }, visit, stopped, transit, allow_bridged_exit, depth);
 }
 // Offer each forward SRC once in angle order after filtering blocked exits.
-// Called by proveReplacementSuffix(), fastSearch() below and the transit regressions.
+// Called by fastForwardSearch(), fastSearch() below and the transit regressions.
 
 // Visit angle-ranked departures through free internal nodes.
 // Called by TraceRouteForward::fastSearch() and angle_priority.cpp.

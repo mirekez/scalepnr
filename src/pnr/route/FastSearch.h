@@ -113,7 +113,7 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 LocalSearchDepth depth = {});
 
 // Check physical continuations before constructing a bridged exit's internal path.
-// Called by proveReplacementSuffix().
+// Called by fastForwardSearch().
 bool fastSearch(const fpga::CBType &type, fpga::Coord angle, fpga::CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,

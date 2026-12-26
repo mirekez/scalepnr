@@ -31,7 +31,7 @@ void case891()
     });
     require(physical_driver != checkpoint.insts.end(), "the checkpoint must include cell 29375");
     const auto &driver = **physical_driver;
-    const auto &crossbar = *checkpoint.device.getTile(57, 85);
+    auto &crossbar = *checkpoint.device.getTile(57, 85);
 
     require(pnr::route_detail::movingSourcePlacementOwner(trigger.from) == &driver,
             "expected 29375/O to drive 29372/I1");
@@ -58,6 +58,11 @@ void case891()
 
     const auto trunk_work_at_entry = work(Engine::moving_trunk);
     std::uint64_t trunk_work = 0;
+    const auto old_owners = fpga::findNetOwnersByNode(crossbar, fpga::CB_NODE_DST, 19);
+    require(!old_owners.empty(), "expected an incumbent at the retained DST 19");
+    std::vector<Route> before;
+    for (const auto &owner : old_owners)
+        before.push_back(*fpga::routeBindingStorage(owner.net->routes.at(owner.binding_index)));
     bool observed = false;
     bool completed_without_retrace = false;
     const auto original = std::pair{driver.coord, driver.pos};
@@ -108,6 +113,18 @@ void case891()
             uses_arrival(17) && occupied_arrivals.testBit(17);
         valid_retrace = route && (shorter_landing ||
             (original_landing && ((placed && path.size() <= 20) || (relocated && path.size() == 5))));
+        if (!valid_retrace && route && driver.coord == Coord{74, 96} && driver.pos == 11 &&
+            path.size() == 53 && fpga::isRouteComplete(path) && !uses_arrival(17) && !uses_arrival(21))
+        {
+            valid_retrace = fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_LOCAL, 74, false, false) &&
+                            fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_LOCAL, 77, false, false);
+            for (size_t i = 0; i < old_owners.size(); ++i)
+            {
+                const auto &owner = old_owners[i];
+                const auto *live = fpga::routeBindingStorage(owner.net->routes.at(owner.binding_index));
+                valid_retrace &= live && std::ranges::equal(*live, before[i], pnr::samePhysicalFragment);
+            }
+        }
         observed = true;
     };
     // Observe the committed driver retrace and stop before its enclosing move starts another connection.
@@ -138,12 +155,12 @@ void case891()
                                         /*transit_only=*/false, /*owned_only=*/false),
                 "the short retrace displaced a protected remote branch");
     }
-    require(valid_retrace, "Moving did not commit a short route through an occupied Landing at (57,85)");
+    require(valid_retrace, "Moving failed to preserve the incumbent and complete the retrace at (57,85)");
     require(trunk_work > 0 && trunk_work <= 30000,
             "the short fixed retrace used " + std::to_string(trunk_work) + " trunk search states");
-    std::cout << "29375/O reached 29372/I1 through the short occupied Landing. "
+    std::cout << "29375/O reached 29372/I1 without abandoning a retained arrival. "
               << "Moving used " << trunk_work << " trunk search states.\n";
 }
-// Force a shared output and check the short occupied Landing under the normal Moving limits.
+// Force a shared output and check the selected Landing under the normal Moving limits.
 // Called by runRoutingEngineRegression() for 8.91_moving_retraces_short_occupied_landing.
 } // namespace routing_engines

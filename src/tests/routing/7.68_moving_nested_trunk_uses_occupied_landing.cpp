@@ -90,8 +90,8 @@ static void checkRetainedLanding(bool seven_tiles)
         mesh.jump(owner_source, owner_anchor, output_local, owner_first, 1, true),
         mesh.jump(owner_anchor, sink, owner_first, owner_terminal, 1)};
     ground_through_pair(original, owner_terminal, secondary_local);
-    Route replacement{original[0], original[1],
-        mesh.jump(owner_anchor, bypass, owner_first, replacement_terminal, 2),
+    Route replacement{original[0], original[1], original[2],
+        mesh.jump(sink, bypass, owner_terminal, replacement_terminal, 2),
         mesh.jump(bypass, sink, replacement_terminal, replacement_terminal, 2)};
     mesh.ground(replacement, sink, replacement_terminal, secondary_local);
     mesh.finalize();
@@ -151,6 +151,7 @@ static void checkMappedTakeoffWithoutRetainedBranch()
                    mesh.jump(sink, fork, owner_arrival, owner_input, 7, false, joint)};
     Route bypass{previous[0], previous[1],
                  mesh.jump(sink, fork, owner_arrival, owner_input, 8)};
+    fillTilePinEndpoint(previous.front(), owner, "O", TILE_PIN_OUTPUT);
     Route shared = previous;
     for (auto &wire : shared)
     {

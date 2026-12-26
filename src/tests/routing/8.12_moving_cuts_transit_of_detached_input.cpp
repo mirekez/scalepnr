@@ -66,7 +66,9 @@ void checkDetachedInput(bool use_adapter)
                     mesh.jump(selected, relay, old_arrival, anchor_node),
                     mesh.jump(relay, old, anchor_node, old_landing, 3)};
     mesh.ground(old_input, old, old_landing);
-    const auto new_input = mesh.line({upstream, input_relay, selected}, output_local, input_local, 3);
+    Route new_input{old_input[0], old_input[1], mesh.jump(selected, input_relay, old_arrival, anchor_node, 3),
+                    mesh.jump(input_relay, selected, anchor_node, anchor_node, 3)};
+    mesh.ground(new_input, selected, anchor_node);
     const auto victim = occupyJump(mesh, expected[3], true);
     mesh.finalize();
     mesh.tile(selected).packing_input_limit = 2;

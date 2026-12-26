@@ -87,48 +87,51 @@ void case898()
     const auto released = previewNetRouteCuts(victims, cuts, false);
     constexpr auto engine = static_cast<size_t>(pnr::RouteSearchEngine::preemption_replacement);
     const auto before = pnr::routeSearchCounts()[engine];
-    const RouteReplacementBudget budget(moving_trace_budget);
-    const bool accepted = pnr::commitPreparedRouteWithPreemption(requester, released,
-        [&] { return router.replacePreemptedRoutes(task, cuts, requester); });
-    const auto states = pnr::routeSearchCounts()[engine] - before;
-    std::cout << "captured accepted=" << accepted << " replacement_states=" << states << '\n';
-    require(!router.routeStageSearchCancelled() && states <= moving_trace_budget,
-            "attempt exceeded its normal Moving limits");
-    if (!accepted)
+    const std::vector<RouteCutNode> takeoff(cuts.begin(), cuts.begin() + 2);
+    const auto check_owners = [&]
     {
         for (size_t i = 0; i < victims.size(); ++i)
         {
             auto &binding = victims[i].net->routes[victims[i].binding_index];
             const auto *live = routeBindingStorage(binding);
-            require(live && std::ranges::equal(*live, original[i], pnr::samePhysicalFragment),
-                    "the rejected proof changed an existing route");
+            require(live && isRouteComplete(*live) && std::ranges::equal(*live, original[i], pnr::samePhysicalFragment),
+                    "the uncommitted proof changed an existing route");
         }
-        require(router.route_stats.preempt_success == 0, "failed proof committed a replacement");
-    }
-    require(accepted, "attempt 14 must replace all seven displaced routes within the Moving budget");
-    prependSourceEndpoint(requester, *task.from, task.from_port);
-    task.to->wires.push_back(std::move(requester));
-    const auto index = attachNetRoute(*task.net, *task.to, task.to->wires.size() - 1,
-                                    task.from, task.to, task.from_port, task.to_port, task.net_name);
-    registerNetRouteTiles(*task.net, task.to->wires.back(), index);
-    require(router.routeTaskIsComplete(task) && router.route_stats.preempt_success == 7,
-            "the proposed input and all seven replacements must commit together");
-    for (size_t i = 0; i < victims.size(); ++i)
+        for (const auto &cut : cuts)
+        {
+            auto &tile = *checkpoint.device.getTile(cut.tile.x, cut.tile.y);
+            const auto owners = findNetOwnersByNode(tile, cut.type, cut.node);
+            require(!owners.empty() && std::ranges::none_of(owners, [&](const auto &owner)
+                    { return owner.net == task.net; }), "a contested lease transferred before publication");
+        }
+    };
+    // Check every displaced route and all four leases after each transaction.
+    // Called by case898() after preview and after rejecting the complete requester.
+    // Each binding stores its own physical route and all cut nodes have separate owner lists.
+    require(findNetRouteCutVictims(takeoff).size() == 6, "expected six Takeoff branches");
     {
-        auto &binding = victims[i].net->routes[victims[i].binding_index];
-        const auto *live = routeBindingStorage(binding);
-        require(live && isRouteComplete(*live) && pnr::samePhysicalFragment(traceToDriver(*live).front(), original[i].front()) &&
-                    pnr::samePhysicalFragment(live->back(), original[i].back()),
-                "a displaced branch lost an original endpoint");
+        const RouteReplacementBudget budget(moving_trace_budget);
+        require(pnr::canTryPreemptingTakeoff(router, takeoff, std::span(requester).first(9), false),
+                "the six shared Takeoff routes cannot reconnect from the preceding fragment");
+        require(!RouteReplacementBudget::exhausted(), "the preview exhausted the Moving allowance");
     }
-    for (const auto &cut : cuts)
-    {
-        auto &tile = *checkpoint.device.getTile(cut.tile.x, cut.tile.y);
-        const auto owners = findNetOwnersByNode(tile, cut.type, cut.node);
-        require(owners.size() == 1 && owners.front().net == task.net && owners.front().binding_index == index,
-                "the requester must exclusively own each contested node");
-    }
+    check_owners();
+    const auto preview = pnr::routeSearchCounts()[engine] - before;
+    const auto &landing = original.back();
+    require(landing.size() == 13 && landing[6].to == Coord{58,88} && landing[6].dst == 32 &&
+            landing[7].jump == 240, "the last Landing owner must keep its incoming DST 32");
+    const RouteReplacementBudget budget(moving_trace_budget);
+    const bool accepted = pnr::commitPreparedRouteWithPreemption(requester, released,
+        [&] { return router.replacePreemptedRoutes(task, cuts, requester); });
+    const auto states = pnr::routeSearchCounts()[engine] - before - preview;
+    std::cout << "Takeoff preview states=" << preview << " complete proof states=" << states << '\n';
+    require(!accepted && !router.routeStageSearchCancelled() && !RouteReplacementBudget::exhausted() &&
+            states == preview + 6 && states < moving_trace_budget && preview > 0 && preview <= moving_trace_budget,
+            "the seventh route must refuse the cut from its retained arrival within the search limits");
+    require(router.route_stats.preempt_success == 0 && !router.routeTaskIsComplete(task),
+            "the failed proof published a partial transaction");
+    check_owners();
 }
-// Require one production preemption to preserve all seven connections and transfer the four cuts.
+// Prove the shared Takeoff and refuse the complete request when the seventh route would lose its previous JUMP.
 // Called by runRoutingEngineRegression() for 8.98_moving_replays_shared_fanout_preemption.
 } // namespace routing_engines

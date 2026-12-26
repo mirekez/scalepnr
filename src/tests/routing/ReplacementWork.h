@@ -4,10 +4,10 @@
 
 namespace routing_engines
 {
-inline void addReplacementWork(Mesh &mesh, fpga::Coord origin, int arrival, fpga::Coord sink)
+inline void addReplacementWork(Mesh &mesh, fpga::Coord origin, int arrival, fpga::Coord sink, int lanes = 8)
 {
     using namespace fpga;
-    constexpr int lanes = 8, lane_dst = 80, bypass_dst = 75;
+    constexpr int lane_dst = 80, bypass_dst = 75;
     constexpr Coord outside{4, 5}, return_tile{5, 6};
     for (int lane = 0; lane < lanes; ++lane)
     {

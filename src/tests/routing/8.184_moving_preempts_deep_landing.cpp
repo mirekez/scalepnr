@@ -27,7 +27,7 @@ static void preemptDeepJoint()
     Route previous{mesh.pin(incumbent, output_local, true),
                    mesh.jump(incumbent, sink, output_local, owner_dst, 0, true)};
     mesh.ground(previous, sink, owner_dst, secondary_local, contested);
-    Route replacement{previous.front(), mesh.jump(incumbent, bypass, output_local, bypass_dst, 0, true),
+    Route replacement{previous[0], previous[1], mesh.jump(sink, bypass, owner_dst, bypass_dst, 0),
                       mesh.jump(bypass, sink, bypass_dst, bypass_dst)};
     mesh.ground(replacement, sink, bypass_dst, secondary_local);
     mesh.finalize();

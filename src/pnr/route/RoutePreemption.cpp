@@ -1,5 +1,5 @@
 #include "RouteFork.h"
-#include "JumpDistance.h"
+#include "FastSearchReplacement.h"
 #include "MovedSourceTrunks.h"
 #include "MovingRollback.h"
 #include "ElapsedClock.h"
@@ -4536,10 +4536,6 @@ using route_detail::ROUTE_POS_TRANSIT;
 
 using TakeoffVictim = fpga::NetRouteRef;
 
-using RouteNodeMasks = std::array<NodeMask, CB_NODE_DST + 1>;
-using RouteMasksByTile = std::map<Coord, RouteNodeMasks, decltype([](Coord a, Coord b)
-    { return std::tie(a.x, a.y) < std::tie(b.x, b.y); })>;
-
 static void addRouteNodes(RouteMasksByTile &masks, std::span<const Wire> route)
 {
     const auto add = [&](Coord at, int kind, int node)
@@ -4570,573 +4566,6 @@ static void addRouteNodes(RouteMasksByTile &masks, std::span<const Wire> route)
 // Called by replacePreemptionVictims() and movePreemptedEndpoints() for the requester and displaced routes.
 // Each compact fragment can claim several different node types on two Tiles.
 
-struct ReplacementEndpoint
-{
-    Coord tile;
-    CBNodeNameType type;
-    int node;
-
-    bool operator==(const ReplacementEndpoint &) const = default;
-};
-
-static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
-{
-    Wire edge;
-    edge.type = Wire::WIRE_ROUTE_EDGE;
-    edge.from = from.tile;
-    edge.to = to.tile;
-    edge.from_node_type = from.type;
-    edge.from_node = from.node;
-    edge.to_node_type = to.type;
-    edge.to_node = to.node;
-    return edge;
-}
-// Represent the proved numeric arc in the ordinary route format.
-// Called by proveReplacementSuffix() for Crossbar arcs and resolved JUMPs.
-
-struct ReplacementDepth
-{
-    size_t next_depth = 0;
-    bool exhausted = false;
-};
-
-struct ReplacementProofWork
-{
-    size_t transit_checks = 0;
-    size_t jump_targets = 0;
-    size_t landing_arcs = 0;
-    size_t skipped_bridged_exits = 0;
-    size_t reverse_nodes = 0;
-    bool disconnected_target = false;
-};
-
-using ReplacementTileVisits = absl::flat_hash_map<const Tile *, unsigned>;
-
-static bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previous,
-                                       ReplacementTileVisits &visits)
-{
-    const auto append = [&](Coord coord)
-    {
-        const auto *tile = Device::current().getTile(coord.x, coord.y);
-        if (!tile || tile == previous)
-            return true;
-        previous = tile;
-        return ++visits[tile] <= RouteTileVisit::limit;
-    };
-    // Count a new entrance beyond the current Crossbar.
-    // Called for both ends of each retained fragment.
-    return std::ranges::all_of(route, [&](const Wire &fragment)
-    {
-        return append(fragment.from) && append(fragment.to);
-    });
-}
-// Count consecutive physical entrances in a retained prefix or tail once.
-// Called by proveReplacementSuffix() for the prefix and proveTransitReturn() for the tail.
-// Counting a new entrance requires the preceding fragment's last Crossbar.
-
-constexpr size_t quick_replacement_depth = 2;
-constexpr size_t short_replacement_depth = 12;
-
-static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoint last,
-    const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
-    const RouteMasksByTile &reserved, const RouteOvershoot &overshoot, std::vector<Wire> &path,
-    size_t &work_left, absl::FunctionRef<bool()> cancelled,
-    size_t max_depth = std::numeric_limits<size_t>::max(),
-    ReplacementDepth *retained_depth = nullptr, ReplacementProofWork *diagnostic_work = nullptr,
-    ReplacementTileVisits retained_visits = {}, size_t state_limit = 32768)
-{
-    ReplacementDepth initial_depth;
-    auto &depth_progress = retained_depth ? *retained_depth : initial_depth;
-    if (depth_progress.exhausted)
-        return false;
-    auto &device = fpga::Device::current();
-    const auto *first_tile = device.getTile(first.tile.x, first.tile.y);
-    const bool use_jump_span = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
-        first_tile && device.routeTile(*first_tile) == first_tile;
-    // Without verified routing-Tile spans, allow any displacement in one JUMP.
-    constexpr int unlimited = std::numeric_limits<int>::max();
-    const JumpDistance distances{last.tile, use_jump_span ? device.maximum_jump_span
-                                                         : Coord{unlimited, unlimited}};
-    const size_t minimum_hops = distances.minDistance(first.tile);
-    if (minimum_hops == std::numeric_limits<size_t>::max() || minimum_hops > max_depth)
-        return false;
-
-    const auto finish = device.getTile(last.tile.x, last.tile.y);
-    if (!finish || !finish->cb_type)
-        return false;
-    const auto terminal_reservations = last.type == CB_NODE_LOCAL
-        ? fpga::packedInputJointReservations(*finish, binding.to, binding.to_port) : NodeMask{};
-    struct ActiveTile
-    {
-        RouteNodeMasks nodes;
-        unsigned visits = 0;
-    };
-    // Record failed continuations only for this origin, lease projection and overshoot.
-    absl::flat_hash_map<std::pair<const Tile *, int>, size_t> failed_depth;
-    size_t path_dependencies = 0;
-    const bool has_tail_visits = !retained_visits.empty();
-    const Tile *last_retained_tile = nullptr;
-    if (!countReplacementTileVisits(path, last_retained_tile, retained_visits))
-        return false;
-    // The first recursive frame counts the prefix's last entrance when the route continues there.
-    if (last_retained_tile && last_retained_tile->coord == first.tile)
-        --retained_visits[last_retained_tile];
-
-    std::map<const Tile *, ActiveTile> active;
-    const auto occupied = [&](Tile &tile, CBNodeNameType type)
-    {
-        NodeMask mask = fpga::congestionNodeMask(tile.cb, type);
-        if (type == CB_NODE_LOCAL)
-            mask |= tile.pin_state.leased_nodes;
-        if (const auto entry = released.find(tile.coord); entry != released.end())
-            mask &= ~entry->second[type];
-        if (const auto entry = reserved.find(tile.coord); entry != reserved.end())
-            mask |= entry->second[type];
-        return mask;
-    };
-    // Read the occupancy that would remain after admitting the complete requester and its replacements.
-    // Called for each departure, arrival, and terminal node during proveReplacementSuffix().
-
-    const auto node_occupied = [&](const Tile &tile, CBNodeNameType type, int node)
-    {
-        if (const auto claimed = reserved.find(tile.coord);
-            claimed != reserved.end() && claimed->second[type].testBit(node))
-            return true;
-        if (const auto freed = released.find(tile.coord);
-            freed != released.end() && freed->second[type].testBit(node))
-            return false;
-        if (type == CB_NODE_DST)
-            return tile.cb.dst_busy.nodes.testBit(node);
-        return fpga::congestionNodeMask(tile.cb, type).testBit(node) ||
-               (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node));
-    };
-    // Check a single typed node under the requester and victim leases.
-    // Called by find_arrivals(), reaches_origin() and can_follow_jump().
-
-    const size_t max_states = std::min<size_t>(32768, state_limit);
-    size_t states = 0;
-    bool interrupted = false;
-    const auto stopped = [&]
-    {
-        if (!interrupted)
-            interrupted = states >= max_states || !work_left || cancelled();
-        return interrupted;
-    };
-    // Check the state and time limits on every recursive Tile entry and at each depth boundary.
-    // Called by the replacement trace, transit checks and iterativeFastSearch().
-    unsigned transit_checks = 0;
-    const auto stop_transit = [&]
-    {
-        if (diagnostic_work)
-            ++diagnostic_work->transit_checks;
-        return interrupted || states >= max_states || !work_left ||
-               ((++transit_checks & 63u) == 0 && stopped());
-    };
-    // Poll deadlines inside long Crossbar walks without rereading the clock on every arc.
-    // Called by fastSearch() and the direct and bridged JUMP scans in proveReplacementSuffix().
-
-    // This projection is fixed for one suffix. Active path leases can remove
-    // options from it, so the recursive trace still checks the chosen route.
-    NodeMask final_arrivals;
-    absl::flat_hash_set<const Tile *> final_departures;
-    size_t landing_depth = 0;
-    bool arrivals_known = false;
-    const auto find_arrivals = [&]
-    {
-        if (arrivals_known)
-            return;
-        arrivals_known = true;
-        if (last.type == CB_NODE_DST)
-        {
-            final_arrivals.setBit(last.node);
-            return;
-        }
-        const auto &reverse = finish->cb_type->backward_masks;
-        if (reverse && finish->cb_type->derived_masks_valid &&
-            reverse->local_joints.get(last.node).nodes == NodeMask{} &&
-            reverse->local_locals.get(last.node).nodes == NodeMask{})
-        {
-            final_arrivals = reverse->local_dsts.get(last.node).nodes & ~occupied(*finish, CB_NODE_DST);
-            return;
-        }
-        const auto locals = occupied(*finish, CB_NODE_LOCAL);
-        const auto joints = occupied(*finish, CB_NODE_JOINT) | terminal_reservations;
-        const auto available = [&](const LocalSearchNode &node)
-        {
-            if (node.type == CB_NODE_DST)
-                return !node_occupied(*finish, CB_NODE_DST, node.node);
-            return (node.type == CB_NODE_LOCAL && !locals.testBit(node.node)) ||
-                   (node.type == CB_NODE_JOINT && !joints.testBit(node.node));
-        };
-        // Test the projected leases before searching for a replacement Landing.
-        // Called by localSearch() for each predecessor of the destination pin.
-        localSearch(*finish, last.node, LocalSearchDirection::input, {CB_NODE_DST, -1},
-            available, [&](const LocalNodePath &path)
-            {
-                if (final_arrivals == NodeMask{})
-                    landing_depth = path.size - 2;
-                final_arrivals.setBit(path.node.node);
-                return SearchStep::stop;
-            }, {});
-    };
-    // The first free DST in depth order gives a lower bound for every off-Tile prefix.
-    // Called by proveReplacementSuffix(), can_follow_jump() and can_finish().
-    if (first.tile != last.tile && last.type == CB_NODE_LOCAL)
-    {
-        find_arrivals();
-        if (final_arrivals == NodeMask{})
-            return false;
-        if (minimum_hops + landing_depth > max_depth)
-            return false;
-    }
-
-    const bool inverse_available = use_jump_span && device.routingTileNeighbors(*finish).has_value();
-    bool departures_known = false;
-    const auto find_departures = [&]
-    {
-        if (departures_known)
-            return;
-        departures_known = true;
-        find_arrivals();
-        final_arrivals.for_each_set_bit([&](int dst)
-        {
-            for (const auto &jump : finish->cb_type->src_by_dst.get(dst))
-            {
-                const auto at = finish->coord + jump.delta;
-                auto *source = device.getTile(at.x, at.y);
-                if (source && !occupied(*source, CB_NODE_SRC).testBit(jump.node))
-                    final_departures.insert(source);
-            }
-            return false;
-        });
-    };
-    // Collect the possible final SRC Tiles once under the proposed leases.
-    // Called by proveReplacementSuffix() before a deep trace and by can_finish() near the target.
-    // Each arrival can have several predecessors on different Tiles with independent leases.
-    if (inverse_available && first.tile != last.tile && max_depth > quick_replacement_depth)
-    {
-        find_departures();
-        if (final_departures.empty())
-            return false;
-    }
-
-    if (inverse_available && first.tile != last.tile &&
-        (last.type == CB_NODE_LOCAL || last.type == CB_NODE_DST) &&
-        max_depth >= short_replacement_depth)
-    {
-        constexpr size_t reverse_probe_limit = 64;
-        absl::flat_hash_set<std::tuple<const Tile *, CBNodeNameType, int>> visited;
-        const auto reaches_origin = [&](const auto &visit, const Tile &tile,
-                                        CBNodeNameType type, int node) -> bool
-        {
-            const ReplacementEndpoint point{tile.coord, type, node};
-            if (point == first)
-                return true;
-            if (node < 0 || node >= CB_MAX_NODES ||
-                (point != last && node_occupied(tile, type, node)))
-                return false;
-            if (visited.size() == reverse_probe_limit)
-                return !visited.contains({&tile, type, node});
-            if (!visited.emplace(&tile, type, node).second)
-                return false;
-            if (stop_transit() || !routeSearchHasStackRoom())
-                return true;
-
-            if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
-                    [&](CBNodeNameType previous_type, int previous)
-                    {
-                        return visit(visit, tile, previous_type, previous);
-                    }))
-                return true;
-            if (type == CB_NODE_DST)
-                for (const auto &jump : tile.cb_type->src_by_dst.get(node))
-                {
-                    const Coord at = tile.coord + jump.delta;
-                    const auto *source = device.getTile(at.x, at.y);
-                    if (source && source->cb_type && visit(visit, *source, CB_NODE_SRC, jump.node))
-                        return true;
-                }
-            return false;
-        };
-        // Check the projected endpoint component without restricting it to the forward corridor.
-        // Called before deep replacement at an input LOCAL or a retained DST and for its predecessors.
-        // Each incoming JUMP can reach a different Tile and has a separate SRC lease.
-        const bool may_reach = reaches_origin(reaches_origin, *finish, last.type, last.node);
-        if (diagnostic_work)
-        {
-            diagnostic_work->reverse_nodes = visited.size();
-            diagnostic_work->disconnected_target = !may_reach;
-        }
-        if (!may_reach)
-        {
-            depth_progress.exhausted = true;
-            return false;
-        }
-    }
-
-    const auto can_finish = [&](const Tile &from, const fpga::RoutingTileNeighbors &neighbors, size_t remaining)
-    {
-        find_departures();
-        if (final_departures.contains(&from))
-            return true;
-        return remaining == 2 && std::ranges::any_of(neighbors.jumps, [&](const Tile *via)
-        {
-            return final_departures.contains(via);
-        });
-    };
-    // Check whether one or two JUMPs can reach a usable arrival under the projected leases.
-    // Called by can_follow_jump() only with complete reverse topology.
-    // Each arrival has distinct incoming offsets and each departure has its own SRC lease.
-
-    const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
-                           bool &cutoff) -> bool
-    {
-        if (stopped())
-            return false;
-        const size_t min_remaining_jumps = distances.minDistance(at.tile);
-        if (min_remaining_jumps > depth || (at.tile != last.tile && landing_depth > depth - min_remaining_jumps))
-        {
-            cutoff |= min_remaining_jumps != std::numeric_limits<size_t>::max();
-            return false;
-        }
-        ++states;
-        --work_left;
-        countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
-        if (at == last && !has_tail_visits)
-        {
-            ++path_dependencies;
-            return combinatorialRouteVisitsValid(path);
-        }
-        auto *tile = device.getTile(at.tile.x, at.tile.y);
-        if (!tile || !tile->cb_type || at.node < 0)
-            return false;
-        auto &visit = active[tile];
-        if (visit.visits != 0 || at == last)
-            ++path_dependencies;
-        const auto retained = retained_visits.find(tile);
-        const unsigned prior_visits = retained != retained_visits.end() ? retained->second : 0;
-        const bool can_enter = prior_visits + visit.visits < RouteTileVisit::limit;
-        if (at == last)
-            return (can_enter || (!path.empty() && path.back().from == at.tile)) &&
-                   combinatorialRouteVisitsValid(path);
-        if (!can_enter || visit.nodes[at.type].testBit(at.node))
-            return false;
-        ++visit.visits;
-        visit.nodes[at.type].setBit(at.node);
-        const auto release_visit = on_return([&]
-        {
-            visit.nodes[at.type].clearBit(at.node);
-            --visit.visits;
-        });
-
-        auto joints = occupied(*tile, CB_NODE_JOINT) | visit.nodes[CB_NODE_JOINT];
-        auto locals = occupied(*tile, CB_NODE_LOCAL) | visit.nodes[CB_NODE_LOCAL];
-        if (tile == finish && last.type == CB_NODE_LOCAL)
-        {
-            const auto blocked_joints = joints | terminal_reservations;
-            const auto available = [&](const LocalSearchNode &node)
-            {
-                if (diagnostic_work)
-                    ++diagnostic_work->landing_arcs;
-                if (stopped())
-                    return false;
-                if (node.type == at.type && node.node == at.node)
-                    return true;
-                return (node.type == CB_NODE_LOCAL && !locals.testBit(node.node)) ||
-                       (node.type == CB_NODE_JOINT && !blocked_joints.testBit(node.node));
-            };
-            // Use the projected leases, allowing the arrival already held by this frame.
-            // Called by localSearch() in the replacement trace at the sink.
-            const auto landing = [&](const LocalNodePath &arc)
-            {
-                for (auto *part = &arc; part->parent; part = part->parent)
-                    path.push_back(replacementEdge({tile->coord, part->node.type, part->node.node},
-                        {tile->coord, part->parent->node.type, part->parent->node.node}));
-                return SearchStep::done;
-            };
-            // Emit the Landing edges in signal order at the exact arrival.
-            // Called by localSearch() in the replacement trace at the sink.
-            // Each parent contributes a separate edge to the replacement route.
-            const auto size = path.size();
-            if (localSearch(*tile, last.node, LocalSearchDirection::input, {at.type, at.node},
-                            available, landing, {depth, &cutoff}))
-            {
-                if (combinatorialRouteVisitsValid(path))
-                    return true;
-                ++path_dependencies;
-            }
-            path.resize(size);
-        }
-        if (stopped())
-            return false;
-        if (depth == 0)
-        {
-            cutoff = true;
-            return false;
-        }
-        auto sources = occupied(*tile, CB_NODE_SRC) | visit.nodes[CB_NODE_SRC];
-        joints |= fpga::packedInputJointReservations(*tile);
-        for (const auto &reservation : tile->input_local_reservations)
-            locals.setBit(reservation.first);
-        const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived, size_t available_depth)
-        {
-            if ((arrived != last && node_occupied(destination, CB_NODE_DST, arrived.node)) ||
-                overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
-                return false;
-            const size_t min_remaining_jumps = distances.minDistance(arrived.tile);
-            if (min_remaining_jumps >= available_depth || landing_depth >= available_depth - min_remaining_jumps)
-            {
-                cutoff |= min_remaining_jumps != std::numeric_limits<size_t>::max();
-                return false;
-            }
-            const auto jump_depth = available_depth - landing_depth;
-            if (jump_depth == 1 && &destination == finish)
-            {
-                find_arrivals();
-                if (!final_arrivals.testBit(arrived.node))
-                {
-                    cutoff = true;
-                    return false;
-                }
-            }
-            if (inverse_available && (jump_depth == 2 || jump_depth == 3) && &destination != finish)
-            {
-                const auto neighbors = device.routingTileNeighbors(destination);
-                if (neighbors && !can_finish(destination, *neighbors, jump_depth - 1))
-                {
-                    // Only a Tile with an available exit can benefit from a deeper pass.
-                    if (destination.cb_type && !neighbors->jumps.empty())
-                    {
-                        destination.cb_type->ensureDerivedMasks();
-                        cutoff |= (destination.cb_type->valid_src_nodes & ~occupied(destination, CB_NODE_SRC)) != NodeMask{};
-                    }
-                    return false;
-                }
-            }
-            const auto failed = failed_depth.find({&destination, arrived.node});
-            if (failed == failed_depth.end() || failed->second < available_depth - 1)
-                return true;
-            cutoff |= failed->second != std::numeric_limits<size_t>::max();
-            return false;
-        };
-        // Check leases and depth, including adjacency for the last two JUMPs.
-        // Called before finding an internal bridge and before appending a physical JUMP.
-        const auto allow_bridged_exit = [&](int src)
-        {
-            if (fastForwardSearch(device, *tile, src, [&](const TileJumpTarget &target)
-            {
-                return can_follow_jump(*target.tile, {target.tile->coord, CB_NODE_DST, target.dst_node}, depth - 1);
-            }, stop_transit))
-                return true;
-            if (diagnostic_work)
-                ++diagnostic_work->skipped_bridged_exits;
-            return false;
-        };
-        // Search for an admissible physical destination before building any internal route to the SRC.
-        // Called by fastSearch() after all direct departures fail.
-        // An SRC can resolve to several Tiles and each arrival has its own live leases and bounds.
-        return pnr::fastSearch(*tile->cb_type, last.tile - at.tile, at.type, at.node,
-            locals, joints, sources, [&](int src, const CrossbarPath *bridge)
-            {
-                const size_t remaining = depth - 1 - (bridge ? bridge->depth : 0);
-                return fastForwardSearch(device, *tile, src, [&](const TileJumpTarget &target)
-                {
-                    if (diagnostic_work)
-                        ++diagnostic_work->jump_targets;
-                    const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
-                    if (!can_follow_jump(*target.tile, arrived, remaining + 1))
-                        return false;
-                    const auto size = path.size();
-                    ReplacementEndpoint previous = at;
-                    const auto append = [&](const auto &emit, const CrossbarPath *relay) -> void
-                    {
-                        if (!relay)
-                            return;
-                        emit(emit, relay->previous);
-                        const ReplacementEndpoint node{at.tile, relay->bridge.type, relay->bridge.node};
-                        path.push_back(replacementEdge(previous, node));
-                        previous = node;
-                    };
-                    // Append the intermediate Crossbar arcs in the order the signal traverses them.
-                    // Called for the selected departure and recursively for its intermediate nodes.
-                    append(append, bridge);
-                    const ReplacementEndpoint departure{at.tile, CB_NODE_SRC, src};
-                    if (previous != departure)
-                        path.push_back(replacementEdge(previous, departure));
-                    auto jump = replacementEdge(departure, arrived);
-                    jump.route_jump = target.jump_node;
-                    jump.dst_wire_name = target.dst_wire;
-                    path.push_back(std::move(jump));
-                    for (size_t i = size; i + 1 < path.size(); ++i)
-                        visit.nodes[path[i].to_node_type].setBit(path[i].to_node);
-                    const size_t dependencies_before = path_dependencies;
-                    bool child_cutoff = false;
-                    if (next(next, arrived, remaining, child_cutoff))
-                        return true;
-                    cutoff |= child_cutoff;
-                    // A return to an active Tile or a rejected complete path may depend on this prefix.
-                    if (dependencies_before == path_dependencies && !stopped())
-                        failed_depth[{target.tile, arrived.node}] = child_cutoff
-                            ? remaining : std::numeric_limits<size_t>::max();
-                    for (size_t i = size; i + 1 < path.size(); ++i)
-                        visit.nodes[path[i].to_node_type].clearBit(path[i].to_node);
-                    path.resize(size);
-                    return false;
-                }, stop_transit);
-                // Try the replacement with the current Crossbar chain still active.
-                // Called by fastForwardSearch() once per resolved target.
-                // Each path fragment marks a distinct node and must be undone on rejection.
-            }, stop_transit, CrossbarTransit::all, allow_bridged_exit,
-               {depth - 1, &cutoff});
-    };
-    // Charge JUMPs and intermediate LOCALs and JOINTs to the same replacement depth.
-    // Called at the retained prefix and recursively for each resolved departure.
-    const bool tries_local = first.tile == last.tile && depth_progress.next_depth == 0;
-    if (tries_local)
-    {
-        bool cutoff = false;
-        if (trace(trace, first, 0, cutoff))
-            return true;
-        if (stopped())
-            return false;
-        depth_progress.next_depth = 1;
-    }
-    const size_t step = fastSearchStep(first.tile, last.tile);
-    const size_t depth = std::min(max_depth, 10 * step);
-    const size_t direct_depth = std::max(quick_replacement_depth, minimum_hops + landing_depth);
-    // Try the smallest feasible depth before the first full STEP.
-    if (direct_depth < std::min(step, depth) && depth_progress.next_depth <= direct_depth)
-    {
-        bool cutoff = false;
-        if (trace(trace, first, direct_depth, cutoff))
-            return true;
-        if (stopped())
-            return false;
-        depth_progress.next_depth = direct_depth + 1;
-        depth_progress.exhausted = !cutoff;
-        if (depth_progress.exhausted)
-            return false;
-    }
-    return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
-    {
-        if (limit < depth_progress.next_depth)
-        {
-            cutoff = true;
-            return false;
-        }
-        if (trace(trace, first, limit, cutoff))
-            return true;
-        if (!stopped())
-        {
-            depth_progress.next_depth = limit + 1;
-            depth_progress.exhausted = !cutoff;
-        }
-        return false;
-    }, stopped);
-}
-// Screen isolated LOCALs and retained DSTs before searching under the proposed leases and Tile visits.
-// Called by proveTransitReturn(), replacePreemptionVictims() and MovedSourceTrunks::planReconnections().
-
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
                           const fpga::NetRouteRef &right)
 {
@@ -5151,7 +4580,7 @@ struct ProvedVictimRoute
     ReplacementEndpoint first, last;
     size_t replacement_start;
     std::vector<Wire> route;
-    bool uses_sibling_prefix = false;
+    bool compacted_detour = false;
     size_t retained_tail_size = 0;
     std::vector<rtl::NetRouteBinding *> pin_aliases{};
 };
@@ -5165,7 +4594,28 @@ static ReplacementEndpoint replacementStart(const Wire &previous)
     return {previous.from, CB_NODE_LOCAL, previous.local};
 }
 // Read the physical node at the end of a retained prefix.
-// Called by replacementMayEnterSink() and replacePreemptionVictims() to locate a victim's origins.
+// Called by retainedPrefixSize(), replacementMayEnterSink(), replacePreemptionVictims() and proveTransitReturn().
+
+static size_t retainedPrefixSize(std::span<const Wire> route, std::span<const RouteCutNode> cuts)
+{
+    size_t keep = routeNodeCut(route, cuts);
+    if (keep == route.size())
+        return keep;
+    while (keep)
+    {
+        const auto end = replacementStart(route[keep - 1]);
+        if (std::ranges::none_of(cuts, [&](const auto &cut)
+            {
+                return cut.tile == end.tile && cut.type == end.type && cut.node == end.node;
+            }))
+            break;
+        --keep;
+    }
+    return keep;
+}
+// Keep every preceding fragment except an edge whose endpoint is itself being taken.
+// Called by replacementMayEnterSink(), proveTransitReturn() and replacePreemptionVictims().
+// A compact arrival can name a contested DST whose lease belongs to the following fragment.
 
 static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
                                     std::span<const RouteCutNode> cuts,
@@ -5192,32 +4642,22 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
         if (node.tile == tile.coord)
             cut_nodes[node.type].setBit(node.node);
 
-    for (auto &candidate : victim.net->routes)
-    {
-        RouteSearchBudget::expired(nullptr);
-        if (!rtl::sameRouteSource(binding.from, binding.from_port, candidate.from, candidate.from_port))
-            continue;
-        const auto *path = fpga::routeBindingStorage(candidate);
-        if (!path || path->empty())
-            continue;
-        for (const Wire &wire : *path)
-        {
-            RouteSearchBudget::expired(nullptr);
-            const auto start = replacementStart(wire);
-            if (start.tile == tile.coord && start.node >= 0 &&
-                (start.type != CB_NODE_LOCAL || start.node != pin))
-                origins[start.type].setBit(start.node);
-        }
-    }
+    const auto keep = retainedPrefixSize(*original, cuts);
+    if (!keep || keep == original->size())
+        return false;
+    const auto start = replacementStart((*original)[keep - 1]);
+    if (start.tile == tile.coord && start.node >= 0)
+        origins[start.type].setBit(start.node);
 
-    size_t work_left = 64;
+    RouteSearchBudget budget("localSearchReplacementInput", 64);
+    RouteSearchBudget::enterSearch(&budget);
     const auto visit = [&](const LocalArcPath &arc)
     {
         if (!arc.parent)
             return SearchStep::expand;
         const auto type = arc.type;
         const int predecessor = arc.node;
-        RouteSearchBudget::expired(nullptr);
+        RouteSearchBudget::expired(&budget);
         if (seen[type].testBit(predecessor) || cut_nodes[type].testBit(predecessor))
             return SearchStep::stop;
         seen[type].setBit(predecessor);
@@ -5225,9 +4665,8 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
             return SearchStep::done;
         if (occupied[type].testBit(predecessor))
             return SearchStep::stop;
-        if (!work_left || !routeSearchHasStackRoom() || type == CB_NODE_DST)
+        if (type == CB_NODE_DST || !routeSearchHasStackRoom() || !budget.consumeState())
             return SearchStep::done;
-        --work_left;
         return SearchStep::expand;
     };
     // Stop at a retained origin or a free arrival under the proposed releases.
@@ -5238,9 +4677,9 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
 // Reject a disconnected victim input using the proposed releases and any proved requester leases.
 // Called by preemptLandingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
 
-static size_t collectDownstreamBranches(
+static size_t firstDownstreamFork(
     const rtl::NetRouteBinding &owner, std::span<const Wire> route, size_t begin,
-    std::unordered_set<const rtl::NetRouteBinding *> &unavailable)
+    const std::unordered_set<const rtl::NetRouteBinding *> &unavailable)
 {
     size_t first = route.size();
     for (size_t i = begin; i + 1 < route.size(); ++i)
@@ -5264,11 +4703,9 @@ static size_t collectDownstreamBranches(
                 child->back().local == route.back().local)
                 return;
             first = std::min(first, i);
-            unavailable.insert(&candidate);
-            collectDownstreamBranches(candidate, *child, 1, unavailable);
         };
-        // Exclude each dependent path and its children from potential replacement origins.
-        // Called for registrations on the current Tile in collectDownstreamBranches().
+        // Keep the first surviving branch attached to its original route.
+        // Called for registrations on the current Tile in firstDownstreamFork().
         if (tile->routed_bindings_authoritative)
         {
             for (const auto &ref : tile->routed_bindings)
@@ -5287,8 +4724,8 @@ static size_t collectDownstreamBranches(
     }
     return first;
 }
-// Locate the earliest dependent fork and exclude the disconnected subtree from sibling searches.
-// Called by replacePreemptionVictims() and recursively for each child binding.
+// Locate the earliest dependent fork to retain the downstream route.
+// Called by replacePreemptionVictims().
 // Each registration identifies a distinct parent node and a separate set of descendants.
 
 static bool preservesBranchPoints(std::vector<ProvedVictimRoute> &proved,
@@ -5305,11 +4742,7 @@ static bool preservesBranchPoints(std::vector<ProvedVictimRoute> &proved,
         auto &binding = net.routes[proof.victim.binding_index];
         const auto &original = *routeBindingStorage(binding);
         const auto size = original.size();
-        // When we rejoin through a sibling, preserveSurvivingSourcePrefix
-        // transfers the intact path up to its fork to that sibling.
-        const auto keep = proof.uses_sibling_prefix
-            ? std::min(routeNodeCut(original, cuts), firstCutTileFragment(original, cuts))
-            : proof.replacement_start;
+        const auto keep = proof.replacement_start;
         // A transit replacement reconnects the old tail at its identical incoming DST.
         const auto end = proof.retained_tail_size ? size - proof.retained_tail_size - 1 : size;
         const bool same_pin = proof.route.size() >= 2 && original.back().type == Wire::WIRE_TILE_PIN &&
@@ -5352,7 +4785,7 @@ static void compactReplacementBranches(std::vector<ProvedVictimRoute> &proved)
             continue;
         child.route.erase(child.route.begin(), child.route.begin() + common - 1);
         child.route.front() = forkAfter(child.route.front());
-        child.uses_sibling_prefix = true;
+        child.compacted_detour = true;
         child.replacement_start = 1;
         if (child.route.size() > 1)
             child.route[1].owns_from = false;
@@ -5383,9 +4816,9 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
             for (auto *alias : proof.pin_aliases)
                 fpga::routeBindingStorage(*alias)->front() = forkAfter(proof.route[proof.route.size() - 2]);
             fpga::preserveSurvivingSourcePrefix(net, proof.victim.binding_index, &replacing,
-                                               proof.uses_sibling_prefix ? 0 : proof.replacement_start,
+                                               proof.compacted_detour ? 0 : proof.replacement_start,
                                                live.size() - proof.retained_tail_size - (proof.retained_tail_size != 0));
-            if (!proof.uses_sibling_prefix)
+            if (!proof.compacted_detour)
                 std::copy_n(live.begin(), proof.replacement_start, proof.route.begin());
         }
         old_routes[&net].push_back(std::exchange(live, std::move(proof.route)));
@@ -5481,7 +4914,7 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
         const auto *route = fpga::routeBindingStorage(binding);
         if (!route || !fpga::isRouteComplete(*route))
             return false;
-        size_t first = firstCutTileFragment(*route, cuts);
+        size_t first = retainedPrefixSize(*route, cuts);
         if (first == 0 || first >= route->size())
             return false;
         const size_t last = transitCutEnd(*route, first, cuts);
@@ -5547,11 +4980,11 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     const auto before = probe;
     const auto stopped = [&] { return probe == 0 || scan_stopped(); };
     // Check the transit allowance on every node and share the replacement scan's clock.
-    // Called by proveReplacementSuffix() while reconnecting the retained tail.
+    // Called by fastForwardSearch() while reconnecting the retained tail.
     const size_t depth_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
     ReplacementProofWork diagnostic_work;
-    const bool found = proveReplacementSuffix(start, end, binding, released, reserved,
-        overshoot, path, probe, stopped, depth_limit, nullptr,
+    const bool found = fastForwardSearch(start, end, binding, released, reserved,
+        overshoot, path, probe, stopped, depth_limit,
         diagnose ? &diagnostic_work : nullptr, std::move(tail_visits));
     work_left -= before - probe;
     if (diagnose || found)
@@ -5596,8 +5029,8 @@ static bool replacePreemptionVictims(
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
     bool diagnose = false, bool publish_replacements = true, bool preserve_transit_tail = false)
 {
-    size_t unlimited_work = std::numeric_limits<size_t>::max();
-    size_t &work_left = route_detail::RouteReplacementBudget::workLeft(unlimited_work);
+    size_t root_work = RouteSearchBudget::default_state_limit;
+    size_t &work_left = route_detail::RouteReplacementBudget::workLeft(root_work);
     if (work_left == 0)
         return false;
     const auto interrupted = [&]
@@ -5617,7 +5050,7 @@ static bool replacePreemptionVictims(
         return proof_interrupted;
     };
     // Check work and stack on every node and poll the caller for cancellation every 64 probes.
-    // Called by the victim, pin and prefix scans and proveReplacementSuffix().
+    // Called by the victim, pin and prefix scans and fastForwardSearch().
     if (preserve_transit_tail &&
         proveTransitReturn(victims, cuts, requester, work_left,
                            interrupted, stopped, diagnose, publish_replacements))
@@ -5662,23 +5095,13 @@ static bool replacePreemptionVictims(
             retained.push_back({0, original.size()});
             continue;
         }
-        size_t keep = std::min(routeNodeCut(original, cuts), firstCutTileFragment(original, cuts));
-        while (keep != 0)
-        {
-            const auto end = replacementStart(original[keep - 1]);
-            if (std::ranges::none_of(cuts, [&](const auto &cut)
-                {
-                    return cut.tile == end.tile && cut.type == end.type && cut.node == end.node;
-                }))
-                break;
-            --keep;
-        }
+        const auto keep = retainedPrefixSize(original, cuts);
         if (!keep || keep == original.size())
             return false;
         size_t tail = original.size();
         if (isRouteComplete(original))
         {
-            size_t fork = collectDownstreamBranches(binding, original, keep, unavailable);
+            size_t fork = firstDownstreamFork(binding, original, keep, unavailable);
             if (fork < original.size())
             {
                 // A fork on an internal Crossbar edge retains the entry to that Crossbar too.
@@ -5741,6 +5164,12 @@ static bool replacePreemptionVictims(
         {
             const auto last = rejoin ? replacementStart(original[tail - 1])
                                      : ReplacementEndpoint{pin.from, CB_NODE_LOCAL, pin.local};
+            if (!rejoin && first.tile == last.tile && first.type == CB_NODE_JOINT)
+            {
+                auto *terminal = Device::current().getTile(last.tile.x, last.tile.y);
+                if (!terminal || packedInputJointReservations(*terminal, binding.to, binding.to_port).testBit(first.node))
+                    return false;
+            }
             if (!rejoin && victims.size() == 1 && has_original_sink &&
                 std::ranges::any_of(cuts, [&](const auto &cut) { return cut.tile == last.tile; }))
             {
@@ -5765,324 +5194,58 @@ static bool replacePreemptionVictims(
                     PNR_LOG1("ROUT", "PREEMPTION_CUT tile=({},{}) type={} node={}",
                              node.tile.x, node.tile.y, static_cast<int>(node.type), node.node);
             }
-            const auto matches = [&](const ProvedVictimRoute &proof)
+            const auto same_prefix = [&](const ProvedVictimRoute &prior)
             {
-                const auto &other = proof.victim.net->routes[proof.victim.binding_index];
-                if (rejoin || proof.retained_tail_size || last != proof.last || !rtl::sameRouteSource(other.from, other.from_port,
-                                                                binding.from, binding.from_port))
-                    return false;
-                if (proof.uses_sibling_prefix || first == proof.first)
-                    return true;
-                const size_t shared_prefix = proof.replacement_start;
-                return shared_prefix > 0 && shared_prefix <= keep &&
-                       std::ranges::equal(std::span(original).first(shared_prefix),
-                                          std::span(proof.route).first(shared_prefix),
-                                          pnr::samePhysicalFragment);
+                const auto &other = prior.victim.net->routes[prior.victim.binding_index];
+                return prior.first == first && prior.replacement_start == keep &&
+                       rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port) &&
+                       std::ranges::equal(std::span(prior.route).first(keep), std::span(original).first(keep),
+                                          samePhysicalFragment);
             };
-            // Reuse a proved route to the shared input, including when it starts from an earlier common prefix.
-            // Called by replacePreemptionVictims() before considering another search.
+            // Require the same physical path to the cut before sharing any part of a replacement.
+            // Called by matches() and prove_destination() when several routes lose the same resource.
+            const auto matches = [&](const ProvedVictimRoute &prior)
+            {
+                return !rejoin && !prior.retained_tail_size && last == prior.last && same_prefix(prior);
+            };
+            // Reuse a complete detour only when it also reaches the same terminal.
+            // Called by prove_destination() for a multi-binding cut.
             const auto reusable = std::ranges::find_if(proved, matches);
             ProvedVictimRoute proof{victim, first, last, keep, {original.begin(), original.begin() + keep}};
             if (reusable != proved.end())
-            {
-                if (reusable->uses_sibling_prefix || first != reusable->first)
-                {
-                    proof.first = reusable->first;
-                    proof.replacement_start = reusable->replacement_start;
-                    proof.route.resize(proof.replacement_start);
-                }
-                if (reusable->uses_sibling_prefix)
-                {
-                    proof.uses_sibling_prefix = true;
-                    std::copy_n(reusable->route.begin(), proof.replacement_start, proof.route.begin());
-                }
                 proof.route.insert(proof.route.end(), reusable->route.begin() + reusable->replacement_start,
                                    std::prev(reusable->route.end()));
-            }
             else
             {
                 const auto terminal = reserved.find(last.tile);
                 if (!rejoin && terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
                     return false;
-                const auto matching_prefix_size = [&](const ProvedVictimRoute &earlier)
+                std::vector<std::span<const Wire>> shared_detours;
+                for (const auto &prior : proved)
                 {
-                    const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
-                    if (!rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port))
-                        return size_t{0};
-                    if (earlier.first == first)
-                        return keep;
-                    const size_t prefix = earlier.replacement_start;
-                    return prefix && prefix <= keep &&
-                        std::ranges::equal(std::span(original).first(prefix),
-                                           std::span(earlier.route).first(prefix),
-                                           pnr::samePhysicalFragment) ? prefix : size_t{0};
-                };
-                // Find the retained prefix that can join a proved replacement for the same driver.
-                // Called by try_shared_replacement() before joining an earlier replacement.
-                bool retained_wider_anchor_seen = false;
-                RouteOvershoot retained_bounds{.wider_anchor_seen = &retained_wider_anchor_seen};
-                size_t prefix_states = 32768;
-                absl::flat_hash_map<const Wire *, ReplacementDepth> shared_depths;
-                const auto try_shared_replacement = [&](const ProvedVictimRoute &earlier, size_t max_depth)
-                {
-                    const size_t prefix = matching_prefix_size(earlier);
-                    if (!prefix)
-                        return false;
-                    proof.route.assign(original.begin(), original.begin() + prefix);
-                    const auto suffix = std::span(earlier.route).subspan(earlier.replacement_start);
-                    for (size_t i = suffix.size(); i > 0 && !stopped(); --i)
-                    {
-                        const auto &edge = suffix[i - 1];
-                        if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.to_node_type != CB_NODE_DST)
-                            continue;
-                        auto &depth = shared_depths[&edge];
-                        if (depth.exhausted || depth.next_depth > max_depth)
-                            continue;
-                        proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
-                        if (proveReplacementSuffix(replacementStart(edge), last, binding, released, reserved,
-                                                   retained_bounds, proof.route, work_left, stopped, max_depth, &depth, nullptr, tail_visits, prefix_states))
-                        {
-                            proof.first = replacementStart(original[prefix - 1]);
-                            proof.replacement_start = prefix;
-                            return true;
-                        }
-                        proof.route.resize(prefix);
-                    }
-                    if (prefix != keep)
-                        proof.route.assign(original.begin(), original.begin() + keep);
-                    return false;
-                };
-                // Try departures from a proved replacement using the victim's matching retained prefix.
-                // Called by try_origins() after a shared transit cut.
-                // The departure DSTs have different path lengths, leases and continuations.
-                size_t tried_prefixes = 0;
-                std::vector<ReplacementDepth> retained_depths(keep);
-                ReplacementDepth wider_first_depth;
-                constexpr size_t full_replacement_depth = std::numeric_limits<size_t>::max();
-                const auto try_retained_origin = [&](size_t kept, ReplacementEndpoint start, size_t max_depth,
-                                                     const RouteOvershoot &bounds, ReplacementDepth *depth_progress)
-                {
-                    proof.route.assign(original.begin(), original.begin() + kept);
-                    if (diagnose)
-                        PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_BEGIN route='{}' prefix={} "
-                                 "from=({},{})/{}:{} max_depth={} first_unsearched={} overshoot={}",
-                                 binding.route_name, kept, start.tile.x, start.tile.y,
-                                 static_cast<int>(start.type), start.node, max_depth,
-                                 depth_progress ? depth_progress->next_depth : 0, bounds.tiles);
-                    const auto begin = diagnose ? scalepnr::ElapsedClock::now()
-                                                : scalepnr::ElapsedClock::time_point{};
-                    constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
-                    const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
-                    ReplacementProofWork diagnostic_work;
-                    const bool found = proveReplacementSuffix(start, last, binding, released, reserved,
-                        bounds, proof.route, work_left, stopped, max_depth, depth_progress,
-                        diagnose ? &diagnostic_work : nullptr, tail_visits, prefix_states);
-                    if (diagnose)
-                        PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
-                                 "elapsed_us={} "
-                                 "transit_checks={} jump_targets={} landing_arcs={} skipped_bridged_exits={} "
-                                 "reverse_nodes={} disconnected_target={}",
-                                 kept, found, routeSearchCounts()[replacement_engine] - states_before,
-                                 std::chrono::duration_cast<std::chrono::microseconds>(
-                                     scalepnr::ElapsedClock::now() - begin).count(),
-                                 diagnostic_work.transit_checks, diagnostic_work.jump_targets,
-                                 diagnostic_work.landing_arcs, diagnostic_work.skipped_bridged_exits,
-                                 diagnostic_work.reverse_nodes, diagnostic_work.disconnected_target);
-                    if (!found)
-                        return false;
-                    proof.first = start;
-                    proof.replacement_start = kept;
-                    return true;
-                };
-                // Prove and record a replacement from one exact retained node.
-                // Called by the retained-origin scan and the early seven-Tile proof.
-
-                const auto try_retained_origins = [&](size_t max_depth,
-                                                      size_t minimum_return_prefix = std::numeric_limits<size_t>::max())
-                {
-                    size_t tried = 0;
-                    auto previous_start = first;
-                    const bool narrow = retained_bounds.tiles == route_overshoot_tiles;
-                    for (size_t kept = keep; kept > 0 && !stopped(); --kept)
-                    {
-                        const auto start = replacementStart(original[kept - 1]);
-                        if (kept != keep && (start == previous_start || start.node < 0 ||
-                            (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL)))
-                            continue;
-                        previous_start = start;
-                        if (!narrow && first.tile == last.tile &&
-                            (start.type != CB_NODE_DST || (start.tile == last.tile && kept < minimum_return_prefix)))
-                            continue;
-                        auto *depth_progress = narrow ? &retained_depths[kept - 1]
-                                                      : kept == keep ? &wider_first_depth : nullptr;
-                        if (depth_progress && (depth_progress->exhausted || depth_progress->next_depth > max_depth))
-                            continue;
-                        ++tried;
-                        if (try_retained_origin(kept, start, max_depth, retained_bounds, depth_progress))
-                            return true;
-
-                        // Give the retained DST its observed wider JUMP before tracing earlier prefixes.
-                        if (narrow && kept == keep && max_depth == short_replacement_depth &&
-                            depth_progress->exhausted && retained_wider_anchor_seen &&
-                            first.type == CB_NODE_DST && first.tile != last.tile && !stopped())
-                        {
-                            const RouteOvershoot wider{.tiles = held_route_overshoot_tiles};
-                            if (try_retained_origin(keep, first, max_depth, wider, &wider_first_depth))
-                                return true;
-                        }
-                    }
-                    tried_prefixes = std::max(tried_prefixes, tried);
-                    return false;
-                };
-                // Trace retained prefixes and allow wider returns after a proved earlier visit to the sink.
-                // Called by the quick, short, normal and wider replacement passes in replacePreemptionVictims().
-                // Each retained origin has its own exact node and remaining depths.
-                bool sibling_wider_anchor_seen = false;
-                struct SiblingPrefixProof
-                {
-                    std::span<const Wire> prefix;
-                    ReplacementDepth depth;
-                };
-                using SiblingPrefixKey = std::tuple<int, int, int, size_t, int>;
-                absl::flat_hash_map<SiblingPrefixKey, std::vector<SiblingPrefixProof>> sibling_prefix_proofs;
-                const auto try_sibling_origins = [&](size_t max_depth, int overshoot_tiles = route_overshoot_tiles)
-                {
-                    for (size_t sibling_index = 0; !stopped() && sibling_index < victim.net->routes.size();
-                         ++sibling_index)
-                    {
-                        auto &sibling = victim.net->routes[sibling_index];
-                        if (!rtl::sameRouteSource(sibling.from, sibling.from_port, binding.from, binding.from_port) ||
-                            unavailable.contains(&sibling))
-                            continue;
-                        const auto *sibling_route = fpga::routeBindingStorage(sibling);
-                        if (!sibling_route || !fpga::isRouteComplete(*sibling_route))
-                            continue;
-                        const size_t common = firstRouteMatch(0, std::min(keep, sibling_route->size()),
-                            [&](size_t i) { return !pnr::samePhysicalFragment(original[i], (*sibling_route)[i]); });
-                        // The displaced route's own proof has already checked the common prefix.
-                        const RouteOvershoot sibling_bounds{
-                            .tiles = overshoot_tiles,
-                            .wider_anchor_seen = overshoot_tiles == route_overshoot_tiles
-                                ? &sibling_wider_anchor_seen : nullptr};
-                        if (sibling_route->size() < 2)
-                            continue;
-                        for (size_t size = sibling_route->size() - 1; size > std::max(common, size_t{1}) && !stopped(); --size)
-                        {
-                            const auto start = replacementStart((*sibling_route)[size - 1]);
-                            if (start.type != CB_NODE_DST || start.node < 0)
-                                continue;
-                            const auto prefix = std::span(*sibling_route).first(size);
-                            auto &proofs = sibling_prefix_proofs[{start.tile.x, start.tile.y, start.node,
-                                                                 size, overshoot_tiles}];
-                            const auto earlier = std::ranges::find_if(proofs, [&](const auto &attempt)
-                            {
-                                return attempt.prefix.data() == prefix.data() ||
-                                       std::ranges::equal(attempt.prefix, prefix, pnr::samePhysicalFragment);
-                            });
-                            auto &depth = earlier != proofs.end() ? earlier->depth
-                                : proofs.emplace_back(SiblingPrefixProof{prefix, {}}).depth;
-                            if (depth.exhausted || depth.next_depth > max_depth)
-                                continue;
-                            ++tried_prefixes;
-                            proof.route.assign(prefix.begin(), prefix.end());
-                            const auto begin = diagnose ? scalepnr::ElapsedClock::now()
-                                                        : scalepnr::ElapsedClock::time_point{};
-                            constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
-                            const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
-                            if (diagnose)
-                                PNR_LOG1("ROUT", "PREEMPTION_SIBLING_BEGIN route='{}' prefix={} "
-                                         "from=({},{})/DST_{} max_depth={} overshoot={}",
-                                         sibling.route_name, size, start.tile.x, start.tile.y,
-                                         start.node, max_depth, overshoot_tiles);
-                            const bool found = proveReplacementSuffix(start, last, binding, released, reserved,
-                                sibling_bounds, proof.route, work_left, stopped, max_depth, &depth, nullptr, tail_visits, prefix_states);
-                            if (diagnose)
-                                PNR_LOG1("ROUT", "PREEMPTION_SIBLING_END prefix={} success={} states={} "
-                                         "elapsed_us={}",
-                                         size, found, routeSearchCounts()[replacement_engine] - states_before,
-                                         std::chrono::duration_cast<std::chrono::microseconds>(
-                                             scalepnr::ElapsedClock::now() - begin).count());
-                            if (!found)
-                                continue;
-                            proof.route.erase(proof.route.begin(), proof.route.begin() + size - 1);
-                            proof.route.front() = routeFork(start.tile, start.type, start.node);
-                            proof.first = start;
-                            proof.replacement_start = 1;
-                            proof.uses_sibling_prefix = true;
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-                // Prove a replacement from a surviving sibling and resume exact prefixes at their next depth.
-                // Called at both depths and when retrying with seven Tiles of overshoot.
-                const auto try_wider_corridor = [&]
-                {
-                    if (stopped())
-                        return false;
-                    const bool returns_to_cut_landing = first.type == CB_NODE_DST &&
-                        first.tile == last.tile && victims.size() == 1 && has_original_sink &&
-                        std::ranges::any_of(cuts, [&](const auto &cut)
-                        {
-                            return cut.tile == last.tile && cut.type == CB_NODE_JOINT;
-                        });
-                    // The retained route already reached this Crossbar. Try its surviving sibling
-                    // before widening the work spent searching earlier parts of the cut route.
-                    const bool try_wider_sibling_first = returns_to_cut_landing && sibling_wider_anchor_seen;
-                    if (try_wider_sibling_first && try_sibling_origins(full_replacement_depth, held_route_overshoot_tiles))
-                        return true;
-                    if (first.type == CB_NODE_DST && retained_wider_anchor_seen)
-                    {
-                        size_t minimum_return_prefix = std::numeric_limits<size_t>::max();
-                        if (returns_to_cut_landing)
-                        {
-                            const auto prefix = std::span(original).first(keep);
-                            const auto departure = std::ranges::find_if(prefix, [&](const Wire &wire)
-                            {
-                                return wire.from == last.tile && wire.to != last.tile;
-                            });
-                            if (departure != prefix.end())
-                                minimum_return_prefix = static_cast<size_t>(departure - prefix.begin()) + 1;
-                        }
-                        retained_bounds = RouteOvershoot{.tiles = held_route_overshoot_tiles};
-                        if (try_retained_origins(full_replacement_depth, minimum_return_prefix))
-                            return true;
-                    }
-                    return !try_wider_sibling_first && sibling_wider_anchor_seen && !stopped() &&
-                        try_sibling_origins(full_replacement_depth, held_route_overshoot_tiles);
-                };
-                // Retry wider JUMPs from eligible retained or sibling prefixes, including a proved return to Landing.
-                // Called after the ordinary replacement paths in replacePreemptionVictims().
-                const auto try_origins = [&](size_t max_depth)
-                {
-                    // Share the last bounded STEP across the starts seen on the previous pass.
-                    // A truncated start remains eligible for the full pass with the work left.
-                    prefix_states = max_depth == short_replacement_depth && tried_prefixes > 1
-                        ? std::max<size_t>(1, work_left / tried_prefixes) : 32768;
-                    tried_prefixes = 0;
-                    if (try_retained_origins(max_depth))
-                        return true;
-                    for (const auto &earlier : proved)
-                        if (try_shared_replacement(earlier, max_depth))
-                            return true;
-                    return try_sibling_origins(max_depth);
-                };
-                // Try short routes across all branch points before deepening an individual search.
-                // Called by the replacement proof for each input.
-                // Each branch has different retained leases and completed search depths.
-                if (!try_origins(quick_replacement_depth) &&
-                    !try_origins(short_replacement_depth / 2) &&
-                    !try_origins(short_replacement_depth) &&
-                    !try_origins(full_replacement_depth) && !try_wider_corridor())
-                {
-                    if (diagnose)
-                        PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
-                            " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} work_left={}",
-                            binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
-                            first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
-                            last.node, tried_prefixes, work_left);
-                    return false;
+                    if (!same_prefix(prior))
+                        continue;
+                    auto detour = std::span(prior.route).subspan(keep, prior.route.size() - keep - prior.retained_tail_size);
+                    while (!detour.empty() && (detour.back().type != Wire::WIRE_ROUTE_EDGE ||
+                                               detour.back().to_node_type != CB_NODE_DST))
+                        detour = detour.first(detour.size() - 1);
+                    if (!detour.empty())
+                        shared_detours.push_back(detour);
                 }
+                const auto before = work_left;
+                ReplacementProofWork detail;
+                // Both endpoints stay fixed, including a return to a different input on the same Tile.
+                const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
+                const bool joined = fastForwardSearch(first, last, binding, released, reserved,
+                    bounds, proof.route, work_left, stopped,
+                    std::numeric_limits<size_t>::max(), diagnose ? &detail : nullptr, tail_visits, shared_detours);
+                if (diagnose)
+                    PNR_LOG1("ROUT", "PREEMPTION_DETOUR route='{}' prefix={} success={} states={} "
+                             "remaining={} reverse_nodes={} disconnected_target={}",
+                             binding.route_name, keep, joined, before - work_left, work_left,
+                             detail.reverse_nodes, detail.disconnected_target);
+                if (!joined)
+                    return false;
             }
             if (proof.route.size() > proof.replacement_start)
                 proof.route[proof.replacement_start].owns_from = proof.replacement_start == 0 ||
@@ -6282,6 +5445,16 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
         const auto *cell = endpoint == PreemptedEndpoint::sink ? movingPlacementTarget(task.to)
             : route_detail::movingSourcePlacementOwner(task.from);
         const auto original = cell->coord;
+        if (profile)
+        {
+            const auto &first = requester.front();
+            const auto &last = requester.back();
+            std::cerr << std::format("PREEMPTION_MOVE_BEGIN requester='{}' owner='{}' fragments={} "
+                "first=({},{})/SRC_{}->({},{})/DST_{} last=({},{}) local={} type={} cuts={}\n",
+                router.active_route_request->request.net_name, task.net_name, requester.size(),
+                first.from.x, first.from.y, first.jump, first.to.x, first.to.y, first.dst,
+                last.from.x, last.from.y, last.local, int(last.type), cuts.size());
+        }
         const bool connected = endpoint == PreemptedEndpoint::sink
             ? router.moveSinkAndReconnect(task, nullptr, &task, nullptr, false, nullptr, &failure)
             : router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr, nullptr, &failure);
@@ -6623,7 +5796,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
         const size_t work_before = work;
         const auto stop = [&] { return router.routeStageSearchCancelled(); };
         // Keep the whole search inside the enclosing move's time limit.
-        // Called by proveReplacementSuffix() and by planReconnections() between output candidates.
+        // Called by fastForwardSearch() and by planReconnections() between output candidates.
         std::vector<FixedDriverTakeoff> takeoffs;
         for (auto *tile : routeTileCandidates(*source, port, true, &last.tile))
         {
@@ -6826,8 +5999,8 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 const bool found = pins.for_each_set_bit([&](int local)
                 {
                     const ReplacementEndpoint start{tile->coord, CB_NODE_LOCAL, local};
-                    return proveReplacementSuffix(start, last, binding, released, reserved, {},
-                        trunk.prefix, work, stop, std::numeric_limits<size_t>::max(), nullptr, nullptr, visits);
+                    return fastForwardSearch(start, last, binding, released, reserved, {},
+                        trunk.prefix, work, stop, std::numeric_limits<size_t>::max(), nullptr, visits);
                 });
                 if (found || !work || stop())
                     break;

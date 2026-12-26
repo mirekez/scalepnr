@@ -44,8 +44,7 @@ void checkSharedArrival(bool protected_owner, bool local_replacement)
         mesh.ground(replacement, sink, owner_dst, secondary_local);
     else
     {
-        replacement.resize(1);
-        replacement.push_back(mesh.jump(owner_source, bypass_first, output_local, bypass_dst, 2, true));
+        replacement.push_back(mesh.jump(sink, bypass_first, owner_dst, bypass_dst, 2));
         replacement.push_back(mesh.jump(bypass_first, bypass_second, bypass_dst, bypass_dst, 2));
         replacement.push_back(mesh.jump(bypass_second, bypass_third, bypass_dst, bypass_dst, 2));
         replacement.push_back(mesh.jump(bypass_third, bypass_last, bypass_dst, bypass_dst, 2));
