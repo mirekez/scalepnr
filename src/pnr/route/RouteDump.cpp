@@ -11,6 +11,7 @@
 #include "TraceRouteCommon.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <deque>
 #include <format>
 #include <iostream>
@@ -381,7 +382,7 @@ void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
 
 // Write the current bindings, fragments, and their live leases.
 // Called by RouteHistoryScope::RouteHistoryScope(), RouteHistoryScope::~RouteHistoryScope(),
-// RouteRepair::repairFromSource() and auditRouteCompletion(), with calls in destination_output_island.cpp,
+// ownershipFailureTask() and auditRouteCompletion(), with calls in destination_output_island.cpp,
 // destination_prefix_output.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp,
 // fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp, fixed_endpoint_preemption.cpp, routing_test.cpp,
 // source_candidate_inputs.cpp and source_exhausted_retry.cpp.
@@ -2160,7 +2161,7 @@ std::vector<std::string> routeTreeNodes(const std::vector<Wire> &route)
 namespace pnr
 {
 // Enumerate node identifiers for leases owned by this route.
-// Called by RouteDesign::checkSharedRoutePrefixOwners().
+// Called by RouteDesign::checkSharedRoutePrefixOwners() and ownershipFailureTask().
 static std::vector<std::string> routeOwnedLeaseNodes(const std::vector<Wire> &route)
 {
     std::vector<std::string> nodes;
@@ -2215,7 +2216,7 @@ static std::vector<std::string> routeOwnedLeaseNodes(const std::vector<Wire> &ro
 }
 
 // Enumerate node identifiers for shared leases referenced by this route.
-// Called by RouteDesign::checkSharedRoutePrefixOwners().
+// Called by RouteDesign::checkSharedRoutePrefixOwners() and ownershipFailureTask().
 // Each shared fragment contributes the node identities it leases at its coordinates.
 static std::vector<std::string> routeSharedLeaseNodes(const std::vector<Wire> &route)
 {
@@ -2264,6 +2265,55 @@ static std::vector<std::string> routeSharedLeaseNodes(const std::vector<Wire> &r
 namespace
 {
 constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
+}
+
+// Find the exact conflicting connection and log all trees using its lease.
+// Called by RouteDesign::checkSharedRoutePrefixOwners() only after a failed audit.
+// A source may drive several nets and bindings with different route fragments.
+static RouteDesign::RouteTask ownershipFailureTask(rtl::Design &design,
+                                                   const std::string &node,
+                                                   bool missing_owner)
+{
+    RouteDesign::RouteTask task;
+    char kind = 0;
+    // Audit keys use only the numeric fallback format from routeNodeId().
+    if (std::sscanf(node.c_str(), "(%d,%d)/%c%d", &task.failure_coord.x,
+                    &task.failure_coord.y, &kind, &task.failure_node) != 4)
+        throw std::logic_error("invalid numeric route lease");
+    switch (kind)
+    {
+    case 'L': task.failure_node_type = CB_NODE_LOCAL; break;
+    case 'D': task.failure_node_type = CB_NODE_DST; break;
+    case 'S': task.failure_node_type = CB_NODE_SRC; break;
+    case 'J': task.failure_node_type = CB_NODE_JOINT; break;
+    default: throw std::logic_error("invalid route lease type");
+    }
+    for (auto &module : design.modules)
+        for (auto &net : module.nets)
+            for (auto &binding : net.routes)
+            {
+                auto *route = fpga::routeBindingStorage(binding);
+                if (!route || route->empty() || !binding.from)
+                    continue;
+                auto nodes = missing_owner ? routeSharedLeaseNodes(*route)
+                                           : routeOwnedLeaseNodes(*route);
+                if (std::find(nodes.begin(), nodes.end(), node) == nodes.end())
+                    continue;
+                std::ostringstream history;
+                fpga::dumpNetRouteHistory(net, history);
+                PNR_LOG1("ROUT", "ownership audit node='{}' {}", node, history.str());
+                if (!task.net && net.routeCanBePreempted())
+                {
+                    task.from = binding.from;
+                    task.to = binding.to;
+                    task.net = &net;
+                    task.from_port = binding.from_port;
+                    task.to_port = binding.to_port;
+                    task.net_name = binding.route_name;
+                }
+                break;
+            }
+    return task;
 }
 
 // Check shared-prefix owners and report conflicted source trees.
@@ -2400,6 +2450,8 @@ void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
 
     // A physical route node cannot be privately owned by independent source
     // trees. Report this as inconsistent ownership.
+    std::string conflict_node;
+    bool missing_owner = false;
     size_t ownership_conflicts = 0;
     for (const auto &[node, sources] : sources_by_owned_node)
     {
@@ -2413,6 +2465,8 @@ void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
             if (!protected_sources.contains(source))
             {
                 stale_sources.insert(source);
+                if (conflict_node.empty())
+                    conflict_node = node;
             }
 
         }
@@ -2488,6 +2542,11 @@ void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
                 }
 
                 stale_sources.insert(source_key);
+                if (conflict_node.empty())
+                {
+                    conflict_node = missing_node;
+                    missing_owner = true;
+                }
                 if (stale_sources.size() <= 32)
                 {
                     PNR_LOG1("ROUT",
@@ -2505,7 +2564,10 @@ void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
     }
 
     if (!stale_sources.empty())
-        failRouting(nullptr, "inconsistent shared route ownership");
+    {
+        auto task = ownershipFailureTask(design, conflict_node, missing_owner);
+        failRouting(&task, "inconsistent shared route ownership");
+    }
 }
 
 } // namespace pnr

@@ -6862,6 +6862,8 @@ static std::optional<RoutePlacementBounds> distantInputGroup(
 // Called by RouteDesign::sinkMoving() during Moving Trunks.
 // Each input has a distinct physical owner and placement that a Crossbar mask cannot describe.
 
+// Trace from a surviving branch or the driver to a legal sink placement and commit its input.
+// Called by RouteDesign::moveSinkAndReconnect() through trace_sink().
 bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
@@ -9024,11 +9026,20 @@ bool RouteDesign::sinkMoving(
 
             const auto valid_start = [&](const RouteStartNodes &starts, size_t index)
             {
+                if (&starts == &source_starts)
+                {
+                    // Takeoff ownership lives in the driver binding even when
+                    // the LOCAL busy bit is clear. Check it on the first probe
+                    // and again after recursive moves may have changed owners.
+                    const auto [tile, node, type] = starts[index];
+                    return (!rejected_placements ||
+                            routeTileEndpointNodes(*tile, *route_task.from, route_task.from_port, true).testBit(node)) &&
+                           !sourceLocalOwnedByDifferentEndpoint(*tile, node, *route_task.from,
+                                                                route_task.from_port, route_task.net);
+                }
                 if (rejected_placements == 0)
                     return true;
                 const auto [tile, node, type] = starts[index];
-                if (&starts == &source_starts)
-                    return routeTileEndpointNodes(*tile, *route_task.from, route_task.from_port, true).testBit(node);
 
                 const auto &prefix = branch_prefixes[index];
                 const auto matches_prefix = [&](rtl::NetRouteBinding &binding)
