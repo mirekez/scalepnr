@@ -202,6 +202,7 @@ set(routing_engine_cases
     7.121_moving_saves_only_affected_branches
     7.122_moving_preserves_protected_tree_in_place
     7.123_moving_prefers_distant_input_group
+    7.124_moving_approaches_pending_output
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption

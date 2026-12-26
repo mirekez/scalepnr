@@ -14,6 +14,12 @@
     before moving its owner. Recheck the outputs with the new leases in place
     before publishing the move.
 
+    A pending output can also make distant placements impractical. If every
+    held trial connects the inputs and fails on an output, compare the first
+    trial with the original sink. If it covered less than half the distance,
+    use the existing nearby search before trying to move neighbors. Keep the
+    ordinary search available when the nearer sites fail.
+
 ### 3.7.1. Recursive completion and rollback
 
         Once the trigger route is installed, finish the sink's other inputs

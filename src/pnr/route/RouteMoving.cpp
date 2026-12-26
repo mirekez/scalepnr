@@ -6511,6 +6511,7 @@ struct RouteDesign::SinkLandingOrder
 {
     bool skipped_transit = false;
     size_t held_trigger_routes = 0;
+    std::optional<Coord> first_held_site;
     absl::flat_hash_set<uint64_t> free_sites;
     absl::flat_hash_set<uint64_t> connected_input_sites;
 
@@ -6729,7 +6730,11 @@ bool RouteDesign::moveSinkAndReconnect(
             // A later output failure rolls back the routes. Keep only the site
             // for the preferred search when Moving is allowed to move neighbors.
             if (held_neighbors && moving_trunks_stage && sink && sink->tile.peer)
+            {
+                if (!landing_order.first_held_site)
+                    landing_order.first_held_site = sink->coord;
                 landing_order.connected_input_sites.insert(placementKey(sink->coord, sink->pos));
+            }
             const InputRouteProtection protected_inputs(*this, connections.inputs);
             const bool no_local_input = std::ranges::none_of(connections.inputs, [&](const RouteTask &input)
             {
@@ -9160,13 +9165,23 @@ bool RouteDesign::sinkMoving(
                 // to the preferred site. If that fails, keep every ordinary placement eligible.
                 // A rejected placement may have established the first free start after
                 // an occupied Takeoff. Give that new start the same nearby feedback check.
-                if ((nearby_feedback || (!rejected_placements && (has_nearby_output || connected_inputs > 1))) &&
+                // If every held placement connected its inputs but lost an output, try
+                // the original sink area before moving the same distant neighbors.
+                const bool outputs_blocked = allow_child_moves && !external_outputs.empty() &&
+                    landing_order.connected_input_sites.size() == moving_depth_limit &&
+                    landing_order.first_held_site.has_value();
+                if ((nearby_feedback || (!rejected_placements &&
+                     (has_nearby_output || connected_inputs > 1 || outputs_blocked))) &&
                     !fixed_sink && !replaying && first < starts.size())
                 {
                     int nearest = std::numeric_limits<int>::max();
                     for (size_t i = first; i < starts.size(); ++i)
                         nearest = std::min(nearest, routeDistance(std::get<0>(starts[i])->coord, preferred_site));
-                    if (nearby_feedback || nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
+                    // Keep ordinary order if its first placement already covered half the distance.
+                    const bool started_far = outputs_blocked &&
+                        routeDistance(*landing_order.first_held_site, preferred_site) > nearest / 2;
+                    if (nearby_feedback || (nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE &&
+                                            (has_nearby_output || connected_inputs > 1 || started_far)))
                     {
                         // A nearby start can immediately leave the receiver's neighborhood
                         // on a long JUMP. Prefer placements within the return search radius.
