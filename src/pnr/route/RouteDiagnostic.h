@@ -816,7 +816,7 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 // ForwardJoinSearch::blockedStart(),
 // TraceRouteBackward::fastSearch(), TraceRouteForward::fastSearch(),
 // reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
-// and visitTypedLandingEntries(), the replacement overload of fastForwardSearch().
+// and visitTypedLandingEntries(), searchReplacementPath().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {
     route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(

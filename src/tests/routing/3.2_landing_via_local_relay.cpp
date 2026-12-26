@@ -456,7 +456,7 @@ void checkTypedSearchNodeBanks(bool wide)
 
     NodeMask available = sources;
     std::vector<int> visited;
-    require(!pnr::fastForwardSearch(type, {0, 1}, available, [&](int src)
+    require(!pnr::visitSourcesByAngle(type, {0, 1}, available, [&](int src)
         {
             visited.push_back(src);
             available.clearBit(second_src);
@@ -464,7 +464,7 @@ void checkTypedSearchNodeBanks(bool wide)
         }, [] { return false; }) && visited == std::vector<int>{first_src, third_src},
         "fastSearch changed lane order or retried a consumed or newly occupied SRC");
     // Occupy a remaining lane before rejecting the first choice.
-    // Called by fastForwardSearch() in each mask width.
+    // Called by visitSourcesByAngle() in each mask width.
 
     visited.clear();
     require(pnr::visitSearchNodes(type, CB_NODE_SRC, sources, [&](int src)

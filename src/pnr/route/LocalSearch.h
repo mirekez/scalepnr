@@ -236,7 +236,7 @@ int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
                               int node, int src, int &joint2, bool allow_occupied);
 
 // Visit JOINTs and LOCALs after direct SRCs have failed.
-// Called by fastForwardSearch() for a typed arrival.
+// Called by visitForwardJoinNodes() for a typed arrival.
 bool localSearch(const LocalSearchNode &from, const ForwardSearchMasks &links,
                  absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
                  absl::FunctionRef<bool()> stopped);
@@ -289,7 +289,7 @@ bool localSearch(
     absl::FunctionRef<SearchStep(const LocalNodePath &)> visit, LocalSearchDepth depth = {});
 
 // Reach one or all endpoints using the caller's projected occupancy and applicable deadends.
-// Called by fastForwardSearch() and the mapped-pin localSearch() overload.
+// Called by searchReplacementPath() and the mapped-pin localSearch() overload.
 bool localSearch(
     fpga::Tile &tile, int local, LocalSearchDirection direction, LocalEndpointNode endpoint,
     absl::FunctionRef<bool(const LocalSearchNode &)> available,
@@ -311,7 +311,7 @@ struct LocalArcPath
 };
 
 // Follow directed arcs with the parent path available for proofs and path reconstruction.
-// Called by findInputPath(), fastForwardSearch() and TerminalSearch::buildDepthBounds().
+// Called by findInputPath(), searchReplacementPath() and TerminalSearch::buildDepthBounds().
 bool localSearch(const fpga::CBType &type, LocalSearchDirection direction, const LocalArcPath &root,
                  absl::FunctionRef<SearchStep(const LocalArcPath &)> enter,
                  absl::FunctionRef<bool(const LocalArcPath &)> exhausted =
@@ -338,7 +338,7 @@ bool localBackwardSearch(const fpga::CBType &type, const BackwardCrossbarMasks &
                          absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
 
 // Follow internal paths to indirect SRCs, optionally restricted to one exit.
-// Called by fastSearch() and fastForwardSearch().
+// Called by fastSearch() and searchForwardCrossbar().
 bool localSearch(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
                  const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                  fpga::Coord angle, const NodeMask &blocked_sources,

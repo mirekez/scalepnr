@@ -97,7 +97,7 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     std::vector<int> seen;
     const auto record = [&](int src) { seen.push_back(src); return false; };
     const auto running = [] { return false; };
-    require(!pnr::fastForwardSearch(cb, {-20, 0}, exits, record, running) &&
+    require(!pnr::visitSourcesByAngle(cb, {-20, 0}, exits, record, running) &&
             seen == std::vector<int>{west_short, west_long},
             "blocking search lost or repeated an angle-ranked source");
 
@@ -116,7 +116,7 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     remapped.ensureDerivedMasks();
     const auto remapped_exits = remapped.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
     seen.clear();
-    require(!pnr::fastForwardSearch(remapped, {0, -8}, remapped_exits, record, running) &&
+    require(!pnr::visitSourcesByAngle(remapped, {0, -8}, remapped_exits, record, running) &&
             seen == std::vector<int>{encoded_north, encoded_west, unranked},
             "remapped SRCs lost encoded priority or repeated an exhausted exit");
     require(remapped.dst_by_src.get(seen.front()).front().delta == north_anchor,
@@ -150,7 +150,7 @@ void testTypedAvailabilityMasks()
         const auto run = [&]
         {
             seen.clear();
-            return pnr::fastForwardSearch(cb, {10, 0}, available, [&](int src)
+            return pnr::visitSourcesByAngle(cb, {10, 0}, available, [&](int src)
             {
                 seen.push_back(src);
                 if (src == east)
@@ -340,7 +340,7 @@ void checkForwardOrder(const fpga::CBType &type, fpga::Coord angle, const NodeMa
                        const std::vector<uint16_t> &expected)
 {
     size_t index = 0;
-    pnr::fastForwardSearch(type, angle, sources, [&](int src)
+    pnr::visitSourcesByAngle(type, angle, sources, [&](int src)
     {
         require(index < expected.size() && src == expected[index], "unexpected SRC in forward search");
         ++index;
@@ -478,7 +478,7 @@ void testOrderedDirections()
                 if (delta == fpga::Coord{0, 0} || delta.x == -8 || delta.y == -8)
                     expected.push_back(src);
             }
-            require(!pnr::fastForwardSearch(type, angle, all, record, running) && actual == expected,
+            require(!pnr::visitSourcesByAngle(type, angle, all, record, running) && actual == expected,
                     "forward search skipped, repeated or reordered an encoded SRC");
             actual.clear();
             expected.clear();
@@ -511,19 +511,19 @@ void testForwardIterationAfterRejection()
             if (src == east)
             {
                 available.clearBit(east + 1);
-                require(pnr::fastForwardSearch(type, {-1, 0}, available,
+                require(pnr::visitSourcesByAngle(type, {-1, 0}, available,
                     [&](int nested) { return nested == west; }, running),
                     "nested search failed to reach the opposite SRC");
             }
             return src == east + 15;
         };
         // Reject the first lane, block a sibling and enter a different heading before resuming.
-        // Called by fastForwardSearch() in the outer search.
-        require(pnr::fastForwardSearch(type, {1, 0}, available, resume, running) &&
+        // Called by visitSourcesByAngle() in the outer search.
+        require(pnr::visitSourcesByAngle(type, {1, 0}, available, resume, running) &&
                     visited == std::vector<int>{east, east + 15},
                 "resumed search lost its lane, accepted a blocked SRC or continued after success");
         visited.clear();
-        require(!pnr::fastForwardSearch(type, {1, 0}, available,
+        require(!pnr::visitSourcesByAngle(type, {1, 0}, available,
                     [&](int src) { visited.push_back(src); return false; },
                     [&] { return !visited.empty(); }) && visited == std::vector<int>{east},
                 "a cancelled search offered a second lane");
@@ -553,20 +553,20 @@ void testForwardNodeOrder()
         return kind == fpga::CB_NODE_LOCAL;
     };
     // Block the next lane during a rejected departure and accept the first LOCAL.
-    // Called by fastForwardSearch() and localSearch() below.
+    // Called by visitForwardJoinNodes() and localSearch() below.
     const auto running = [] { return false; };
     const pnr::LocalSearchNode arrival{&tile, fpga::CB_NODE_DST, dst};
-    require(pnr::fastForwardSearch(arrival, {1, 0}, follow, running) &&
+    require(pnr::visitForwardJoinNodes(arrival, {1, 0}, follow, running) &&
                 seen == std::vector<Node>{{fpga::CB_NODE_SRC, east}, {fpga::CB_NODE_SRC, east + 2},
                                           {fpga::CB_NODE_SRC, west}, {fpga::CB_NODE_JOINT, joint},
                                           {fpga::CB_NODE_LOCAL, local}},
             "typed search lost SRC priority, visited a busy lane or reordered internal nodes");
     seen.clear();
-    require(!pnr::fastForwardSearch(arrival, {1, 0}, follow, [&] { return !seen.empty(); }) &&
+    require(!pnr::visitForwardJoinNodes(arrival, {1, 0}, follow, [&] { return !seen.empty(); }) &&
                 seen == std::vector<Node>{{fpga::CB_NODE_SRC, east}},
             "a cancelled departure continued into another SRC or local search");
     seen.clear();
-    require(!pnr::fastForwardSearch({&tile, fpga::CB_NODE_SRC, east}, {1, 0}, follow, running) &&
+    require(!pnr::visitForwardJoinNodes({&tile, fpga::CB_NODE_SRC, east}, {1, 0}, follow, running) &&
                 seen == std::vector<Node>{{fpga::CB_NODE_JOINT, joint}},
             "starting at a SRC lost the outgoing JOINT");
 }

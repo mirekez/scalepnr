@@ -186,7 +186,7 @@ void runSparseRoutingLookupsRegression()
     for (int dx = -7; dx <= 7; ++dx) {
         for (int dy = -7; dy <= 7; ++dy) {
             int visits = 0;
-            pnr::fastForwardSearch(cb, {dx, dy}, cb.local_src.get(5).nodes, [&](int candidate) {
+            pnr::visitSourcesByAngle(cb, {dx, dy}, cb.local_src.get(5).nodes, [&](int candidate) {
                 require(candidate == src, "sparse lookup selected the wrong SRC");
                 ++visits;
                 return false;
@@ -260,11 +260,11 @@ void checkResolvedForwardRows()
             return false;
         };
         // Compare a forward continuation against the original Crossbar-relative lookup.
-        // Called by fastForwardSearch() for each destination in check().
-        require(!pnr::fastForwardSearch(device, from, 12, visit, [] { return false; }) &&
+        // Called by visitForwardJumpTargets() for each destination in check().
+        require(!pnr::visitForwardJumpTargets(device, from, 12, visit, [] { return false; }) &&
                 visited == expected.size(), "forward search skipped a resolved destination");
         visited = 0;
-        require(!pnr::fastForwardSearch(device, from, 12, visit, [&] { return visited == 1; }) &&
+        require(!pnr::visitForwardJumpTargets(device, from, 12, visit, [&] { return visited == 1; }) &&
                 visited == 1, "forward search ignored cancellation between destinations");
     };
     // Compare complete traversal and cancellation for one source Tile.

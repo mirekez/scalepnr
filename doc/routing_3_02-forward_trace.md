@@ -5,16 +5,16 @@ a fixed destination or a proposed sink placement.
 
 ### 3.2.1. Exit order and sink validation
 
-`TraceRouteForward::fastSearch()` calls `fastForwardSearch()` once per
-Crossbar. The engine tests an exact root join when required, followed by
-direct SRCs in angle order, eligible LOCAL terminals and finally paths
-through intermediate LOCALs and JOINTs. A trace restricted to a mapped
-arrival ends after the direct phase.
+`TraceRouteForward::fastSearch()` calls `searchForwardCrossbar()` once per
+Crossbar. The engine tests an exact root join when required, then calls
+`visitSourcesByAngle()` for direct SRCs. A trace restricted to a mapped
+arrival ends after the direct phase. Otherwise the engine tries eligible
+LOCAL terminals and finally paths through intermediate LOCALs and JOINTs.
 
 `localSearch()` calls the departure callback while its path is live.
-The physical JUMP overload of `fastForwardSearch()` then calls the trace
-for one resolved target at a time. Each target can enter another recursive
-search, try sink placement or reject the route. On refusal the parent
+`visitForwardJumpTargets()` calls the trace for one resolved target at
+a time. Each target can enter another recursive search, try sink placement
+or reject the route. On refusal the parent
 continues from the next choice with its original heading and STEP.
 A successful callback ends the traversal immediately.
 

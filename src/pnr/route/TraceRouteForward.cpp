@@ -64,7 +64,7 @@ bool TraceRouteForward::isDeadend(fpga::Tile &tile, int src,
 {
     if (src < 0 || !tile.cb.src_deadend.nodes.testBit(src))
         return false;
-    return !fastForwardSearch(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
+    return !visitForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
     {
         return target.tile && isDestinationRouteTile(*target.tile, destination);
     }, [] { return false; });
@@ -78,7 +78,7 @@ bool TraceRouteForward::isDeadend(fpga::Tile &tile, int src,
 bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
                                       fpga::Coord aim, RouteSearchBudget *placement_budget) const
 {
-    return fastForwardSearch(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
+    return visitForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
     {
         return target.tile && canGroundMarkedAnchor(*docking, *target.tile, aim, placement_budget);
     }, [] { return false; });
@@ -111,7 +111,7 @@ bool TraceRouteForward::markDeadend(fpga::Tile &tile, int src)
     if (src < 0 || tile.cb.src_deadend.nodes.testBit(src))
         return false;
     bool reached = false;
-    const bool live = fastForwardSearch(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
+    const bool live = visitForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
     {
         reached = true;
         if (!target.tile || !target.tile->cb_type)
@@ -761,7 +761,7 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
                    (trace_leases && tile.cb.src_busy.nodes.testBit(src));
         };
         // Nested sink routing can claim this SRC before the next target.
-        // Called by fastForwardSearch() before resolving each JUMP.
+        // Called by visitForwardJumpTargets() before resolving each JUMP.
         const auto follow_target = [&](const fpga::TileJumpTarget &target)
         {
             const bool joins_exact = target.tile == join_tile && target.dst_node == join_dst;
@@ -1005,8 +1005,8 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             return false;
         };
         // Enter the next Tile with the current branch and Crossbar path leased.
-        // Called by fastForwardSearch() for each physical target.
-        if (fastForwardSearch(fpga::Device::current(), tile, src, follow_target, stop_targets))
+        // Called by visitForwardJumpTargets() for each physical target.
+        if (visitForwardJumpTargets(fpga::Device::current(), tile, src, follow_target, stop_targets))
             return true;
         pass_cutoff |= branch_end < expansion_end && used() == branch_end;
         if (!stopped() && !exact_join_only)
@@ -1031,18 +1031,18 @@ bool TraceRouteForward::fastSearch(fpga::Coord start, fpga::Coord aim, fpga::Coo
             ? DepartureResult::change_path : DepartureResult::rejected;
     };
     // Keep branch accounting and recursive leases in the current trace frame.
-    // Called by fastForwardSearch() for direct and bridged departures.
+    // Called by searchForwardCrossbar() for direct and bridged departures.
     const auto terminal = [&](int local)
     {
         return tryLocalTerminal(tile, type, arrival, local, terminal_only, cursor, net_budget,
                                 {depth_limit - depth, &cutoff});
     };
     // Test a reached LOCAL within the same STEP.
-    // Called by fastForwardSearch() when a local terminal is eligible.
+    // Called by searchForwardCrossbar() when a local terminal is eligible.
     std::optional<absl::FunctionRef<bool(int)>> visit_terminal;
     if (probe_local_terminal)
         visit_terminal.emplace(terminal);
-    if (fastForwardSearch({&tile, type, arrival}, angle, excluded_sources,
+    if (searchForwardCrossbar({&tile, type, arrival}, angle, excluded_sources,
                           root ? root_exclusions : empty_mask, root && join_tile,
                           only_mapped_anchor, {depth_limit - depth, &cutoff}, depart, visit_terminal, stopped))
         return success;

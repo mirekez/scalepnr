@@ -15,9 +15,10 @@
 #### 3.5.1.1. Search roots
 
             Preemption supplies the surviving endpoints and projected leases.
-            fastForwardSearch() and localSearch() select the JUMPs and Crossbar
-            paths. A root starts the normal one-second timer and a finite
-            state allowance. The default is 32,768 states. A smaller caller
+            fastSearchReplacement() starts the one-second timer and sets the
+            state allowance. It calls searchReplacementPath() to trace JUMPs
+            and use localSearch() for paths inside each Crossbar.
+            The default is 32,768 states. A smaller caller
             allowance takes priority. Recursive continuations, reverse checks
             and STEP retries do not renew that allowance.
 

@@ -1530,14 +1530,14 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             --distance_work;
             const auto [departure, previous_hops] = pending_tiles.front();
             pending_tiles.pop_front();
-            fastForwardSearch(*index.device, *departure, [&](const fpga::Tile *arrival)
+            visitForwardTileNeighbors(*index.device, *departure, [&](const fpga::Tile *arrival)
             {
                 const size_t distance = previous_hops + 1;
                 if (arrival && tile_distances.try_emplace(arrival, distance).second)
                     pending_tiles.emplace_back(arrival, distance);
             });
             // Count each Tile once regardless of its current occupancy.
-            // Called by fastForwardSearch() for each neighbor of the preceding layer.
+            // Called by visitForwardTileNeighbors() for each neighbor of the preceding layer.
         }
         const auto known = tile_distances.find(&tile);
         return known != tile_distances.end() && known->second <= hops;

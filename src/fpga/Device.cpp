@@ -4049,7 +4049,7 @@ Tile* Device::getTile(Coord coord) const
     return const_cast<Referable<Tile>*>(&tile_grid[coord.y * size_width + coord.x]);
 }
 // Look up a mutable routing Tile without changing the grid or its topology.
-// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and fastForwardSearch().
+// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and visitForwardJumpTargets().
 
 Tile* Device::getTile(int x, int y)
 {
@@ -4150,7 +4150,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
     return false;
 }
 // Stream distinct physical anchors in loaded order and preserve the first wire annotation.
-// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and fastForwardSearch() on raw grids.
+// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and visitForwardJumpTargets() on raw grids.
 // Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 
 std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src_node) const

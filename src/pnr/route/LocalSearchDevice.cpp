@@ -315,7 +315,7 @@ bool localSearch(
     return !RouteSearchBudget::expired(&budget) && accepted;
 }
 // Visit shorter LOCAL and JOINT paths before a longer path can mark their shared nodes.
-// Called by the mapped-pin localSearch() overload and fastForwardSearch().
+// Called by the mapped-pin localSearch() overload and searchReplacementPath().
 
 // Track typed node visits in two independently sized banks for each Tile.
 // Created by localSearch() and markJointDstDeadend().

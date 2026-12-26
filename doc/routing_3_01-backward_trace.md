@@ -75,11 +75,13 @@ through a Takeoff, and the connection is accepted. Reaching the driver's Tile
 alone is not enough. At each `(Tile, DST)`, check for a retained anchor first.
 For a fixed driver with an external Landing, prune the branch if the minimum
 number of Tile transitions exceeds the remaining hops. A breadth-first walk from
-the driver Tiles computes this bound on demand. It counts JUMPs and LOCAL links
-between Tiles, ignoring internal Crossbar costs. If the walk runs out of work
-before establishing the bound, keep the candidate. Near a fixed driver, try a
-Forward join instead of following more incoming JUMPs from this DST. If the join
-fails, backtrack. Stack, Tile visit and depth limits can also end a branch.
+the driver Tiles computes this bound on demand. It calls `visitForwardTileNeighbors()`
+to count JUMPs and LOCAL links between Tiles, ignoring internal Crossbar costs.
+If the walk runs out of work before establishing the bound, keep the candidate.
+Near a fixed driver, switch from incoming JUMPs to a forward join.
+`ForwardJoinSearch::next()` calls `visitForwardJoinNodes()` to try direct SRCs
+before intermediate JOINTs and LOCALs. If the join fails, backtrack from this
+DST. Stack, Tile visit and depth limits can also end a branch.
 Cancellation or exhaustion of the search budget stops the entire search.
 
 **Locations.** `TraceRouteBackward::fastSearch()`

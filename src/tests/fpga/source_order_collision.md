@@ -14,7 +14,7 @@ The original run did not record which earlier query caused the collision.
 
 ## Checks
 
-The tests run fastForwardSearch() from each typed node.
+The tests run visitForwardJoinNodes() from each typed node.
 They reject each departure so the search visits every eligible SRC.
 The snapshot checks all 24 exits before applying the recorded leases.
 The next search must visit exactly the 23 free exits.

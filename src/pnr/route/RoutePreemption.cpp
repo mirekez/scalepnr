@@ -4980,10 +4980,10 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     const auto before = probe;
     const auto stopped = [&] { return probe == 0 || scan_stopped(); };
     // Check the transit allowance on every node and share the replacement scan's clock.
-    // Called by fastForwardSearch() while reconnecting the retained tail.
+    // Called by fastSearchReplacement() while reconnecting the retained tail.
     const size_t depth_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
     ReplacementProofWork diagnostic_work;
-    const bool found = fastForwardSearch(start, end, binding, released, reserved,
+    const bool found = fastSearchReplacement(start, end, binding, released, reserved,
         overshoot, path, probe, stopped, depth_limit,
         diagnose ? &diagnostic_work : nullptr, std::move(tail_visits));
     work_left -= before - probe;
@@ -5050,7 +5050,7 @@ static bool replacePreemptionVictims(
         return proof_interrupted;
     };
     // Check work and stack on every node and poll the caller for cancellation every 64 probes.
-    // Called by the victim, pin and prefix scans and fastForwardSearch().
+    // Called by the victim, pin and prefix scans and fastSearchReplacement().
     if (preserve_transit_tail &&
         proveTransitReturn(victims, cuts, requester, work_left,
                            interrupted, stopped, diagnose, publish_replacements))
@@ -5236,7 +5236,7 @@ static bool replacePreemptionVictims(
                 ReplacementProofWork detail;
                 // Both endpoints stay fixed, including a return to a different input on the same Tile.
                 const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
-                const bool joined = fastForwardSearch(first, last, binding, released, reserved,
+                const bool joined = fastSearchReplacement(first, last, binding, released, reserved,
                     bounds, proof.route, work_left, stopped,
                     std::numeric_limits<size_t>::max(), diagnose ? &detail : nullptr, tail_visits, shared_detours);
                 if (diagnose)
@@ -5796,7 +5796,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
         const size_t work_before = work;
         const auto stop = [&] { return router.routeStageSearchCancelled(); };
         // Keep the whole search inside the enclosing move's time limit.
-        // Called by fastForwardSearch() and by planReconnections() between output candidates.
+        // Called by fastSearchReplacement() and by planReconnections() between output candidates.
         std::vector<FixedDriverTakeoff> takeoffs;
         for (auto *tile : routeTileCandidates(*source, port, true, &last.tile))
         {
@@ -5999,7 +5999,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 const bool found = pins.for_each_set_bit([&](int local)
                 {
                     const ReplacementEndpoint start{tile->coord, CB_NODE_LOCAL, local};
-                    return fastForwardSearch(start, last, binding, released, reserved, {},
+                    return fastSearchReplacement(start, last, binding, released, reserved, {},
                         trunk.prefix, work, stop, std::numeric_limits<size_t>::max(), nullptr, visits);
                 });
                 if (found || !work || stop())

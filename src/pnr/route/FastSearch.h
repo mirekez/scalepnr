@@ -74,32 +74,32 @@ bool fastBackwardSearch(const fpga::CBType &type, const DirectionMasks *directio
 
 // Offer direct departures in angle order and recheck the live mask after each refusal.
 // Called by forward trace, Takeoff, localSearch(), Moving and the forward search regressions.
-bool fastForwardSearch(const fpga::CBType &type, fpga::Coord angle, const NodeMask &allowed,
-                       absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped);
+bool visitSourcesByAngle(const fpga::CBType &type, fpga::Coord angle, const NodeMask &allowed,
+                         absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped);
 
 // Follow a typed Crossbar path with the same heading through each local step.
 // Called by ForwardJoinSearch::next().
-bool fastForwardSearch(const LocalSearchNode &from, fpga::Coord angle,
-                       absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
-                       absl::FunctionRef<bool()> stopped);
+bool visitForwardJoinNodes(const LocalSearchNode &from, fpga::Coord angle,
+                           absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
+                           absl::FunctionRef<bool()> stopped);
 
 // Resolve one SRC and run each continuation before advancing to the next physical JUMP.
 // Called by forward trace, ForwardJoinSearch, Moving, preemption and Takeoff search.
-bool fastForwardSearch(const fpga::Device &device, const fpga::Tile &tile, int src,
-                       absl::FunctionRef<bool(const fpga::TileJumpTarget &)> visit,
-                       absl::FunctionRef<bool()> stopped);
+bool visitForwardJumpTargets(const fpga::Device &device, const fpga::Tile &tile, int src,
+                             absl::FunctionRef<bool(const fpga::TileJumpTarget &)> visit,
+                             absl::FunctionRef<bool()> stopped);
 
 // The continuation may request a different local path if its Landing used this Crossbar.
 enum class DepartureResult { rejected, accepted, change_path };
 
 // Search one forward Crossbar including exact joins, direct SRCs, local terminals and bridges.
 // Called by TraceRouteForward::fastSearch().
-bool fastForwardSearch(const LocalSearchNode &from, fpga::Coord angle,
-                       const NodeMask &busy, const NodeMask &excluded,
-                       bool exact_first, bool direct_only, LocalSearchDepth depth,
-                       absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
-                       std::optional<absl::FunctionRef<bool(int)>> terminal,
-                       absl::FunctionRef<bool()> stopped);
+bool searchForwardCrossbar(const LocalSearchNode &from, fpga::Coord angle,
+                           const NodeMask &busy, const NodeMask &excluded,
+                           bool exact_first, bool direct_only, LocalSearchDepth depth,
+                           absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
+                           std::optional<absl::FunctionRef<bool(int)>> terminal,
+                           absl::FunctionRef<bool()> stopped);
 
 // Rank departures by angle and offer each eligible SRC once.
 // Called by TraceRouteForward::fastSearch() and angle_priority.cpp.
@@ -113,7 +113,7 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 LocalSearchDepth depth = {});
 
 // Check physical continuations before constructing a bridged exit's internal path.
-// Called by fastForwardSearch().
+// Called by searchForwardCrossbar().
 bool fastSearch(const fpga::CBType &type, fpga::Coord angle, fpga::CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,

@@ -46,7 +46,7 @@ bool countReplacementTileVisits(std::span<const fpga::Wire> route, const fpga::T
 
 // Search from the final retained fragment under the projected leases and the caller's remaining work.
 // Called by replacePreemptionVictims(), proveTransitReturn() and MovedSourceTrunks::planReconnections().
-bool fastForwardSearch(ReplacementEndpoint first, ReplacementEndpoint last,
+bool fastSearchReplacement(ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, const RouteOvershoot &overshoot, std::vector<fpga::Wire> &path,
     size_t &work_left, absl::FunctionRef<bool()> cancelled, size_t max_depth,

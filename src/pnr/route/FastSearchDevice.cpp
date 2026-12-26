@@ -9,9 +9,9 @@ namespace pnr
 {
 using namespace fpga;
 
-bool fastForwardSearch(const Device &device, const Tile &tile, int src,
-                       absl::FunctionRef<bool(const TileJumpTarget &)> visit,
-                       absl::FunctionRef<bool()> stopped)
+bool visitForwardJumpTargets(const Device &device, const Tile &tile, int src,
+                             absl::FunctionRef<bool(const TileJumpTarget &)> visit,
+                             absl::FunctionRef<bool()> stopped)
 {
     if (!tile.cb_type || src < 0 || src >= CB_MAX_NODES)
         return false;
@@ -35,12 +35,12 @@ bool fastForwardSearch(const Device &device, const Tile &tile, int src,
             return true;
     return false;
 }
-// Run each physical JUMP continuation with the departure still leased.
-// Called by forward trace, ForwardJoinSearch, Moving, preemption and Takeoff search.
+// Resolve one SRC and offer each JUMP target to the caller before advancing.
+// Called by trace, endpoint, Moving and replacement searches, visitForwardTileNeighbors(), visitClockTreeEdges() and the JUMP table tests.
 // Multiple targets of a single SRC have different occupancy and route continuations.
 
-void fastForwardSearch(const Device &device, const Tile &tile,
-                       absl::FunctionRef<void(const Tile *)> visit)
+void visitForwardTileNeighbors(const Device &device, const Tile &tile,
+                               absl::FunctionRef<void(const Tile *)> visit)
 {
     if (const auto neighbors = device.routingTileNeighbors(tile))
     {
@@ -53,7 +53,7 @@ void fastForwardSearch(const Device &device, const Tile &tile,
     if (!tile.cb_type)
         return;
     for (const auto &[src, links] : tile.cb_type->dst_by_src.values)
-        fastForwardSearch(device, tile, src, [&](const TileJumpTarget &arrival)
+        visitForwardJumpTargets(device, tile, src, [&](const TileJumpTarget &arrival)
         {
             visit(arrival.tile);
             return false;
@@ -69,8 +69,8 @@ void fastForwardSearch(const Device &device, const Tile &tile,
 // Called by TraceRouteBackward::run() to bound the minimum number of Tile transitions.
 // Different mappings reach distinct Tiles, which a Crossbar node mask cannot identify.
 
-bool fastForwardSearch(const Device &device, const TreeSearchNode &node,
-                       absl::FunctionRef<bool(const TreeSearchNode &)> visit)
+bool visitClockTreeEdges(const Device &device, const TreeSearchNode &node,
+                         absl::FunctionRef<bool(const TreeSearchNode &)> visit)
 {
     if (!node.tile || !node.tile->cb_type || node.value < 0)
         return false;
@@ -84,17 +84,17 @@ bool fastForwardSearch(const Device &device, const TreeSearchNode &node,
         });
     if (node.type != CB_NODE_SRC)
         return false;
-    return fastForwardSearch(device, *node.tile, node.value, [&](const TileJumpTarget &target)
+    return visitForwardJumpTargets(device, *node.tile, node.value, [&](const TileJumpTarget &target)
     {
         return target.tile && target.dst_node >= 0 && visit({target.tile, CB_NODE_DST, target.dst_node});
     }, [] { return false; });
 }
 // Offer each outgoing clock arc immediately, preserving the local-first tree order.
-// Called by the multi-root fastForwardSearch(), extendTree() and routeTaskTree().
+// Called by searchClockTree(), extendTree() and routeTaskTree().
 
-bool fastForwardSearch(const Device &device, std::span<const TreeSearchNode> roots,
-                       absl::FunctionRef<SearchStep(const TreeSearchNode &)> reached,
-                       absl::FunctionRef<bool(const TreeSearchNode &, const TreeSearchNode &)> admit)
+bool searchClockTree(const Device &device, std::span<const TreeSearchNode> roots,
+                     absl::FunctionRef<SearchStep(const TreeSearchNode &)> reached,
+                     absl::FunctionRef<bool(const TreeSearchNode &, const TreeSearchNode &)> admit)
 {
     std::deque<TreeSearchNode> frontier(roots.begin(), roots.end());
     while (!frontier.empty())
@@ -106,7 +106,7 @@ bool fastForwardSearch(const Device &device, std::span<const TreeSearchNode> roo
             return true;
         if (step == SearchStep::stop)
             continue;
-        fastForwardSearch(device, current, [&](const TreeSearchNode &next)
+        visitClockTreeEdges(device, current, [&](const TreeSearchNode &next)
         {
             if (admit(current, next))
                 frontier.push_back(next);
@@ -119,12 +119,12 @@ bool fastForwardSearch(const Device &device, std::span<const TreeSearchNode> roo
 // Called by extendTree() and routeTaskTreeBatch().
 // The nearest target can be reached from any root, so all nodes at each distance precede the next layer.
 
-bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
-                       const NodeMask &busy, const NodeMask &excluded,
-                       bool exact_first, bool direct_only, LocalSearchDepth depth,
-                       absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
-                       std::optional<absl::FunctionRef<bool(int)>> terminal,
-                       absl::FunctionRef<bool()> stopped)
+bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
+                           const NodeMask &busy, const NodeMask &excluded,
+                           bool exact_first, bool direct_only, LocalSearchDepth depth,
+                           absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
+                           std::optional<absl::FunctionRef<bool(int)>> terminal,
+                           absl::FunctionRef<bool()> stopped)
 {
     auto &tile = *from.tile;
     const auto &type = *tile.cb_type;
@@ -133,14 +133,14 @@ bool fastForwardSearch(const LocalSearchNode &from, Coord angle,
     {
         const auto sources = masks.sources & ~busy & ~excluded;
         auto untried = sources;
-        return fastForwardSearch(type, angle, sources, [&](int src)
+        return visitSourcesByAngle(type, angle, sources, [&](int src)
         {
             untried.clearBit(src);
             return depart(src, nullptr, exact, untried != NodeMask{}) == DepartureResult::accepted;
         }, stopped);
     };
     // Offer other physical targets of the exact SRC during the ordinary pass.
-    // Called by fastForwardSearch() for exact and general departures.
+    // Called by searchForwardCrossbar() for exact and general departures.
     if (from.type == CB_NODE_SRC)
     {
         if (!stopped() && depart(from.node, nullptr, false, false) == DepartureResult::accepted)
@@ -200,7 +200,7 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
     return fastSearch(tile, kind, node, angle, {}, -1, stopped, [&](int src, LocalPath path)
     {
         auto decision = TakeoffDecision::skip;
-        fastForwardSearch(Device::current(), tile, src, [&](const TileJumpTarget &target)
+        visitForwardJumpTargets(Device::current(), tile, src, [&](const TileJumpTarget &target)
         {
             if (!target.tile || !target.tile->cb_type || target.dst_node < 0 ||
                 jumpOvershootsTarget(tile.coord, target.tile->coord, aim, overshoot_tiles) ||
@@ -226,7 +226,7 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
             return decision != TakeoffDecision::skip;
         }, stopped);
         // Materialize the exact Takeoff selected by localSearch().
-        // Called by fastForwardSearch() while its departure remains active.
+        // Called by visitForwardJumpTargets() while its departure remains active.
         return decision;
     }, reserved_joints);
 }

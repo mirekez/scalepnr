@@ -14,7 +14,7 @@ The entries have disjoint sets of legal SRCs.
 
 ## Sweep
 
-- Run fastForwardSearch() from each entry type for every angle bucket.
+- Run visitForwardJoinNodes() from each entry type for every angle bucket.
 - Repeat the sweep in reverse order on the same Crossbar.
 - Sort the known fixture exits by offset rank and then lane.
 - Compare each sequence of actual departure callbacks with that ordering.

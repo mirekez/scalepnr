@@ -1279,13 +1279,13 @@ bool localSearch(const CBType &type, CBNodeNameType arrival_type, int arrival,
         return depth.allows(path.depth) && visit(src, &path);
     };
     // Continue through the path to one eligible SRC within STEP.
-    // Called by localSearch() for a fixed exit or by fastForwardSearch() in angle order.
+    // Called by localSearch() for a fixed exit or by visitSourcesByAngle() in angle order.
     if (required_src >= 0)
         return !stopped() && endpoints.testBit(required_src) && follow(required_src);
-    return fastForwardSearch(type, angle, endpoints, follow, stopped);
+    return visitSourcesByAngle(type, angle, endpoints, follow, stopped);
 }
 // Try indirect SRCs after the direct departures have failed.
-// Called by fastSearch() and fastForwardSearch().
+// Called by fastSearch() and searchForwardCrossbar().
 // Each path needs a pointer to its own parent after the node array stops growing.
 
 int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
@@ -1323,7 +1323,7 @@ bool localSearch(const LocalSearchNode &from, const ForwardSearchMasks &links,
     return false;
 }
 // Follow each JOINT and then each LOCAL without a direction filter.
-// Called by fastForwardSearch() after it exhausts direct SRCs.
+// Called by visitForwardJoinNodes() after it exhausts direct SRCs.
 // Each internal node starts a recursive continuation with a separate result.
 
 NodeMask freeTransitSources(const fpga::CBType &type, int dst,

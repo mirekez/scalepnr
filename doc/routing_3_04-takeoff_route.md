@@ -16,7 +16,7 @@
 
         `replacePreemptionVictims()` shares any replacement budget supplied by
         the caller across displaced routes. Without one it provides 32,768
-        states. Each replacement fastForwardSearch() starts a fresh one-second
+        states. Each call to fastSearchReplacement() starts a fresh one-second
         timer and receives at most 32,768 states, reduced to the caller's
         remaining allowance when that is smaller. Recursive calls and STEP
         passes stay within that root.

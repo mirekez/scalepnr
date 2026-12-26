@@ -183,7 +183,7 @@ struct Device
         return reverse_topology_ready && !deferred_cb_types_pending && neighbor_grid == tile_grid.data();
     }
     // Check whether both directions have exact Tile offsets for the current grid.
-    // Called by nextJumpTarget() and fastForwardSearch().
+    // Called by nextJumpTarget() and visitForwardJumpTargets().
 
     // Return the unique grid tile that owns this tile's crossbar state.
     Tile* routeTile(const Tile& tile);

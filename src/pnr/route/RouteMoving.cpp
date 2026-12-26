@@ -1761,9 +1761,9 @@ static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, C
     return visitSearchNodes(*tile.cb_type, CB_NODE_LOCAL, outputs, [&](int local)
     {
         const auto free_sources = tile.cb_type->local_src.get(local).nodes & ~tile.cb.src_busy.nodes;
-        return fastForwardSearch(*tile.cb_type, sink - tile.coord, free_sources, [&](int src)
+        return visitSourcesByAngle(*tile.cb_type, sink - tile.coord, free_sources, [&](int src)
         {
-            return fastForwardSearch(device, tile, src, [&](const auto &jump)
+            return visitForwardJumpTargets(device, tile, src, [&](const auto &jump)
             {
                 return jump.tile && !jump.tile->cb.dst_busy.nodes.testBit(jump.dst_node) &&
                     jumpOvershootsTarget(tile.coord, jump.tile->coord, sink) &&
@@ -1817,9 +1817,9 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
             source->cb.local_busy.nodes.testBit(local))
             continue;
         const auto sources = source->cb_type->local_src.get(local).nodes & ~source->cb.src_busy.nodes;
-        fastForwardSearch(*source->cb_type, target.coord - source->coord, sources, [&](int src)
+        visitSourcesByAngle(*source->cb_type, target.coord - source->coord, sources, [&](int src)
         {
-            return fastForwardSearch(device, *source, src, [&](const TileJumpTarget &arrival)
+            return visitForwardJumpTargets(device, *source, src, [&](const TileJumpTarget &arrival)
             {
                 if (!arrival.tile || !arrival.tile->cb_type ||
                     arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst_node) ||
@@ -1835,7 +1835,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
                 return false;
             }, stop);
             // Record each distinct eligible arrival for the retained anchor lookup.
-            // Called by fastForwardSearch() for a direct Takeoff.
+            // Called by visitForwardJumpTargets() for a direct Takeoff.
         }, stop);
         // Follow the current driver's departures without advancing an external cursor.
         // Called for each mapped output by the placed Takeoff search.
@@ -4232,9 +4232,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             return true;
 
         const auto free_sources = source->cb_type->local_src.get(local).nodes & ~source->cb.src_busy.nodes;
-        return fastForwardSearch(*source->cb_type, sink_aim - source->coord, free_sources, [&](int src)
+        return visitSourcesByAngle(*source->cb_type, sink_aim - source->coord, free_sources, [&](int src)
         {
-            return fastForwardSearch(fabric, *source, src, [&](const auto &jump)
+            return visitForwardJumpTargets(fabric, *source, src, [&](const auto &jump)
             {
                 auto *sink = jump.tile;
                 if (!sink || !sink->cb_type || std::ranges::find(targets, sink) == targets.end() ||
@@ -15182,17 +15182,17 @@ bool RouteDesign::driverMoving(
                                 {
                                     short_takeoff_tiles->insert(driver.tile);
                                     driver.tile->cb_type->ensureDerivedMasks();
-                                    fastForwardSearch(*driver.tile->cb_type, target_tile->coord - driver.tile->coord,
+                                    visitSourcesByAngle(*driver.tile->cb_type, target_tile->coord - driver.tile->coord,
                                         driver.tile->cb_type->valid_src_nodes, [&](int src)
                                     {
-                                        return fastForwardSearch(*fpga, *driver.tile, src, [&](const TileJumpTarget &jump)
+                                        return visitForwardJumpTargets(*fpga, *driver.tile, src, [&](const TileJumpTarget &jump)
                                         {
                                             short_takeoff_tiles->insert(jump.tile);
                                             return false;
                                         }, [] { return false; });
                                     }, [] { return false; });
                                     // Record all physical Tiles reachable in one JUMP for the Takeoff bound.
-                                    // Called by fastForwardSearch() before probing candidate drivers.
+                                    // Called by visitSourcesByAngle() before probing candidate drivers.
                                 }
                             }
                             const auto incoming = resolveBackwardSources(backward_index,
