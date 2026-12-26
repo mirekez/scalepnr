@@ -37,7 +37,7 @@ void case59()
         return false;
     };
     // Check resolved physical arrivals while the selector still holds only an SRC number.
-    // Called by fastSearch() for the bridged exits in this fixture.
+    // Called by visitBridgedSources() for the bridged exits in this fixture.
     // Each resolved destination has a distinct DST lease.
     const auto trace = [&](int src, const pnr::CrossbarPath *path)
     {
@@ -48,9 +48,9 @@ void case59()
         return true;
     };
     // Refuse the direct continuation and accept only the free bridged exit.
-    // Called by fastSearch() after it selects an eligible departure.
+    // Called by visitForwardTransit() after it selects an eligible departure.
     bool cutoff = false;
-    const bool routed = pnr::fastSearch(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
+    const bool routed = pnr::visitForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
                 trace, [] { return false; }, pnr::CrossbarTransit::all,
                 physical_exit_available, {1, &cutoff});
     require(routed, "the later eligible exit was not searched (inspected=" +
@@ -60,7 +60,7 @@ void case59()
     require(!cutoff, "a blocked exit requested a deeper STEP");
     mesh.tile(blocked.to).cb.dst_busy.nodes.clearBit(blocked.dst);
     traced.clear();
-    require(pnr::fastSearch(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
+    require(pnr::visitForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
                             trace, [] { return false; }, pnr::CrossbarTransit::all,
                             physical_exit_available, {1, &cutoff}) && cutoff &&
                 traced == std::vector{direct.jump, free.jump},

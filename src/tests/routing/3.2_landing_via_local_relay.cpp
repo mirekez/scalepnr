@@ -462,7 +462,7 @@ void checkTypedSearchNodeBanks(bool wide)
             available.clearBit(second_src);
             return false;
         }, [] { return false; }) && visited == std::vector<int>{first_src, third_src},
-        "fastSearch changed lane order or retried a consumed or newly occupied SRC");
+        "visitSourcesByAngle changed lane order or retried a consumed or newly occupied SRC");
     // Occupy a remaining lane before rejecting the first choice.
     // Called by visitSourcesByAngle() in each mask width.
 

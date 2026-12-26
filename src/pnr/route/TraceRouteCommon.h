@@ -100,7 +100,7 @@ struct RoutePlacementBounds
                narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
     }
     // Restrict endpoint placement coordinates to the corridor of the traced JUMP.
-    // Called by TraceRouteForward::run(), TraceRouteForward::fastSearch(), TraceRouteBackward::fastSearch() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by TraceRouteForward::run(), TraceRouteForward::traceForwardPath(), TraceRouteBackward::traceBackwardPath() and TraceRouteBackward::tryBlockedTakeoff().
 
     bool contains(fpga::Coord tile) const
     {
@@ -116,7 +116,7 @@ struct RoutePlacementBounds
 // Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.
 // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::blocksReservedTransit(),
 // RouteEndpoints::canEnterReservedLocal(), RouteEndpoints::visitLeasedIngress(), ForwardJoinSearch::next(),
-// RouteDiagnostic::local(), TraceRouteBackward::fastSearch(), TraceRouteForward::fastSearch() and routeBackwardToTakeoff().
+// RouteDiagnostic::local(), TraceRouteBackward::traceBackwardPath(), TraceRouteForward::traceForwardPath() and routeBackwardToTakeoff().
 inline bool inputLocalReserved(fpga::Tile &tile, int node)
 {
     if (!tile.input_joint_reservations_initialized)
@@ -134,11 +134,11 @@ inline bool inputJointReserved(fpga::Tile &tile, int node)
     });
 }
 // Detect a mandatory JOINT for a packed input before a transit hop leases it.
-// Called by TraceRouteForward::fastSearch() and TraceRouteBackward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath() and TraceRouteBackward::traceBackwardPath().
 // Multiple packed inputs own separate masks and any one can reserve this JOINT.
 
 // Check that the SRC, DST and bridge JOINTs permit this physical jump.
-// Called by TraceRouteBackward::fastSearch(), canLeaseJump(), reverseFastSearchToAnchor(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
+// Called by TraceRouteBackward::traceBackwardPath(), canLeaseJump(), reverseFastSearchToAnchor(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
 inline bool canUsePhysicalJump(const fpga::CBState &cb, int dst, int src,
                                int joint, int joint2,
                                bool allow_existing_dst = false)
@@ -172,7 +172,7 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
 // Called by ReverseTraceHop::appendSuffix(),
-// fastSearch(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::fastSearch() and
+// visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::traceForwardPath() and
 // routeBackwardToTakeoff().
 inline fpga::InternedString srcWireName(const fpga::Tile &tile,
                                         fpga::CBNodeNameType from_type,
@@ -267,7 +267,7 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
 }
 
 // Mark a Crossbar departure when the following fragment supplies its graph arrival.
-// Called by ReverseTraceHop::suffix(), TraceRouteBackward::fastSearch(), TraceRouteBackward::tryBlockedTakeoff(),
+// Called by ReverseTraceHop::suffix(), TraceRouteBackward::traceBackwardPath(), TraceRouteBackward::tryBlockedTakeoff(),
 // TraceRouteBackward::tryForwardJoin() and routeBackwardToTakeoff().
 // Graph arrivals are identified by comparing adjacent pairs in the ordered route.
 inline void markGraphArrivals(std::vector<fpga::Wire> &route)

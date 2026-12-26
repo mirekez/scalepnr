@@ -189,7 +189,7 @@ struct CrossbarTraversal
     connNames(const fpga::CBType &type, fpga::CBNodeNameType from_type,
               int from_value, fpga::CBNodeNameType to_type, int to_value);
     // Read the loaded SRC candidates reachable from a typed Crossbar node.
-    // Called by RouteEndpoints::srcNodes() and fastSearch().
+    // Called by RouteEndpoints::srcNodes() and visitTakeoffSources().
     static const std::vector<uint16_t> *srcNodes(const fpga::CBType &type,
                                                  fpga::CBNodeNameType from_type,
                                                  int from_value);
@@ -203,7 +203,7 @@ struct CrossbarTraversal
 // Called by RouteEndpoints, visitTypedLandingEntries() and placementInputsCanGround().
 bool searchLocalPaths(const LocalPathSearch &search, const LocalNodePath &path);
 // Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
-// Called by visitLocalPath() and TraceRouteBackward::fastSearch().
+// Called by visitLocalPath() and TraceRouteBackward::traceBackwardPath().
 void markJointDstDeadend(fpga::Tile &tile, int joint,
                         const BackwardResolveIndex *index, RouteSearchBudget *budget,
                         const NodeMask *reserved_joints = nullptr,
@@ -222,7 +222,7 @@ struct CrossbarPath
 };
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Called by TraceRouteForward::fastSearch(), with calls in angle_priority.cpp.
+// Called by TraceRouteForward::traceForwardPath(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node);
 // Select the compact JOINT chain to an exact SRC.
@@ -274,7 +274,7 @@ NodeMask freeTransitSources(const fpga::CBType &type, int dst,
                             const NodeMask &blocked_locals, const NodeMask &blocked_joints);
 
 // Keep all intermediate leases active through a physical hop.
-// Called by TraceRouteForward::fastSearch() and TraceRouteBackward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath() and TraceRouteBackward::traceBackwardPath().
 bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit);
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
@@ -338,7 +338,7 @@ bool visitBridgedDestination(const fpga::CBType &type, const BackwardCrossbarMas
                              absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
 
 // Follow internal paths to indirect SRCs, optionally restricted to one exit.
-// Called by fastSearch() and searchForwardCrossbar().
+// Called by visitForwardTransit() and searchForwardCrossbar().
 bool visitBridgedSources(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
                          const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                          fpga::Coord angle, const NodeMask &blocked_sources,
@@ -367,7 +367,7 @@ enum class TakeoffDecision { skip, reject, accept };
 std::optional<LocalPath> findCompactTransitPath(fpga::CBType &type, int dst, int src, const NodeMask &blocked);
 
 // Find the compact path to the requested Takeoff SRC.
-// Called by fastSearch() and selectPreferredJointToSrc().
+// Called by visitTakeoffSources() and selectPreferredJointToSrc().
 std::optional<LocalPath> selectTakeoffPath(const fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
                                            int src, const NodeMask &rejected, bool allow_occupied);
 

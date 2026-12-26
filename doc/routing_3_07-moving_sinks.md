@@ -111,7 +111,7 @@
         the other inputs against proposed Landings for the triggering pin.
         Free and occupied arrivals spend that allowance together. Once the
         placement has used it, continue with the next packing choice.
-        Each fastSearch() root still starts its own timer.
+        Each new trace still starts its own timer.
 
 #### 3.7.8.1. Placement near the old sink
 

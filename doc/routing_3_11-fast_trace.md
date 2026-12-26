@@ -11,7 +11,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
 
 ### 3.10.1. Target direction
 
-        `fastSearch()` tries the target direction first, then nearby angles. At the
+        The trace tries the target direction first, then nearby angles. At the
         same angle it prefers shorter JUMPs. `visitBridgedSources()` uses `tryJoint()`
         to walk connected LOCALs and JOINTs. It excludes busy or reserved nodes
         and tracks the active chain with masks. If a child fails, the parent
@@ -131,7 +131,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         each exit. A layer with no new nodes ends the recursion. Cycles and
         converging chains cannot multiply the number of node visits.
 
-        fastSearch() selects exits in angle order. The scan removes a choice
+        The trace selects exits in angle order. The scan removes a choice
         before invoking the callback. Each SRC in forward transit and each DST
         in reverse transit can reach that callback once per pass. The bound
         applies separately to each Crossbar scan. A deeper STEP can start a

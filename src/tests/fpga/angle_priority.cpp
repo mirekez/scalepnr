@@ -218,7 +218,7 @@ void testForwardBridgePriority()
     const auto collect = [&](NodeMask locals, NodeMask joints, NodeMask sources)
     {
         std::vector<Choice> choices;
-        pnr::fastSearch(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, locals, joints, sources,
+        pnr::visitForwardTransit(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, locals, joints, sources,
             [&](int src, const pnr::CrossbarPath *path)
             {
                 auto &nodes = choices.emplace_back(src, std::vector<int>{}).second;

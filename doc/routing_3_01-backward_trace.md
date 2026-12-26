@@ -31,7 +31,7 @@ new legal placement with a usable Takeoff in a proposed angle direction.
 configures the search.
 `TraceRouteBackward::run()` `TraceRouteBackward.cpp:1487–1504,1548–1685`
 prepares and starts it.
-`TraceRouteBackward::fastSearch()` `TraceRouteBackward.cpp:729–1314` follows
+`TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:729–1314` follows
 incoming connections at `TraceRouteBackward.cpp:907–998,1105–1314`, checks
 retained anchors at `TraceRouteBackward.cpp:784–830`, tries fixed-driver joins
 at `TraceRouteBackward.cpp:853–884,1026–1040` and tests moving placements and
@@ -61,7 +61,7 @@ an exact arrival.
 `visitLeasedIngress()` `TraceRouteBackward.cpp:1631` and
 `visitBackwardTerminals()` `TraceRouteBackward.cpp:1643`.
 `IngressVisitor::operator()` `TraceRouteBackward.cpp:1319–1480` calls
-`TraceRouteBackward::fastSearch()` `TraceRouteBackward.cpp:1386`,
+`TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:1386`,
 `searchPlacementByStep()` `TraceRouteBackward.cpp:1425` and
 `iterativeFastSearch()` `TraceRouteBackward.cpp:1453`. Definitions:
 `RouteEndpoints::visitLeasedIngress()` `FastSearchEndpoints.cpp:3426`;
@@ -93,7 +93,7 @@ before intermediate JOINTs and LOCALs. If the join fails, backtrack from this
 DST. Stack, Tile visit and depth limits can also end a branch.
 Cancellation or exhaustion of the search budget stops the entire search.
 
-**Locations.** `TraceRouteBackward::fastSearch()`
+**Locations.** `TraceRouteBackward::traceBackwardPath()`
 `TraceRouteBackward.cpp:729–783` checks stack space, Tile visits and work
 limits. It checks retained anchors at `TraceRouteBackward.cpp:784–830`,
 driver distance at `TraceRouteBackward.cpp:832–851`, the direction switch
@@ -105,7 +105,7 @@ at `TraceRouteBackward.cpp:853–884` and reverse depth at
 the result of the pass.
 `TraceRouteBackward::run()` `TraceRouteBackward.cpp:1502–1557` initializes the
 distance walk and defines `within_driver_hops()`
-`TraceRouteBackward.cpp:1519–1544`. `TraceRouteBackward::fastSearch()`
+`TraceRouteBackward.cpp:1519–1544`. `TraceRouteBackward::traceBackwardPath()`
 `TraceRouteBackward.cpp:834–850` applies the bound.
 
 ### 3.1.4. Incoming JUMP selection between Tiles
@@ -126,7 +126,7 @@ Acceptance unwinds the active calls. Cancellation prevents the next callback,
 including the first callback of the second pass.
 
 **Locations.** `TraceRouteBackward.cpp` defines `incomingJumps()`,
-`TraceRouteBackward::fastSearch()` and its `follow()` callback.
+`TraceRouteBackward::traceBackwardPath()` and its `follow()` callback.
 `FastSearch.cpp` defines `orderBackwardIncoming()` and the blocking
 `visitIncomingJumpsByAngle()` function.
 `tryBlockedTakeoff()` uses the current SRC when supplied and otherwise
@@ -148,7 +148,7 @@ before claiming the Landing. On acceptance, backward trace returns the
 anchor ID and the suffix. In preemption routing, the caller uses the ID to
 locate the anchor, inserts a fork there and appends the suffix.
 
-**Locations.** `TraceRouteBackward::fastSearch()`
+**Locations.** `TraceRouteBackward::traceBackwardPath()`
 `TraceRouteBackward.cpp:784–830` matches the anchor, builds the suffix,
 checks acceptance and returns the anchor ID. `traceMovingConnectionImpl()`
 `RouteMoving.cpp:2079` supplies the anchors and acceptance callback at
@@ -186,7 +186,7 @@ from the destination anchor to the source anchor.
 current STEP. The following calls remain active during the next Tile search.
 
 ```text
-TraceRouteBackward::fastSearch(arrival DST)
+TraceRouteBackward::traceBackwardPath(arrival DST)
   visitIncomingJumpsByAngle(incoming JUMPs)
     follow(upstream SRC, transit)
       searchBackwardCrossbar(upstream Crossbar)
@@ -200,7 +200,7 @@ TraceRouteBackward::fastSearch(arrival DST)
 
 visit_predecessor(DST, path)
   advance()
-    TraceRouteBackward::fastSearch(predecessor DST)
+    TraceRouteBackward::traceBackwardPath(predecessor DST)
 ```
 
 The predecessor callback leases the SRC, DST and intermediate nodes.
@@ -213,7 +213,7 @@ usable source Tile and no unmarked eligible DST on any such Tile.
 
 **Locations.** `visit_predecessor()` `TraceRouteBackward.cpp:1188–1287` manages
 the temporary path and leases. `advance()` `TraceRouteBackward.cpp:1237–1254`
-calls `TraceRouteBackward::fastSearch()` recursively at
+calls `TraceRouteBackward::traceBackwardPath()` recursively at
 `TraceRouteBackward.cpp:1244–1253`. `follow_bridge()`
 `TraceRouteBackward.cpp:1257–1270` leases the bridge nodes.
 `preferredRetainedPredecessor()` `TraceRouteBackward.cpp:1293` selects the
@@ -234,7 +234,7 @@ paired Landing release or an eligible driver Takeoff. Join the resulting prefix
 to the reversed Backward fragments and the Landing.
 
 **Locations.**
-`TraceRouteBackward::fastSearch()` `TraceRouteBackward.cpp:853–884,1030`;
+`TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:853–884,1030`;
 `tryForwardJoin()` `TraceRouteBackward.cpp:524–631`, including
 `search_from_driver()` `TraceRouteBackward.cpp:524–578` and
 `finish_prefix()` `TraceRouteBackward.cpp:539–554`.
@@ -253,7 +253,7 @@ join can probe up to two JUMPs before deeper search if the remaining depth and
 join conditions permit.
 
 **Locations.**
-`TraceRouteBackward::fastSearch()` `TraceRouteBackward.cpp:857–874,1030`;
+`TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:857–874,1030`;
 `tryForwardJoin()` `TraceRouteBackward.cpp:561–566`;
 `searchFreeTakeoffAnchor()` `FastSearchEndpoints.cpp:1962–2004`;
 `fastSearchToDirectTakeoffAnchor()` `FastSearchEndpoints.cpp:2010–2018`;
@@ -297,7 +297,7 @@ counters. A move holding both endpoints shares Takeoff work across Landings and
 reserves work for eligible occupied attempts.
 
 **Locations.** `tryForwardJoin()` `TraceRouteBackward.cpp:524–536,567–587`;
-`TraceRouteBackward::fastSearch()` `TraceRouteBackward.cpp:855–874,1132–1149`.
+`TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:855–874,1132–1149`.
 `RouteDesign::driverMoving()` `RouteMoving.cpp:13063–13065` initializes the held
 Takeoff allowance, checks cancellation at `RouteMoving.cpp:13196`, selects the
 allowance at `RouteMoving.cpp:14417–14497` and reserves occupied work at
@@ -338,7 +338,7 @@ a complete route.
 
 **Locations.** `acceptReachedDriver()` `TraceRouteBackward.cpp:349–368`;
 `tryForwardJoin()` `TraceRouteBackward.cpp:537–578,589–628`;
-`TraceRouteBackward::fastSearch()`
+`TraceRouteBackward::traceBackwardPath()`
 `TraceRouteBackward.cpp:729–830,876–899,1188–1287,1307–1314`;
 `IngressVisitor::operator()` `TraceRouteBackward.cpp:1457–1480`;
 `TraceRouteBackward::run()` `TraceRouteBackward.cpp:1631–1685`;

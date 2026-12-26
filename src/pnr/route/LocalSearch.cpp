@@ -533,7 +533,7 @@ CrossbarTraversal::connNames(const CBType &type, CBNodeNameType from_type,
 }
 
 // Read the loaded SRC candidates reachable from a typed Crossbar node.
-// Called by RouteEndpoints::srcNodes() and fastSearch().
+// Called by RouteEndpoints::srcNodes() and visitTakeoffSources().
 const std::vector<uint16_t> *CrossbarTraversal::srcNodes(const CBType &type,
                                                   CBNodeNameType from_type,
                                                   int from_value)
@@ -700,7 +700,7 @@ std::optional<LocalPath> selectTakeoffPath(const Tile &tile, CBNodeNameType kind
     return path;
 }
 // Prefer a free path and allow only untried occupied JOINTs in a replacement proof.
-// Called by selectPreferredJointToSrc() and fastSearch().
+// Called by selectPreferredJointToSrc() and visitTakeoffSources().
 
 int selectJointToSrc(const Tile &tile, CBNodeNameType from_type, int from_node,
                      int src, int *joint2, bool free_joints_only)
@@ -944,7 +944,7 @@ bool traverseLocalNodes(const CBType &type, LocalSearchDirection direction, CBNo
 // Called by Moving, Landing, preemption, backward component and placement reachability checks.
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Called by TraceRouteForward::fastSearch() and fastSearch(), with calls in angle_priority.cpp.
+// Called by TraceRouteForward::traceForwardPath() and visitForwardTransit(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node)
 {
@@ -1281,7 +1281,7 @@ bool visitBridgedSources(const CBType &type, CBNodeNameType arrival_type, int ar
     return visitSourcesByAngle(type, angle, endpoints, follow, stopped);
 }
 // Try indirect SRCs after the direct departures have failed.
-// Called by fastSearch() and searchForwardCrossbar().
+// Called by visitForwardTransit() and searchForwardCrossbar().
 // Each path needs a pointer to its own parent after the node array stops growing.
 
 int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,

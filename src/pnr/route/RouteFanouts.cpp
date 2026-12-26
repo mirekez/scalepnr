@@ -1486,7 +1486,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 if (branch.free_exits != 0 || branch.tile == &tile ||
                     !withinSearchWindow(branch.tile->coord, tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                     return false;
-                return pnr::fastSearch(*branch.tile, fpga::CB_NODE_DST, branch.local, tile.coord,
+                return pnr::visitTakeoffJumps(*branch.tile, fpga::CB_NODE_DST, branch.local, tile.coord,
                     [&] { return routeStageSearchCancelled(); }, [&](const Wire &takeoff, Tile &anchor)
                     {
                         if (&anchor != &tile || !occupied_entries.testBit(takeoff.dst))

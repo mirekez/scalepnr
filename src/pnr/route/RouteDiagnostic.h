@@ -126,7 +126,7 @@ struct RouteDiagnostic
         RouteDiagnostic *diagnostic;
 
         // Push the current path entry while diagnostics are active.
-        // Called by TraceRouteForward::fastSearch().
+        // Called by TraceRouteForward::traceForwardPath().
         PathScope(RouteDiagnostic *diagnostic, fpga::Tile &tile,
                   fpga::CBNodeNameType type, int node, size_t cursor)
             : diagnostic(diagnostic && diagnostic->audit ? diagnostic : nullptr)
@@ -137,7 +137,7 @@ struct RouteDiagnostic
         }
 
         // Pop the diagnostic path entry when the trace returns.
-        // Called on scope exit in TraceRouteForward::fastSearch().
+        // Called on scope exit in TraceRouteForward::traceForwardPath().
         ~PathScope()
         {
             if (diagnostic)
@@ -176,7 +176,7 @@ struct RouteDiagnostic
     bool tile_chain_printed = false;
 
     // Report one visited node and any resulting terminal decision.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void attach_deadline_stream();
     // Log the index of the anchor being tried by the forward trace.
     // Called by routeForwardToPlacement().
@@ -192,23 +192,23 @@ struct RouteDiagnostic
     // No in-tree callers.
     void reject(size_t cursor);
     // Describe a forward search state and its parent in the decision log.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void state(size_t cursor, long long parent, fpga::Tile &tile,
                fpga::CBNodeNameType type, int node);
     // Record the search state at which Landing succeeded.
-    // Called by TraceRouteForward::finishApproach(), TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
+    // Called by TraceRouteForward::finishApproach(), TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
     void grounded(size_t cursor, bool local);
     // Log the number of available SRC choices for the current state.
     // No in-tree callers.
     void source_count(size_t cursor, size_t count);
     // Log the physical target reached by a candidate SRC.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void target(size_t cursor, int src, const fpga::TileJumpTarget &target);
     // Record the parent and child indices of a forward descent.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void descend(size_t parent, size_t child);
     // Describe the SRC and bridge JOINTs of a candidate forward edge.
-    // Called by RouteDiagnostic::busy_exits() and TraceRouteForward::fastSearch().
+    // Called by RouteDiagnostic::busy_exits() and TraceRouteForward::traceForwardPath().
     void edge(size_t cursor, fpga::Tile &tile, int src, int joint, int joint2,
               bool free);
     // Log the number of physical targets resolved from this SRC.
@@ -228,21 +228,21 @@ struct RouteDiagnostic
     // Called by TraceRouteForward::LeaseScope::~LeaseScope().
     void forget(fpga::Tile &tile, bool added);
     // Expose saved Tile states to the observer before a terminal probe.
-    // Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
+    // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
     void before_probe(fpga::CBNodeNameType type, bool has_local_probe);
     // Report occupied exits removed by the fast selector's occupancy mask.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void busy_exits(size_t cursor, fpga::Tile &tile,
                     const NodeMask &connected, int joint,
                     TraceRouteForward &trace);
 
     // Track opt-in audit observations without changing search state.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void enter(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                fpga::Coord aim, size_t cursor, long long parent, size_t depth,
                size_t same_tile_depth, const TraceRouteForward &trace);
     // Record a physical jump in the forward trace.
-    // Called by TraceRouteForward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath().
     void jump(fpga::Coord aim, fpga::Tile &from, fpga::Tile &to, size_t cursor,
               int src, size_t source_choice, size_t depth);
     // Start an audit entry for the current forward SRC choice.
@@ -814,7 +814,7 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 // Count each expansion in the corresponding routing engine.
 // Called by RouteEndpoints::TerminalSearch::trace(), ForwardJoinSearch::next(),
 // ForwardJoinSearch::blockedStart(),
-// TraceRouteBackward::fastSearch(), TraceRouteForward::fastSearch(),
+// TraceRouteBackward::traceBackwardPath(), TraceRouteForward::traceForwardPath(),
 // reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
 // and visitTypedLandingEntries(), searchReplacementPath().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)

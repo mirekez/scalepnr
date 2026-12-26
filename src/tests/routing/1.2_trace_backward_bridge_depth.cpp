@@ -116,7 +116,7 @@ void case12BridgeDepth()
         const bool accepted = backward
             ? pnr::visitBackwardTransit(*tile.cb_type, reverse, nullptr, {-2, 0}, onward.jump,
                                         {}, {}, reject, stopped)
-            : pnr::fastSearch(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
+            : pnr::visitForwardTransit(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
                               {}, {}, tile.cb_type->dst_src.get(anchor_node).nodes, reject, stopped);
         require(!accepted && calls == 1 && checks <= check_limit,
                 "a rejected exit caused repeated visits in the same Crossbar scan");

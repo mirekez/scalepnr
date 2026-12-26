@@ -64,14 +64,14 @@ bool visitSourcesByAngle(const CBType &type, Coord angle, const NodeMask &allowe
     return false;
 }
 // Run each live SRC continuation in angle order, checking changes after each refusal.
-// Called by searchForwardCrossbar(), fastSearch(), visitBridgedSources(), endpoint joins, Moving and SRC order tests.
+// Called by searchForwardCrossbar(), visitTakeoffSources(), visitForwardTransit(), visitBridgedSources(), endpoint joins, Moving and SRC order tests.
 // Each departure can change live leases, cancel the search or finish a route.
 
-bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
-                const NodeMask &excluded_srcs, int required_src,
-                absl::FunctionRef<bool()> stopped,
-                absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
-                const NodeMask &reserved_joints)
+bool visitTakeoffSources(Tile &tile, CBNodeNameType kind, int node, Coord angle,
+                         const NodeMask &excluded_srcs, int required_src,
+                         absl::FunctionRef<bool()> stopped,
+                         absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
+                         const NodeMask &reserved_joints)
 {
     if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES || stopped())
         return false;
@@ -110,7 +110,7 @@ bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord angle,
     return visitSourcesByAngle(*tile.cb_type, angle, sources, try_src, stopped);
 }
 // Try a fixed Takeoff or follow each angle-ordered SRC through its exact local path.
-// Called by routeOutTry() and the physical JUMP overload of fastSearch().
+// Called by routeOutTry() and visitTakeoffJumps().
 // The compact connectivity list contains individual SRC IDs at unrelated mask positions.
 
 bool visitForwardJoinNodes(const LocalSearchNode &from, Coord angle,
@@ -284,12 +284,12 @@ bool visitIncomingJumpsByAngle(const BackwardIncoming &incoming, Coord angle,
 // Called by backward trace, blocked Takeoff, reverse Landing, replacement proofs and the angle tests.
 // Each incoming JUMP leads to a distinct predecessor and can accept or reject the continuation.
 
-bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
-                const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                const NodeMask &blocked_sources,
-                absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
+bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
+                         const NodeMask &blocked_locals, const NodeMask &blocked_joints,
+                         const NodeMask &blocked_sources,
+                         absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
+                         absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
+                         std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
 {
     if (arrival_type == CB_NODE_SRC)
         return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
@@ -300,23 +300,10 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
     if (transit == CrossbarTransit::direct || stopped())
         return false;
     return visitBridgedSources(type, arrival_type, arrival, blocked_locals, blocked_joints, angle,
-                       blocked_sources, visit, stopped, allow_bridged_exit, depth);
+                               blocked_sources, visit, stopped, allow_bridged_exit, depth);
 }
 // Offer each eligible forward SRC directly from the arrival row or through a relay.
-// Called by searchForwardCrossbar(), fastSearch() below and the transit regressions.
-
-// Visit angle-ranked departures through free internal nodes.
-// Called by TraceRouteForward::fastSearch() and angle_priority.cpp.
-bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
-                const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
-                absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,
-                CrossbarTransit transit, LocalSearchDepth depth)
-{
-    return fastSearch(type, angle, arrival_type, arrival, blocked_locals, blocked_joints, blocked_sources,
-                      visit, stopped, transit, std::nullopt, depth);
-}
-// Delegate forward departure selection without an additional eligibility filter.
-// Called by TraceRouteForward::fastSearch() and the angle priority tests.
+// Called by searchForwardCrossbar(), searchReplacementPath() and the forward transit regressions.
 
 bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, Coord angle, int src,
@@ -376,7 +363,7 @@ bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destinat
 }
 
 // Keep resolved JUMPs within the root and hop bounds, plus the held endpoints when joining.
-// Called by TraceRouteForward::fastSearch(), TraceRouteBackward::fastSearch() and mayFeedTakeoffAnchor().
+// Called by TraceRouteForward::traceForwardPath(), TraceRouteBackward::traceBackwardPath() and mayFeedTakeoffAnchor().
 bool RouteOvershoot::rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to,
                              fpga::Coord target) const
 {

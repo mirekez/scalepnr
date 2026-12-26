@@ -136,7 +136,7 @@ struct RouteSearchBudget
     {
     }
     // Give each root a fresh stack counter before its first expansion starts the clock.
-    // Called by fastSearch() and local search roots, including nested searches.
+    // Called by fast and local search roots, including nested searches.
 
     bool consumeState()
     {
@@ -146,7 +146,7 @@ struct RouteSearchBudget
         return true;
     }
     // Spend one state without refilling on recursion, STEP retries or repeated timer checks.
-    // Called by fastSearch(), local searches and the root budget regression.
+    // Called by fast searches, local searches and the root budget regression.
 
     static bool enterSearch(RouteSearchBudget *budget)
     {
@@ -170,7 +170,7 @@ struct RouteSearchBudget
         return !budget->timed_out;
     }
     // Start each root immediately and check the timer every sixteen recursive expansions.
-    // Called by TraceRouteForward::fastSearch() and TraceRouteBackward::fastSearch().
+    // Called by TraceRouteForward::traceForwardPath() and TraceRouteBackward::traceBackwardPath().
 
     static bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
     {
@@ -286,7 +286,7 @@ public:
     };
 
     // Report a timeout already observed by the search before route cleanup.
-    // Called by TraceRouteForward::fastSearch() after an interrupted search.
+    // Called by TraceRouteForward::traceForwardPath() after an interrupted search.
     static bool timedOut(const RouteSearchBudget *budget)
     {
         return budget && budget->timed_out;

@@ -939,7 +939,7 @@ selected trunk takes ownership.
 
 # 4. Remote Fanouts with fixed endpoints
 
-Use the ordinary `fastSearch()` trace from the mapped output LOCALs.
+Start the forward trace at the mapped output LOCALs.
 Use `visitBridgedSources()` for indirect SRCs inside each Crossbar. The trace
 keeps both placements and all completed sibling leases in place.
 A blocked JUMP stays occupied. The forward trace records the SRC and DST
@@ -1512,9 +1512,11 @@ for future searches.
 
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
-        For compact Takeoffs, `fastSearch()` orders SRCs by angle and resolves
-        their JUMP targets. `selectTakeoffPath()` chooses the Crossbar path to each
-        SRC, preferring free JOINTs and excluding reserved JOINTs.
+        For compact Takeoffs, `visitTakeoffSources()` tries a required SRC or
+        visits eligible SRCs in angle order. `selectTakeoffPath()` chooses
+        the Crossbar path to each SRC, preferring free JOINTs and excluding
+        reserved JOINTs. `visitTakeoffJumps()` resolves the JUMP targets of
+        the selected SRC while the path is still available.
         Moving and Fanouts check placement, leases and replacement routes
         in callbacks. Skipping an ineligible target leaves its JOINTs available.
 

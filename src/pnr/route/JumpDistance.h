@@ -42,6 +42,6 @@ struct JumpDistance
         return std::max(axisMinimum(std::abs(delta.x), scale_x), axisMinimum(std::abs(delta.y), scale_y));
     }
     // A diagonal JUMP can advance on both axes, so only the larger lower bound is guaranteed.
-    // Called by searchReplacementPath() and TraceRouteForward::fastSearch().
+    // Called by searchReplacementPath() and TraceRouteForward::traceForwardPath().
 };
 }

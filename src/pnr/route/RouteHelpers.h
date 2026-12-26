@@ -266,7 +266,7 @@ bool bindingToTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // Called by RouteDesign::preemptLandingTerminal().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // A resource Tile and its mapped routing CB identify the same destination.
-// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::traceForwardPath().
 bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination);
 // Map a signed coordinate delta to a routing direction index.
 // Called by offsetMatchesDirection() and routeTileCandidates().

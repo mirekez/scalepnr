@@ -216,7 +216,7 @@ bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
     return withTransitLeases(tile.cb, path, visit);
 }
 // Keep the intermediate node marks on the live Crossbar through a physical hop.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit)
@@ -231,7 +231,7 @@ bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
     return withTransitLeases(state, path->previous, visit);
 }
 // Hold the current relay until the rest of the Crossbar path and JUMP return.
-// Called by TraceRouteBackward::fastSearch() and both withTransitLeases() overloads.
+// Called by TraceRouteBackward::traceBackwardPath() and both withTransitLeases() overloads.
 
 bool searchMappedPin(
     fpga::Tile &tile, int local, LocalSearchDirection direction,

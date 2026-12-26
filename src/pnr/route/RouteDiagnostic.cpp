@@ -17,7 +17,7 @@ namespace pnr
 {
 
 // Attach a deadline log that becomes active during recursion.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::attach_deadline_stream()
 {
 
@@ -116,7 +116,7 @@ void RouteDiagnostic::forget(fpga::Tile &tile, bool added)
 }
 
 // Expose saved Tile states to the observer before a terminal probe.
-// Called by TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
 void RouteDiagnostic::before_probe(fpga::CBNodeNameType type,
                                           bool has_local_probe)
 {
@@ -125,7 +125,7 @@ void RouteDiagnostic::before_probe(fpga::CBNodeNameType type,
 }
 
 // Report occupied exits removed by the fast selector's occupancy mask.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::busy_exits(size_t cursor, fpga::Tile &tile,
                                        const NodeMask &connected, int joint,
                                        TraceRouteForward &trace)
@@ -153,7 +153,7 @@ void RouteDiagnostic::reject(size_t cursor)
 }
 
 // Describe a forward search state and its parent in the decision log.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::state(size_t cursor, long long parent,
                                    fpga::Tile &tile, fpga::CBNodeNameType type,
                                    int node)
@@ -167,7 +167,7 @@ void RouteDiagnostic::state(size_t cursor, long long parent,
 }
 
 // Record the search state at which Landing succeeded.
-// Called by TraceRouteForward::finishApproach(), TraceRouteForward::fastSearch() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::finishApproach(), TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
 void RouteDiagnostic::grounded(size_t cursor, bool local)
 {
 
@@ -188,7 +188,7 @@ void RouteDiagnostic::source_count(size_t cursor, size_t count)
 }
 
 // Log the physical target reached by a candidate SRC.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::target(size_t cursor, int src,
                                     const fpga::TileJumpTarget &target)
 {
@@ -204,7 +204,7 @@ void RouteDiagnostic::target(size_t cursor, int src,
 }
 
 // Record the parent and child indices of a forward descent.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::descend(size_t parent, size_t child)
 {
 
@@ -214,7 +214,7 @@ void RouteDiagnostic::descend(size_t parent, size_t child)
 }
 
 // Describe the SRC and bridge JOINTs of a candidate forward edge.
-// Called by RouteDiagnostic::busy_exits() and TraceRouteForward::fastSearch().
+// Called by RouteDiagnostic::busy_exits() and TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::edge(size_t cursor, fpga::Tile &tile, int src,
                                   int joint, int joint2, bool free)
 {
@@ -268,7 +268,7 @@ void RouteDiagnostic::local(size_t cursor, fpga::Tile &tile, int local)
 }
 
 // Record the active typed-node path and bounded repeated-visit evidence.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
                                    int dst, fpga::Coord aim, size_t cursor,
                                    long long parent, size_t depth,
@@ -408,7 +408,7 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
 }
 
 // Record a physical jump in the forward trace.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 void RouteDiagnostic::jump(fpga::Coord aim, fpga::Tile &from,
                                   fpga::Tile &to, size_t cursor, int src,
                                   size_t source_choice, size_t depth)

@@ -350,7 +350,7 @@
         scan share two such allowances. When one JUMP exhausts its allowance, the scan
         can try another while shared work remains. Direct Landing and the
         fixed-placement retrace keep their own proof budgets.
-        During the fixed retrace, fastSearch checks the complete path before
+        During the fixed retrace, the router checks the complete path before
         returning success. If that path prevents the owner from rerouting, the
         same search can try another path from the same Takeoff to the fixed sink.
         These alternatives share a fresh replacement budget with the same
@@ -607,7 +607,7 @@
 
             `searchLocalPaths()` walks the Crossbar in either direction. It considers
             LOCAL and JOINT paths in every direction, including alternative paths
-            after a visitor rejects an exit. For a trace between Tiles, `fastSearch()`
+            after a visitor rejects an exit. For a trace between Tiles, the router
             ranks the eligible JUMPs by angle. The reverse endpoint search holds
             each Crossbar lease through the next recursive call. If the caller
             supplies a projected state for a Tile, the search checks and leases

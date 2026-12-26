@@ -133,7 +133,7 @@ class MovingRollback
         return canMove(limit) ? limit - active->depth : 0;
     }
     // Report the unspent placement trials of the current move after its children return.
-    // Called by TraceRouteForward::fastSearch() when a sink rejects a reached slot.
+    // Called by TraceRouteForward::traceForwardPath() when a sink rejects a reached slot.
 
     static bool beginPlacement(size_t limit)
     {

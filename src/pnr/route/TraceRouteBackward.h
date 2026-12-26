@@ -50,20 +50,20 @@ struct TraceRouteBackward
     static bool isDeadend(fpga::Tile &tile, int dst, fpga::Coord destination,
                           BackwardResolveIndex &index);
     // Propagate only persistent reverse DST marks; occupancy may later change.
-    // Called by TraceRouteBackward::fastSearch(), with calls in fanout_gap_replay.cpp.
+    // Called by TraceRouteBackward::traceBackwardPath(), with calls in fanout_gap_replay.cpp.
     // Every physical predecessor has its own Crossbar and persistent DST mask.
     static bool markDeadend(fpga::Tile &tile, int dst,
                             const BackwardResolveIndex &index);
     // Log the backward trace Tile, DST and target coordinates.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static void debug_trace(std::ostream *out, fpga::Tile &tile, int dst,
                             fpga::Coord source_hint);
     // Log the result of probing a candidate Takeoff SRC.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static void debug_probe(std::ostream *out, fpga::Tile &tile, int src,
                             bool accepted);
     // Report the exact DST where the branch reached the current depth limit.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static void debug_depth_limit(std::ostream *out, fpga::Tile &tile,
                                   int dst, size_t depth);
 
@@ -84,7 +84,7 @@ struct TraceRouteBackward
         bool leased = true;
 
         // Reserve an available node bit and remember which mask this hop changed.
-        // Called by TraceRouteBackward::fastSearch().
+        // Called by TraceRouteBackward::traceBackwardPath().
         void lease(NodeMask &mask, int node)
         {
             if (node >= 0 && !mask.testBit(node))
@@ -96,7 +96,7 @@ struct TraceRouteBackward
         }
 
         // Clear the node leases that this backward hop acquired.
-        // Called on scope exit in TraceRouteBackward::fastSearch().
+        // Called on scope exit in TraceRouteBackward::traceBackwardPath().
         // The recorded bits can belong to different masks and must be cleared on their owning Tiles.
         ~HopLeases()
         {
@@ -108,7 +108,7 @@ struct TraceRouteBackward
     };
 
     // Write the one accepted or diagnostic route into its caller-owned buffer.
-    // Called by TraceRouteBackward::fastSearch(), TraceRouteBackward::retain_failure() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by TraceRouteBackward::traceBackwardPath(), TraceRouteBackward::retain_failure() and TraceRouteBackward::tryBlockedTakeoff().
     static void writeSuffix(std::vector<fpga::Wire> &path,
                             const std::vector<fpga::Wire> &reverse_edges,
                             const TerminalIngress &ingress)
@@ -118,14 +118,14 @@ struct TraceRouteBackward
     }
 
     // Retain the longest failed suffix for diagnostics and cancellation.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static void retain_failure(BackwardTakeoffRoute &result, fpga::Tile &tile,
                                int dst,
                                const std::vector<fpga::Wire> &reverse_edges,
                                const TerminalIngress &ingress);
 
     // Append a typed edge in reverse traversal order.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static void arc(std::vector<fpga::Wire> &reverse_edges, fpga::Coord from,
                     fpga::CBNodeNameType from_type, int from_node,
                     fpga::Coord to, fpga::CBNodeNameType to_type, int to_node)
@@ -149,7 +149,7 @@ struct TraceRouteBackward
         const BackwardResolveSource &source;
 
         // Build the reverse trace edge using the selected LOCAL, JOINTs and Takeoff status.
-        // Called by TraceRouteBackward::fastSearch() and TraceRouteBackward::tryBlockedTakeoff().
+        // Called by TraceRouteBackward::traceBackwardPath() and TraceRouteBackward::tryBlockedTakeoff().
         fpga::Wire operator()(int local, int joint, int joint2,
                               bool takeoff_edge = false) const
         {
@@ -179,25 +179,25 @@ struct TraceRouteBackward
     };
 
     // Prepend the exact typed Takeoff arcs and physical first jump to a traced suffix.
-    // Called by TraceRouteBackward::fastSearch() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by TraceRouteBackward::traceBackwardPath() and TraceRouteBackward::tryBlockedTakeoff().
     static void prependTakeoff(std::vector<fpga::Wire> &path, const EdgeBuilder &edge,
                                const BackwardTakeoffChoice &takeoff);
 
     // Read the immutable direction views prepared for a reverse hop.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static const DirectionMasks *backwardDirections(
         const BackwardResolveIndex &index, const fpga::Tile &tile);
     // Borrow the incoming JUMPs for one Tile and DST.
-    // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::fastSearch() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::traceBackwardPath() and TraceRouteBackward::tryBlockedTakeoff().
     static BackwardIncoming incomingJumps(const BackwardResolveIndex &index,
                                                  const fpga::Tile &arrival, int dst);
     // Read direct inverse masks already prepared for this immutable CB type.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     static const BackwardCrossbarMasks *
     reverseMasks(const BackwardResolveIndex &index, const fpga::CBType &type);
 
     // A nearby fixed driver can complete at the anchor without reverse transit.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     // A fixed resource can expose its output on more than one routing Tile.
     bool nearFixedDriver(const fpga::Tile &anchor) const;
     // Keep separate free and occupied Takeoff work for the current DST.
@@ -208,7 +208,7 @@ struct TraceRouteBackward
     };
 
     // Charge a fixed Takeoff to both the connection and the current bridged approach.
-    // Called by TraceRouteBackward::fastSearch() at an exact direction switch.
+    // Called by TraceRouteBackward::traceBackwardPath() at an exact direction switch.
     bool tryForwardJoin(fpga::Tile &anchor, int dst,
                         BackwardTakeoffRoute &result, const TerminalIngress &ingress,
                         size_t &remaining_expansions, size_t *takeoff_work_left,
@@ -227,27 +227,27 @@ struct TraceRouteBackward
     };
 
     // Recurse for one physical reverse hop, using direct inverse masks.
-    // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::fastSearch().
-    bool fastSearch(fpga::Tile &arrival_tile, int arrival_dst,
-              fpga::Coord source_hint, BackwardResolveIndex &index,
-              std::ostream *decisions, BackwardTakeoffRoute &result,
-              bool &stopped, const TerminalIngress &ingress, size_t depth,
-              bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-              size_t depth_limit, size_t root_hop_limit, bool &cutoff, size_t *takeoff_work_left,
-              const RetainedBounds *retained_bounds,
-              const RoutePlacementBounds *placement_bounds,
-              size_t nearby_takeoff_limit,
-              BackwardTakeoffStateView *path_states,
-              bool retained_branch_has_work_share,
-              BridgeTakeoffWork *bridge_work = nullptr,
-              BackwardRouteDepth *route_depth = nullptr,
-              const TracePathLeases *trace_leases = nullptr);
+    // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::traceBackwardPath().
+    bool traceBackwardPath(fpga::Tile &arrival_tile, int arrival_dst,
+                           fpga::Coord source_hint, BackwardResolveIndex &index,
+                           std::ostream *decisions, BackwardTakeoffRoute &result,
+                           bool &stopped, const TerminalIngress &ingress, size_t depth,
+                           bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
+                           size_t depth_limit, size_t root_hop_limit, bool &cutoff, size_t *takeoff_work_left,
+                           const RetainedBounds *retained_bounds,
+                           const RoutePlacementBounds *placement_bounds,
+                           size_t nearby_takeoff_limit,
+                           BackwardTakeoffStateView *path_states,
+                           bool retained_branch_has_work_share,
+                           BridgeTakeoffWork *bridge_work = nullptr,
+                           BackwardRouteDepth *route_depth = nullptr,
+                           const TracePathLeases *trace_leases = nullptr);
 
     bool acceptReachedDriver(const BackwardTakeoffRoute &route, RouteSearchBudget *budget,
                              const TracePathLeases *trace_leases);
 
     // Finish only at the driver on an occupied first jump.
-    // Called by TraceRouteBackward::fastSearch().
+    // Called by TraceRouteBackward::traceBackwardPath().
     // Each occupied Takeoff candidate needs an independent physical proof and cancellation check.
     bool tryBlockedTakeoff(fpga::Tile &arrival_tile, int arrival_dst,
                            fpga::Coord source_hint, BackwardResolveIndex &index,

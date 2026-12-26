@@ -163,7 +163,7 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
         return terminal_accepted;
     if (type.dst_by_src.values.empty())
         return false;
-    return fastSearch(type, angle, from.type, from.node, blockedTransitLocals(tile),
+    return visitForwardTransit(type, angle, from.type, from.node, blockedTransitLocals(tile),
         tile.cb.joint_busy.nodes | packedInputJointReservations(tile), busy | excluded,
         [&](int src, const CrossbarPath *path)
         {
@@ -183,21 +183,21 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
                     return true;
             }
             return false;
-        }, stopped, CrossbarTransit::bridged, depth);
+        }, stopped, CrossbarTransit::bridged, std::nullopt, depth);
         // Exclude one conflicting relay only when a Landing depended on that path.
         // Called by visitBridgedSources() through the bridged departure search.
         // Each relay exclusion can expose a different internal path to the same SRC.
 }
 // Trace forward from a live arrival and keep the same heading and STEP across LOCALs.
-// Called by TraceRouteForward::fastSearch().
+// Called by TraceRouteForward::traceForwardPath().
 
-bool fastSearch(Tile &tile, CBNodeNameType kind, int node, Coord aim,
-                absl::FunctionRef<bool()> stopped,
-                absl::FunctionRef<TakeoffDecision(const Wire &, Tile &)> visit,
-                const NodeMask &reserved_joints, int overshoot_tiles)
+bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,
+                       absl::FunctionRef<bool()> stopped,
+                       absl::FunctionRef<TakeoffDecision(const Wire &, Tile &)> visit,
+                       const NodeMask &reserved_joints, int overshoot_tiles)
 {
     const Coord angle = aim.x >= 0 && aim.y >= 0 ? aim - tile.coord : Coord{0, 0};
-    return fastSearch(tile, kind, node, angle, {}, -1, stopped, [&](int src, LocalPath path)
+    return visitTakeoffSources(tile, kind, node, angle, {}, -1, stopped, [&](int src, LocalPath path)
     {
         auto decision = TakeoffDecision::skip;
         visitForwardJumpTargets(Device::current(), tile, src, [&](const TileJumpTarget &target)
@@ -265,6 +265,6 @@ bool searchBackwardCrossbar(const LocalSearchNode &from, const BackwardCrossbarM
     return false;
 }
 // Run each reverse continuation inside the active SRC scan, including the retained preference.
-// Called by TraceRouteBackward::fastSearch() for direct and bridged transit.
+// Called by TraceRouteBackward::traceBackwardPath() for direct and bridged transit.
 
 } // namespace pnr

@@ -1881,7 +1881,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
         return true;
     };
     // Check the suffix against the mapped driver before completing the retained search.
-    // Called by TraceRouteBackward::fastSearch() when a suffix reaches a first Takeoff arrival.
+    // Called by TraceRouteBackward::traceBackwardPath() when a suffix reaches a first Takeoff arrival.
     // Each physical JUMP has its own corridor bounds and can add a visit to the driver Tile.
     backward.accept_route = &accept_suffix;
     const auto append_takeoff = [&](BackwardTakeoffRoute &route, size_t index)
@@ -1913,7 +1913,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
         return route.success && (*finish_driver)(route);
     };
     // Finish the placed driver when Backward reaches its source-connected first Takeoff.
-    // Called by TraceRouteBackward::fastSearch() before releasing the active suffix.
+    // Called by TraceRouteBackward::traceBackwardPath() before releasing the active suffix.
     const TraceRouteBackward::RetainedCandidate reached_suffix = finish_suffix;
     if (finish_driver)
     {
@@ -2606,7 +2606,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             occupied_jumps.emplace_back(&from, src, &to, dst);
     };
     // Keep each paired lease seen by the ordinary driver trace once, in search order.
-    // Called by TraceRouteForward::fastSearch() while the endpoints are held.
+    // Called by TraceRouteForward::traceForwardPath() while the endpoints are held.
     const TraceRouteForward::BlockedJump remember_jump = record_blocked_jump;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes, bool immediate_only = false,
@@ -2756,7 +2756,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     trace_local_bridge(tile, dst, terminal));
         }, local_probe};
         // Check direct Landing and bounded returns from long first JUMPs.
-        // Called by TraceRouteForward::fastSearch() during the immediate Takeoff scan.
+        // Called by TraceRouteForward::traceForwardPath() during the immediate Takeoff scan.
         nearby.search_cancel = &stop_trace;
         nearby.terminal_tiles = targets;
         nearby.sink_probe_mode = RouteEndpoints::SinkProbeMode::nested;
@@ -2964,7 +2964,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     };
                 // Use the ordinary reverse Landing in its own corridor and trace wider suffixes forward.
                 // Called by TraceRouteForward as an ordinary Takeoff approaches the sink.
-                if (!pnr::fastSearch(*tile, type, node, sink_aim, stop_trace,
+                if (!pnr::visitTakeoffJumps(*tile, type, node, sink_aim, stop_trace,
                         [&](const Wire &takeoff, Tile &anchor)
                         {
                             const bool needs_terminal_anchor = direct_landing_only ||
@@ -3469,7 +3469,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                     return claim_landing(anchor, std::move(candidate), cut, true);
                                 };
                                 // Check the original sink corridor before committing the complete paired route.
-                                // Called by TraceRouteBackward::fastSearch() at a retained anchor.
+                                // Called by TraceRouteBackward::traceBackwardPath() at a retained anchor.
                                 const TraceRouteBackward::RetainedCandidate accept_candidate{accept};
                                 trace.accept_retained_candidate = &accept_candidate;
                                 const auto run = [&]
@@ -3571,7 +3571,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         return false;
                     };
                     // Verify a candidate and leave the reverse search on its current stack after a refusal.
-                    // Called by TraceRouteBackward::fastSearch() before accepting a retained route.
+                    // Called by TraceRouteBackward::traceBackwardPath() before accepting a retained route.
                     const TraceRouteBackward::RetainedCandidate accept{accept_candidate};
                     trace.accept_retained_candidate = &accept;
                     while (search_work && landing_work && !stop_entry())
@@ -4323,7 +4323,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     {
         if (!remaining || stop_trace())
             return false;
-        // Only the selected nodes are available to this speculative fastSearch.
+        // Only the selected nodes are available to this speculative trace.
         // Restore them before checking owners or publishing any change.
         TraceRouteForward candidate;
         {
@@ -4366,7 +4366,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         suffix_leased = true;
         return true;
     };
-    // Prove a held route using ordinary fastSearch and publish it only with all replacements.
+    // Prove a held route using ordinary tracing and publish it only with all replacements.
     // Called by try_held_landing_joint() and try_held_jump_replacement().
     // A JUMP owns two separate masks and a JOINT owns one.
 
@@ -4426,7 +4426,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             task.net_name, allowance - remaining, result.success));
         return result.success;
     };
-    // Consider only paired JUMPs seen by fastSearch and owned by replaceable transit routes.
+    // Consider only paired JUMPs seen by the trace and owned by replaceable transit routes.
     // Called by traceMovingConnectionImpl() for held trunks and Fanouts.
     // Each JUMP has distinct owners and requires a separate proof before transferring its leases.
 
@@ -8989,7 +8989,7 @@ bool RouteDesign::sinkMoving(
                 return probe(tile, -1, false, terminal, nullptr, local);
             };
             // Try packing at a reachable LOCAL without requiring a JUMP out of the driver's Tile.
-            // Called from fastSearch() through RouteEndpoints::appendTerminal().
+            // Called from traceForwardPath() through RouteEndpoints::appendTerminal().
             docking.search_cancel = &scan_cancelled;
             docking.inspect_ineligible_arrivals = !fixed_sink;
             docking.terminal_tiles = fixed_targets;
@@ -9364,7 +9364,7 @@ bool RouteDesign::sinkMoving(
                     return possible || RouteReplacementBudget::exhausted();
                 };
                 // Reject impossible prefixes without starting recursive Moving before a sink is reached.
-                // Called by trace_takeoff_suffix() for a driver and fastSearch() for transit.
+                // Called by trace_takeoff_suffix() for a driver and visitTakeoffJumps() for transit.
                 if (!fixed_sink && !departure_cuts.empty())
                 {
                     const auto victims = fpga::findNetRouteCutVictims(departure_cuts);
@@ -9427,7 +9427,7 @@ bool RouteDesign::sinkMoving(
                     if (!tile || !valid_start(starts, start_index) ||
                         (type == fpga::CB_NODE_DST && !fanout_preemption_enabled))
                         continue;
-                    if (!pnr::fastSearch(*tile, type, node, aim, scan_cancelled,
+                    if (!pnr::visitTakeoffJumps(*tile, type, node, aim, scan_cancelled,
                         [&](const Wire &takeoff, Tile &anchor)
                         {
                             if (scan_cancelled() ||
@@ -11156,7 +11156,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                 excluded_srcs.setBit(src);
                             return false;
                         });
-                    const bool compact = pnr::fastSearch(*route_tile, CB_NODE_LOCAL, local,
+                    const bool compact = pnr::visitTakeoffSources(*route_tile, CB_NODE_LOCAL, local,
                         output.target - route_tile->coord, excluded_srcs, required ? required_src : -1,
                         [&] { return routeStageSearchCancelled(); }, [&](int src, LocalPath path)
                     {

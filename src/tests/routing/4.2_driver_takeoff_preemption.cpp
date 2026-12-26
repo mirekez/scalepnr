@@ -199,7 +199,7 @@ void checkTakeoffJointChoice()
     const auto chosen_joint = [&]
     {
         int choice = -2;
-        const bool found = pnr::fastSearch(
+        const bool found = pnr::visitTakeoffJumps(
             source, CB_NODE_LOCAL, output_local, target, [] { return false; },
             [&](const Wire &candidate, Tile &arrival)
             {
@@ -246,7 +246,7 @@ void checkSharedTakeoffRejection()
     const auto check = [&](TakeoffDecision first_result, int expected)
     {
         int attempts = 0;
-        const bool accepted = pnr::fastSearch(source, CB_NODE_LOCAL, output_local, far,
+        const bool accepted = pnr::visitTakeoffJumps(source, CB_NODE_LOCAL, output_local, far,
             [] { return false; }, [&](const Wire &wire, Tile &)
             {
                 if (wire.jump == background)
@@ -271,7 +271,7 @@ void checkSharedTakeoffRejection()
     check(TakeoffDecision::skip, shared);
     NodeMask reserved;
     reserved.setBit(shared);
-    require(pnr::fastSearch(source, CB_NODE_LOCAL, output_local, far, [] { return false; },
+    require(pnr::visitTakeoffJumps(source, CB_NODE_LOCAL, output_local, far, [] { return false; },
         [&](const Wire &wire, Tile &)
         {
             if (wire.jump == background)
