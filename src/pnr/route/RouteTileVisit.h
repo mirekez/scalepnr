@@ -17,7 +17,7 @@ struct RouteTileVisit
         const rtl::Net *previous;
 
         // Select the net for the current routing call.
-        // Called by RouteDesign::ActiveRouteRequest and standalone Repair.
+        // Called by RouteDesign::ActiveRouteRequest and the Tile visit regression.
         explicit Attempt(const rtl::Net *net)
             : previous(std::exchange(active_net, net))
         {
@@ -41,45 +41,46 @@ struct RouteTileVisit
         return !tile || visits(*tile) < limit;
     }
 
-    // Read the current net's entrance count at a Tile.
-    // Called by RouteEndpoints joins and by available().
     static uint8_t visits(const fpga::Tile &tile)
     {
-        return tile.last_route_net == active_net ? tile.route_visits : 0;
+        const auto &cb = tile.cb;
+        return cb.last_route_net == active_net ? cb.route_visits : 0;
     }
+    // Count only the active net's entrances to this Tile.
+    // Called by available(), forward and backward traces, endpoint joins and preemption.
 
-    // Count one entrance for the lifetime of its recursive call.
-    // Called by fast tracing, RouteEndpoints and Repair at physical Tile boundaries.
     explicit RouteTileVisit(fpga::Tile *entered)
         : tile(entered), accepted(available(entered))
     {
         if (!tile || !accepted)
             return;
-        if (tile->last_route_net != active_net)
+        auto &cb = tile->cb;
+        if (cb.last_route_net != active_net)
         {
-            previous_net = tile->last_route_net;
-            previous_visits = tile->route_visits;
-            tile->last_route_net = active_net;
-            tile->route_visits = 0;
+            previous_net = cb.last_route_net;
+            previous_visits = cb.route_visits;
+            cb.last_route_net = active_net;
+            cb.route_visits = 0;
         }
-
-        ++tile->route_visits;
+        ++cb.route_visits;
     }
+    // Count one entrance for the lifetime of its recursive call.
+    // Called by routing traces, endpoint searches, Moving and preemption at Tile boundaries.
 
-    // Remove this entrance and recover any enclosing net's active count.
-    // Called when a fast, RouteEndpoints or Repair path returns from a Tile.
     ~RouteTileVisit()
     {
         if (!tile || !accepted)
             return;
-        --tile->route_visits;
+        auto &cb = tile->cb;
+        --cb.route_visits;
         if (previous_visits)
         {
-            tile->last_route_net = previous_net;
-            tile->route_visits = previous_visits;
+            cb.last_route_net = previous_net;
+            cb.route_visits = previous_visits;
         }
-
     }
+    // Remove this entrance and recover any enclosing net's count.
+    // Called when a trace, endpoint search, Moving or preemption returns from a Tile.
 
     RouteTileVisit(const RouteTileVisit &) = delete;
     RouteTileVisit &operator=(const RouteTileVisit &) = delete;

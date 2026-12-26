@@ -1780,8 +1780,6 @@ void moving_remote_local_reservation()
             "cold packed LOCAL reservation was bypassed by remote arrival");
 }
 
-// Follow a JOINT bridge and probe placement only on physically reached Tiles.
-// Called by the forward_growth dispatcher and the aggregate Moving regression.
 void moving_forward_growth_visits_only_reached_tiles() {
     ForwardMovingMesh mesh(5);
     mesh.tile(0).cb.dst_busy.nodes = bit(7);
@@ -1815,7 +1813,7 @@ void moving_forward_growth_visits_only_reached_tiles() {
             require(mesh.tile(0).cb.src_busy.nodes.testBit(10) &&
                     mesh.tile(2).cb.src_busy.nodes.testBit(13),
                     "placement probe did not see its connected prefix leases");
-            require(mesh.tile(2).route_visits == 1 &&
+            require(mesh.tile(2).cb.route_visits == 1 &&
                         mesh.tile(2).cb.joint_busy.nodes.testBit(relay_joint),
                     "the JOINT bridge did not stay inside its one Tile entrance");
             require(!baseline.empty() && baseline.front().first == &mesh.tile(0) &&
@@ -1846,6 +1844,8 @@ void moving_forward_growth_visits_only_reached_tiles() {
     require(!result.success && mesh.tile(2).cb.src_busy.nodes == bit(13),
             "Moving crossed a busy edge or cleared another route");
 }
+// Follow a JOINT bridge and probe placement only on physically reached Tiles.
+// Called by the forward_growth dispatcher and the aggregate Moving regression.
 
 void moving_forward_internal_local_controls() {
     for (int mode = 0; mode < 7; ++mode) {
@@ -1972,7 +1972,7 @@ void moving_forward_limits_tile_entrances() {
     // Both successful probes restore temporary leases, including on CBs that
     // contain a committed prefix with other node numbers.
     for (int x : {0, 1, 2, 3})
-        require(mesh.tile(x).route_visits == 0, "Moving left an active Tile entrance");
+        require(mesh.tile(x).cb.route_visits == 0, "Moving left an active Tile entrance");
     require(mesh.tile(0).cb.dst_busy.nodes == bit(0) && mesh.tile(0).cb.src_busy.nodes == bit(41) &&
                 mesh.tile(1).cb.dst_busy.nodes == bit(42) && mesh.tile(1).cb.src_busy.nodes == bit(43) &&
                 mesh.tile(2).cb.dst_busy.nodes == NodeMask{} && mesh.tile(2).cb.src_busy.nodes == NodeMask{} &&

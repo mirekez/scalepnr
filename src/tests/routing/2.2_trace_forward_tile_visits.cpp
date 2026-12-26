@@ -1,8 +1,45 @@
 #include "Mesh.h"
+#include "Net.h"
+#include "RouteTileVisit.h"
 #include "TraceRouteForward.h"
 
 namespace routing_engines
 {
+
+static void checkNestedVisitRestoration()
+{
+    using pnr::RouteTileVisit;
+    fpga::Tile tile{};
+    rtl::Net parent{}, child{};
+    auto &cb = tile.cb;
+    cb.src_busy.nodes.setBit(9);
+    const auto initial = cb;
+    {
+        RouteTileVisit::Attempt outer(&parent);
+        RouteTileVisit first(&tile), second(&tile), third(&tile);
+        require(third.accepted && !RouteTileVisit::available(&tile),
+                "the parent must reach its Tile visit limit");
+        const auto saved = cb;
+        {
+            RouteTileVisit::Attempt inner(&child);
+            RouteTileVisit nested(&tile);
+            cb.src_busy.nodes.clearBit(9);
+            cb.joint_dst_deadend.nodes.setBit(11);
+            cb.restoreLeases(saved);
+            require(nested.accepted && RouteTileVisit::visits(tile) == 1,
+                    "restoring parent leases changed the child's active visit");
+            require(cb.src_busy.nodes.testBit(9) && cb.joint_dst_deadend.nodes.testBit(11),
+                    "restoring parent leases lost occupancy or a learned deadend");
+        }
+        require(RouteTileVisit::visits(tile) == 3, "the child lost its parent's visits");
+        cb.restoreLeases(initial);
+        RouteTileVisit fourth(&tile);
+        require(!fourth.accepted, "restoring older leases allowed a fourth parent visit");
+    }
+    require(cb.route_visits == 0, "the parent left an active visit after returning");
+}
+// Check that lease rollback preserves the net and count of the active recursive call.
+// Called by case22TileVisits() before the forward route and Fanout checks.
 
 static void checkFanoutCountsRetainedVisits()
 {
@@ -38,7 +75,7 @@ static void checkFanoutCountsRetainedVisits()
     require(mesh.router.routeFanoutTask(task), "Fanout lost the legal third visit to the hub");
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(trunk), donor);
-    require(mesh.tile(hub).route_visits == 0, "Fanout leaked the retained hub visit");
+    require(mesh.tile(hub).cb.route_visits == 0, "Fanout leaked the retained hub visit");
     mesh.audit();
 }
 // Use the donor's earlier hub visit when choosing the suffix of the new Fanout.
@@ -47,6 +84,7 @@ static void checkFanoutCountsRetainedVisits()
 void case22TileVisits()
 {
     using namespace fpga;
+    checkNestedVisitRestoration();
     Mesh mesh;
     const Coord hub{1, 1}, first_relay{2, 2}, loop_relay{3, 3};
     const Coord exit{4, 1}, approach{8, 5}, sink{9, 8};
@@ -87,7 +125,7 @@ void case22TileVisits()
             "trace lost the sibling continuation after refusing the fourth Tile entrance");
     require(trace.tile_visit_rejects == 1, "trace entered the hub a fourth time");
     expectPath(trace.fragments, expected);
-    require(mesh.tile(hub).route_visits == 0, "trace leaked the hub's visit count");
+    require(mesh.tile(hub).cb.route_visits == 0, "trace leaked the hub's visit count");
 
     mesh.router.complete_routes_only = true;
     require(mesh.router.routeNetTask(task), "routeNetTask lost the valid third entrance");
@@ -96,7 +134,7 @@ void case22TileVisits()
 
     checkFanoutCountsRetainedVisits();
 }
-// Check the visit limit for a forward route from its driver and a Fanout from a retained DST.
+// Check the visit limit across nested nets, a forward route and a Fanout from a retained DST.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_tile_visits.
 
 } // namespace routing_engines

@@ -379,8 +379,6 @@ public:
     // Called by localSearch(), visitLocalPath() and markJointDstDeadend().
 };
 
-// Mark a JOINT only after ruling out all usable incoming paths.
-// Called by visitLocalPath(), TraceRouteBackward and RouteEndpoints.
 void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *index,
                         RouteSearchBudget *budget, const NodeMask *reserved_joints,
                         uint8_t typed_visits)
@@ -406,7 +404,7 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
             const auto &known_deadends = current.cb.joint_dst_deadend.nodes;
             if (type == CB_NODE_JOINT && known_deadends.testBit(node))
                 return false;
-            const bool occupied_by_path = current.route_visits > (start_tile ? typed_visits : 0);
+            const bool occupied_by_path = current.cb.route_visits > (start_tile ? typed_visits : 0);
             const auto *reserved = start_tile ? reserved_joints : nullptr;
             if (!occupied_by_path &&
                 (congestionNodeMask(current.cb, type).testBit(node) ||
@@ -434,6 +432,9 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
     if (!may_reach_dst(may_reach_dst, tile, CB_NODE_JOINT, joint, visited.banks(tile)))
         deadends.setBit(joint);
 }
+// Mark a JOINT only after ruling out all incoming paths, ignoring temporary path occupancy.
+// Called by localSearch(), visitLocalPath() and fastBackwardSearch().
+
 // Keep attempted nodes marked during a scan. Only sibling assignments backtrack over lease choices.
 // Called by localSearch() and recursively for every available adjacent node.
 static bool visitLocalPath(const LocalPathSearch &search,

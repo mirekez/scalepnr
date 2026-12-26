@@ -62,6 +62,8 @@
 #define CB_MAX_NODES 4096
 #define CB_INVALID_TYPE_ID 0xffff
 
+namespace rtl { struct Net; }
+
 namespace fpga {
 
 typedef std::vector<std::vector<std::vector<std::vector<std::vector<std::string>>>>> TechMap;  // "aaa\nbbb;ccc=ddd,eee:fff" easy substitutions descriptions format
@@ -497,17 +499,22 @@ struct CBState
     CBNodeState joint_dst_deadend;
     CBType* type;
 
-    // Restore occupancy while retaining the deadends learned since the snapshot.
-    // Called by route repair, Moving and RouteEndpoints when restoring leases.
+    // The active recursion owns these fields even while a saved lease view is installed.
+    const rtl::Net *last_route_net = nullptr;
+    uint8_t route_visits = 0;
+
     void restoreLeases(const CBState& saved) {
-        NodeMask learned = src_deadend.nodes;
-        NodeMask learned_dst = dst_deadend.nodes;
-        NodeMask learned_joints = joint_dst_deadend.nodes;
-        *this = saved;
-        src_deadend.nodes |= learned;
-        dst_deadend.nodes |= learned_dst;
-        joint_dst_deadend.nodes |= learned_joints;
+        src_busy = saved.src_busy;
+        local_busy = saved.local_busy;
+        joint_busy = saved.joint_busy;
+        dst_busy = saved.dst_busy;
+        src_deadend.nodes |= saved.src_deadend.nodes;
+        dst_deadend.nodes |= saved.dst_deadend.nodes;
+        joint_dst_deadend.nodes |= saved.joint_dst_deadend.nodes;
+        type = saved.type;
     }
+    // Restore leases and combine learned deadends without changing the active net's visits.
+    // Called by Moving, preemption, route diagnostics, RouteEndpoints::DriverStateScope and the Tile visit regression.
 
     // Check direct and joint-assisted free exits for placement takeoff checks.
     bool hasFreeOut(int pos);

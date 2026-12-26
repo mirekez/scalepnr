@@ -353,9 +353,6 @@ struct MovingCheckpoint
                 .push_back({e[3].asString(), coord(e[4])});
     }
 
-    // Restore one Tile, its packed state, and live numeric Crossbar occupancy.
-    // Called by load().
-    // The reservations identify individual drivers and bindings.
     void readTile(const Json::Value &row)
     {
         auto at = coord(row[0]);
@@ -392,8 +389,13 @@ struct MovingCheckpoint
         t.cb.local_busy.nodes = mask(row[22]); t.cb.joint_busy.nodes = mask(row[23]);
         t.cb.src_busy.nodes = mask(row[24]); t.cb.dst_busy.nodes = mask(row[25]);
         t.cb.src_deadend.nodes = mask(row[26]); t.cb.dst_deadend.nodes = mask(row[27]);
-        t.cb.joint_dst_deadend.nodes = mask(row[28]); t.last_route_net = net(row[29]); t.route_visits = row[30].asUInt();
+        t.cb.joint_dst_deadend.nodes = mask(row[28]);
+        t.cb.last_route_net = net(row[29]);
+        t.cb.route_visits = row[30].asUInt();
     }
+    // Restore one Tile, its packed state, Crossbar occupancy and active visits.
+    // Called by load().
+    // Each reservation must resolve its own driver and binding.
 
     // Decode a pending route task and its retained search stack.
     // Called by load() for the trigger and pending tasks.
