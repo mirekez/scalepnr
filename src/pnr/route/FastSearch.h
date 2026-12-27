@@ -42,8 +42,7 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
                              absl::FunctionRef<bool()> cancelled);
 
 // Check whether both coordinate offsets fit the square search radius.
-// Called by ForwardJoinSearch::land(),
-// TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
+// Called by TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
 // buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius);
@@ -78,13 +77,13 @@ bool visitSourcesByAngle(const fpga::CBType &type, fpga::Coord angle, const Node
                          absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped);
 
 // Follow a typed Crossbar path with the same heading through each local step.
-// Called by ForwardJoinSearch::next().
+// Called by the angle priority and source order tests.
 bool visitForwardJoinNodes(const LocalSearchNode &from, fpga::Coord angle,
                            absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,
                            absl::FunctionRef<bool()> stopped);
 
 // Resolve one SRC and run each continuation before advancing to the next physical JUMP.
-// Called by forward trace, ForwardJoinSearch, Moving, preemption and Takeoff search.
+// Called by forward trace, Moving, preemption and Takeoff search.
 bool visitForwardJumpTargets(const fpga::Device &device, const fpga::Tile &tile, int src,
                              absl::FunctionRef<bool(const fpga::TileJumpTarget &)> visit,
                              absl::FunctionRef<bool()> stopped);
@@ -153,7 +152,7 @@ bool visitTakeoffSources(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, 
                          const NodeMask &reserved_joints = {});
 
 // Follow compact Takeoffs to their resolved JUMP targets for a replacement proof.
-// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and ForwardJoinSearch::blockedStart(), with calls in case42().
+// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and fastSearchToTakeoffAnchor(), with calls in case42().
 bool visitTakeoffJumps(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, fpga::Coord aim,
                        absl::FunctionRef<bool()> stopped,
                        absl::FunctionRef<TakeoffDecision(const fpga::Wire &, fpga::Tile &)> visit,

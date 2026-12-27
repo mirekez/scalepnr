@@ -39,8 +39,8 @@ struct Fixture {
   rtl::Net *signal, *request;
   bool takeoff;
 
-  // Install the fixed trunks, the competing endpoint and the victim's repair bypass.
-  // Used by run_handoff_regression() for both Landing and Takeoff handoff.
+  // Install the fixed trunks, competing endpoint and alternate transit.
+  // Called by run_handoff_regression() and check_missing_trunk_recovery().
   explicit Fixture(bool takeoff_case = false) : takeoff(takeoff_case) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
@@ -100,7 +100,7 @@ struct Fixture {
     }
     edge({2,1},{3,1},20,140,220);
     terminal({3,1},220);
-    // The eventual new sibling branches beyond the repaired gap.
+    // The new sibling branches beyond the contested transit.
     edge({2,1},{4,1},20,141,221); terminal({4,1},221);
     // Longer free bypass: Basic initially takes the direct trunk, while
     // repair can avoid the contested JOINT after the requester owns it.
@@ -110,7 +110,16 @@ struct Fixture {
       // beyond it; a bypass into that same foreign input is not a solution.
       edge({1,2},{3,1},260,181,220);
       edge({3,1},{4,1},220,141,221);
-    } else edge({1,2},{2,1},260,181,20);
+    } else {
+      edge({1,2},{2,1},260,181,20);
+      // Both arrivals at DST_20 must compete in the same bridged pass.
+      // The straight path wins by direction and the bypass costs one extra JUMP.
+      auto &bypass=*device.getTile(1,2);
+      bypass.cb_type->dst_src[260].nodes.clearBit(181);
+      bypass.cb_type->dst_joint[260].nodes.setBit(34);
+      bypass.cb_type->joint_src[34].nodes.setBit(181);
+      name(bypass,fpga::CB_NODE_JOINT,34);
+    }
     if(takeoff) {
       // The requester has a completed seed with no useful downstream fork.
       // The suffix needs the victim's transit SRC. The requester's LOCAL
@@ -120,6 +129,10 @@ struct Fixture {
       edge({2,1},{6,1},20,142,222); terminal({6,1},222);
     } else {
       edge({0,0},{1,1},300,110,201,true);
+      // A second physical entry keeps packing from reserving JOINT_33.
+      // Only the independent output at (2,0) can reach that entry.
+      edge({2,0},{1,1},300,112,202,true);
+      terminal({1,1},202);
       cross.dst_joint[201].nodes.setBit(33);
       cross.joint_local[33].nodes.setBit(80);
     }

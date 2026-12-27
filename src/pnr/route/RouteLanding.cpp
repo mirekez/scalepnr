@@ -8,6 +8,7 @@
 #include "Tile.h"
 #include "Wire.h"
 #include "RouteLanding.h"
+#include "FastSearchTree.h"
 #include "on_return.h"
 #include "RouteDiagnostic.h"
 #include "TraceRouteBackward.h"
@@ -759,59 +760,50 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
     size_t work_left = std::min(route_detail::full_search_states_per_hop,
                                 search.remaining_expansions - trace_reserve);
     std::array<absl::flat_hash_set<BackwardLocalKey, BackwardLocalKeyHash>, 2> visited;
-    const auto &incoming = index.incomingLocals();
-    const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node,
-                          bool used_external_link) -> bool
+    const auto enter = [&](Tile &tile, CBNodeNameType type, int node, LandingLinks links, size_t)
     {
-        const auto enter = [&](CBNodeNameType type, int node)
+        const bool used_external_link = links == LandingLinks::remote_local;
+        if ((&tile == &target && !search.reachable_from_ingress[type].testBit(node)) ||
+            (type == CB_NODE_JOINT && (&tile == &target ? search.reserved_terminal_joints.testBit(node)
+                : fpga::packedInputJointReservations(tile).testBit(node))) ||
+            !search.available({&tile, type, node}, target, pin) ||
+            !visited[used_external_link].insert({tile.coord.x, tile.coord.y, type, node}).second)
+            return SearchStep::stop;
+        if (!work_left || !routeSearchHasStackRoom() || search.docking->searchStopped())
+            return SearchStep::done;
+        --work_left;
+        --search.remaining_expansions;
+        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+        if (type == CB_NODE_DST && (used_external_link || !require_external_link))
         {
-            if ((&tile == &target && !search.reachable_from_ingress[type].testBit(node)) ||
-                (type == CB_NODE_JOINT && (&tile == &target ? search.reserved_terminal_joints.testBit(node)
-                    : fpga::packedInputJointReservations(tile).testBit(node))) ||
-                !search.available({&tile, type, node}, target, pin) ||
-                !visited[used_external_link].insert({tile.coord.x, tile.coord.y, type, node}).second)
-                return SearchStep::stop;
-            if (!work_left || !routeSearchHasStackRoom() || search.docking->searchStopped())
+            if (tile.incoming_dst_nodes.testBit(node))
                 return SearchStep::done;
-            --work_left;
-            --search.remaining_expansions;
-            countRouteSearchExpansion(RouteSearchEngine::backward_join);
-            if (type == CB_NODE_DST && (used_external_link || !require_external_link))
-            {
-                if (tile.incoming_dst_nodes.testBit(node))
+            if (tile.incoming_dst_nodes == NodeMask{})
+                if (const auto sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
+                    sources && !sources->empty())
                     return SearchStep::done;
-                if (tile.incoming_dst_nodes == NodeMask{})
-                    if (const auto sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
-                        sources && !sources->empty())
-                        return SearchStep::done;
-            }
-            return SearchStep::expand;
-        };
-        const auto follow_links = [&](CBNodeNameType type, int node)
-        {
-            const auto sources = incoming.find({tile.coord.x, tile.coord.y, type, node});
-            return sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
-            {
-                if (!source.tile || !source.tile->cb_type ||
-                    !withinSearchWindow(source.tile->coord, target.coord, index.radius))
-                    return false;
-                if (overshoot && source.tile != &tile &&
-                    overshoot->rejects(target.coord, tile.coord, source.tile->coord, corridor_target))
-                {
-                    excluded_local_predecessor = true;
-                    return false;
-                }
-                return self(self, *source.tile, CB_NODE_LOCAL, source.local,
-                            used_external_link || (require_external_link && source.tile != &tile));
-            });
-        };
-        // Continue across eligible dedicated LOCAL links after trying the local arcs.
-        // Called by traverseLocalNodes() for each exhausted predecessor.
-        return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, type, node, enter, follow_links);
+        }
+        return SearchStep::expand;
     };
-    // Visit distinct available nodes and check for a physical DST beyond the dedicated links.
-    // Called for the mapped input and recursively for typed predecessors of the current node.
-    return walk(walk, target, CB_NODE_LOCAL, pin, false);
+    // Bound the proof and test for a usable physical arrival.
+    // Called by searchBackwardComponent() at each local predecessor.
+    const auto follow = [&](const LocalSearchNode &from, Coord at, CBNodeNameType before, LandingLinks &links)
+    {
+        if (before != CB_NODE_LOCAL || !withinSearchWindow(at, target.coord, index.radius))
+            return SearchStep::stop;
+        if (overshoot && at != from.tile->coord &&
+            overshoot->rejects(target.coord, from.tile->coord, at, corridor_target))
+        {
+            excluded_local_predecessor = true;
+            return SearchStep::stop;
+        }
+        if (require_external_link && at != from.tile->coord)
+            links = LandingLinks::remote_local;
+        return SearchStep::expand;
+    };
+    // Keep this proof on dedicated LOCAL links within the caller's corridor.
+    // Called by searchBackwardComponent() for physical predecessors.
+    return searchBackwardComponent(index, {&target, CB_NODE_LOCAL, pin}, LandingLinks::jumps, enter, follow);
 }
 // Check typed predecessors for a physical arrival, optionally requiring an external LOCAL link.
 // Called by RouteEndpoints::visitBackwardTerminals() before enumerating dedicated LOCAL Landing paths.

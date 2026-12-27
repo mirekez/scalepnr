@@ -24,6 +24,31 @@ struct FixedDriverTakeoff
     NodeMask output_locals;
 };
 
+// A view of the current recursive frame. The trace owns both route buffers.
+struct BackwardArrival
+{
+    fpga::Tile *tile;
+    int dst;
+    size_t depth;
+    const std::vector<fpga::Wire> &reverse_edges;
+    const BackwardTerminalIngress &ingress;
+
+    // Materialize a route only for an accepted endpoint or a diagnostic.
+    // Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
+    std::vector<fpga::Wire> suffix() const;
+};
+
+// Endpoint policy supplied by the owner of a Landing or Takeoff proof.
+struct BackwardEndpoint
+{
+    absl::FunctionRef<SearchStep(const BackwardArrival &)> enter;
+    absl::FunctionRef<bool(const BackwardArrival &, const BackwardResolveSource &)> admit;
+    absl::FunctionRef<bool(const BackwardArrival &, const BackwardResolveSource &)> probe;
+    absl::FunctionRef<SearchStep(const BackwardArrival &, bool)> predecessor;
+    // Reverse Landing must still take one JUMP from this Tile after each transit.
+    const fpga::Tile *departure = nullptr;
+};
+
 // Reverse angle-guided routing: one recursive invocation per Tile/CB hop.
 struct TraceRouteBackward
 {
@@ -124,23 +149,6 @@ struct TraceRouteBackward
                                const std::vector<fpga::Wire> &reverse_edges,
                                const TerminalIngress &ingress);
 
-    // Append a typed edge in reverse traversal order.
-    // Called by TraceRouteBackward::traceBackwardPath().
-    static void arc(std::vector<fpga::Wire> &reverse_edges, fpga::Coord from,
-                    fpga::CBNodeNameType from_type, int from_node,
-                    fpga::Coord to, fpga::CBNodeNameType to_type, int to_node)
-    {
-        fpga::Wire wire;
-        wire.type = fpga::Wire::WIRE_ROUTE_EDGE;
-        wire.from = from;
-        wire.to = to;
-        wire.from_node_type = from_type;
-        wire.from_node = from_node;
-        wire.to_node_type = to_type;
-        wire.to_node = to_node;
-        reverse_edges.push_back(std::move(wire));
-    }
-
     // Build one physical jump with the chosen takeoff or transit endpoint.
     struct EdgeBuilder
     {
@@ -227,7 +235,7 @@ struct TraceRouteBackward
     };
 
     // Recurse for one physical reverse hop, using direct inverse masks.
-    // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::traceBackwardPath().
+    // Called by IngressVisitor::operator(), traceFromLanding() and recursively by traceBackwardPath().
     bool traceBackwardPath(fpga::Tile &arrival_tile, int arrival_dst,
                            fpga::Coord source_hint, BackwardResolveIndex &index,
                            std::ostream *decisions, BackwardTakeoffRoute &result,
@@ -241,7 +249,8 @@ struct TraceRouteBackward
                            bool retained_branch_has_work_share,
                            BridgeTakeoffWork *bridge_work = nullptr,
                            BackwardRouteDepth *route_depth = nullptr,
-                           const TracePathLeases *trace_leases = nullptr);
+                           const TracePathLeases *trace_leases = nullptr,
+                           const BackwardEndpoint *endpoint = nullptr);
 
     bool acceptReachedDriver(const BackwardTakeoffRoute &route, RouteSearchBudget *budget,
                              const TracePathLeases *trace_leases);

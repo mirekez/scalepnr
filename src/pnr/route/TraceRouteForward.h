@@ -223,24 +223,6 @@ struct TraceRouteForward
     blocked(fpga::Tile &tile, const char *reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes);
 
-    // Add a typed graph edge to the route under construction.
-    // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
-    static void append_arc(std::vector<fpga::Wire> &path, fpga::Coord from,
-                           fpga::CBNodeNameType from_type, int from_node,
-                           fpga::Coord to, fpga::CBNodeNameType to_type,
-                           int to_node)
-    {
-        fpga::Wire arc;
-        arc.type = fpga::Wire::WIRE_ROUTE_EDGE;
-        arc.from = from;
-        arc.to = to;
-        arc.from_node_type = from_type;
-        arc.from_node = from_node;
-        arc.to_node_type = to_type;
-        arc.to_node = to_node;
-        path.push_back(arc);
-    }
-
     // Check one selected LOCAL terminal without a same-Tile recursive call.
     // Called by TraceRouteForward::traceForwardPath().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
@@ -254,10 +236,11 @@ struct TraceRouteForward
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
+    using ArrivalFilter = absl::FunctionRef<SearchStep(fpga::Tile &, int, size_t)>;
     struct ForwardPruning;
     struct FirstJumpWork;
     // Trace one physical hop through an available LOCAL or JOINT chain.
-    // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::run().
+    // Called by run(), fastSearchToTakeoffAnchor(), reverseFastSearchToAnchor() and recursively by traceForwardPath().
     bool traceForwardPath(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
                           size_t &queued, ReentryCounts &reentries,
                           fpga::Tile &tile, int node, fpga::CBNodeNameType type,
@@ -268,7 +251,8 @@ struct TraceRouteForward
                           ForwardPruning *pruning = nullptr,
                           bool share_direct_work = false,
                           const TracePathLeases *trace_leases = nullptr,
-                          bool *landing_depends_on_departure = nullptr);
+                          bool *landing_depends_on_departure = nullptr,
+                          const ArrivalFilter *accept_transit = nullptr);
 };
 
 bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,

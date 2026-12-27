@@ -140,7 +140,7 @@ bool visitForwardJoinNodes(const LocalSearchNode &from, Coord angle,
     return visitForwardRelays(from, links, follow, stopped);
 }
 // Follow direct SRCs first, then try intermediate JOINTs and LOCALs.
-// Called by ForwardJoinSearch::next() and the angle priority and source order tests.
+// Called by the angle priority and source order tests.
 // Each SRC runs a separate recursive continuation that can accept, reject or cancel.
 
 static bool visitRankedDstRow(const DirectionMasks *directions, Coord angle, const NodeMask &row,
@@ -405,8 +405,7 @@ bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_d
 }
 
 // Check whether both coordinate offsets fit the square search radius.
-// Called by ForwardJoinSearch::land(),
-// TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
+// Called by TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
 // buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinEndpointSearchStart().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)

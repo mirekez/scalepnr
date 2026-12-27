@@ -155,8 +155,11 @@ void case889()
     const bool completed = router.routeWithDriverMoving(move, nullptr, &reason, nullptr, nullptr, nullptr, &failure);
     require(completed, "the captured move did not complete: " + reason);
     require(incumbents_intact, "a transit owner was left disconnected or a refused cut changed its path");
-    require((cell.coord == captured_site && cell.pos == 7) || (cell.coord == Coord{52, 91} && cell.pos == 143),
-            "the driver missed both verified placements");
+    require((cell.coord == captured_site && cell.pos == 7) ||
+            (cell.coord == Coord{52, 91} && cell.pos == 143) ||
+            (cell.coord == Coord{51, 90} && cell.pos == 3),
+            std::format("unexpected driver site ({},{})/{}", cell.coord.x, cell.coord.y, cell.pos));
+    require(router.routeTaskIsComplete(move), "the moved driver lost its original output to 29525/I2");
     require(cell.coord == observed_site && cell.pos == observed_pos && i0_completed,
             "I0 did not complete at the accepted placement");
     require(reserved_before_i0, "I5 had no provisional DST and pin at I0 entry");

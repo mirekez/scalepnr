@@ -161,7 +161,7 @@ struct RouteSearchBudget
         return true;
     }
     // Renew a live connection once per search root. Recursive expansions and STEP retries reuse its budget.
-    // Called by enterExpansion(), FastSearchEndpoints, local searches, TraceRouteBackward and Moving searches.
+    // Called by enterExpansion(), RouteAnchorJoins, local searches, TraceRouteBackward and Moving searches.
 
     static bool enterExpansion(RouteSearchBudget *budget, bool root, size_t expanded)
     {

@@ -116,12 +116,14 @@ struct LocalNodePath
     size_t size = parent ? parent->size + 1 : 1;
 };
 
+struct CrossbarPath;
+
 // Follow reverse SRC paths through at least one LOCAL after compact predecessors failed.
-// Called by routeBackwardToTakeoff() with the occupancy of the enclosing reverse path.
+// Called by TraceRouteBackward::traceBackwardPath() with the occupancy of the enclosing reverse path.
 bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
                                BackwardResolveIndex &index,
                                RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
-                               absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth);
+                               absl::FunctionRef<bool(int, const CrossbarPath *)> visit, LocalSearchDepth depth);
 
 // Share one depth limit across the backward Landing and the forward Takeoff.
 struct BackwardRouteDepth
@@ -231,7 +233,7 @@ int selectJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType from_type, int
                      int src, int *joint2, bool free_joints_only = false);
 
 // Select a free JOINT path first, with optional fallback to an occupied path.
-// Called by reverseFastSearchToAnchor() and canReachLandingSource().
+// Called by reverseFastSearchToAnchor().
 int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
                               int node, int src, int &joint2, bool allow_occupied);
 
@@ -242,16 +244,11 @@ bool visitForwardRelays(const LocalSearchNode &from, const ForwardSearchMasks &l
                         absl::FunctionRef<bool()> stopped);
 
 // Find a free relay for an exact DST to SRC connection at the anchor.
-// Called by reverseFastSearchToAnchor() and canReachLandingSource().
+// Called by reverseFastSearchToAnchor().
 int findLandingLocalRelay(fpga::Tile &tile, int dst, int src);
 
-// Test the compact internal paths to one SRC whose JUMP reaches the destination.
-// Called by mark_short_arrivals() when only one JUMP remains.
-bool canReachLandingSource(fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
-                           int src, bool allow_local);
-
 // Collect free compact departures from this node, allowing LOCAL relays at the anchor.
-// Called by hasFreeDstDepartureSrc() and mark_short_arrivals().
+// Called by hasFreeDstDepartureSrc().
 // Each intermediate node has its own adjacency mask to add to the reachable set.
 NodeMask shortLandingSources(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, bool allow_local);
 
@@ -405,7 +402,7 @@ bool isRoutableOutputLocal(const fpga::Tile &tile, int local);
 // reverseFastSearchToAnchor(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
 // groundFromSiblingAnchor(), landingPreemptionPath(), printMovingTerminalAlternatives(),
 // routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkLanding(), with calls in
-// backwards_resolve.cpp, cb_sharing_test.cpp, docking_test.cpp, incremental_constant_packing.cpp,
+// backwards_resolve.cpp, cb_sharing_test.cpp, endpoint_search.cpp, incremental_constant_packing.cpp,
 // incremental_landing_packing.cpp and source_input_frontier.cpp.
 const std::vector<fpga::CBType::TerminalEntry> &
 localSearchEntries(fpga::CBType &type, int local);

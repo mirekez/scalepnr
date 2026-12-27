@@ -10,21 +10,21 @@ Check that the original binding either completes in place or has an explicit sta
 - Use the bounded Fanouts stage setting.
 - Hold the original source and both original sinks fixed.
 - Hold the requesting driver and receiver fixed.
-- Use the same abstract node maps across the fixture variants.
 
 ## Checks
 
 - Complete the requesting connection through Basic Landing.
 - Keep the stable sibling route complete.
 - Keep the displaced binding registered.
-- Repair the displaced branch via its private bypass.
-- Return without deferred repair work.
+- Prove a replacement through JOINT_34 before transferring JOINT_33.
+- Return with every binding complete.
 - Keep all original cell coordinates.
 - Keep both requester endpoints at their fixed placements.
 - Verify pin and CB leases agree with the live routes.
-- Accept the stage handoff based on ownership and completion.
 
 ## History
 
-Updated the fixture's stage checks for immediate post-cut repair.
+Both paths to DST_20 now use a JOINT. The shorter path occupies JOINT_33
+before the requester arrives, so the test exercises actual preemption.
+
 Run `ctest --test-dir build-release -R '^fpga.fixed_endpoint_routing$'`.

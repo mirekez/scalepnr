@@ -52,7 +52,7 @@ void case22AttemptBudget()
         return true;
     };
     // Simulate a child that completes under the enclosing connection deadline.
-    // Called by ForwardJoinSearch::acceptPath() after releasing its temporary leases.
+    // Called by TraceRouteForward::traceForwardPath() after releasing its temporary leases.
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(source), NodeMask{0, 1} << output_local,
         mesh.tile(relay), anchor_node, prefix, takeoff_work, nullptr,
         [&](const Wire &jump, bool) { return jump.jump == expected[1].jump; },

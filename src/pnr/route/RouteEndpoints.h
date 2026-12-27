@@ -35,7 +35,7 @@ namespace pnr
 {
 
 // Bound duplicate suppression, not routing depth.
-// Called by reverseFastSearchToAnchor(), with calls in docking_test.cpp.
+// Called by reverseFastSearchToAnchor(), with calls in endpoint_search.cpp.
 //
 // Older duplicates may remain; they must never cause a distinct frontier position or bridge to be discarded.
 template <typename Entry>
@@ -154,7 +154,7 @@ struct BackwardResolveIndex
 // Resolve every numeric SRC mapping in a bounded grid region and index it by the destination tile and DST node reached by that source.
 // Called by RouteDesign::backwardResolveIndex(), fastSearchToLandingAnchor() and routeBackwardToTakeoff(), with calls in
 // 1.1_start_from_local_also_preemption.cpp, 1.2_trace_backward.cpp, 4.1_fixed_driver_takeoff.cpp,
-// backwards_resolve.cpp, docking_test.cpp, fanout_gap_replay.cpp, source_candidate_inputs.cpp and
+// backwards_resolve.cpp, endpoint_search.cpp, fanout_gap_replay.cpp, source_candidate_inputs.cpp and
 // subtype_test.cpp.
 BackwardResolveIndex buildBackwardResolveIndex(
     fpga::Device &device, fpga::Coord center, int radius,
@@ -334,7 +334,7 @@ struct BackwardTakeoffRoute
 };
 
 // Count physical entrances to each Crossbar on the active path and reject the fourth.
-// Called by reverseFastSearchToAnchor(), materializeBlockedTakeoff() and routeBackwardToTakeoff(), with calls in docking_test.cpp.
+// Called by reverseFastSearchToAnchor(), materializeBlockedTakeoff() and routeBackwardToTakeoff(), with calls in endpoint_search.cpp.
 // Visit counts depend on where one ordered fragment crosses into the next Tile.
 bool combinatorialRouteVisitsValid(const std::vector<fpga::Wire> &route,
                                    unsigned max_visits = COMBINATORIAL_TILE_VISIT_LIMIT);
@@ -382,6 +382,31 @@ struct TracePathLeases
 // Own endpoint decisions for forward sink docking and backward driver takeoff.
 // The trace retains route traversal, leases, and deadend proof.
 // Carry terminal nodes and the fixed suffix into the reverse source walk.
+// Encode one directed arc in the common typed route representation.
+// Called by appendRouteEdge() and typedEndpointEdge().
+inline fpga::Wire makeRouteEdge(fpga::Coord from, fpga::CBNodeNameType from_type, int from_node,
+                                fpga::Coord to, fpga::CBNodeNameType to_type, int to_node)
+{
+    fpga::Wire edge;
+    edge.type = fpga::Wire::WIRE_ROUTE_EDGE;
+    edge.from = from;
+    edge.to = to;
+    edge.from_node_type = from_type;
+    edge.from_node = from_node;
+    edge.to_node_type = to_type;
+    edge.to_node = to_node;
+    return edge;
+}
+
+// Append one typed arc in the traversal order of the caller.
+// Called by traceForwardPath(), tryLocalTerminal() and traceBackwardPath().
+inline void appendRouteEdge(std::vector<fpga::Wire> &path,
+                            fpga::Coord from, fpga::CBNodeNameType from_type, int from_node,
+                            fpga::Coord to, fpga::CBNodeNameType to_type, int to_node)
+{
+    path.push_back(makeRouteEdge(from, from_type, from_node, to, to_type, to_node));
+}
+
 struct BackwardTerminalIngress
 {
     fpga::Tile *tile;
@@ -539,7 +564,7 @@ struct RouteEndpoints
     };
 
     // Access the exact typed occupancy bit used by an ingress path.
-    // Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and ForwardJoinSearch::next().
+    // Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and visitWithLandingLeases().
     static NodeMask &terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type);
     // Access a typed node mask in a caller-supplied occupancy view.
     // Called by terminalMask() and RouteDesign::routeOutTry().
@@ -693,7 +718,7 @@ struct RouteEndpoints
 };
 
 // Moving Trunks probes eligible anchors as it reaches them.
-// Called by routeBackwardToAnchors() and routeBackwardToInput(), with calls in docking_test.cpp, fanout_gap_replay.cpp and moving_test.cpp.
+// Called by routeBackwardToAnchors() and routeBackwardToInput(), with calls in endpoint_search.cpp, fanout_gap_replay.cpp and moving_test.cpp.
 //
 // It requests a transit cut only after exhausting free continuations and placement probes. Budgets and
 // cancellation never permit a cut. Search destination-to-source through the numeric reverse jump index. Zero
@@ -713,7 +738,7 @@ BackwardTakeoffRoute routeBackwardToTakeoff(
     const NodeMask &reserved_terminal_joints = {});
 
 // Prove an input using its fixed driver or retained tree, with an optional hop-depth limit and caller cancellation, but no expansion/probe count limit.
-// Used in docking_test.cpp, moving_test.cpp and source_candidate_inputs.cpp.
+// Used in endpoint_search.cpp, moving_test.cpp and source_candidate_inputs.cpp.
 BackwardTakeoffRoute routeBackwardToInput(
     fpga::Tile &target_tile, NodeMask pin_nodes, fpga::Coord source_hint,
     int radius, const BackwardTakeoffProbe &source_probe,
@@ -722,7 +747,7 @@ BackwardTakeoffRoute routeBackwardToInput(
     const RouteAnchorOffsets *anchors, int max_depth = 0);
 
 // Search destination-to-source until a free suffix reaches an existing partial-route anchor; no placement or source-local probe is performed.
-// Used in docking_test.cpp.
+// Used in endpoint_search.cpp.
 BackwardTakeoffRoute routeBackwardToAnchor(
     fpga::Tile &target_tile, NodeMask pin_nodes,
     fpga::Tile &anchor_tile, int dst, int max_depth, int radius,
@@ -731,7 +756,7 @@ BackwardTakeoffRoute routeBackwardToAnchor(
 
 // Trace backward to the shortest reachable retained prefix anchor.
 // Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
-// with calls in docking_test.cpp and moving_test.cpp.
+// with calls in endpoint_search.cpp and moving_test.cpp.
 //
 // For duplicate numeric anchors, keep the first (newest) prefix entry.
 BackwardTakeoffRoute routeBackwardToAnchors(
@@ -742,18 +767,12 @@ BackwardTakeoffRoute routeBackwardToAnchors(
     const NodeMask &reserved_terminal_joints = {});
 
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
-// Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
+// Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
 bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
                               ReverseJoinResult &result);
 
-// Bidirectional landing fallback: connect a routed forward frontier to one destination-entry rail by exploring only loaded crossbar masks and jump deltas.
-// Called by RouteEndpoints::visitBackwardTerminals(), ForwardJoinSearch::next(),
-// RouteDesign::routeFanoutConnection(),
-// TraceRouteBackward::tryForwardJoin(), fastSearchToLandingAnchor(), fastSearchToLandingAnchor(),
-// traceFixedConnection() and traceMovingConnection().
-//
-// The default hop budget is twice the radius for each search direction. An explicit max_depth is retained for
-// bounded diagnostic probes.
+// Convert a search radius to the corresponding hop allowance.
+// Called by visitBackwardTerminals(), routeFanoutConnection() and traceMovingConnectionImpl().
 constexpr int searchHopLimit(int radius)
 {
     return 2 * radius;
@@ -770,7 +789,7 @@ struct LandingDepartureCheck
 
 // Find a free approach or a complete path with an occupied final entry.
 // Called by RouteDesign::routeDesign(), fastSearchToLandingAnchor(), traceFixedConnection() and traceMovingConnection(), with
-// calls in 3.1_start_landing_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
+// calls in 3.1_start_landing_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
 //
 // An explicit Takeoff start may also report its occupied first hop. The compact pass restricts typed
 // Landing to screened short arrivals. A forward origin preserves its bounds through the direction switch.

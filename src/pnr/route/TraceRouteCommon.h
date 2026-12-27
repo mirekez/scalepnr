@@ -115,7 +115,7 @@ struct RoutePlacementBounds
 
 // Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.
 // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::blocksReservedTransit(),
-// RouteEndpoints::visitLeasedIngress(), ForwardJoinSearch::next(),
+// RouteEndpoints::visitLeasedIngress(),
 // RouteDiagnostic::local(), TraceRouteBackward::traceBackwardPath(), TraceRouteForward::traceForwardPath() and routeBackwardToTakeoff().
 inline bool inputLocalReserved(fpga::Tile &tile, int node)
 {
@@ -171,8 +171,7 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 }
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
-// Called by ReverseTraceHop::appendSuffix(),
-// visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::traceForwardPath() and
+// Called by visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::traceForwardPath() and
 // routeBackwardToTakeoff().
 inline fpga::InternedString srcWireName(const fpga::Tile &tile,
                                         fpga::CBNodeNameType from_type,
@@ -267,7 +266,7 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
 }
 
 // Mark a Crossbar departure when the following fragment supplies its graph arrival.
-// Called by ReverseTraceHop::suffix(), TraceRouteBackward::traceBackwardPath(), TraceRouteBackward::tryBlockedTakeoff(),
+// Called by BackwardArrival::suffix(), TraceRouteBackward::traceBackwardPath(), TraceRouteBackward::tryBlockedTakeoff(),
 // TraceRouteBackward::tryForwardJoin() and routeBackwardToTakeoff().
 // Graph arrivals are identified by comparing adjacent pairs in the ordered route.
 inline void markGraphArrivals(std::vector<fpga::Wire> &route)

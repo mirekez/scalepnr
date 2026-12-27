@@ -22,12 +22,22 @@ namespace pnr
 bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
                                BackwardResolveIndex &index,
                                RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
-                               absl::FunctionRef<bool(const LocalNodePath &)> visit, LocalSearchDepth depth)
+                               absl::FunctionRef<bool(int, const CrossbarPath *)> visit, LocalSearchDepth depth)
 {
     if (live.src_busy.nodes.testBit(src))
         return false;
     const auto *inputs = index.reverseMasks(*tile.cb_type);
     if (!inputs)
+        return false;
+    // A driver LOCAL with no CB predecessors cannot serve as a transit relay.
+    if (inputs->source_joints.get(src).nodes == NodeMask{} &&
+        !visitSearchNodes(*tile.cb_type, CB_NODE_LOCAL, inputs->source_locals.get(src).nodes,
+            [&](int local)
+            {
+                return inputs->local_dsts.get(local).nodes != NodeMask{} ||
+                       inputs->local_joints.get(local).nodes != NodeMask{} ||
+                       inputs->local_locals.get(local).nodes != NodeMask{};
+            }))
         return false;
     const auto reserved = fpga::packedInputJointReservations(tile);
     // A JOINT reached before any LOCAL cannot offer a DST yet. Once a LOCAL
@@ -36,7 +46,7 @@ bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
     NodeMask joints_before_local, sources_before_local;
     // Walk one reverse arc while keeping this frame marked until its visitor returns.
     // Called by visitTakeoffPathsViaLocal() at the SRC and recursively for each available relay.
-    const auto search = [&](const auto &self, const LocalNodePath &current,
+    const auto search = [&](const auto &self, CrossbarBridge current, const CrossbarPath *path,
                             bool has_local) -> bool
     {
         if (stopped() || !budget.consumeState())
@@ -54,30 +64,30 @@ bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
                 return false;
             if (kind == fpga::CB_NODE_SRC && live.src_busy.nodes.testBit(node))
                 return false;
-            const LocalNodePath child{{&tile, kind, node}, &current};
-            if (kind == fpga::CB_NODE_DST && (!has_local || live.dst_busy.nodes.testBit(node)))
+            if (kind == fpga::CB_NODE_DST && !has_local)
                 return false;
             auto &seen = !has_local && kind == CB_NODE_JOINT ? joints_before_local :
                          !has_local && kind == CB_NODE_SRC ? sources_before_local : attempted[kind];
-            if (seen.testBit(node) || (kind != CB_NODE_DST && !depth.allows(current.size)))
+            if (seen.testBit(node) || (kind != CB_NODE_DST && !depth.allows(path ? path->depth + 1 : 1)))
                 return false;
             seen.setBit(node);
-            const EndpointNodeLease lease{RouteEndpoints::terminalMask(live, kind), node};
             if (kind == CB_NODE_DST)
-                return visit(child);
-            return self(self, child, has_local || kind == fpga::CB_NODE_LOCAL);
+                return visit(node, path);
+            const EndpointNodeLease lease{RouteEndpoints::terminalMask(live, kind), node};
+            const CrossbarPath child{{kind, node}, path};
+            return self(self, child.bridge, &child, has_local || kind == fpga::CB_NODE_LOCAL);
         };
         // Follow the inverse arcs with the current Crossbar leases.
         // Called for each reachable predecessor of SRC, LOCAL and JOINT.
         const auto visit_row = [&](fpga::CBNodeNameType kind, const CBType::StateTable &rows)
         {
-            return visitSearchNodes(*tile.cb_type, kind, rows.get(current.node.node).nodes,
+            return visitSearchNodes(*tile.cb_type, kind, rows.get(current.node).nodes,
                 [&](int node) { return visit_node(kind, node); });
         };
         // Enumerate the numeric predecessor mask for one node type.
         // Called by the bridge walk for the current typed node.
         bool found = false;
-        switch (current.node.type)
+        switch (current.type)
         {
         case fpga::CB_NODE_SRC:
             found = visit_row(fpga::CB_NODE_LOCAL, inputs->source_locals) ||
@@ -97,17 +107,17 @@ bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
         default:
             break;
         }
-        if (!found && budget.states_left && &live == &tile.cb && current.node.type == fpga::CB_NODE_JOINT &&
+        if (!found && budget.states_left && &live == &tile.cb && current.type == fpga::CB_NODE_JOINT &&
             !stopped())
-            markJointDstDeadend(tile, current.node.node, &index, &budget);
+            markJointDstDeadend(tile, current.node, &index, &budget);
         return found;
     };
 
     const EndpointNodeLease departure{live.src_busy.nodes, src};
-    return search(search, LocalNodePath{{&tile, fpga::CB_NODE_SRC, src}, nullptr}, false);
+    return search(search, CrossbarBridge{fpga::CB_NODE_SRC, src}, nullptr, false);
 }
 // Offer each DST once when a reverse chain must contain an intervening LOCAL.
-// Called by routeBackwardToTakeoff() after compact predecessors fail.
+// Called by TraceRouteBackward::traceBackwardPath() after compact predecessors fail.
 
 int findLandingLocalRelay(fpga::Tile &tile, int dst, int src)
 {
@@ -121,23 +131,10 @@ int findLandingLocalRelay(fpga::Tile &tile, int dst, int src)
     });
 }
 // Find an unleased LOCAL between the anchor DST and an outgoing SRC.
-// Called by reverseFastSearchToAnchor() and canReachLandingSource().
-
-bool canReachLandingSource(fpga::Tile &tile, fpga::CBNodeNameType kind, int node,
-                           int src, bool allow_local)
-{
-    const auto links = forwardSearchMasks(*tile.cb_type, kind, node);
-    int second_joint = -1;
-    return links.sources.testBit(src) ||
-           ((links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{} &&
-            selectPreferredJointToSrc(tile, kind, node, src, second_joint, false) != -2) ||
-           (allow_local && findLandingLocalRelay(tile, node, src) >= 0);
-}
-// Check whether the selected SRC has a free compact or LOCAL path.
-// Called by mark_short_arrivals() when only one JUMP remains.
+// Called by reverseFastSearchToAnchor().
 
 // Collect free compact departures from this node, allowing LOCAL relays at the anchor.
-// Called by hasFreeDstDepartureSrc() and mark_short_arrivals().
+// Called by hasFreeDstDepartureSrc().
 // Each intermediate node has its own adjacency mask to add to the reachable set.
 NodeMask shortLandingSources(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, bool allow_local)
 {

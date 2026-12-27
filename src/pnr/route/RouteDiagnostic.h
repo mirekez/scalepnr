@@ -365,7 +365,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
 
     // Open a scoped congestion trace with the current design and attempt identifier.
     // Called by RouteDesign::sinkMoving(), with calls in destination_input_order.cpp,
-    // destination_input_preemption.cpp, destination_triangle.cpp, docking_test.cpp, moving_test.cpp,
+    // destination_input_preemption.cpp, destination_triangle.cpp, endpoint_search.cpp, moving_test.cpp,
     // packing_perf.cpp, repair_trace_placement.cpp, repair_trace_snapshots.cpp, source_boundary_restarts.cpp
     // and source_candidate_inputs.cpp.
     RouteCongestionTrace(std::string_view route, std::string_view stage,
@@ -384,7 +384,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
 
     // Finish deferred ownership diagnostics and restore the enclosing trace.
     // Called on scope exit in RouteDesign::sinkMoving(), with calls in destination_input_order.cpp,
-    // destination_input_preemption.cpp, destination_triangle.cpp, docking_test.cpp, moving_test.cpp,
+    // destination_input_preemption.cpp, destination_triangle.cpp, endpoint_search.cpp, moving_test.cpp,
     // packing_perf.cpp, repair_trace_placement.cpp, repair_trace_snapshots.cpp, source_boundary_restarts.cpp
     // and source_candidate_inputs.cpp.
     // Each deferred Tile has its own leases, and active trace scopes form a linked chain.
@@ -812,8 +812,8 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
     route_search_expansions{};
 
 // Count each expansion in the corresponding routing engine.
-// Called by RouteEndpoints::TerminalSearch::trace(), ForwardJoinSearch::next(),
-// ForwardJoinSearch::blockedStart(),
+// Called by RouteEndpoints::TerminalSearch::trace(),
+// fastSearchToTakeoffAnchor(),
 // TraceRouteBackward::traceBackwardPath(), TraceRouteForward::traceForwardPath(),
 // reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
 // and visitTypedLandingEntries(), searchReplacementPath().

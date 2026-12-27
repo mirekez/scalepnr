@@ -306,7 +306,7 @@ const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
 // reverseFastSearchToAnchor(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
 // groundFromSiblingAnchor(), landingPreemptionPath(), printMovingTerminalAlternatives(),
 // routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkLanding(), with calls in
-// backwards_resolve.cpp, cb_sharing_test.cpp, docking_test.cpp, incremental_constant_packing.cpp,
+// backwards_resolve.cpp, cb_sharing_test.cpp, endpoint_search.cpp, incremental_constant_packing.cpp,
 // incremental_landing_packing.cpp and source_input_frontier.cpp.
 //
 // Each DST can contribute several ordered paths with different JOINTs.
@@ -1294,7 +1294,7 @@ int selectPreferredJointToSrc(const fpga::Tile &tile, fpga::CBNodeNameType type,
     return path ? path->joint : -2;
 }
 // Prefer a free path to the selected SRC and retain the original JOINTs for an optional replacement proof.
-// Called by reverseFastSearchToAnchor() and canReachLandingSource().
+// Called by reverseFastSearchToAnchor().
 
 bool visitForwardRelays(const LocalSearchNode &from, const ForwardSearchMasks &links,
                         absl::FunctionRef<bool(fpga::CBNodeNameType, int)> follow,

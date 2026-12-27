@@ -1567,19 +1567,10 @@ size_t countDeadendTiles()
 namespace pnr
 {
 // Encode a directed transition between two typed RouteEndpoints nodes as a wire.
-// Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitJumps(), routeBackwardToTakeoff() and visitTypedLandingEntries().
-fpga::Wire typedEndpointEdge(const LocalSearchNode &from,
-                            const LocalSearchNode &to)
+// Called by appendLocalEndpointEdges(), reverseFastSearchToAnchor() and Landing diagnostics.
+fpga::Wire typedEndpointEdge(const LocalSearchNode &from, const LocalSearchNode &to)
 {
-    fpga::Wire edge;
-    edge.type = fpga::Wire::WIRE_ROUTE_EDGE;
-    edge.from = from.tile->coord;
-    edge.to = to.tile->coord;
-    edge.from_node_type = from.type;
-    edge.from_node = from.node;
-    edge.to_node_type = to.type;
-    edge.to_node = to.node;
-    return edge;
+    return makeRouteEdge(from.tile->coord, from.type, from.node, to.tile->coord, to.type, to.node);
 }
 
 // Preserve the compact wire representation for paths through zero to two JOINTs.
@@ -1659,7 +1650,7 @@ bool combinatorialRouteVisitsValid(const std::vector<Wire> &route, unsigned max_
 // Called by endpoint joins, Moving, preemption, trace validation and route regressions.
 
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
-// Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
+// Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
 bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
                               ReverseJoinResult &result)
 {
@@ -1707,7 +1698,7 @@ bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
 }
 
 // Access the exact typed occupancy bit used by an ingress path.
-// Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and ForwardJoinSearch::next().
+// Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and visitWithLandingLeases().
 NodeMask &RouteEndpoints::terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type)
 {
     return terminalMask(tile.cb, type);

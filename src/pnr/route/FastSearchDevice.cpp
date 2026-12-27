@@ -243,7 +243,7 @@ bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,
     }, reserved_joints);
 }
 // Resolve each Takeoff in angle order until the caller accepts a route or cancels.
-// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and ForwardJoinSearch::blockedStart(), with calls in case42().
+// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and fastSearchToTakeoffAnchor(), with calls in case42().
 // One SRC can have several Tile targets with different reachability and occupancy.
 
 bool searchBackwardCrossbar(const LocalSearchNode &from, const BackwardCrossbarMasks &masks,

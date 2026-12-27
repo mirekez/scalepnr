@@ -726,6 +726,16 @@ static int preferredRetainedPredecessor(
 // Called by TraceRouteBackward::traceBackwardPath() for remote retained Landing with hops left.
 // A DST can have multiple resolved incoming JUMPs whose locations and leases vary independently.
 
+std::vector<fpga::Wire> BackwardArrival::suffix() const
+{
+    std::vector<fpga::Wire> path;
+    TraceRouteBackward::writeSuffix(path, reverse_edges, ingress);
+    markGraphArrivals(path);
+    return path;
+}
+// Write the active reverse edges and Landing in driver-to-sink order.
+// Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
+
 bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival_dst,
                                            fpga::Coord source_hint,
                                            BackwardResolveIndex &index,
@@ -739,7 +749,7 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
                                            size_t nearby_takeoff_limit,
                                            BackwardTakeoffStateView *path_states, bool retained_branch_has_work_share,
                                            BridgeTakeoffWork *bridge_work, BackwardRouteDepth *route_depth,
-                                           const TracePathLeases *trace_leases)
+                                           const TracePathLeases *trace_leases, const BackwardEndpoint *endpoint)
 {
     if (!routeSearchHasStackRoom())
         return false;
@@ -768,9 +778,11 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
     // With no placement work, poll stage cancellation at the same interval as enterExpansion().
     const bool poll_stage = !fixed_takeoffs_only || depth == 0 || (result.expanded & 15u) == 0;
     stopped = remaining_expansions == 0 || (poll_stage && docking->searchStopped());
+    if (endpoint && !stopped && !InputRepairBudget::expand())
+        stopped = result.expansion_limit_reached = true;
     if (stopped || !RouteSearchBudget::enterExpansion(root_budget, depth == 0, result.expanded))
     {
-        result.expansion_limit_reached = remaining_expansions == 0;
+        result.expansion_limit_reached |= remaining_expansions == 0;
         retain_failure(result, arrival_tile, arrival_dst, reverse_edges,
                        ingress);
         return true;
@@ -781,6 +793,14 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
     ++result.expanded;
     countRouteSearchExpansion(engine);
     debug_trace(decisions, arrival_tile, arrival_dst, source_hint);
+    const BackwardArrival arrival{&arrival_tile, arrival_dst, depth, reverse_edges, ingress};
+    if (endpoint)
+    {
+        const auto action = endpoint->enter(arrival);
+        if (action != SearchStep::expand)
+            return action == SearchStep::done;
+    }
+
     if (retained_anchors)
     {
         const auto anchor = retained_anchors->find({&arrival_tile, arrival_dst});
@@ -908,12 +928,17 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
     const auto follow = [&](const BackwardResolveSource &candidate, CrossbarTransit transit)
     {
         const auto *source = &candidate;
-        if (transit == CrossbarTransit::direct)
+        if (endpoint && !endpoint->admit(arrival, candidate))
+            return false;
+        // Endpoint probes already counted the incoming JUMP before transit.
+        if (!endpoint && transit == CrossbarTransit::direct)
             ++result.incoming_edges;
         auto &tile = *source->tile;
         if (outsideNarrowHeldCorridor(overshoot, placement_bounds, source_hint, tile.coord))
             return false;
-        auto &state = path_states ? path_states->try_emplace(&tile, tile.cb).first->second : tile.cb;
+        // A sparse endpoint view borrows live leases for Tiles without overrides.
+        auto &state = path_states && (!endpoint || path_states->contains(&tile))
+            ? path_states->try_emplace(&tile, tile.cb).first->second : tile.cb;
         if (retained_anchors && decisions)
             *decisions << "RETAINED_BACKWARD_SRC tile=(" << tile.coord.x << ',' << tile.coord.y
                        << ") src=" << source->src << " transit=" << static_cast<int>(transit)
@@ -998,7 +1023,7 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
             return false;
 
         bool placement_allowed = false;
-        if (direct && !fixed_takeoffs_only &&
+        if (!endpoint && direct && !fixed_takeoffs_only &&
             (!src_busy || docking->blocked_driver_probe || result.blocked_reverse_cut.empty()))
         {
             // Charge bounds checks to the trace. Only a Moving placement
@@ -1106,6 +1131,15 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
         if (!masks)
             return false;
         const auto &direct_arrivals = masks->source_dsts.get(source->src).nodes;
+        // The exact final JUMP was already offered to the endpoint probe.
+        // A transit predecessor still needs one more JUMP from the departure Tile.
+        const auto *departure = endpoint ? endpoint->departure : nullptr;
+        if (departure && depth + 1 == depth_limit)
+        {
+            cutoff |= tile.cb_type->dsts_reaching_src.get(source->src).nodes != NodeMask{} ||
+                      masks->source_joints.get(source->src).nodes != NodeMask{};
+            return false;
+        }
         if (retained_anchors && depth + 1 == depth_limit && fixed_driver_tiles.empty() &&
             !docking->hasDriver() && !docking->blocked_driver_probe)
         {
@@ -1141,6 +1175,21 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
         const auto visit_predecessor = [&](int dst, const CrossbarPath *path)
         {
             const size_t next_depth = depth + 1 + (path ? path->depth : 0);
+            if (departure && next_depth + 1 >= depth_limit)
+            {
+                if (next_depth == depth_limit)
+                {
+                    cutoff = true;
+                    return false;
+                }
+                const auto *directions = backwardDirections(index, tile);
+                if (directions && !directions->get(fpga::CBType::hopDirectionIndex(
+                            departure->coord - tile.coord)).nodes.testBit(dst))
+                {
+                    cutoff = true;
+                    return false;
+                }
+            }
             if (share_bridge_work && dst != bridge_dst)
             {
                 bridge_dst = dst;
@@ -1154,7 +1203,7 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
                 *decisions << "RETAINED_BACKWARD_PREDECESSOR dst=" << dst
                            << " busy=" << occupied_dst << " retained=" << retained_dst << '\n';
             // Both anchor checks may invoke the Moving packing callback.
-            if (occupied_dst && !retained_dst && !docking->blocked_driver_probe)
+            if (!endpoint && occupied_dst && !retained_dst && !docking->blocked_driver_probe)
             {
                 if (!fixed_takeoffs_only && result.blocked_reverse_cut.empty())
                 {
@@ -1163,7 +1212,7 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
                 }
                 return false;
             }
-            if (!retained_anchors && tile.cb.dst_deadend.nodes.testBit(dst) &&
+            if (!endpoint && !retained_anchors && tile.cb.dst_deadend.nodes.testBit(dst) &&
                 !nearFixedDriver(tile))
             {
                 const RouteSearchBudget::Pause pause{fixed_takeoffs_only ? nullptr : probe_parent_budget};
@@ -1174,13 +1223,10 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
                 }
             }
 
-            // A fixed-driver retrace counts each reached DST against that slot's allowance.
-            const bool open_takeoff = !fixed_driver_position && fixed_driver_tiles.empty();
-            if ((open_takeoff || (retained_anchors && fixed_driver_tiles.empty())) &&
-                next_depth == depth_limit && !occupied_dst && !retained_dst)
+            if (!endpoint && next_depth == depth_limit && !occupied_dst && !retained_dst)
             {
-                // A new Takeoff from this DST needs another JUMP. A retained arrival can join here.
-                // Record the deeper option without charging a frame that would return at the hop limit.
+                // Both fixed and movable outputs need one more JUMP to reach this DST.
+                // An existing branch can join here without another JUMP.
                 cutoff = true;
                 return false;
             }
@@ -1202,7 +1248,7 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
             }
             else
             {
-                arc(reverse_edges, tile.coord, fpga::CB_NODE_SRC, source->src,
+                appendRouteEdge(reverse_edges, tile.coord, fpga::CB_NODE_SRC, source->src,
                     arrival_tile.coord, fpga::CB_NODE_DST, arrival_dst);
                 reverse_edges.back().route_jump = source->route_jump;
                 const auto write_arcs = [&](const auto &self, const CrossbarPath *step) -> void
@@ -1212,16 +1258,23 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
                     self(self, step->previous);
                     const auto destination = reverse_edges.back().from_node_type;
                     const auto id = reverse_edges.back().from_node;
-                    arc(reverse_edges, tile.coord, step->bridge.type, step->bridge.node,
+                    appendRouteEdge(reverse_edges, tile.coord, step->bridge.type, step->bridge.node,
                         tile.coord, static_cast<fpga::CBNodeNameType>(destination), id);
                 };
                 // The preceding fragment identifies the next node toward the sink.
                 // Called for typed reverse transit and recursively for each bridge.
                 write_arcs(write_arcs, path);
-                arc(reverse_edges, tile.coord, fpga::CB_NODE_DST, dst, tile.coord,
+                appendRouteEdge(reverse_edges, tile.coord, fpga::CB_NODE_DST, dst, tile.coord,
                     path->bridge.type, path->bridge.node);
             }
 
+            if (endpoint)
+            {
+                const BackwardArrival predecessor{&tile, dst, next_depth, reverse_edges, ingress};
+                const auto action = endpoint->predecessor(predecessor, occupied_dst);
+                if (action != SearchStep::expand || occupied_dst)
+                    return action == SearchStep::done;
+            }
             untried_direct_arrivals.clearBit(dst);
             const size_t hops_left = depth_limit - next_depth + 1;
             // Reserve work for later predecessors on large branches. Once the active branch
@@ -1250,7 +1303,7 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
                            placement_bounds ? &predecessor_placement : nullptr,
                            nearby_takeoff_limit, path_states,
                            retained_branch_has_work_share || share_retained_work,
-                           share_bridge_work ? &approach_work : nullptr, route_depth, leases);
+                           share_bridge_work ? &approach_work : nullptr, route_depth, leases, endpoint);
             };
             // Enter the next physical Tile and pass its temporary lease chain.
             // Called for direct and bridged backward transit.
@@ -1297,24 +1350,53 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
         if (preferred >= 0 && decisions && !search_stopped())
             *decisions << "RETAINED_BACKWARD_PREFERRED tile=(" << tile.coord.x << ',' << tile.coord.y
                        << ") dst=" << preferred << '\n';
-        return searchBackwardCrossbar({&tile, fpga::CB_NODE_SRC, source->src}, *masks,
+        const bool check_local_paths = endpoint && transit == CrossbarTransit::bridged &&
+            (masks->source_locals.get(source->src).nodes != NodeMask{} ||
+             masks->source_joints.get(source->src).nodes != NodeMask{});
+        if (check_local_paths)
+            blocked_locals = ~NodeMask{};
+        if (searchBackwardCrossbar({&tile, fpga::CB_NODE_SRC, source->src}, *masks,
             backwardDirections(index, tile), predecessor_hint - tile.coord, preferred,
             blocked_locals, blocked_joints, visit_predecessor, search_stopped, transit,
-            {depth_limit - depth - 1, &cutoff}, index, root_budget);
+            {depth_limit - depth - 1, &cutoff}, index, root_budget))
+            return true;
+        if (!check_local_paths || !root_budget)
+            return false;
+        const auto stopped_local = [&] { return search_stopped() || docking->searchStopped(); };
+        return visitTakeoffPathsViaLocal(tile, source->src, state, index, *root_budget,
+            stopped_local, visit_predecessor, {depth_limit - depth - 1, &cutoff});
     };
     // Check placement and enter visitBridgedDestination with the predecessor's heading and active leases.
     // Called synchronously by visitIncomingJumpsByAngle() for each source and transit phase.
-    if (visitIncomingJumpsByAngle(incomingJumps(index, arrival_tile, arrival_dst),
+    const auto incoming = incomingJumps(index, arrival_tile, arrival_dst);
+    if (endpoint)
+    {
+        // Test all possible terminal connections before extending the suffix.
+        const auto probe = [&](const BackwardResolveSource &source, CrossbarTransit)
+        {
+            return endpoint->admit(arrival, source) && endpoint->probe(arrival, source);
+        };
+        if (visitIncomingJumpsByAngle(incoming, source_hint - arrival_tile.coord, probe, search_stopped))
+            return true;
+        if (arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst))
+        {
+            ++result.failure_cache_hits;
+            return false;
+        }
+    }
+    if (visitIncomingJumpsByAngle(incoming,
                            source_hint - arrival_tile.coord, follow, search_stopped, CrossbarTransit::all))
         return true;
 
+    if (endpoint)
+        return false;
     if (!retained_anchors && !search_stopped() && markDeadend(arrival_tile, arrival_dst, index))
         ++result.failed_states;
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
 // Search incoming JUMPs and their bridges once per root depth pass.
-// Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::traceBackwardPath().
+// Called by IngressVisitor::operator(), traceFromLanding() and recursively by traceBackwardPath().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress, size_t *shared_ingress_work) const

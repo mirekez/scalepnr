@@ -37,6 +37,8 @@ struct Fixture {
   rtl::Inst *source, *owner, *stable, *request_source, *request_sink;
   rtl::Net *signal, *request=nullptr;
 
+  // Build fixed endpoints with a contested transit and an optional longer path.
+  // Called by fixed_endpoint_routing_regression() for all three variants.
   explicit Fixture(bool with_bypass=true) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
@@ -84,9 +86,15 @@ struct Fixture {
     if(with_bypass) {
       edge({1,1},{1,2},200,180,260);
       edge({1,2},{2,1},260,181,20);
+      // Both arrivals at DST_20 must compete in the same bridged pass.
+      // The straight path wins by direction and the bypass costs one extra JUMP.
+      auto &bypass=*device.getTile(1,2);
+      bypass.cb_type->dst_src[260].nodes.clearBit(181);
+      bypass.cb_type->dst_joint[260].nodes.setBit(34);
+      bypass.cb_type->joint_src[34].nodes.setBit(181);
+      name(bypass,fpga::CB_NODE_JOINT,34);
     }
-    // This same-net sibling bypasses the contested JOINT. It survives a
-    // successful Repair and is released when Repair exhausts the bypass.
+    // The independent sibling must survive both accepted and rejected preemption.
     edge({0,1},{4,2},300,102,222,true); terminal({4,2},222);
     edge({0,0},{1,0},300,110,210,true); terminal({1,0},210);
     edge({1,0},{1,1},210,111,201);
