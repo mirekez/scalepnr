@@ -180,6 +180,7 @@ bool envFlagEnabled(const char *name)
 constexpr std::array failure_image_names{
     "routing_failure1.png", "routing_failure2.png", "routing_failure3.png"};
 constexpr int failure_image_tiles = 10;
+constexpr const char *deadline_stack_file = "routing_failure_deadline.txt";
 
 void clearFailureArtifacts()
 {
@@ -187,7 +188,7 @@ void clearFailureArtifacts()
     std::error_code error;
     for (const char *name : failure_image_names)
         std::filesystem::remove(directory / name, error);
-    for (const char *name : {"routing_failure.png", "routing_failure.txt",
+    for (const char *name : {"routing_failure.png", "routing_failure.txt", deadline_stack_file,
                              "routing_failure_backward.txt", "routing_failure_packing.txt"})
         std::filesystem::remove(directory / name, error);
 }
@@ -4388,6 +4389,7 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
     const auto now = scalepnr::ElapsedClock::now();
     const auto cpu_now = scalepnr::processCpuMicroseconds();
     const auto engine_expansions = routeSearchCounts();
+    std::vector<std::string> deadline_tasks;
     for (auto *scope = current; scope; scope = scope->previous)
     {
         const auto &task = scope->task;
@@ -4416,12 +4418,25 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
             summary += std::format(" {}_expanded={}", route_search_engine_names[i],
                                    engine_expansions[i] - scope->engine_expansions_before[i]);
         PNR_LOG("ROUT", "{}\n", summary);
+        if (event == "DEADLINE")
+            deadline_tasks.push_back(summary);
         scope->router.rememberFailureDecision(std::move(summary));
     }
 
+    // A deep unwind can overwrite the innermost calls in the bounded decision history.
+    if (!deadline_tasks.empty())
+    {
+        const auto path = failureArtifactDirectory() / deadline_stack_file;
+        std::ofstream stack(path);
+        for (const auto &task : std::views::reverse(deadline_tasks))
+            stack << task << '\n';
+        if (!stack.flush())
+            PNR_LOG("ROUT", "Could not save routing deadline stack to '{}'", path.string());
+    }
 }
-// Record the active connection's CPU time and search expansions before unwinding.
-// Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::failSearchTimeout().
+// Record active tasks and save the full stage deadline stack before rollback.
+// Called by RouteDesign::routeStageSearchCancelled(), TaskCongestionDiagnostic::failSearchTimeout()
+// and ActiveRouteRequest::failConnectionTimeout().
 // Each nested connection has its own starting clock and independent deltas for each engine.
 
 void TaskCongestionDiagnostic::failSearchTimeout(std::string_view engine)
@@ -8491,6 +8506,8 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             write_image("sink_image", sink_image);
             write_image("image", failure_image);
 
+            if (route_stage_deadline_expired && deadline_route_task)
+                report << "deadline_stack=" << (artifact_directory / deadline_stack_file).string() << '\n';
             dumpFailureDecisions(report);
             report << "tiles=" << report_stats.tiles << '\n'
                    << "nodes=" << report_stats.nodes << '\n'

@@ -2,6 +2,7 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
 #include "RegBunch.h"
+#include "RouteDump.h"
 #include "RouteTaskObserver.h"
 #include "RouteTaskTiming.h"
 #include "on_return.h"
@@ -10,7 +11,9 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <streambuf>
 #include <thread>
@@ -290,9 +293,19 @@ void checkDeadlineOnNestedOutput()
                event.contains("moving_destination_expanded=") &&
                !event.contains("moving_destination_expanded=0");
     }), "the deadline report omitted the parent's completed Moving trace work");
+    // Simulate cleanup after a deep move overwriting every entry in the decision ring.
+    for (size_t i = 0; i < router.failure_decisions.size(); ++i)
+        router.rememberFailureDecision("unwinding");
+    std::ifstream trace(pnr::route_detail::failureArtifactDirectory() / "routing_failure_deadline.txt");
+    const std::string calls{std::istreambuf_iterator<char>(trace), std::istreambuf_iterator<char>()};
+    const auto parent = calls.find(trigger_task.net_name);
+    const auto child = calls.find(output_task.net_name);
+    require(calls.starts_with("DEADLINE_TASK ") && parent < child && child != std::string::npos &&
+                calls.find("moving_destination_expanded=0", child) != std::string::npos,
+            "the deadline file lost the outer move or the nested output after rollback");
     mesh.audit();
 }
-// Expire the output's placed probe and verify the engine counts for both active scopes.
+// Check both active scopes and their saved deadline stack after cancellation of the output probe.
 // Called by case713() after checking cancellation inside recursive Moving Trunks.
 
 void checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger trigger)
