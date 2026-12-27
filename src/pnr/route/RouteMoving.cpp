@@ -15507,16 +15507,26 @@ bool RouteDesign::driverMoving(
                                    choice.inst->pos == choice.pos;
                         });
 
-        // Identify the rejected proof or exact numeric fragment before placement is restored.
-        // Called by lease_trunk().
-        const auto log_trunk_lease_rejection = [&](std::string_view phase,
-                                                   size_t failed_fragment)
+        // Identify the refused nodes even when the whole replacement proof failed.
+        // Called by lease_trunk() before the placement and its candidate route are restored.
+        // A cut records its own Tile and node role, which a single CB mask cannot encode.
+        const auto log_trunk_lease_rejection = [&](std::string_view phase, size_t failed_fragment,
+                                                   std::span<const fpga::RouteCutNode> cuts = {})
         {
             std::string detail;
+            if (!cuts.empty())
+            {
+                constexpr std::array kinds{"LOCAL", "JOINT", "JUMP", "SRC", "DST"};
+                detail = std::format(" fragments={} cuts=", backward_route.fragments.size());
+                for (const auto &cut : cuts)
+                    std::format_to(std::back_inserter(detail), "{}({},{})/{}_{}",
+                                   &cut == cuts.data() ? "" : ",", cut.tile.x, cut.tile.y,
+                                   kinds.at(cut.type), cut.node);
+            }
             if (failed_fragment < backward_route.fragments.size())
             {
                 const Wire &wire = backward_route.fragments[failed_fragment];
-                detail = std::format(
+                detail += std::format(
                     " fragment={} type={} from=({},{}) to=({},{}) local={} src={} dst={}"
                     " joint={} joint2={} typed_from={}:{} typed_to={}:{}",
                     failed_fragment, static_cast<int>(wire.type), wire.from.x, wire.from.y,
@@ -15661,7 +15671,7 @@ bool RouteDesign::driverMoving(
                     current_site_work.emplace(initial_moving_placement_states, RouteReplacementBudget::Limit::cap);
                 replacement_rejected = !replacePreemptedRoutes(task, planned_cuts, backward_route.fragments);
                 return !replacement_rejected;
-            }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
+            }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment, planned_cuts);
         };
 
         // Publish the Takeoff at the live placement and retain incident input work.

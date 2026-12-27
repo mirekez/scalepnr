@@ -212,10 +212,18 @@ static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
     require(complete, "held endpoints could not try the other occupied Landing: " + reason);
     const auto failed_proofs = std::ranges::count_if(router.failure_decisions, [&](const auto &entry)
     {
-        return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
-               entry.contains("occupied_landing=true") &&
-               entry.contains(occupied_takeoff ? "occupied_takeoff=true" : "occupied_takeoff=false");
+        if (!entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") ||
+            !entry.contains("occupied_landing=true") ||
+            !entry.contains(occupied_takeoff ? "occupied_takeoff=true" : "occupied_takeoff=false"))
+            return false;
+        require(entry.contains("(8,4)/JOINT_60"), "the refusal omitted the blocked Landing JOINT");
+        if (occupied_takeoff)
+            require(entry.contains("(1,4)/SRC_512") && entry.contains("(3,4)/DST_75"),
+                    "the refusal omitted the occupied Takeoff JUMP");
+        return true;
     });
+    // Verify the actual contested nodes and count repeated proofs of the same Landing.
+    // Called by std::ranges::count_if() for both Takeoff variants.
     require(failed_proofs == 1, "tried " + std::to_string(failed_proofs) +
             " rejected approaches before checking the other occupied Landing");
     expectPath(mesh.route(task), wanted);
