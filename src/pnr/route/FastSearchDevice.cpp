@@ -124,7 +124,9 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
                            bool exact_first, bool direct_only, LocalSearchDepth depth,
                            absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
                            std::optional<absl::FunctionRef<bool(int)>> terminal,
-                           absl::FunctionRef<bool()> stopped)
+                           absl::FunctionRef<bool()> stopped,
+                           const fpga::CBState *view,
+                           std::optional<absl::FunctionRef<bool(int)>> allow_bridge)
 {
     auto &tile = *from.tile;
     const auto &type = *tile.cb_type;
@@ -163,8 +165,9 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
         return terminal_accepted;
     if (type.dst_by_src.values.empty())
         return false;
-    return visitForwardTransit(type, angle, from.type, from.node, blockedTransitLocals(tile),
-        tile.cb.joint_busy.nodes | packedInputJointReservations(tile), busy | excluded,
+    const auto &state = view ? *view : tile.cb;
+    return visitForwardTransit(type, angle, from.type, from.node, blockedTransitLocals(tile, view),
+        state.joint_busy.nodes | packedInputJointReservations(tile), busy | excluded,
         [&](int src, const CrossbarPath *path)
         {
             const auto result = depart(src, path, false, false);
@@ -172,8 +175,8 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
                 return result == DepartureResult::accepted;
             for (auto *step = path; step && !stopped(); step = step->previous)
             {
-                auto locals = blockedTransitLocals(tile);
-                auto joints = tile.cb.joint_busy.nodes | packedInputJointReservations(tile);
+                auto locals = blockedTransitLocals(tile, view);
+                auto joints = state.joint_busy.nodes | packedInputJointReservations(tile);
                 (step->bridge.type == CB_NODE_LOCAL ? locals : joints).setBit(step->bridge.node);
                 if (visitBridgedSources(type, from.type, from.node, locals, joints, angle, {},
                         [&](int exit, const CrossbarPath *alternative)
@@ -183,12 +186,12 @@ bool searchForwardCrossbar(const LocalSearchNode &from, Coord angle,
                     return true;
             }
             return false;
-        }, stopped, CrossbarTransit::bridged, std::nullopt, depth);
+        }, stopped, CrossbarTransit::bridged, allow_bridge, depth);
         // Exclude one conflicting relay only when a Landing depended on that path.
         // Called by visitBridgedSources() through the bridged departure search.
         // Each relay exclusion can expose a different internal path to the same SRC.
 }
-// Trace forward from a live arrival and keep the same heading and STEP across LOCALs.
+// Trace from a live or projected arrival with the same heading and STEP across LOCALs.
 // Called by TraceRouteForward::traceForwardPath().
 
 bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,

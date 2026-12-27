@@ -17,6 +17,7 @@ namespace pnr
 {
 
 struct RouteSearchBudget;
+struct ForwardRouteProjection;
 
 // Keep Landing work with the active first physical anchor.
 struct TakeoffLandingBudget
@@ -113,6 +114,7 @@ struct TraceRouteForward
 
     // The caller owns sink decisions for the lifetime of one forward trace.
     const RouteEndpoints *docking = nullptr;
+    const ForwardRouteProjection *projection = nullptr;
     RouteSearchEngine engine = RouteSearchEngine::trace_forward;
     RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
@@ -184,15 +186,15 @@ struct TraceRouteForward
         return octants[y + 1][x + 1];
     }
 
-    // Select the mutable lease mask for a typed node.
-    // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
-    static NodeMask &node_mask(fpga::Tile &tile, fpga::CBNodeNameType type)
+    static NodeMask &node_mask(fpga::CBState &state, fpga::CBNodeNameType type)
     {
-        return type == fpga::CB_NODE_LOCAL   ? tile.cb.local_busy.nodes
-               : type == fpga::CB_NODE_JOINT ? tile.cb.joint_busy.nodes
-               : type == fpga::CB_NODE_SRC   ? tile.cb.src_busy.nodes
-                                             : tile.cb.dst_busy.nodes;
+        return type == fpga::CB_NODE_LOCAL   ? state.local_busy.nodes
+               : type == fpga::CB_NODE_JOINT ? state.joint_busy.nodes
+               : type == fpga::CB_NODE_SRC   ? state.src_busy.nodes
+                                             : state.dst_busy.nodes;
     }
+    // Select the lease mask in the live or projected Crossbar.
+    // Called by traceForwardPath() and tryLocalTerminal().
 
     // Check a learned dead end while allowing a jump that reaches the destination Tile.
     // Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeOutTry(),
@@ -262,7 +264,7 @@ struct TraceRouteForward
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
-    struct TakeoffPruning;
+    struct ForwardPruning;
     struct FirstJumpWork;
     // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::run().
@@ -273,7 +275,7 @@ struct TraceRouteForward
                           RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
                           bool &cutoff, bool terminal_only = false, FirstJumpWork *first_jump_work = nullptr,
                           const RoutePlacementBounds *placement_bounds = nullptr,
-                          TakeoffPruning *pruning = nullptr,
+                          ForwardPruning *pruning = nullptr,
                           bool share_direct_work = false,
                           const TracePathLeases *trace_leases = nullptr,
                           bool *landing_depends_on_departure = nullptr);

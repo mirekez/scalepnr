@@ -26,14 +26,15 @@ bool searchClockTree(const fpga::Device &device, std::span<const TreeSearchNode>
 // A dedicated link can cross a corridor that excludes ordinary JUMPs.
 enum class LandingLinks { jumps, dedicated_local, remote_local };
 
-using VisitComponentNode = absl::FunctionRef<SearchStep(fpga::Tile &, fpga::CBNodeNameType, int, LandingLinks)>;
+using VisitComponentNode = absl::FunctionRef<SearchStep(fpga::Tile &, fpga::CBNodeNameType, int, LandingLinks, size_t)>;
 using CheckComponentLink = absl::FunctionRef<SearchStep(const LocalSearchNode &, fpga::Coord,
                                                         fpga::CBNodeNameType, LandingLinks &)>;
 
 // Traverse a reverse component with a path-local dedicated-link status.
 // Called by the placed Landing, free-start and occupied Takeoff checks.
 bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode &from,
-                             LandingLinks links, VisitComponentNode enter, CheckComponentLink follow);
+                             LandingLinks links, VisitComponentNode enter, CheckComponentLink follow,
+                             size_t jumps = 0, size_t max_jumps = SIZE_MAX);
 
 // Visit neighboring Tiles without occupancy filtering for the fixed-driver depth bound.
 // Called by TraceRouteBackward::run() when the distance bound needs another layer.

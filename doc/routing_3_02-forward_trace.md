@@ -11,9 +11,10 @@ Crossbar. The engine tests an exact root join when required, then calls
 arrival ends after the direct phase. Otherwise the engine tries eligible
 LOCAL terminals and finally paths through intermediate LOCALs and JOINTs.
 For this last step, `visitForwardTransit()` runs in bridged mode with the
-remaining depth. A replacement search can use the same function to try
-both direct and bridged exits. Its optional filter skips an indirect SRC
-if none of its JUMP targets can continue the replacement.
+remaining depth. Preemption runs this same trace against projected
+leases. Its optional filter skips an indirect SRC if none of its JUMP
+targets can continue the replacement. The trace emits typed edges for
+each accepted detour so the caller can verify the retained branches.
 
 `visitBridgedSources()` calls the departure callback while its path is live.
 `visitForwardJumpTargets()` calls the trace for one resolved target at

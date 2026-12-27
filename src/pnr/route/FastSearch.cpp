@@ -303,7 +303,7 @@ bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival
                                blocked_sources, visit, stopped, allow_bridged_exit, depth);
 }
 // Offer each eligible forward SRC directly from the arrival row or through a relay.
-// Called by searchForwardCrossbar(), searchReplacementPath() and the forward transit regressions.
+// Called by searchForwardCrossbar() and the forward transit regressions.
 
 bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, Coord angle, int src,

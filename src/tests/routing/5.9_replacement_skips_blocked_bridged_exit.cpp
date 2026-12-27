@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "FastSearchReplacement.h"
 
 namespace routing_engines
 {
@@ -21,6 +22,7 @@ void case59()
     mesh.arc(blocked.to, CB_NODE_DST, blocked.dst, CB_NODE_LOCAL, input_local);
     mesh.arc(free.to, CB_NODE_DST, free.dst, CB_NODE_LOCAL, input_local);
     mesh.tile({5, 4}).cb.dst_busy.nodes.setBit(blocked.dst);
+    const auto task = connection(mesh, origin, free.to);
     mesh.finalize();
 
     auto &tile = mesh.tile(origin);
@@ -65,8 +67,47 @@ void case59()
                             physical_exit_available, {1, &cutoff}) && cutoff &&
                 traced == std::vector{direct.jump, free.jump},
             "the newly available two-JOINT exit did not request another STEP");
+
+    const rtl::NetRouteBinding binding{.from = task.from, .to = task.to,
+                                      .from_port = task.from_port, .to_port = task.to_port};
+    auto &sink = mesh.tile(free.to);
+    tile.cb.joint_busy.nodes.setBit(free_joint);
+    tile.cb.src_busy.nodes.setBit(free.jump);
+    sink.cb.dst_busy.nodes.setBit(free.dst);
+    pnr::RouteMasksByTile released, claimed;
+    released[origin][CB_NODE_JOINT].setBit(free_joint);
+    released[origin][CB_NODE_SRC].setBit(free.jump);
+    released[free.to][CB_NODE_DST].setBit(free.dst);
+    claimed[blocked.to][CB_NODE_DST].setBit(blocked.dst);
+    const auto before = tile.cb;
+    const auto before_sink = sink.cb;
+    Route route;
+    const auto replace = [&](size_t depth)
+    {
+        size_t work = 64;
+        const bool joined = pnr::fastSearchReplacement({origin, CB_NODE_DST, anchor_node},
+            {free.to, CB_NODE_LOCAL, input_local}, binding, released, claimed, {}, route,
+            work, [] { return false; }, depth, nullptr, {});
+        require(work < 64 && work > 0, "replacement skipped or exhausted its state allowance");
+        require(before.src_busy == tile.cb.src_busy && before.dst_busy == tile.cb.dst_busy &&
+                before.joint_busy == tile.cb.joint_busy && before_sink.dst_busy == sink.cb.dst_busy &&
+                before.route_visits == tile.cb.route_visits && before_sink.route_visits == sink.cb.route_visits,
+                "a projected search modified the live Crossbars");
+        return joined;
+    };
+    // Run through the public replacement root while keeping the incumbent's live leases in place.
+    // Called by case59() for the depth, requester claim and successful release checks.
+    require(!replace(1) && route.empty(), "a JOINT and JUMP fit into one STEP level");
+    claimed[origin][CB_NODE_JOINT].setBit(free_joint);
+    require(!replace(2) && route.empty(), "a requester claim lost priority over the release");
+    claimed[origin][CB_NODE_JOINT].clearBit(free_joint);
+    require(replace(2) && route.size() == 4 &&
+            route[0].from_node == anchor_node && route[0].to_node == free_joint &&
+            route[1].to_node == free.jump && route[2].route_jump == free.jump &&
+            route[2].to_node == free.dst && route[3].to_node == input_local,
+            "the projected forward trace lost the JOINT, JUMP or exact Landing");
 }
-// Check that only an eligible exit beyond the current depth requests a deeper pass.
+// Check bridged exit selection and projected replacement through the shared forward trace.
 // Called by runRoutingEngineRegression() for 5.9_replacement_skips_blocked_bridged_exit.
 
 } // namespace routing_engines

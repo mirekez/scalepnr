@@ -186,18 +186,18 @@ bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
 // Called by reverseFastSearchToAnchor() before starting a reverse approach.
 // Each resolved SRC can accept different relays through live Crossbar nodes.
 
-// Exclude live LOCAL leases and mapped input reservations from transit.
-// Called by forward and backward tracing, Moving and the free-transit helpers.
-// Each packed input contributes a numeric LOCAL in the sparse reservation map.
-NodeMask blockedTransitLocals(fpga::Tile &tile)
+NodeMask blockedTransitLocals(fpga::Tile &tile, const fpga::CBState *view)
 {
     if (!tile.input_joint_reservations_initialized)
         fpga::packedInputJointReservations(tile);
-    NodeMask blocked = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
+    NodeMask blocked = view ? view->local_busy.nodes : tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
     for (const auto &reservation : tile.input_local_reservations)
         blocked.setBit(reservation.first);
     return blocked;
 }
+// Exclude reserved inputs from both live and projected transit.
+// Called by searchForwardCrossbar(), the local transit checks, Moving and both traces.
+// Each packed input reserves its own LOCAL by number.
 
 NodeMask freeTransitSources(fpga::Tile &tile, int dst)
 {
@@ -209,14 +209,6 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst)
 }
 // Exclude live leases and packed inputs from the SRCs reachable at a retained DST.
 // Called by countAvailableForkExits() before ranking Fanout branch points.
-
-bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
-                       absl::FunctionRef<bool()> visit)
-{
-    return withTransitLeases(tile.cb, path, visit);
-}
-// Keep the intermediate node marks on the live Crossbar through a physical hop.
-// Called by TraceRouteForward::traceForwardPath().
 
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit)
@@ -231,7 +223,7 @@ bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
     return withTransitLeases(state, path->previous, visit);
 }
 // Hold the current relay until the rest of the Crossbar path and JUMP return.
-// Called by TraceRouteBackward::traceBackwardPath() and both withTransitLeases() overloads.
+// Called by traceForwardPath(), traceBackwardPath(), the JOINT stack regression and recursively.
 
 bool searchMappedPin(
     fpga::Tile &tile, int local, LocalSearchDirection direction,

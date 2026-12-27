@@ -99,10 +99,12 @@ bool searchForwardCrossbar(const LocalSearchNode &from, fpga::Coord angle,
                            bool exact_first, bool direct_only, LocalSearchDepth depth,
                            absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
                            std::optional<absl::FunctionRef<bool(int)>> terminal,
-                           absl::FunctionRef<bool()> stopped);
+                           absl::FunctionRef<bool()> stopped,
+                           const fpga::CBState *view,
+                           std::optional<absl::FunctionRef<bool(int)>> allow_bridge);
 
 // Visit SRCs by angle, optionally filtering indirect exits before building their paths.
-// Called by searchForwardCrossbar(), searchReplacementPath() and the forward transit regressions.
+// Called by searchForwardCrossbar() and the forward transit regressions.
 bool visitForwardTransit(const fpga::CBType &type, fpga::Coord angle,
                          fpga::CBNodeNameType arrival_type, int arrival,
                          const NodeMask &blocked_locals, const NodeMask &blocked_joints,

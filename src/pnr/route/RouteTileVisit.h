@@ -49,12 +49,13 @@ struct RouteTileVisit
     // Count only the active net's entrances to this Tile.
     // Called by available(), forward and backward traces, endpoint joins and preemption.
 
-    explicit RouteTileVisit(fpga::Tile *entered)
-        : tile(entered), accepted(available(entered))
+    explicit RouteTileVisit(fpga::Tile *entered, fpga::CBState *view = nullptr)
+        : state(entered ? (view ? view : &entered->cb) : nullptr),
+          accepted(!state || state->last_route_net != active_net || state->route_visits < limit)
     {
-        if (!tile || !accepted)
+        if (!state || !accepted)
             return;
-        auto &cb = tile->cb;
+        auto &cb = *state;
         if (cb.last_route_net != active_net)
         {
             previous_net = cb.last_route_net;
@@ -64,14 +65,14 @@ struct RouteTileVisit
         }
         ++cb.route_visits;
     }
-    // Count one entrance for the lifetime of its recursive call.
+    // Count one entrance in the live or projected state for this recursive call.
     // Called by routing traces, endpoint searches, Moving and preemption at Tile boundaries.
 
     ~RouteTileVisit()
     {
-        if (!tile || !accepted)
+        if (!state || !accepted)
             return;
-        auto &cb = tile->cb;
+        auto &cb = *state;
         --cb.route_visits;
         if (previous_visits)
         {
@@ -85,7 +86,7 @@ struct RouteTileVisit
     RouteTileVisit(const RouteTileVisit &) = delete;
     RouteTileVisit &operator=(const RouteTileVisit &) = delete;
 
-    fpga::Tile *tile;
+    fpga::CBState *state;
     const rtl::Net *previous_net = nullptr;
     uint8_t previous_visits = 0;
     const bool accepted;

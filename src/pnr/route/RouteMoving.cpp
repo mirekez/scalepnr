@@ -4004,7 +4004,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return false;
             auto &input_tile = *input;
             const auto reserved_joints = fpga::packedInputJointReservations(input_tile, task.to, task.to_port);
-            const auto enter = [&](Tile &tile, CBNodeNameType type, int node, LandingLinks links)
+            const auto enter = [&](Tile &tile, CBNodeNameType type, int node, LandingLinks links, size_t)
             {
                 // An occupied DST can still be the first arrival if its Takeoff proves the cut.
                 if (bounded_forward_source && type == CB_NODE_DST)

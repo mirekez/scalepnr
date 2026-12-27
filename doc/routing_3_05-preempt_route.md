@@ -14,15 +14,25 @@
 
 #### 3.5.1.1. Search roots
 
-            Preemption supplies the surviving endpoints and projected leases.
-            fastSearchReplacement() starts the one-second timer and sets the
-            state allowance. It calls searchReplacementPath() to trace JUMPs
-            and use searchLocalEndpoint() for paths inside each Crossbar.
-            The default is 32,768 states. A smaller caller
-            allowance takes priority. Recursive continuations, reverse checks
-            and STEP retries do not renew that allowance.
+            fastSearchReplacement() starts a one-second timer and gives the
+            root at most 32,768 states, subject to the caller's remaining work.
+            searchReplacementPath() supplies the endpoints, retained visits
+            and projected leases to TraceRouteForward::run(). All reverse
+            checks, recursive calls and STEP passes use that same budget.
 
-            A reverse check can rule out a closed component at the target.
+            TraceRouteForward::traceForwardPath() calls searchForwardCrossbar()
+            at each arrival. Direct SRCs precede paths through LOCALs and
+            JOINTs. Each JUMP continues the same trace while the current
+            Crossbar path stays leased. An exact retained DST finishes the
+            detour. At an input LOCAL, searchLocalEndpoint() works backward
+            from that pin to the arrival within the remaining STEP depth.
+
+            Only the proof sees the proposed releases and requester claims.
+            A claim overrides a release. The trace returns typed edges so
+            preemption can verify every shared fragment. Failure or timeout
+            leaves the original prefix and live Crossbar leases intact.
+
+            searchBackwardComponent() can rule out a closed target component.
             If the forward search encounters many failed arrivals, it can
             also check the last four JUMPs backward. Apply these distance
             bounds only if the check completes. An incomplete check leaves
@@ -30,8 +40,10 @@
 
 #### 3.5.1.2. Tile visits in replacement suffixes
 
-            Count visits in the retained prefix before tracing the replacement suffix,
-            so the search rejects a fourth Tile visit before following it.
+            Count visits in both the retained prefix and tail. The shared
+            RouteTileVisit guard counts each new entrance in the projected
+            Crossbar and restores it when the recursive call returns.
+            Reject a fourth entrance before accepting the replacement.
 
 ### 3.5.2. Retained arrival and bridged SRCs
 

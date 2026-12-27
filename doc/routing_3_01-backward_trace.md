@@ -421,6 +421,12 @@ supply a route.
 `MovedSourceTrunks::planReconnections()` `RoutePreemption.cpp:6719,6773`.
 
 
+Preemption uses the same component traversal with projected node leases.
+The callback receives the number of JUMPs from the target. LOCAL and JOINT
+arcs leave that count unchanged. A completed four-JUMP check can exclude
+a Forward arrival with insufficient remaining depth. An interrupted check
+provides no such bound.
+
 The placed-input check in `traceMovingConnectionImpl()` uses this same
 reverse component traversal. Its callbacks recognize a retained arrival,
 check each new physical link against the endpoint bounds and record

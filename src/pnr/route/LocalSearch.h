@@ -34,7 +34,7 @@ bool visitCompactLandingEntries(fpga::CBType &type, int pin, int dst,
 
 // Collect the LOCAL nodes unavailable as transit, including packed inputs.
 // Called by both traces, Moving and preemption.
-NodeMask blockedTransitLocals(fpga::Tile &tile);
+NodeMask blockedTransitLocals(fpga::Tile &tile, const fpga::CBState *view = nullptr);
 
 struct LocalEndpointNode
 {
@@ -275,8 +275,6 @@ NodeMask freeTransitSources(const fpga::CBType &type, int dst,
 
 // Keep all intermediate leases active through a physical hop.
 // Called by TraceRouteForward::traceForwardPath() and TraceRouteBackward::traceBackwardPath().
-bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
-                       absl::FunctionRef<bool()> visit);
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit);
 
@@ -311,7 +309,7 @@ struct LocalArcPath
 };
 
 // Follow directed arcs with the parent path available for proofs and path reconstruction.
-// Called by findInputPath(), searchReplacementPath() and TerminalSearch::buildDepthBounds().
+// Called by findInputPath() and TerminalSearch::buildDepthBounds().
 bool traverseLocalArcs(const fpga::CBType &type, LocalSearchDirection direction, const LocalArcPath &root,
                        absl::FunctionRef<SearchStep(const LocalArcPath &)> enter,
                        absl::FunctionRef<bool(const LocalArcPath &)> exhausted =
