@@ -1155,9 +1155,38 @@ void directional_deadend_destination_regression()
 
 }
 
-// Check reverse marking, mask restoration, and angle-guided DST filtering.
+static void checkLoadedDeadendPredecessors()
+{
+    using pnr::TraceRouteBackward;
+    Fixture f(3, 5);
+    auto &left = f.tile({1, 1});
+    auto &sink = f.tile({2, 1});
+    auto &right = f.tile({3, 1});
+    left.incoming_dst_nodes.setBit(11);
+    right.incoming_dst_nodes.setBit(12);
+    left.cb.dst_deadend.nodes.setBit(11);
+    auto &row = sink.cb_type->src_by_dst[21];
+    row.push_back({{-1, 0}, left.cb_type->type_id, 20});
+    row.push_back({{1, 0}, right.cb_type->type_id, 30});
+    pnr::BackwardResolveIndex index;
+    index.device = &f.device;
+    require(!TraceRouteBackward::markDeadend(sink, 22, index),
+            "an empty incoming row cannot prove a persistent deadend");
+    require(!TraceRouteBackward::markDeadend(sink, 21, index),
+            "the second predecessor still has a live DST");
+    right.cb.dst_deadend.nodes.setBit(12);
+    require(TraceRouteBackward::markDeadend(sink, 21, index),
+            "both incoming Tiles have exhausted their DSTs");
+    require(!TraceRouteBackward::isDeadend(sink, 21, right.coord, index) &&
+            TraceRouteBackward::isDeadend(sink, 21, {0, 1}, index),
+            "only a driver on a predecessor Tile may finish through the marked DST");
+}
+// Check both incoming directions of one loaded DST and the empty-row case.
+// Called by backward_dst_deadends_regression().
+
 void backward_dst_deadends_regression()
 {
+    checkLoadedDeadendPredecessors();
     Fixture f(3, 5);
     Route topology{f.pin({0, 1}, 50, true),
                    f.edge({0, 1}, {1, 1}, 50, 10, 11, 0),
@@ -1189,6 +1218,7 @@ void backward_dst_deadends_regression()
             "reverse exhaustion wrote the forward deadend mask");
     require(!pnr::TraceRouteBackward::isDeadend(sink, 21, {1, 1}, index),
             "reverse destination anchor was rejected");
+    require(!index.trace.prepared, "a deadend check prepared the backward angle tables");
     pnr::BackwardTakeoffProbe probe =
         [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
@@ -1251,6 +1281,8 @@ void backward_dst_deadends_regression()
     }
 
 }
+// Check reverse marking, mask restoration, and angle-guided DST filtering.
+// Called by the backward_dst_deadends test dispatch in landing_preemption.cpp.
 
 // Full reverse Takeoff uses DST marks, including its direct-source exception.
 void takeoff_dst_deadends_regression()

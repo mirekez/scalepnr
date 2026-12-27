@@ -17,7 +17,7 @@ std::span<const BackwardResolveSource> indexedBackwardSources(
 }
 
 // Prepare immutable connectivity views before entering recursive tracing.
-// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::run().
+// Called by TraceRouteBackward::run(), routeFanoutConnection(), fastSearchCanReachStart(), fastSearchToLandingAnchor(), routeBackwardToInput() and Landing tests.
 // Each indexed arrival has its own source Tile and node to register.
 void RouteEndpoints::prepareBackwardTrace(BackwardResolveIndex &index)
 {

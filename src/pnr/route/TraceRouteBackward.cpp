@@ -157,7 +157,7 @@ const DirectionMasks *TraceRouteBackward::backwardDirections(
 }
 
 // Borrow the loaded incoming JUMPs, or use the index for bounded and synthetic topology.
-// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::traceBackwardPath() and TraceRouteBackward::tryBlockedTakeoff().
+// Called by isDeadend(), markDeadend(), traceBackwardPath(), tryBlockedTakeoff(), endpoint joins and replacement search.
 BackwardIncoming
 TraceRouteBackward::incomingJumps(const BackwardResolveIndex &index,
                                    const fpga::Tile &arrival, int dst)
@@ -181,30 +181,38 @@ TraceRouteBackward::reverseMasks(const BackwardResolveIndex &index,
     return index.reverseMasks(type);
 }
 
-// Reverse jumps may terminate in the source Tile without another DST.
-// Used in fanout_gap_replay.cpp.
-// Dead-end status depends on the independently resolved predecessor links.
+static bool anyIncomingTile(const BackwardIncoming &incoming, auto matches)
+{
+    for (const auto &jump : incoming.jumps)
+    {
+        auto *tile = incoming.device->getTile(incoming.arrival + jump.delta);
+        if (tile && tile->cb_type && matches(*tile))
+            return true;
+    }
+    for (const auto &source : incoming.indexed_sources)
+        if (source.tile && source.tile->cb_type && matches(*source.tile))
+            return true;
+    return false;
+}
+// Check predecessor Tiles in stored order using the loaded row or the fixture index.
+// Called by TraceRouteBackward::isDeadend() and TraceRouteBackward::markDeadend().
+// Each JUMP resolves to a Tile with its own coordinates and persistent deadend mask.
+
 bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
                                    fpga::Coord destination,
-                                   BackwardResolveIndex &index)
+                                   const BackwardResolveIndex &index)
 {
     if (dst < 0 || !tile.cb.dst_deadend.nodes.testBit(dst))
         return false;
-    RouteEndpoints::prepareBackwardTrace(index);
     const auto *resource = fpga::Device::current().getTile(destination.x, destination.y);
-    return !visitIncomingJumpsByAngle(incomingJumps(index, tile, dst), {0, 0},
-        [&](const BackwardResolveSource &source, CrossbarTransit)
-        {
-            return source.tile->coord == destination ||
-                   (resource && resource->cb_coord == source.tile->coord);
-        }, [] { return false; });
+    return !anyIncomingTile(incomingJumps(index, tile, dst), [&](const fpga::Tile &source)
+    {
+        return source.coord == destination || (resource && resource->cb_coord == source.coord);
+    });
 }
-// Keep marked arrivals that can still reach the exact driver.
-// Called by fanout_gap_replay.cpp.
+// Keep a marked DST usable when an incoming JUMP starts at the driver or its routing Tile.
+// Called by backward_dst_deadends_regression().
 
-// Propagate only persistent reverse DST marks; occupancy may later change.
-// Called by TraceRouteBackward::traceBackwardPath(), with calls in fanout_gap_replay.cpp.
-// Every physical predecessor has its own Crossbar and persistent DST mask.
 bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
                                      const BackwardResolveIndex &index)
 {
@@ -212,16 +220,14 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
         return false;
 
     bool reached = false;
-    const bool live = visitIncomingJumpsByAngle(incomingJumps(index, tile, dst), {0, 0},
-        [&](const BackwardResolveSource &source, CrossbarTransit)
+    const bool live = anyIncomingTile(incomingJumps(index, tile, dst), [&](const fpga::Tile &source)
     {
         reached = true;
-        source.tile->cb_type->ensureDerivedMasks();
-        const NodeMask eligible = source.tile->cb_type->valid_dst_nodes |
-                                  source.tile->incoming_dst_nodes;
+        source.cb_type->ensureDerivedMasks();
+        const NodeMask eligible = source.cb_type->valid_dst_nodes | source.incoming_dst_nodes;
         // Reverse occupancy can also unwind or change after preemption.
-        return (eligible & ~source.tile->cb.dst_deadend.nodes) != NodeMask{};
-    }, [] { return false; });
+        return (eligible & ~source.cb.dst_deadend.nodes) != NodeMask{};
+    });
 
     if (!reached || live)
         return false;
@@ -229,8 +235,8 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
     logBackwardDeadend(tile, dst);
     return true;
 }
-// Mark a reverse DST only after all incoming Tiles have exhausted persistent exits.
-// Called by TraceRouteBackward::traceBackwardPath() and fanout_gap_replay.cpp.
+// Mark a DST only when at least one predecessor exists and all their eligible DSTs are marked.
+// Called by TraceRouteBackward::traceBackwardPath() and backward_dst_deadends_regression().
 
 // Log the backward trace Tile, DST and target coordinates.
 // Called by TraceRouteBackward::traceBackwardPath().

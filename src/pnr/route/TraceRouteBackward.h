@@ -71,12 +71,10 @@ struct TraceRouteBackward
 
     // Reverse jumps may terminate in the source Tile without another DST.
     // Used in fanout_gap_replay.cpp.
-    // Dead-end status depends on the independently resolved predecessor links.
     static bool isDeadend(fpga::Tile &tile, int dst, fpga::Coord destination,
-                          BackwardResolveIndex &index);
+                          const BackwardResolveIndex &index);
     // Propagate only persistent reverse DST marks; occupancy may later change.
     // Called by TraceRouteBackward::traceBackwardPath(), with calls in fanout_gap_replay.cpp.
-    // Every physical predecessor has its own Crossbar and persistent DST mask.
     static bool markDeadend(fpga::Tile &tile, int dst,
                             const BackwardResolveIndex &index);
     // Log the backward trace Tile, DST and target coordinates.
@@ -196,7 +194,7 @@ struct TraceRouteBackward
     static const DirectionMasks *backwardDirections(
         const BackwardResolveIndex &index, const fpga::Tile &tile);
     // Borrow the incoming JUMPs for one Tile and DST.
-    // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::traceBackwardPath() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by isDeadend(), markDeadend(), traceBackwardPath(), tryBlockedTakeoff(), endpoint joins and replacement search.
     static BackwardIncoming incomingJumps(const BackwardResolveIndex &index,
                                                  const fpga::Tile &arrival, int dst);
     // Read direct inverse masks already prepared for this immutable CB type.

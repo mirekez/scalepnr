@@ -571,7 +571,7 @@ struct RouteEndpoints
     static NodeMask &terminalMask(fpga::CBState &state, fpga::CBNodeNameType type);
 
     // Build inverse connectivity and angle-order indexes before tracing.
-    // Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::run().
+    // Called by TraceRouteBackward::run(), routeFanoutConnection(), fastSearchCanReachStart(), fastSearchToLandingAnchor(), routeBackwardToInput() and Landing tests.
     // Each indexed arrival has its own source Tile and node to register.
     static void prepareBackwardTrace(BackwardResolveIndex &index);
 
