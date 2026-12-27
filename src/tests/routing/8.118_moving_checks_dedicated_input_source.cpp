@@ -58,6 +58,14 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     };
     // Finish only at the input pin beyond the second Crossbar's LOCAL chain.
     // Called by TraceRouteForward through RouteEndpoints::appendTerminal().
+    TraceRouteForward unmatched;
+    unmatched.docking = &endpoints;
+    require(!relay.cb_type->local_by_local.get(75).empty() &&
+            mesh.device.resolveLocalTargets(relay, 75).empty(),
+            "expected a dedicated link for a different neighboring Crossbar type");
+    require(!unmatched.run(&relay, CB_NODE_LOCAL, 75, sink.coord, 0) && unmatched.expanded == 1,
+            "a link for a different neighbor started an extra Crossbar scan");
+
     TraceRouteForward trace;
     trace.docking = &endpoints;
     require(trace.run(&relay, CB_NODE_LOCAL, 74, sink.coord, 0) && trace.fragments.size() == 3 &&
@@ -99,6 +107,10 @@ static void checkDedicatedInput(bool driven)
     link.target_cb_type_id = mesh.tile(first).cb_type->type_id;
     link.target_nodes.setBit(74);
     mesh.tile(relay).cb_type->local_by_local[74].push_back(link);
+    // The same source type also describes a link valid only beside another Tile type.
+    link.target_cb_type_id = mesh.tile(control).cb_type->type_id;
+    mesh.tile(relay).cb_type->local_by_local[75].push_back(link);
+    mesh.arc(relay, CB_NODE_LOCAL, 75, CB_NODE_LOCAL, 76);
     mesh.arc(first, CB_NODE_LOCAL, 74, CB_NODE_LOCAL, 78);
     mesh.arc(first, CB_NODE_LOCAL, 78, CB_NODE_LOCAL, secondary_local);
     if (driven)

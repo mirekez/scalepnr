@@ -1131,11 +1131,11 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
                           only_mapped_anchor, {depth_limit - depth, &cutoff}, depart, visit_terminal, stopped,
                           projection ? &state : nullptr, filter))
         return accept_transit || success;
-    // Follow a dedicated output only at its source LOCAL. Starting a second Crossbar scan
-    // at each transit DST spends the forward budget even when no link can be used.
-    if (type == fpga::CB_NODE_LOCAL && !tile.cb_type->local_by_local.get(arrival).empty() &&
-        fixed_target && !join_tile && !trace_leases && !projection && !accept_transit &&
-        !terminal_only && docking->hasLocalTerminal() && !stopped())
+    // A shared CBType can describe links for several neighboring Tile types.
+    // Check the actual neighbor before spending any STEP depth or search states.
+    if (type == fpga::CB_NODE_LOCAL && fixed_target && !join_tile && !trace_leases &&
+        !projection && !accept_transit && !terminal_only && docking->hasLocalTerminal() && !stopped() &&
+        fpga::Device::current().visitLocalTargets(tile, arrival, [](const fpga::TileLocalTarget &) { return true; }))
     {
         // Direct departures and ordinary terminals have already had their turn.
         const auto enter = [&](const LocalNodePath &path)

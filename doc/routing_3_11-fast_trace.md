@@ -147,9 +147,11 @@ See [backward tracing](routing_3_01-backward_trace.md) and
 
         After ordinary departures fail, a forward trace can follow a
         dedicated link to a mapped input when the current LOCAL has an
-        outgoing link. Starting a new scan at every DST in a Crossbar
-        containing an unrelated link spent the work needed for Moving
-        in regressions 8.195 and 8.200.
+        outgoing link to an actual neighbor. The same CBType can appear
+        beside different neighbors. Check the target Tile and its base
+        Crossbar type before entering the search. Regression 8.118 checks
+        that an unmatched link consumes no search states. Regressions
+        8.195 and 8.200 also guard against rescanning unrelated transit DSTs.
 
         For a dedicated LOCAL link, fastForwardSearch() resolves the exact
         target Tile and fastBackwardSearch() uses the incoming link index.
