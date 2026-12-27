@@ -181,9 +181,10 @@ and calls `visit_predecessor(dst, path)` while the path is still available.
 A rejected DST is consumed for this pass.
 An occupied retained DST can be a valid endpoint.
 
-**Locations.** `FastSearch.cpp` orders DSTs. `FastSearchDevice.cpp` checks
-the preferred DST. `LocalSearch.cpp` implements `visitBridgedDestination()`
-and `LocalSearchDevice.cpp` implements `markJointDstDeadend()`.
+**Locations.** `FastSearch.cpp` orders DSTs. `LocalSearch.cpp` implements
+`visitBridgedDestination()` inside one Crossbar. `FastSearchDevice.cpp` checks
+the preferred DST and implements `markJointDstDeadend()`. Its proof follows
+dedicated LOCAL links back to their sources before marking a JOINT.
 `TraceRouteBackward.cpp` defines the callbacks
 that test placement, apply path leases and enter the next Tile.
 

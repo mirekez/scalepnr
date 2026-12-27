@@ -17,6 +17,29 @@ Compact Landing uses the same convention. For each selected DST,
 to the pin. The caller checks each path against current leases. Acceptance
 ends both searches and cancellation prevents further callbacks.
 
+### Dedicated LOCAL links
+
+`searchLocalPaths()` stays in one Crossbar. It accepts no search radius or
+device connectivity index. Its two node masks distinguish LOCAL and JOINT
+numbers from SRC and DST numbers. Each bank has 256 or 1024 bits as
+selected by the CBType.
+
+`fastForwardSearch()` and `fastBackwardSearch()` call the same recursive
+`visitLocalPath()` implementation. After the local arcs fail, the callback
+in `FastSearchDevice.cpp` checks dedicated links. Forward search looks up
+the target of the current LOCAL. Backward search finds the source LOCALs
+of links ending at the current node. Each link keeps the parent path,
+remaining depth, state budget and timer while the next Crossbar is searched.
+Returning to a Tile reuses its masks. A same-Tile link consumes no extra
+Tile visit.
+
+In regression 8.118 the path from (3,5)/LOCAL_74 to the input at (3,4)
+starts with a dedicated link to (3,4)/LOCAL_74. The two LOCALs share a
+number but belong to different Crossbars. Isolated local search stops
+before the link. The forward trace records the link and both following
+arcs. Backward search can reach (3,5)/DST_66 only when the incoming
+link lies inside its radius and the relay has a source.
+
 ### Choosing a local search
 
 Use a visitor when the caller may reject one path and try another.
@@ -34,6 +57,7 @@ Use a finder when the first eligible path is enough.
 | Try paths from a mapped pin to any SRC or DST | `searchMappedPin()` |
 | Search for a specified endpoint using the supplied occupancy checks | `searchLocalEndpoint()` |
 | Follow typed paths with live callbacks and sibling input assignments | `searchLocalPaths()` |
+| Follow dedicated links between Crossbars | `fastForwardSearch()` and `fastBackwardSearch()` |
 | Find a local extension from a retained branch to an input | `findLocalInputPath()` |
 | Find a constant input path without JUMPs | `findConstantInputPath()` |
 | Check whether a LOCAL has a free resolved Takeoff | `hasFreeTakeoff()` |

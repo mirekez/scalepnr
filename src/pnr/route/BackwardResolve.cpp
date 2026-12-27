@@ -1,6 +1,6 @@
 #include "RouteEndpoints.h"
 #include "Device.h"
-#include "FastSearch.h"
+#include "FastSearchTree.h"
 #include "Tile.h"
 
 namespace pnr
@@ -186,16 +186,11 @@ void visitBackwardPhysicalSources(
             });
     }
 
-    const auto &locals = index.incomingLocals();
-    const auto sources = locals.find({at.x, at.y, type, node});
-    if (sources != locals.end())
-        visitSearchRange(0, sources->second.size(), [&](size_t at)
-        {
-            const auto &source = sources->second[at];
-            if (source.tile)
-                visit(source.tile->coord, fpga::CB_NODE_LOCAL, source.local);
-            return false;
-        });
+    visitIncomingLocalLinks(index, at, type, node, [&](const LocalSearchNode &source)
+    {
+        visit(source.tile->coord, source.type, source.node);
+        return false;
+    });
 }
 
 } // namespace pnr

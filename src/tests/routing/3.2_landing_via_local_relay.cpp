@@ -349,13 +349,13 @@ void checkCompetingLocalPaths()
             return entry.node.type != CB_NODE_DST ? SearchStep::expand :
                 entry.node.node == second_dst ? SearchStep::done : SearchStep::stop;
         };
-        const LocalPathSearch second{tile.coord, 0, nullptr, finish, available, exhausted, false};
+        const LocalPathSearch second{finish, available, exhausted, false};
         return searchLocalPaths(second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr})
             ? SearchStep::done : SearchStep::stop;
     };
     // Keep the first path's JOINT unavailable while searching for the sibling's entry.
     // Called by searchLocalPaths() at each node along an input path.
-    LocalPathSearch input{tile.coord, 0, nullptr, try_input, free, exhausted, false};
+    LocalPathSearch input{try_input, free, exhausted, false};
     input.assign_sibling_inputs = true;
     // Run both assignments so exactly one needs backtracking, regardless of adjacency order.
     for (int choice : {shared, other})
@@ -379,7 +379,7 @@ void checkCompetingLocalPaths()
         choices.setBit(choice);
         return SearchStep::stop;
     };
-    const LocalPathSearch forward{tile.coord, 0, nullptr, takeoff, free, exhausted, false,
+    const LocalPathSearch forward{takeoff, free, exhausted, false,
                                   LocalSearchDirection::output};
     require(!searchLocalPaths(forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}) &&
             takeoffs == 1 && choices.testBit(shared) != choices.testBit(other),
@@ -433,7 +433,7 @@ void checkTypedSearchNodeBanks(bool wide)
         ++arrivals;
         return pnr::SearchStep::stop;
     };
-    const pnr::LocalPathSearch search{tile.coord, 0, nullptr, enter,
+    const pnr::LocalPathSearch search{enter,
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
     require(!pnr::searchLocalPaths(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 1,
             "a rejected typed DST was offered again via a second JOINT");

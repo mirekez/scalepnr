@@ -23,6 +23,12 @@ bool searchClockTree(const fpga::Device &device, std::span<const TreeSearchNode>
                      absl::FunctionRef<SearchStep(const TreeSearchNode &)> reached,
                      absl::FunctionRef<bool(const TreeSearchNode &, const TreeSearchNode &)> admit);
 
+// Visit the exact sources of dedicated LOCAL links into this node.
+// Called by the backward path, depth, deadend and reachability checks and visitBackwardPhysicalSources().
+bool visitIncomingLocalLinks(const BackwardResolveIndex &index, fpga::Coord at,
+                             fpga::CBNodeNameType type, int node,
+                             absl::FunctionRef<bool(const LocalSearchNode &)> follow);
+
 // A dedicated link can cross a corridor that excludes ordinary JUMPs.
 enum class LandingLinks { jumps, dedicated_local, remote_local };
 

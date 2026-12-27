@@ -166,16 +166,6 @@ BlockedTakeoff blockedTakeoffFromEdge(const fpga::Wire &edge,
     return blocker;
 }
 
-bool visitWithLandingLeases(const LocalNodePath &path,
-                              absl::FunctionRef<bool()> visit)
-{
-    auto &mask = RouteEndpoints::terminalMask(*path.node.tile, path.node.type);
-    const EndpointNodeLease lease{mask, path.node.node};
-    return path.parent ? visitWithLandingLeases(*path.parent, visit) : visit();
-}
-// Hold the input LOCAL and every intermediate node while tracing back from the DST.
-// Called by visitTypedLandingEntries() and recursively for each preceding node.
-
 bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
                                 const ReverseJoinOptions &options,
                                 absl::FunctionRef<bool(const BackwardTerminalIngress &, size_t)> visit,
@@ -205,7 +195,7 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
             BackwardTerminalIngress arrival{node.tile, node.node, pin};
             RouteEndpoints::appendLocalEndpointEdges(path, LocalSearchDirection::input, arrival.suffix);
             arrival.suffix.push_back(endpoint);
-            return visitWithLandingLeases(*first, [&] { return visit(arrival, path.size - 2); })
+            return withEndpointPathLeases(*first, [&] { return visit(arrival, path.size - 2); })
                        ? SearchStep::done : SearchStep::stop;
         }
 
@@ -239,20 +229,18 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
     };
     const auto stopped = [&] { return options.stopped(); };
     const LocalPathSearch search{
-        .target = tile.coord,
-        .radius = exact_arrivals ? 0 : options.radius,
-        .incoming = options.prebuilt_backward_index,
         .enter = enter,
         .available = available,
         .exhausted = [](const LocalNodePath &) {},
         .count_root = false,
         .stopped = stopped,
-        .root_reserved_joints = &options.reserved_terminal_joints,
-        .unleased_target_visits = unleased_target_visits,
         .check_joint_deadends = exact_arrivals == nullptr,
         .interrupted = options.departure_check ? &options.departure_check->interrupted : nullptr};
     const LocalNodePath root{{&tile, CB_NODE_LOCAL, pin}, nullptr};
-    return searchLocalPaths(search, root);
+    if (!options.prebuilt_backward_index)
+        return searchLocalPaths(search, root);
+    return fastBackwardSearch(*options.prebuilt_backward_index, exact_arrivals ? 0 : options.radius,
+                              search, root, &options.reserved_terminal_joints, unleased_target_visits);
 }
 // Walk live typed arcs to a Landing entry or an exact mapped anchor in the sink Crossbar.
 // Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
@@ -270,7 +258,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     options.inspect(anchor_tile.coord);
     options.inspect(target_tile.coord);
     const bool can_depart_by_src = options.source_local || options.allow_takeoff_preemption ||
-                                   hasFreeDstDepartureSrc(anchor_tile, anchor_node);
+                                   hasFreeDstDepartureSrc(anchor_tile, anchor_node, blockedTransitLocals(anchor_tile));
     const bool can_ground_through_locals = &anchor_tile == &target_tile ||
                                           !anchor_tile.cb_type->local_by_local.values.empty();
     const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;
@@ -412,7 +400,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             if (options.source_local || busy_anchor ||
                 anchor_tile.cb.src_busy.nodes.testBit(source.src))
                 return false;
-            const int local = findLandingLocalRelay(anchor_tile, anchor_node, source.src);
+            const int local = findLandingLocalRelay(anchor_tile, anchor_node, source.src, blockedTransitLocals(anchor_tile));
             if (local < 0 || !LocalSearchDepth{hop_limit, &depth_cutoff}.allows(node.depth + 2))
                 return false;
             const LocalSearchNode relay{&anchor_tile, fpga::CB_NODE_LOCAL, local};

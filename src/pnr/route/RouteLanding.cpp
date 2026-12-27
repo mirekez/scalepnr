@@ -21,6 +21,17 @@
 
 namespace pnr
 {
+bool withEndpointPathLeases(const LocalNodePath &path,
+                              absl::FunctionRef<bool()> visit)
+{
+    auto &mask = RouteEndpoints::terminalMask(*path.node.tile, path.node.type);
+    const EndpointNodeLease lease{mask, path.node.node};
+    return path.parent ? withEndpointPathLeases(*path.parent, visit) : visit();
+}
+// Hold the typed path while the endpoint callback runs.
+// Called by visitTypedLandingEntries(), TraceRouteForward::traceForwardPath() and recursively for each preceding node.
+
+
 using route_detail::ROUTE_POS_TRANSIT;
 
 bool visitLandingEntriesByAngle(fpga::Tile &tile, int pin, fpga::Coord aim, const DirectionMasks *directions,
@@ -163,7 +174,6 @@ void RouteEndpoints::TerminalSearch::buildDepthBounds(
     absl::flat_hash_map<BackwardRouteDepth::LandingNode, size_t> numbers;
     std::vector<Node> graph;
     std::map<size_t, std::vector<size_t>> reached;
-    const auto &incoming = index.incomingLocals();
     bool complete = true;
     const auto inspect = [&](const auto &self, const LocalSearchNode &node,
                              std::optional<size_t> next) -> void
@@ -224,24 +234,20 @@ void RouteEndpoints::TerminalSearch::buildDepthBounds(
         {
             const auto at = tile->coord;
             const auto id = numbers.at({tile, node.type, node.node});
-            if (const auto sources = incoming.find({at.x, at.y, node.type, node.node}); sources != incoming.end())
-                for (const auto &source : sources->second)
+            return visitIncomingLocalLinks(index, at, node.type, node.node, [&](const LocalSearchNode &source)
+            {
+                if (overshoot && source.tile != tile &&
+                    overshoot->rejects(target.coord, at, source.tile->coord, corridor_target))
                 {
-                    if (overshoot && source.tile && source.tile != tile &&
-                        overshoot->rejects(target.coord, at, source.tile->coord, corridor_target))
-                    {
-                        depth.landing_excluded_by_overshoot = true;
-                        continue;
-                    }
-                    self(self, {source.tile, fpga::CB_NODE_LOCAL, source.local}, id);
-                    if (!complete)
-                        return true;
+                    depth.landing_excluded_by_overshoot = true;
+                    return false;
                 }
-            return false;
+                self(self, source, id);
+                return !complete;
+            });
         };
         // Continue the depth measurement across dedicated links.
         // Called by traverseLocalArcs() after processing a local node.
-        // Link sources may differ in position and overshoot.
         traverseLocalArcs(*tile->cb_type, LocalSearchDirection::input, {node.type, node.node}, enter, links);
     };
     // Record the reachable predecessor graph once without imposing the active path's temporary leases.
@@ -395,7 +401,7 @@ bool RouteEndpoints::TerminalSearch::run(
         return true;
     };
     // Follow free predecessors and rule out disconnected external LOCAL chains.
-    // Called by searchLocalPaths() for each typed Landing edge.
+    // Called by visitLocalPath() during fastBackwardSearch() for each typed Landing edge.
     const auto exhausted = [&](const LocalNodePath &path)
     {
         retainTypedDiagnostic(path, nullptr, target, pin, result);
@@ -405,22 +411,33 @@ bool RouteEndpoints::TerminalSearch::run(
         return docking->searchStopped() || remaining_ingress_expansions == 0 ||
                remaining_expansions == 0;
     };
+    const auto minimum_remaining = [&](const LocalSearchNode &node) -> size_t
+    {
+        const auto &bounds = depth->minimum_depth;
+        const auto entry = bounds.find({node.tile, node.type, node.node});
+        return entry == bounds.end() ? 0 : entry->second;
+    };
+    // Reserve the minimum remaining depth for this typed Landing node.
+    // Called by visitLocalPath() when this STEP has precomputed bounds.
     // The index radius bounds topology lookup. The trace corridor bounds each resolved LOCAL link.
     // Start the angle-guided trace only after Landing reaches an eligible incoming DST.
-    const LocalPathSearch search{
-        .target = target.coord,
-        .radius = index.radius,
-        .incoming = &index,
+    LocalPathSearch search{
         .enter = enter_path,
         .available = can_follow,
         .exhausted = exhausted,
         .stopped = stop_learning,
-        .root_reserved_joints = &reserved_terminal_joints,
         .dst_callback_runs_nested_search = true,
         .physical_target_joints = physical_joints != NodeMask{} ? &physical_joints : nullptr,
-        .depth = depth,
     };
-    const bool joined = searchLocalPaths(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
+    if (depth)
+    {
+        search.depth = {depth->limit, &depth->cutoff};
+        search.parent_budget = depth->budget;
+        if (!depth->minimum_depth.empty())
+            search.minimum_remaining.emplace(minimum_remaining);
+    }
+    const bool joined = fastBackwardSearch(index, index.radius, search,
+        {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr}, &reserved_terminal_joints);
     if (!joined && result.success)
     {
         result.success = false;
@@ -654,24 +671,21 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
                 if (nodes.testBit(node))
                     return SearchStep::stop;
                 nodes.setBit(node);
-                const auto sources = incoming.find({at.x, at.y, type, node});
-                if (sources != incoming.end())
+                visitIncomingLocalLinks(index, at, type, node, [&](const LocalSearchNode &source)
                 {
                     mark_from(type, node);
-                    // A resolved LOCAL link can also connect two nodes in this Tile.
-                    for (const auto &source : sources->second)
-                        if (source.tile == &target)
-                        {
-                            mark_from(CB_NODE_LOCAL, source.local);
-                            visit(visit, CB_NODE_LOCAL, source.local);
-                        }
-                }
+                    if (source.tile == &target)
+                    {
+                        mark_from(source.type, source.node);
+                        visit(visit, source.type, source.node);
+                    }
+                    return false;
+                });
                 return SearchStep::expand;
             });
         };
         // Add the outputs of dedicated links that feed an input or one of its predecessors.
         // Called for each input pin and recursively for dedicated links within this Tile.
-        // Every incoming link has a separate source Tile and LOCAL number.
         pins.for_each_set_bit([&](int pin)
         {
             inspect(inspect, CB_NODE_LOCAL, pin);
@@ -731,9 +745,6 @@ static void retainBlockedPhysicalIngress(
         // Called by searchLocalPaths() while reconstructing the diagnostic suffix.
 
         const LocalPathSearch diagnostic{
-            .target = target.coord,
-            .radius = 0,
-            .incoming = nullptr,
             .enter = enter,
             .available = available,
             .exhausted = [](const LocalNodePath &) {},

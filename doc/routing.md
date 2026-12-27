@@ -1418,8 +1418,9 @@ for future searches.
         JOINTs until a distinct LOCAL is reached, visiting each JOINT once.
         A cycle by itself cannot supply the input.
 
-        A dedicated LOCAL link can lead to a disconnected chain. At each
-        linked Tile, `searchLocalPaths()` follows predecessors until it reaches
+        A dedicated LOCAL link can lead to a disconnected chain.
+        `fastBackwardSearch()` follows the link to its source Tile and
+        resumes local search there. The placement check needs to reach
         the driving output or a DST with an incoming JUMP.
 
 ### 14.7.2. Bounds and leases for remote Landing paths

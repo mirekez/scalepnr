@@ -1,3 +1,6 @@
+#include "LocalPathTraversal.h"
+#include "RouteTileVisit.h"
+#include "on_return.h"
 #include "RouteDiagnostic.h"
 #include "RouteEndpoints.h"
 #include "RouteSearchBudget.h"
@@ -394,5 +397,202 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
 }
 // Rule out a free connection only after exhausting the incoming paths to every target.
 // Called by TraceRouteForward::run(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
+
+} // namespace pnr
+
+namespace pnr
+{
+NodeMask blockedTransitLocals(fpga::Tile &tile, const fpga::CBState *view)
+{
+    if (!tile.input_joint_reservations_initialized)
+        fpga::packedInputJointReservations(tile);
+    NodeMask blocked = view ? view->local_busy.nodes : tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
+    for (const auto &reservation : tile.input_local_reservations)
+        blocked.setBit(reservation.first);
+    return blocked;
+}
+// Exclude reserved inputs from both live and projected transit.
+// Called by searchForwardCrossbar(), the local transit checks, Moving and both traces.
+// Each packed input reserves its own LOCAL by number.
+
+NodeMask freeTransitSources(fpga::Tile &tile, int dst)
+{
+    auto &type = *tile.cb_type;
+    type.ensureDerivedMasks();
+    const auto reserved_joints = fpga::packedInputJointReservations(tile);
+    return freeTransitSources(type, dst, blockedTransitLocals(tile), tile.cb.joint_busy.nodes | reserved_joints)
+        & ~tile.cb.src_busy.nodes;
+}
+// Exclude live leases and packed inputs from the SRCs reachable at a retained DST.
+// Called by countAvailableForkExits() before ranking Fanout branch points.
+
+bool visitIncomingLocalLinks(const BackwardResolveIndex &index, Coord at, CBNodeNameType type, int node,
+                             absl::FunctionRef<bool(const LocalSearchNode &)> follow)
+{
+    const auto &incoming = index.incomingLocals();
+    const auto links = incoming.find({at.x, at.y, type, node});
+    if (links == incoming.end())
+        return false;
+    for (const auto &source : links->second)
+        if (source.tile && follow({source.tile, CB_NODE_LOCAL, source.local}))
+            return true;
+    return false;
+}
+// Follow dedicated links back to their exact source LOCALs.
+// Called by searchLinkedCrossbars(), markJointDstDeadend(), buildDepthBounds(), hasExternalLanding(),
+// terminalNodesReachableFromIngress() and visitBackwardPhysicalSources().
+// Different Tiles can use the same LOCAL number and need distinct continuations.
+
+void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *index,
+                         RouteSearchBudget *budget, const NodeMask *reserved_joints,
+                         uint8_t typed_visits)
+{
+    auto &deadends = tile.cb.joint_dst_deadend.nodes;
+    if (!index || deadends.testBit(joint) || !index->completeTopology() || RouteSearchBudget::expired(budget))
+        return;
+
+    // A proof must include remote predecessors even outside the current route's radius.
+    route_detail::CrossbarVisits first(*tile.cb_type);
+    std::unordered_map<Tile *, route_detail::CrossbarVisits> others;
+    const auto may_reach_dst = [&](const auto &self, const LocalSearchNode &root) -> bool
+    {
+        auto &current = *root.tile;
+        const bool start_tile = &current == &tile;
+        auto &visited = start_tile ? first : others.try_emplace(&current, *current.cb_type).first->second;
+        const auto enter = [&](CBNodeNameType type, int node)
+        {
+            if (type == CB_NODE_DST || !routeSearchHasStackRoom() || RouteSearchBudget::expired(budget))
+                return SearchStep::done;
+            constexpr bool keep = true;
+            if (!visited.visit({&current, type, node}, [] { return true; }, &keep) ||
+                (type == CB_NODE_JOINT && current.cb.joint_dst_deadend.nodes.testBit(node)))
+                return SearchStep::stop;
+            const bool held = current.cb.route_visits > (start_tile ? typed_visits : 0);
+            const auto *reserved = start_tile ? reserved_joints : nullptr;
+            if (!held && (congestionNodeMask(current.cb, type).testBit(node) ||
+                (type == CB_NODE_LOCAL && (current.isPinNodeLeased(node) || inputLocalReserved(current, node))) ||
+                (type == CB_NODE_JOINT && (reserved ? reserved->testBit(node) : inputJointReserved(current, node)))))
+            {
+                // The root's own reservation cannot prove that its predecessors are blocked.
+                return start_tile && type == CB_NODE_JOINT && node == joint ? SearchStep::done : SearchStep::stop;
+            }
+            return SearchStep::expand;
+        };
+        // A reachable DST or an incomplete proof prevents a persistent mark.
+        // Called by traverseLocalNodes() for each predecessor.
+        const auto links = [&](CBNodeNameType type, int node)
+        {
+            return visitIncomingLocalLinks(*index, current.coord, type, node,
+                [&](const LocalSearchNode &source) { return self(self, source); });
+        };
+        // Resume the same proof at a dedicated link's source.
+        // Called by traverseLocalNodes() after exhausting the current node's local arcs.
+        return traverseLocalNodes(*current.cb_type, LocalSearchDirection::input, root.type, root.node, enter, links);
+    };
+    // Traverse the predecessor component without consuming the route's Tile entrances.
+    // Called at the failed JOINT and recursively from visitIncomingLocalLinks().
+    if (!may_reach_dst(may_reach_dst, {&tile, CB_NODE_JOINT, joint}))
+        deadends.setBit(joint);
+}
+// Mark an exhausted JOINT only after checking its entire local and dedicated input component.
+// Called by searchLinkedCrossbars(), searchBackwardCrossbar(), TraceRouteBackward and the Landing regressions.
+
+static bool searchLinkedCrossbars(const Device *device, const BackwardResolveIndex *index, int radius,
+                                  const LocalPathSearch &search, const LocalNodePath &root,
+                                  const NodeMask *reserved_joints, uint8_t unleased_visits,
+                                  RouteSearchBudget &budget)
+{
+    auto *origin = root.node.tile;
+    if (!origin || !origin->cb_type)
+        return false;
+    if (!RouteSearchBudget::enterSearch(&budget))
+        return false;
+    RouteSearchBudget::ProbeTimer timer;
+    struct TileVisits
+    {
+        route_detail::CrossbarVisits nodes;
+        uint8_t entrances;
+        explicit TileVisits(CBType &type, uint8_t unleased = 0) : nodes(type), entrances(unleased) {}
+        // Keep the visit count beside this Tile's masks for constant-time deadend checks.
+        // Called by searchLinkedCrossbars() on the first visit to each Tile.
+    };
+    TileVisits first{*origin->cb_type, unleased_visits};
+    std::unordered_map<Tile *, TileVisits> others;
+    const auto cross = [&](const auto &self, const LocalNodePath &path, bool &reached_dst) -> bool
+    {
+        auto *tile = path.node.tile;
+        const bool entering = path.parent ? tile != path.parent->node.tile : search.count_root;
+        const RouteTileVisit entrance{entering ? tile : nullptr};
+        if (!entrance.accepted)
+            return false;
+        auto &active = tile == origin ? first : others.try_emplace(tile, *tile->cb_type).first->second;
+        active.entrances += entering;
+        const on_return leave([&] { active.entrances -= entering; });
+        // Restore the number of unleased entrances even when a continuation throws.
+        // Called on return from this dedicated link.
+        const auto extend = [&](const LocalNodePath &at, bool &found_dst)
+        {
+            const auto follow = [&](const LocalSearchNode &next)
+            {
+                if (!next.tile || !next.tile->cb_type || !withinSearchWindow(next.tile->coord, origin->coord, radius))
+                    return false;
+                return self(self, {next, &at}, found_dst);
+            };
+            // Finish this link's entire continuation before considering the next source or target.
+            // Called by the forward and backward dedicated link visitors.
+            if (device)
+                return at.node.type == CB_NODE_LOCAL &&
+                    device->visitLocalTargets(*tile, at.node.node, [&](const TileLocalTarget &target)
+                    {
+                        return follow({target.tile, target.node_type, target.node});
+                    });
+            if (visitIncomingLocalLinks(*index, tile->coord, at.node.type, at.node.node, follow))
+                return true;
+            if (!found_dst && search.check_joint_deadends && at.node.type == CB_NODE_JOINT &&
+                !(tile == origin && search.physical_target_joints && search.physical_target_joints->testBit(at.node.node)) &&
+                budget.states_left && !search.stopped())
+            {
+                markJointDstDeadend(*tile, at.node.node, index, &budget,
+                                     tile == origin ? reserved_joints : nullptr, active.entrances);
+            }
+            return false;
+        };
+        // Follow dedicated links only after all adjacent Crossbar arcs were rejected.
+        // Called synchronously by visitLocalPath() before unwinding its current node.
+        auto local = search;
+        local.direction = index ? LocalSearchDirection::input : LocalSearchDirection::output;
+        if (tile != origin)
+            local.physical_target_joints = nullptr;
+        return route_detail::visitLocalPath(local, path, budget, timer, reached_dst, active.nodes, extend);
+    };
+    // Keep the Tile visit and local masks live across every nested dedicated link.
+    // Called for the first pin and recursively by the link visitor.
+    bool reached_dst = false;
+    const bool joined = cross(cross, root, reached_dst);
+    const bool expired = RouteSearchBudget::expired(&budget, search.parent_budget);
+    if (expired && search.interrupted)
+        *search.interrupted = true;
+    return !expired && joined;
+}
+// Share one timer, STEP depth and set of visited nodes over all dedicated link crossings.
+// Called by fastForwardSearch() and fastBackwardSearch().
+
+bool fastBackwardSearch(const BackwardResolveIndex &index, int radius,
+                        const LocalPathSearch &search, const LocalNodePath &root,
+                        const NodeMask *reserved_joints, uint8_t unleased_visits)
+{
+    RouteSearchBudget budget{"fastBackwardSearch"};
+    return searchLinkedCrossbars(nullptr, &index, radius, search, root, reserved_joints, unleased_visits, budget);
+}
+// Follow dedicated inputs from the sink pin to a possible Landing.
+// Called by visitTypedLandingEntries(), TerminalSearch::run(), placementInputsCanGround() and regression 8.118.
+
+bool fastForwardSearch(const Device &device, int radius, const LocalPathSearch &search,
+                       const LocalNodePath &root, RouteSearchBudget &budget)
+{
+    return searchLinkedCrossbars(&device, nullptr, radius, search, root, nullptr, 0, budget);
+}
+// Follow dedicated outputs from a LOCAL, visiting each connected Crossbar on the current stack.
+// Called by TraceRouteForward::traceForwardPath() and the dedicated link regression.
 
 } // namespace pnr

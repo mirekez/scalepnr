@@ -3,6 +3,7 @@
 #include "SearchNodeMask.h"
 #include "LocalSearch.h"
 #include "RouteVisitLimit.h"
+#include <absl/container/flat_hash_map.h>
 #include <absl/functional/function_ref.h>
 #include <array>
 #include <optional>
@@ -23,6 +24,42 @@ namespace pnr
 {
 
 struct BackwardResolveIndex;
+
+// Share one depth limit across the backward Landing and the forward Takeoff.
+struct BackwardRouteDepth
+{
+    using LandingNode = std::tuple<const fpga::Tile *, fpga::CBNodeNameType, int>;
+    size_t limit;
+    bool cutoff = false;
+    RouteSearchBudget *budget = nullptr;
+    bool first_pass = true;
+    bool landing_bounds_ready = false;
+    bool landing_excluded_by_overshoot = false;
+    absl::flat_hash_map<LandingNode, size_t> minimum_depth;
+    absl::FunctionRef<bool(const fpga::Tile &, int)> ingress_has_work =
+        +[](const fpga::Tile &, int) { return true; };
+    absl::FunctionRef<bool(const fpga::Tile &, size_t)> within_driver_hops =
+        +[](const fpga::Tile &, size_t) { return true; };
+};
+
+// Trace dedicated LOCAL links in reverse, resuming local search inside each reached Crossbar.
+// Called by visitTypedLandingEntries(), TerminalSearch::run(), placementInputsCanGround() and regression 8.118.
+bool fastBackwardSearch(const BackwardResolveIndex &index, int radius,
+                        const LocalPathSearch &search, const LocalNodePath &root,
+                        const NodeMask *reserved_joints = nullptr, uint8_t unleased_visits = 0);
+
+// Trace dedicated LOCAL links forward with the same path callbacks and budget across Tiles.
+// Called by TraceRouteForward::traceForwardPath() and the dedicated link regression.
+bool fastForwardSearch(const fpga::Device &device, int radius,
+                       const LocalPathSearch &search, const LocalNodePath &root,
+                       RouteSearchBudget &budget);
+
+// Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
+// Called by fastBackwardSearch(), searchBackwardCrossbar() and TraceRouteBackward::traceBackwardPath().
+void markJointDstDeadend(fpga::Tile &tile, int joint,
+                        const BackwardResolveIndex *index, RouteSearchBudget *budget,
+                        const NodeMask *reserved_joints = nullptr,
+                        uint8_t typed_visits = 0);
 
 struct BackwardResolveSource
 {

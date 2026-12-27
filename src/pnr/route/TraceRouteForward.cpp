@@ -1,4 +1,5 @@
 #include "FastSearch.h"
+#include "RouteLanding.h"
 #include "ForwardRouteProjection.h"
 #include "JumpDistance.h"
 #include "InputRepairBudget.h"
@@ -1130,6 +1131,66 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
                           only_mapped_anchor, {depth_limit - depth, &cutoff}, depart, visit_terminal, stopped,
                           projection ? &state : nullptr, filter))
         return accept_transit || success;
+    // Follow a dedicated output only at its source LOCAL. Starting a second Crossbar scan
+    // at each transit DST spends the forward budget even when no link can be used.
+    if (type == fpga::CB_NODE_LOCAL && !tile.cb_type->local_by_local.get(arrival).empty() &&
+        fixed_target && !join_tile && !trace_leases && !projection && !accept_transit &&
+        !terminal_only && docking->hasLocalTerminal() && !stopped())
+    {
+        // Direct departures and ordinary terminals have already had their turn.
+        const auto enter = [&](const LocalNodePath &path)
+        {
+            const auto &node = path.node;
+            if (!path.parent)
+                return SearchStep::expand;
+            ++expanded;
+            countRouteSearchExpansion(engine);
+            if (node.type != fpga::CB_NODE_LOCAL)
+                return SearchStep::expand;
+            if (node.tile != &tile && std::ranges::contains(docking->terminal_tiles, node.tile) &&
+                (!placement_bounds || placement_bounds->contains(node.tile->coord)))
+            {
+                const auto before = fragments.size();
+                RouteEndpoints::appendLocalEndpointEdges(path, LocalSearchDirection::output, fragments);
+                const auto finish = [&]
+                {
+                    return docking->appendTerminal(*node.tile, node.type, node.node, false, false,
+                        fragments, net_budget, {depth_limit - (depth - 1) - (path.size - 1), &cutoff});
+                };
+                // The terminal may extend the path inside the target Crossbar.
+                // Called by withEndpointPathLeases() while all earlier nodes are held.
+                if (withEndpointPathLeases(*path.parent, finish))
+                    return SearchStep::done;
+                fragments.resize(before);
+            }
+            return inputLocalReserved(*node.tile, node.node) ? SearchStep::stop : SearchStep::expand;
+        };
+        // Offer each remote terminal while the dedicated link is still on the stack.
+        // Called by fastForwardSearch() inside the forward trace.
+        const auto available = [&](const LocalNodePath &path, const LocalSearchNode &node)
+        {
+            if (stopped() || used() >= expansion_end ||
+                !LocalSearchDepth{depth_limit - (depth - 1), &cutoff}.allows(path.size))
+                return false;
+            auto &next = *node.tile;
+            if (path.node.tile != node.tile &&
+                overshoot.rejects(start, path.node.tile->coord, next.coord, destination))
+                return false;
+            if (node.type == fpga::CB_NODE_LOCAL)
+                return !next.cb.local_busy.nodes.testBit(node.node) && !next.isPinNodeLeased(node.node);
+            return node.type == fpga::CB_NODE_JOINT && !next.cb.joint_busy.nodes.testBit(node.node) &&
+                   !inputJointReserved(next, node.node);
+        };
+        // Admit free dedicated relays within this trace's STEP and overshoot limits.
+        // Called by visitLocalPath() before descending to a JOINT or LOCAL.
+        const LocalPathSearch links{.enter = enter, .available = available,
+            .exhausted = [](const LocalNodePath &) {}, .count_root = false, .stopped = stopped};
+        const auto before = fragments.size();
+        if (fastForwardSearch(fpga::Device::current(), std::numeric_limits<int>::max(), links,
+                              {{&tile, type, arrival}, nullptr}, *net_budget))
+            return success = true;
+        fragments.resize(before);
+    }
     if (!success && !stopped())
         rememberExhaustion(tile.coord, type, arrival, depth);
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);

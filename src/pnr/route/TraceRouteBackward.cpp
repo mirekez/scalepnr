@@ -70,11 +70,9 @@ bool hasExternalLanding(const RouteEndpoints &endpoints, fpga::Tile &sink, const
                 (type != CB_NODE_LOCAL && RouteEndpoints::terminalMask(sink, type).testBit(node)) ||
                 (type == CB_NODE_JOINT && reserved_joints.testBit(node)))
                 return SearchStep::stop;
-            const auto sources = incoming.find({sink.coord.x, sink.coord.y, type, node});
-            if (sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
+            if (visitIncomingLocalLinks(index, sink.coord, type, node, [&](const LocalSearchNode &source)
                 {
-                    return source.tile && (source.tile == &sink
-                        ? self(self, source.local) : free_local(*source.tile, source.local));
+                    return source.tile == &sink ? self(self, source.node) : free_local(*source.tile, source.node);
                 }))
                 return SearchStep::done;
             return SearchStep::expand;
@@ -1363,8 +1361,17 @@ bool TraceRouteBackward::traceBackwardPath(fpga::Tile &arrival_tile, int arrival
         if (!check_local_paths || !root_budget)
             return false;
         const auto stopped_local = [&] { return search_stopped() || docking->searchStopped(); };
-        return visitTakeoffPathsViaLocal(tile, source->src, state, index, *root_budget,
-            stopped_local, visit_predecessor, {depth_limit - depth - 1, &cutoff});
+        const auto exhausted_joint = [&](int joint)
+        {
+            if (&state == &tile.cb)
+                markJointDstDeadend(tile, joint, &index, root_budget);
+        };
+        // Verify deadends across dedicated links only for the live Crossbar.
+        // Called by visitTakeoffPathsViaLocal() after exhausting a JOINT.
+        return visitTakeoffPathsViaLocal(tile, source->src, state, *masks,
+            blockedTransitLocals(tile, &state) | tile.pin_state.leased_nodes,
+            fpga::packedInputJointReservations(tile), *root_budget, stopped_local,
+            exhausted_joint, visit_predecessor, {depth_limit - depth - 1, &cutoff});
     };
     // Check placement and enter visitBridgedDestination with the predecessor's heading and active leases.
     // Called synchronously by visitIncomingJumpsByAngle() for each source and transit phase.

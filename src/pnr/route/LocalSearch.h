@@ -2,7 +2,6 @@
 
 #include "Crossbar.h"
 
-#include <absl/container/flat_hash_map.h>
 #include <absl/functional/function_ref.h>
 #include <limits>
 #include <optional>
@@ -55,7 +54,6 @@ enum class LocalSearchDirection
     input,
 };
 
-struct BackwardResolveIndex;
 struct RouteSearchBudget;
 
 // Direct inverse masks for one immutable CB type, built outside tracing.
@@ -118,49 +116,30 @@ struct LocalNodePath
 
 struct CrossbarPath;
 
-// Follow reverse SRC paths through at least one LOCAL after compact predecessors failed.
-// Called by TraceRouteBackward::traceBackwardPath() with the occupancy of the enclosing reverse path.
+// Walk reverse SRC paths that require at least one LOCAL, using the caller's live masks.
+// Called by TraceRouteBackward::traceBackwardPath() after compact predecessors fail.
 bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
-                               BackwardResolveIndex &index,
-                               RouteSearchBudget &budget, absl::FunctionRef<bool()> stopped,
+                               const BackwardCrossbarMasks &inputs, const NodeMask &blocked_locals,
+                               const NodeMask &reserved, RouteSearchBudget &budget,
+                               absl::FunctionRef<bool()> stopped, absl::FunctionRef<void(int)> exhausted_joint,
                                absl::FunctionRef<bool(int, const CrossbarPath *)> visit, LocalSearchDepth depth);
-
-// Share one depth limit across the backward Landing and the forward Takeoff.
-struct BackwardRouteDepth
-{
-    using LandingNode = std::tuple<const fpga::Tile *, fpga::CBNodeNameType, int>;
-    size_t limit;
-    bool cutoff = false;
-    RouteSearchBudget *budget = nullptr;
-    bool first_pass = true;
-    bool landing_bounds_ready = false;
-    bool landing_excluded_by_overshoot = false;
-    absl::flat_hash_map<LandingNode, size_t> minimum_depth;
-    absl::FunctionRef<bool(const fpga::Tile &, int)> ingress_has_work =
-        +[](const fpga::Tile &, int) { return true; };
-    absl::FunctionRef<bool(const fpga::Tile &, size_t)> within_driver_hops =
-        +[](const fpga::Tile &, size_t) { return true; };
-};
 
 // The caller decides whether a path is available and whether to try the next alternative.
 struct LocalPathSearch
 {
-    fpga::Coord target;
-    int radius;
-    const BackwardResolveIndex *incoming;
     absl::FunctionRef<SearchStep(const LocalNodePath &)> enter;
     absl::FunctionRef<bool(const LocalNodePath &, const LocalSearchNode &)> available;
     absl::FunctionRef<void(const LocalNodePath &)> exhausted;
     bool count_root = true;
     LocalSearchDirection direction = LocalSearchDirection::input;
     absl::FunctionRef<bool()> stopped = +[] { return false; };
-    const NodeMask *root_reserved_joints = nullptr;
-    uint8_t unleased_target_visits = 0;
     bool check_joint_deadends = true;
     bool dst_callback_runs_nested_search = false;
     const NodeMask *physical_target_joints = nullptr;
     bool *interrupted = nullptr;
-    BackwardRouteDepth *depth = nullptr;
+    LocalSearchDepth depth{};
+    RouteSearchBudget *parent_budget = nullptr;
+    std::optional<absl::FunctionRef<size_t(const LocalSearchNode &)>> minimum_remaining;
     // A sibling input can require a different assignment of the same JOINTs.
     bool assign_sibling_inputs = false;
 };
@@ -201,15 +180,9 @@ struct CrossbarTraversal
     static BackwardCrossbarMasks backwardMasks(const fpga::CBType &type);
 };
 
-// Consume each typed node once per scan. Sibling assignment checks distinct lease combinations.
-// Called by RouteEndpoints, visitTypedLandingEntries() and placementInputsCanGround().
+// Visit typed paths in one Crossbar. Sibling inputs may require distinct lease combinations.
+// Called by retainBlockedPhysicalIngress(), visitTypedLandingEntries(), visitTrunkLanding() and tests 2.2, 3.2 and 8.118.
 bool searchLocalPaths(const LocalPathSearch &search, const LocalNodePath &path);
-// Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
-// Called by visitLocalPath() and TraceRouteBackward::traceBackwardPath().
-void markJointDstDeadend(fpga::Tile &tile, int joint,
-                        const BackwardResolveIndex *index, RouteSearchBudget *budget,
-                        const NodeMask *reserved_joints = nullptr,
-                        uint8_t typed_visits = 0);
 struct ForwardSearchMasks
 {
     const NodeMask &sources, &locals, &joints;
@@ -245,16 +218,11 @@ bool visitForwardRelays(const LocalSearchNode &from, const ForwardSearchMasks &l
 
 // Find a free relay for an exact DST to SRC connection at the anchor.
 // Called by reverseFastSearchToAnchor().
-int findLandingLocalRelay(fpga::Tile &tile, int dst, int src);
-
-// Collect free compact departures from this node, allowing LOCAL relays at the anchor.
-// Called by hasFreeDstDepartureSrc().
-// Each intermediate node has its own adjacency mask to add to the reachable set.
-NodeMask shortLandingSources(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, bool allow_local);
+int findLandingLocalRelay(fpga::Tile &tile, int dst, int src, const NodeMask &blocked_locals);
 
 // Check for a departure on a compact path from the given DST.
 // Called by reverseFastSearchToAnchor().
-bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst);
+bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst, const NodeMask &blocked_locals);
 
 // Check whether another LOCAL feeds this input directly or through JOINTs.
 // Called by routeTileHasIncomingForLocalNodes() and supportsLocalNodes().

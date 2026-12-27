@@ -145,6 +145,17 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         a DST. Both can cross any number of LOCALs and JOINTs within the search
         budget. The compact endpoint table covers paths with up to two JOINTs.
 
+        After ordinary departures fail, a forward trace can follow a
+        dedicated link to a mapped input when the current LOCAL has an
+        outgoing link. Starting a new scan at every DST in a Crossbar
+        containing an unrelated link spent the work needed for Moving
+        in regressions 8.195 and 8.200.
+
+        For a dedicated LOCAL link, fastForwardSearch() resolves the exact
+        target Tile and fastBackwardSearch() uses the incoming link index.
+        Both resume local traversal in the reached Crossbar with the same
+        STEP, time limit, state allowance and path callbacks.
+
         For transit, the fast search selects the reachable exits and
         orders the JUMPs by angle and distance. For each selected exit,
         use `visitBridgedSources()` forward or `visitBridgedDestination()` backward.

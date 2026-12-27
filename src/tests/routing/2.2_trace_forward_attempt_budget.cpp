@@ -215,7 +215,7 @@ void case22AttemptBudget()
             wait_past_deadline();
         return pnr::SearchStep::done;
     };
-    const pnr::LocalPathSearch endpoint{sink, 0, nullptr, visit_typed,
+    const pnr::LocalPathSearch endpoint{visit_typed,
         [](const pnr::LocalNodePath &, const pnr::LocalSearchNode &) { return true; },
         [](const pnr::LocalNodePath &) {}, false};
     const pnr::LocalNodePath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};

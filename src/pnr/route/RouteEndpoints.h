@@ -564,7 +564,7 @@ struct RouteEndpoints
     };
 
     // Access the exact typed occupancy bit used by an ingress path.
-    // Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and visitWithLandingLeases().
+    // Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and withEndpointPathLeases().
     static NodeMask &terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type);
     // Access a typed node mask in a caller-supplied occupancy view.
     // Called by terminalMask() and RouteDesign::routeOutTry().

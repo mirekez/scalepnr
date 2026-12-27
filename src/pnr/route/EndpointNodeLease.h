@@ -6,7 +6,7 @@ namespace pnr
 {
 
 // Lease one typed node while its outgoing edges are being searched.
-// Used by forward and reverse endpoint searches and searchLocalPaths().
+// Used by forward and reverse endpoint searches and local transit.
 struct EndpointNodeLease
 {
     NodeMask &occupied;
@@ -21,7 +21,7 @@ struct EndpointNodeLease
     }
     // Reserve the node until this frame returns, preserving prior occupancy.
     // Called by fastSearchToTakeoffAnchor(), reverseFastSearchToAnchor(), routeBackwardToTakeoff(),
-    // visitWithLandingLeases(), withTransitLeases() and searchLocalPaths().
+    // withEndpointPathLeases(), withTransitLeases() and visitTakeoffPathsViaLocal().
 
     EndpointNodeLease(const EndpointNodeLease &) = delete;
     EndpointNodeLease &operator=(const EndpointNodeLease &) = delete;

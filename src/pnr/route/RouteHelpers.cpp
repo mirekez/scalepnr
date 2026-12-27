@@ -1698,7 +1698,7 @@ bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
 }
 
 // Access the exact typed occupancy bit used by an ingress path.
-// Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and visitWithLandingLeases().
+// Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and withEndpointPathLeases().
 NodeMask &RouteEndpoints::terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type)
 {
     return terminalMask(tile.cb, type);

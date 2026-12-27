@@ -5906,7 +5906,7 @@ static bool placementInputsCanGround(
                (placement_timer.due() && router.routeStageSearchCancelled());
     };
     // Check the remaining input work on every probe and poll the stage timer periodically.
-    // Called by ground_next(), try_paths() and searchLocalPaths() for this packing candidate.
+    // Called by ground_next(), try_paths() and fastBackwardSearch() for this packing candidate.
     // Repeated signals can share a path. In that case a different choice
     // can help a later pin even if it did not conflict with this one.
     const bool distinct_signals = inputs.size() == signal_order.size();
@@ -6127,7 +6127,7 @@ static bool placementInputsCanGround(
                 return node.type == CB_NODE_DST ? SearchStep::stop : SearchStep::expand;
             };
             // Offer Landing only at an incoming DST, a driver output or a local constant.
-            // Called by searchLocalPaths() for each predecessor of this candidate input.
+            // Called by fastBackwardSearch() for each predecessor of this candidate input.
             const auto available_predecessor = [&](const LocalNodePath &, const LocalSearchNode &node)
             {
                 if (node.tile == tile)
@@ -6154,11 +6154,8 @@ static bool placementInputsCanGround(
                 return shared;
             };
             // Check dedicated links and remember the off-Tile nodes that blocked this assignment.
-            // Called by searchLocalPaths() before visiting a predecessor inside or outside the candidate Crossbar.
+            // Called by fastBackwardSearch() before visiting a predecessor inside or outside the candidate Crossbar.
             const LocalPathSearch search{
-                .target = tile->coord,
-                .radius = index.radius,
-                .incoming = &index,
                 .enter = enter,
                 .available = available_predecessor,
                 .exhausted = +[](const LocalNodePath &) {},
@@ -6171,7 +6168,7 @@ static bool placementInputsCanGround(
                 .interrupted = selected_nodes ? &interrupted : &independent_check_interrupted,
                 .assign_sibling_inputs = next + 1 < end,
             };
-            searchLocalPaths(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
+            fastBackwardSearch(index, index.radius, search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
             return assigned;
         };
         // Try this input's free paths before paths that need a transit replacement.
@@ -12820,11 +12817,11 @@ static bool visitTrunkLanding(
             // Leave busy transit nodes visible for preemption while respecting packing reservations.
             // Called by searchLocalPaths() before entering each predecessor.
             const LocalPathSearch search{
-                .target = target.coord, .radius = 0, .incoming = nullptr, .enter = enter,
+                .enter = enter,
                 .available = available, .exhausted = [](const LocalNodePath &) {},
-                .count_root = false, .stopped = stopped, .root_reserved_joints = &reserved,
+                .count_root = false, .stopped = stopped,
                 .check_joint_deadends = false,
-                .dst_callback_runs_nested_search = true, .depth = &depth};
+                .dst_callback_runs_nested_search = true, .depth = {depth.limit, &depth.cutoff}};
             return searchLocalPaths(search, {{&target, CB_NODE_LOCAL, pin}, nullptr});
         });
         if (finished || stopped())

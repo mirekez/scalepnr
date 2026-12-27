@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "TraceRouteForward.h"
 #include "on_return.h"
 #include "RouteTaskObserver.h"
 
@@ -6,6 +7,70 @@
 
 namespace routing_engines
 {
+static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile &sink)
+{
+    using namespace fpga;
+    using namespace pnr;
+    const LocalNodePath source{{&relay, CB_NODE_LOCAL, 74}, nullptr};
+    const LocalNodePath input{{&sink, CB_NODE_LOCAL, secondary_local}, nullptr};
+    const auto available = [](const LocalNodePath &, const LocalSearchNode &) { return true; };
+    const auto exhausted = [](const LocalNodePath &) {};
+    const auto remote = [&](const LocalNodePath &path)
+    {
+        return path.node.tile == &sink && path.node.node == secondary_local
+            ? SearchStep::done : SearchStep::expand;
+    };
+    // Accept the input only after crossing the dedicated link.
+    // Called by both the isolated and linked forward searches.
+    const LocalPathSearch output{remote, available, exhausted, true, LocalSearchDirection::output};
+    require(!searchLocalPaths(output, source), "local output search left the source Crossbar");
+    RouteSearchBudget short_budget{"limited dedicated link", 2};
+    require(!fastForwardSearch(mesh.device, 1, output, source, short_budget) && !short_budget.states_left,
+            "entering the second Crossbar refilled the forward state allowance");
+    RouteSearchBudget full_budget{"dedicated link", 4};
+    require(fastForwardSearch(mesh.device, 1, output, source, full_budget) && !full_budget.states_left,
+            "forward search missed the four-node dedicated path");
+
+    RouteSearchBudget from_dst{"dedicated link via a relay", 5};
+    const LocalNodePath arrival{{&relay, CB_NODE_DST, 66}, nullptr};
+    require(fastForwardSearch(mesh.device, 1, output, arrival, from_dst) && !from_dst.states_left,
+            "forward search lost the relay between the incoming DST and dedicated link");
+
+    const auto ingress = [&](const LocalNodePath &path)
+    {
+        return path.node.tile == &relay && path.node.type == CB_NODE_DST && path.node.node == 66
+            ? SearchStep::done : SearchStep::expand;
+    };
+    // Require the exact incoming DST on the remote Tile.
+    // Called by both the isolated and linked backward searches.
+    const LocalPathSearch backward{ingress, available, exhausted};
+    auto index = buildBackwardResolveIndex(mesh.device, sink.coord, 1);
+    require(!searchLocalPaths(backward, input), "local input search left the sink Crossbar");
+    require(!fastBackwardSearch(index, 0, backward, input), "reverse search ignored its radius");
+    require(fastBackwardSearch(index, 1, backward, input), "reverse search missed the remote DST");
+
+    RouteEndpoints endpoints;
+    std::array<Tile *, 1> targets{&sink};
+    endpoints.terminal_tiles = targets;
+    endpoints.local_terminal = [&](Tile &tile, int local, Route &)
+    {
+        return &tile == &sink && local == secondary_local;
+    };
+    // Finish only at the input pin beyond the second Crossbar's LOCAL chain.
+    // Called by TraceRouteForward through RouteEndpoints::appendTerminal().
+    TraceRouteForward trace;
+    trace.docking = &endpoints;
+    require(trace.run(&relay, CB_NODE_LOCAL, 74, sink.coord, 0) && trace.fragments.size() == 3 &&
+            trace.fragments.front().from == relay.coord && trace.fragments.front().to == sink.coord &&
+            trace.fragments.back().to_node == secondary_local,
+            "forward trace failed to retain the dedicated edge and both local edges");
+    require(!relay.cb.route_visits && !sink.cb.route_visits &&
+            !relay.cb.local_busy.nodes.testBit(74) && !sink.cb.local_busy.nodes.testBit(78),
+            "the dedicated trace leaked a Tile visit or intermediate LOCAL");
+}
+// Distinguish isolated Crossbar traversal from a linked forward or backward search.
+// Called by checkDedicatedInput() with the incoming DST connected.
+
 static void checkDedicatedInput(bool driven)
 {
     using namespace fpga;
@@ -42,6 +107,8 @@ static void checkDedicatedInput(bool driven)
         mesh.arc(relay, CB_NODE_DST, 66, CB_NODE_LOCAL, 74);
     }
     mesh.finalize();
+    if (driven)
+        checkDedicatedLinkBoundary(mesh, mesh.tile(relay), mesh.tile(first));
     auto &router = mesh.router;
     router.moving_stage = true;
     bool attempted_first = false;
