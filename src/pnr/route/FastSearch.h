@@ -44,18 +44,18 @@ struct BackwardRouteDepth
 
 // Trace dedicated LOCAL links in reverse, resuming local search inside each reached Crossbar.
 // Called by visitTypedLandingEntries(), TerminalSearch::run(), placementInputsCanGround() and regression 8.118.
-bool fastBackwardSearch(const BackwardResolveIndex &index, int radius,
+bool followDedicatedInputs(const BackwardResolveIndex &index, int radius,
                         const LocalPathSearch &search, const LocalNodePath &root,
                         const NodeMask *reserved_joints = nullptr, uint8_t unleased_visits = 0);
 
 // Trace dedicated LOCAL links forward with the same path callbacks and budget across Tiles.
-// Called by TraceRouteForward::traceForwardPath() and the dedicated link regression.
-bool fastForwardSearch(const fpga::Device &device, int radius,
+// Called by TraceRouteForward::fastForwardSearch() and the dedicated link regression.
+bool followDedicatedOutputs(const fpga::Device &device, int radius,
                        const LocalPathSearch &search, const LocalNodePath &root,
                        RouteSearchBudget &budget);
 
 // Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
-// Called by fastBackwardSearch(), searchBackwardCrossbar() and TraceRouteBackward::traceBackwardPath().
+// Called by followDedicatedInputs(), TraceRouteBackward::fastBackwardSearch().
 void markJointDstDeadend(fpga::Tile &tile, int joint,
                         const BackwardResolveIndex *index, RouteSearchBudget *budget,
                         const NodeMask *reserved_joints = nullptr,
@@ -109,7 +109,7 @@ bool visitDestinationsByAngle(const fpga::CBType &type, const DirectionMasks *di
                               absl::FunctionRef<bool()> stopped);
 
 // Offer direct departures in angle order and recheck the live mask after each refusal.
-// Called by forward trace, Takeoff, visitBridgedSources(), Moving and the forward search regressions.
+// Called by forward trace, Takeoff, localForwardSearch(), Moving and the forward search regressions.
 bool visitSourcesByAngle(const fpga::CBType &type, fpga::Coord angle, const NodeMask &allowed,
                          absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped);
 
@@ -128,17 +128,6 @@ bool visitForwardJumpTargets(const fpga::Device &device, const fpga::Tile &tile,
 // The continuation may request a different local path if its Landing used this Crossbar.
 enum class DepartureResult { rejected, accepted, change_path };
 
-// Search one forward Crossbar including exact joins, direct SRCs, local terminals and bridges.
-// Called by TraceRouteForward::traceForwardPath().
-bool searchForwardCrossbar(const LocalSearchNode &from, fpga::Coord angle,
-                           const NodeMask &busy, const NodeMask &excluded,
-                           bool exact_first, bool direct_only, LocalSearchDepth depth,
-                           absl::FunctionRef<DepartureResult(int, const CrossbarPath *, bool, bool)> depart,
-                           std::optional<absl::FunctionRef<bool(int)>> terminal,
-                           absl::FunctionRef<bool()> stopped,
-                           const fpga::CBState *view,
-                           std::optional<absl::FunctionRef<bool(int)>> allow_bridge);
-
 // Visit SRCs by angle, optionally filtering indirect exits before building their paths.
 // Called by searchForwardCrossbar() and the forward transit regressions.
 bool visitForwardTransit(const fpga::CBType &type, fpga::Coord angle,
@@ -152,7 +141,7 @@ bool visitForwardTransit(const fpga::CBType &type, fpga::Coord angle,
                          LocalSearchDepth depth = {});
 
 // Rank reverse predecessors by angle and offer each eligible DST once.
-// Called by searchBackwardCrossbar(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
+// Called by fastBackwardSearch(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
 bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, fpga::Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
@@ -160,15 +149,6 @@ bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks 
                           absl::FunctionRef<bool()> stopped,
                           CrossbarTransit transit = CrossbarTransit::all,
                           LocalSearchDepth depth = {});
-
-// Pass through a predecessor Crossbar and learn exhausted JOINTs after the last refusal.
-// Called by TraceRouteBackward::traceBackwardPath().
-bool searchBackwardCrossbar(const LocalSearchNode &from, const BackwardCrossbarMasks &masks,
-                            const DirectionMasks *directions, fpga::Coord angle, int preferred,
-                            const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                            absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                            absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                            LocalSearchDepth depth, const BackwardResolveIndex &index, RouteSearchBudget *budget);
 
 // Compute the hop increment at the current Tile.
 // Called by both traces and iterativeFastSearch().
@@ -179,14 +159,6 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 inline constexpr int default_route_overshoot_tiles = 22;
 inline thread_local int route_overshoot_tiles = default_route_overshoot_tiles;
 inline thread_local int held_route_overshoot_tiles = default_route_overshoot_tiles;
-
-// Select compact Takeoffs by angle or by an exact required SRC.
-// Called by routeOutTry() and visitTakeoffJumps().
-bool visitTakeoffSources(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, fpga::Coord angle,
-                         const NodeMask &excluded_srcs, int required_src,
-                         absl::FunctionRef<bool()> stopped,
-                         absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
-                         const NodeMask &reserved_joints = {});
 
 // Follow compact Takeoffs to their resolved JUMP targets for a replacement proof.
 // Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and fastSearchToTakeoffAnchor(), with calls in case42().

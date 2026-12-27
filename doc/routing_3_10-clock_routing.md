@@ -10,12 +10,15 @@
 ### Tree traversal
 
 Both a single sink and a batch of sinks use `searchClockTree()` in
-`FastSearchDevice.cpp`. The clock tree supplies its
+`FastSearchDevice.cpp` to enter `fastForwardSearch()`. The clock tree supplies its
 starting nodes and two callbacks. The first callback recognizes a reached
 sink. The second checks each proposed edge for occupancy and Tile visits
 and records the first parent of an admitted node.
 
-The engine visits nodes in increasing edge count from the current tree.
+Each recursive call handles all clock nodes at one distance from the current
+tree before passing the next distance layer to `fastForwardSearch()`.
+`localForwardSearch()` supplies one Crossbar edge at a time so a multi-edge
+path within one Tile has the same cost as elsewhere in the tree.
 `visitClockTreeEdges()` calls `visitAdjacentLocalNodes()` for local arcs first.
 A dedicated LOCAL link or a physical JUMP can then enter a different
 Tile. The search checks each edge as it finds it. The distance layers

@@ -39,7 +39,7 @@ void case59()
         return false;
     };
     // Check resolved physical arrivals while the selector still holds only an SRC number.
-    // Called by visitBridgedSources() for the bridged exits in this fixture.
+    // Called by localForwardSearch() for the bridged exits in this fixture.
     // Each resolved destination has a distinct DST lease.
     const auto trace = [&](int src, const pnr::CrossbarPath *path)
     {

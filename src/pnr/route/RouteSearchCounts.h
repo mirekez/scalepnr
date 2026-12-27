@@ -42,9 +42,9 @@ inline void countRouteSearchExpansion(RouteSearchEngine engine)
         1, std::memory_order_relaxed);
 }
 // Count one expansion in the routing engine that performed it.
-// Called by traceBackwardPath(), traceForwardPath(), fastSearchToTakeoffAnchor(), fastSearchCanReachStart(),
+// Called by fastBackwardSearch(), fastForwardSearch(), fastSearchToTakeoffAnchor(), fastSearchCanReachStart(),
 // traceMovingConnectionImpl(), visitTypedLandingEntries(), searchReplacementPath(), searchLocalEndpoint(),
-// visitTakeoffPathsViaLocal(), TerminalSearch::buildDepthBounds(), TerminalSearch::enter(),
+// localBackwardSearch(), TerminalSearch::buildDepthBounds(), TerminalSearch::enter(),
 // retainBlockedPhysicalIngress() and localIngressMayReachJump().
 
 inline RouteSearchCounts routeSearchCounts()

@@ -27,7 +27,7 @@ public:
             large = std::make_unique<std::array<NodeMask1024, 2>>();
     }
     // Allocate the wide banks only for a large Crossbar.
-    // Called by searchLocalPaths() and the fast search when it first enters a Tile.
+    // Called by localBackwardSearch() and localForwardSearch() and the fast search when it first enters a Tile.
 
     template<typename Visit>
     bool visit(const LocalSearchNode &node, Visit &&then, const bool *keep = nullptr)
@@ -56,14 +56,19 @@ public:
         return found;
     }
     // Keep a node marked during descent and, for a completed scan, across sibling paths.
-    // Called by searchLocalPaths(), visitLocalPath(), searchLinkedCrossbars() and markJointDstDeadend().
+    // Called by localBackwardSearch() and localForwardSearch(), visitLocalPath(), searchLinkedCrossbars() and markJointDstDeadend().
 };
 
 // Fast search may extend a path after local arcs fail. It owns the next
 // Crossbar's visits and passes the same budget to the next local call.
 using ContinuePath = absl::FunctionRef<bool(const LocalNodePath &, bool &)>;
-bool visitLocalPath(const LocalPathSearch &search, const LocalNodePath &path,
-                    RouteSearchBudget &budget, RouteSearchBudget::ProbeTimer &timer,
-                    bool &reached_dst, CrossbarVisits &active, ContinuePath extend);
+struct ActiveLocalPath
+{
+    RouteSearchBudget &budget;
+    RouteSearchBudget::ProbeTimer &timer;
+    bool &reached_dst;
+    CrossbarVisits &nodes;
+    ContinuePath extend;
+};
 
 } // namespace pnr::route_detail

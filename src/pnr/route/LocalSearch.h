@@ -7,6 +7,7 @@
 #include <optional>
 #include <tuple>
 #include <vector>
+#include <variant>
 
 namespace fpga
 {
@@ -21,7 +22,7 @@ namespace pnr
 // Each visitor result determines whether the remaining numeric interval must be searched.
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit);
 // Enumerate a typed numeric candidate set in the Crossbar's selected mask width.
-// Called by visitBridgedSources(), RouteEndpoints and the trace searches.
+// Called by localForwardSearch(), RouteEndpoints and the trace searches.
 bool visitSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
                 const NodeMask &mask, absl::FunctionRef<bool(int)> visit);
 
@@ -88,7 +89,7 @@ struct LocalSearchDepth
     bool *cutoff = nullptr;
 
     // Propagate a depth rejection to the recursive pass that can retry it.
-    // Called by searchLocalPaths() and the forward and backward endpoint checks.
+    // Called by localBackwardSearch() and localForwardSearch() and the forward and backward endpoint checks.
     bool allows(size_t intermediates) const
     {
         if (intermediates <= remaining)
@@ -116,14 +117,6 @@ struct LocalNodePath
 
 struct CrossbarPath;
 
-// Walk reverse SRC paths that require at least one LOCAL, using the caller's live masks.
-// Called by TraceRouteBackward::traceBackwardPath() after compact predecessors fail.
-bool visitTakeoffPathsViaLocal(fpga::Tile &tile, int src, fpga::CBState &live,
-                               const BackwardCrossbarMasks &inputs, const NodeMask &blocked_locals,
-                               const NodeMask &reserved, RouteSearchBudget &budget,
-                               absl::FunctionRef<bool()> stopped, absl::FunctionRef<void(int)> exhausted_joint,
-                               absl::FunctionRef<bool(int, const CrossbarPath *)> visit, LocalSearchDepth depth);
-
 // The caller decides whether a path is available and whether to try the next alternative.
 struct LocalPathSearch
 {
@@ -131,7 +124,6 @@ struct LocalPathSearch
     absl::FunctionRef<bool(const LocalNodePath &, const LocalSearchNode &)> available;
     absl::FunctionRef<void(const LocalNodePath &)> exhausted;
     bool count_root = true;
-    LocalSearchDirection direction = LocalSearchDirection::input;
     absl::FunctionRef<bool()> stopped = +[] { return false; };
     bool check_joint_deadends = true;
     bool dst_callback_runs_nested_search = false;
@@ -148,12 +140,12 @@ struct LocalPathSearch
 struct CrossbarTraversal
 {
     // Visit direct successor arcs in numeric order.
-    // Called by searchLocalPaths(), visitLocalPath() and route validation tests.
+    // Called by localBackwardSearch() and localForwardSearch(), visitLocalPath() and route validation tests.
     static bool visitSuccessors(
         const fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
         absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit);
     // Visit typed predecessors inside one CB, stopping on the first acceptance.
-    // Called by searchLocalPaths(), visitLocalPath() and markJointDstDeadend().
+    // Called by localBackwardSearch() and localForwardSearch(), visitLocalPath() and markJointDstDeadend().
     // Each sparse row owns a distinct predecessor number to emit.
     static bool predecessors(
         const fpga::CBType &type, fpga::CBNodeNameType to_type, int to_node,
@@ -180,9 +172,6 @@ struct CrossbarTraversal
     static BackwardCrossbarMasks backwardMasks(const fpga::CBType &type);
 };
 
-// Visit typed paths in one Crossbar. Sibling inputs may require distinct lease combinations.
-// Called by retainBlockedPhysicalIngress(), visitTypedLandingEntries(), visitTrunkLanding() and tests 2.2, 3.2 and 8.118.
-bool searchLocalPaths(const LocalPathSearch &search, const LocalNodePath &path);
 struct ForwardSearchMasks
 {
     const NodeMask &sources, &locals, &joints;
@@ -197,7 +186,7 @@ struct CrossbarPath
 };
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Called by TraceRouteForward::traceForwardPath(), with calls in angle_priority.cpp.
+// Called by TraceRouteForward::fastForwardSearch(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node);
 // Select the compact JOINT chain to an exact SRC.
@@ -239,7 +228,7 @@ NodeMask freeTransitSources(const fpga::CBType &type, int dst,
                             const NodeMask &blocked_locals, const NodeMask &blocked_joints);
 
 // Keep all intermediate leases active through a physical hop.
-// Called by TraceRouteForward::traceForwardPath() and TraceRouteBackward::traceBackwardPath().
+// Called by TraceRouteForward::fastForwardSearch() and TraceRouteBackward::fastBackwardSearch().
 bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit);
 
@@ -292,23 +281,6 @@ bool traverseLocalNodes(const fpga::CBType &type, LocalSearchDirection direction
                         absl::FunctionRef<SearchStep(fpga::CBNodeNameType, int)> enter,
                         absl::FunctionRef<bool(fpga::CBNodeNameType, int)> exhausted =
                         +[](fpga::CBNodeNameType, int) { return false; });
-
-// Try one angle-selected DST on the live reverse rows and retain the path during its continuation.
-// Called by visitBackwardTransit().
-bool visitBridgedDestination(const fpga::CBType &type, const BackwardCrossbarMasks &reverse, int src, int dst,
-                             const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                             absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                             absl::FunctionRef<bool()> stopped, LocalSearchDepth depth);
-
-// Follow internal paths to indirect SRCs, optionally restricted to one exit.
-// Called by visitForwardTransit() and searchForwardCrossbar().
-bool visitBridgedSources(const fpga::CBType &type, fpga::CBNodeNameType arrival_type, int arrival,
-                         const NodeMask &blocked_locals, const NodeMask &blocked_joints,
-                         fpga::Coord angle, const NodeMask &blocked_sources,
-                         absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                         absl::FunctionRef<bool()> stopped,
-                         std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit,
-                         LocalSearchDepth depth, int required_src = -1);
 
 enum class LocalPathOrder
 {
@@ -420,5 +392,110 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
 // Test whether an intermediate LOCAL has a directed arc to the input.
 // Called by targetPinsMayHaveUnreservedEntry() and reverseFastSearchToAnchor().
 bool hasLocalLandingPredecessor(const fpga::CBType &type, int pin);
+
+// Each request borrows masks and callbacks for the duration of one blocking call.
+// The JUMP engine supplies exit order. Local traversal never chooses a heading.
+namespace route_detail { struct ActiveLocalPath; }
+struct LocalPinWalk
+{
+    const LocalPathSearch &search;
+    const LocalNodePath &root;
+    route_detail::ActiveLocalPath *active = nullptr;
+};
+
+struct LocalReachability
+{
+    const fpga::CBType &type;
+    const LocalArcPath &root;
+    absl::FunctionRef<SearchStep(const LocalArcPath &)> enter;
+    absl::FunctionRef<bool(const LocalArcPath &)> exhausted;
+    bool locals_first = false;
+};
+
+struct MappedPinSearch
+{
+    fpga::Tile &tile;
+    int local;
+    LocalEndpointNode endpoint;
+    absl::FunctionRef<bool(const LocalSearchNode &)> available;
+    absl::FunctionRef<SearchStep(const LocalNodePath &)> visit;
+    LocalSearchDepth depth;
+    const NodeMask &deadends;
+};
+
+struct CompactPinSearch
+{
+    fpga::CBType &type;
+    int local, jump;
+    const NodeMask &blocked_joints;
+    absl::FunctionRef<bool(LocalPath)> visit;
+    LocalPathOrder order;
+    bool enumerate_all;
+    fpga::CBNodeNameType root_type = fpga::CB_NODE_LOCAL;
+};
+
+using ContinueTransit = absl::FunctionRef<bool(int, const CrossbarPath *)>;
+using VisitReachableSources = absl::FunctionRef<bool(const NodeMask &, absl::FunctionRef<bool(int)>)>;
+struct ForwardRelays
+{
+    const fpga::CBType &type;
+    fpga::CBNodeNameType arrival_type;
+    int arrival;
+    const NodeMask &blocked_locals, &blocked_joints;
+    VisitReachableSources select;
+    ContinueTransit visit;
+    absl::FunctionRef<bool()> stopped;
+    LocalSearchDepth depth;
+};
+
+struct BackwardRelays
+{
+    const fpga::CBType &type;
+    const BackwardCrossbarMasks &reverse;
+    int src, dst;
+    const NodeMask &blocked_locals, &blocked_joints;
+    ContinueTransit visit;
+    absl::FunctionRef<bool()> stopped;
+    LocalSearchDepth depth;
+};
+
+struct TakeoffViaLocal
+{
+    fpga::Tile &tile;
+    int src;
+    fpga::CBState &live;
+    const BackwardCrossbarMasks &inputs;
+    const NodeMask &blocked_locals, &reserved;
+    RouteSearchBudget &budget;
+    absl::FunctionRef<bool()> stopped;
+    absl::FunctionRef<void(int)> exhausted_joint;
+    ContinueTransit visit;
+    LocalSearchDepth depth;
+};
+
+struct InputExtension
+{
+    const fpga::CBType &type;
+    fpga::CBNodeNameType root_type;
+    const NodeMask &roots, &pins;
+    absl::FunctionRef<bool(const LocalEndpointNode &)> available;
+    std::vector<LocalEndpointNode> &path;
+    size_t *root_count, *visited_count;
+};
+
+struct ReachableSources
+{
+    const fpga::CBType &type;
+    int dst;
+    const NodeMask &blocked_locals, &blocked_joints;
+    NodeMask &sources;
+};
+
+using ForwardLocalRequest = std::variant<ForwardRelays, LocalPinWalk, MappedPinSearch,
+                                         CompactPinSearch, LocalReachability, InputExtension, ReachableSources>;
+using BackwardLocalRequest = std::variant<BackwardRelays, LocalPinWalk, MappedPinSearch,
+                                          CompactPinSearch, LocalReachability, TakeoffViaLocal>;
+bool localForwardSearch(const ForwardLocalRequest &request);
+bool localBackwardSearch(const BackwardLocalRequest &request);
 
 } // namespace pnr

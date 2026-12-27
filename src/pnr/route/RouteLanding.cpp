@@ -29,7 +29,7 @@ bool withEndpointPathLeases(const LocalNodePath &path,
     return path.parent ? withEndpointPathLeases(*path.parent, visit) : visit();
 }
 // Hold the typed path while the endpoint callback runs.
-// Called by visitTypedLandingEntries(), TraceRouteForward::traceForwardPath() and recursively for each preceding node.
+// Called by visitTypedLandingEntries(), TraceRouteForward::fastForwardSearch() and recursively for each preceding node.
 
 
 using route_detail::ROUTE_POS_TRANSIT;
@@ -401,7 +401,7 @@ bool RouteEndpoints::TerminalSearch::run(
         return true;
     };
     // Follow free predecessors and rule out disconnected external LOCAL chains.
-    // Called by visitLocalPath() during fastBackwardSearch() for each typed Landing edge.
+    // Called by visitLocalPath() during followDedicatedInputs() for each typed Landing edge.
     const auto exhausted = [&](const LocalNodePath &path)
     {
         retainTypedDiagnostic(path, nullptr, target, pin, result);
@@ -436,7 +436,7 @@ bool RouteEndpoints::TerminalSearch::run(
         if (!depth->minimum_depth.empty())
             search.minimum_remaining.emplace(minimum_remaining);
     }
-    const bool joined = fastBackwardSearch(index, index.radius, search,
+    const bool joined = followDedicatedInputs(index, index.radius, search,
         {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr}, &reserved_terminal_joints);
     if (!joined && result.success)
     {
@@ -733,7 +733,7 @@ static void retainBlockedPhysicalIngress(
             return SearchStep::expand;
         };
         // Report reachable blockers without tracing any physical predecessor.
-        // Called by searchLocalPaths() for each distinct node in the sink Crossbar.
+        // Called by localBackwardSearch() and localForwardSearch() for each distinct node in the sink Crossbar.
 
         const auto available = [&](const LocalNodePath &, const LocalSearchNode &node)
         {
@@ -742,7 +742,7 @@ static void retainBlockedPhysicalIngress(
                  search.available(node, target, pin));
         };
         // Follow free predecessors up to the physical ingress blockers.
-        // Called by searchLocalPaths() while reconstructing the diagnostic suffix.
+        // Called by localBackwardSearch() and localForwardSearch() while reconstructing the diagnostic suffix.
 
         const LocalPathSearch diagnostic{
             .enter = enter,
@@ -751,7 +751,7 @@ static void retainBlockedPhysicalIngress(
             .stopped = stopped,
             .check_joint_deadends = false,
         };
-        searchLocalPaths(diagnostic, {{&target, CB_NODE_LOCAL, pin}, nullptr});
+        localBackwardSearch(LocalPinWalk{diagnostic, {{&target, CB_NODE_LOCAL, pin}, nullptr}});
         return !result.diagnostic_fragments.empty();
     });
 }

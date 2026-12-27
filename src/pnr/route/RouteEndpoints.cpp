@@ -13,7 +13,7 @@
 namespace pnr
 {
 // A reverse anchor can host the driver if any linked Tile admits placement.
-// Called by TraceRouteBackward::traceBackwardPath().
+// Called by TraceRouteBackward::fastBackwardSearch().
 bool RouteEndpoints::canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
                                        const BackwardResolveIndex &index) const
 {
@@ -25,7 +25,7 @@ bool RouteEndpoints::canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
 }
 
 // Record an occupied source only after Moving admitted its placement Tile.
-// Called by TraceRouteBackward::traceBackwardPath().
+// Called by TraceRouteBackward::fastBackwardSearch().
 void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
                                         fpga::Tile &tile, int src) const
 {
@@ -33,7 +33,7 @@ void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
 }
 
 // Report the first blocked reverse DST with an upstream Tile that can host the driver.
-// Called by TraceRouteBackward::traceBackwardPath().
+// Called by TraceRouteBackward::fastBackwardSearch().
 // Each incoming SRC can lead to a distinct candidate placement Tile.
 void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
                                      fpga::Tile &tile, int dst,
@@ -100,10 +100,10 @@ bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_bu
         canPlaceIn(tile, sink_probe_mode == SinkProbeMode::simple ? nullptr : parent_budget));
 }
 // Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
-// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::traceForwardPath().
+// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::fastForwardSearch().
 
 // Check whether the forward trace has a mapped terminal or a physical exit.
-// Called by TraceRouteForward::traceForwardPath().
+// Called by TraceRouteForward::fastForwardSearch().
 bool RouteEndpoints::canContinueIn(const fpga::Tile &tile) const
 {
     return terminal_tiles.empty() || !tile.cb_type ||
@@ -114,21 +114,21 @@ bool RouteEndpoints::canContinueIn(const fpga::Tile &tile) const
 }
 
 // A reserved input LOCAL may be visited only when this docking attempt can accept it as its own terminal.
-// Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
 bool RouteEndpoints::hasLocalTerminal() const
 {
     return static_cast<bool>(local_terminal);
 }
 
 // Protect an input LOCAL from use as an intermediate transit node.
-// Called by TraceRouteForward::traceForwardPath().
+// Called by TraceRouteForward::fastForwardSearch().
 bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root) const
 {
     return !root && inputLocalReserved(tile, node);
 }
 
 // Keep terminal enumeration and its result buffer inside RouteEndpoints.
-// Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
 //
 // A marked arrival may finish here but cannot leave this routing CB again.
@@ -199,11 +199,11 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     return true;
 }
 // Append a proved terminal after checking eligibility and assign ownership of its arrival.
-// Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
 // The terminal-only check needs each fragment's coordinates and resource type.
 
 // Preserve a blocked anchor for the caller's later targeted cut attempt.
-// Called by TraceRouteForward::traceForwardPath().
+// Called by TraceRouteForward::fastForwardSearch().
 void RouteEndpoints::recordBlockedArrival(fpga::Tile &tile, int dst) const
 {
     if (blocked_arrival)
@@ -218,7 +218,7 @@ bool RouteEndpoints::hasDriver() const
 }
 
 // Invoke the driver placement callback after the caller checks Tile eligibility.
-// Called by TraceRouteBackward::traceBackwardPath().
+// Called by TraceRouteBackward::fastBackwardSearch().
 bool RouteEndpoints::tryDriver(fpga::Tile &tile, int src,
                         BackwardTakeoffChoice &choice) const
 {
@@ -226,7 +226,7 @@ bool RouteEndpoints::tryDriver(fpga::Tile &tile, int src,
 }
 
 // Check the attempt time limit and caller cancellation during forward or backward routing.
-// Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::traceBackwardPath(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::traceForwardPath().
+// Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::fastBackwardSearch(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::fastForwardSearch().
 bool RouteEndpoints::searchStopped() const
 {
     return search_cancel && *search_cancel && (*search_cancel)();

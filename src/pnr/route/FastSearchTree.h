@@ -12,6 +12,16 @@ struct TreeSearchNode
     int value = -1;
 };
 
+// One clock distance layer. Several sinks can be reached from different
+// roots at this depth, so expansion must finish before the next layer.
+struct ClockLayer
+{
+    const fpga::Device &device;
+    std::span<const TreeSearchNode> nodes;
+    absl::FunctionRef<SearchStep(const TreeSearchNode &)> reached;
+    absl::FunctionRef<bool(const TreeSearchNode &, const TreeSearchNode &)> admit;
+};
+
 // Visit local arcs and physical links from one clock tree node.
 // Called by searchClockTree() and clock tree diagnostics.
 bool visitClockTreeEdges(const fpga::Device &device, const TreeSearchNode &node,
@@ -35,6 +45,17 @@ enum class LandingLinks { jumps, dedicated_local, remote_local };
 using VisitComponentNode = absl::FunctionRef<SearchStep(fpga::Tile &, fpga::CBNodeNameType, int, LandingLinks, size_t)>;
 using CheckComponentLink = absl::FunctionRef<SearchStep(const LocalSearchNode &, fpga::Coord,
                                                         fpga::CBNodeNameType, LandingLinks &)>;
+
+// The caller owns the visited masks, stopping rule and work allowance.
+struct BackwardComponent
+{
+    BackwardResolveIndex &index;
+    LocalSearchNode from;
+    LandingLinks links;
+    VisitComponentNode enter;
+    CheckComponentLink follow;
+    size_t jumps, max_jumps;
+};
 
 // Traverse a reverse component with a path-local dedicated-link status.
 // Called by the placed Landing, free-start and occupied Takeoff checks.

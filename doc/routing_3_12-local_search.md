@@ -17,15 +17,24 @@ Compact Landing uses the same convention. For each selected DST,
 to the pin. The caller checks each path against current leases. Acceptance
 ends both searches and cancellation prevents further callbacks.
 
+The request specifies which choices the caller needs. `LocalPinWalk`
+offers each path to a callback and can backtrack over sibling input
+assignments. `MappedPinSearch` visits endpoints in increasing depth.
+`ForwardRelays` and `BackwardRelays` use the Crossbar masks for transit.
+The forward engine supplies a selector for reachable SRCs. The backward
+engine supplies a selected DST. Both retain the path during the callback.
+`CompactPinSearch` checks a direct or short pin connection.
+`LocalReachability` visits a component using the caller's termination rule.
+
 ### Dedicated LOCAL links
 
-`searchLocalPaths()` stays in one Crossbar. It accepts no search radius or
+Each local engine stays in one Crossbar. It accepts no search radius or
 device connectivity index. Its two node masks distinguish LOCAL and JOINT
 numbers from SRC and DST numbers. Each bank has 256 or 1024 bits as
 selected by the CBType.
 
-`fastForwardSearch()` and `fastBackwardSearch()` call the same recursive
-`visitLocalPath()` implementation. After the local arcs fail, the callback
+`followDedicatedOutputs()` and `followDedicatedInputs()` call the corresponding
+local engine once per Crossbar. After the local arcs fail, the callback
 in `FastSearchDevice.cpp` checks dedicated links. Forward search looks up
 the target of the current LOCAL. Backward search finds the source LOCALs
 of links ending at the current node. Each link keeps the parent path,
@@ -51,13 +60,13 @@ Use a finder when the first eligible path is enough.
 | Walk a component with the full parent path available | `traverseLocalArcs()` |
 | Walk a component with just the current node type and ID | `traverseLocalNodes()` |
 | Try JOINT and LOCAL successors after direct SRCs fail | `visitForwardRelays()` |
-| Visit indirect SRCs from a forward arrival | `visitBridgedSources()` |
-| Try the path from an SRC back to one angle-selected DST | `visitBridgedDestination()` |
-| Look backward from an SRC through at least one LOCAL | `visitTakeoffPathsViaLocal()` |
+| Visit indirect SRCs from a forward arrival | `localForwardSearch()` |
+| Try the path from an SRC back to one angle-selected DST | `localBackwardSearch()` |
+| Look backward from an SRC through at least one LOCAL | `localBackwardSearch()` |
 | Try paths from a mapped pin to any SRC or DST | `searchMappedPin()` |
 | Search for a specified endpoint using the supplied occupancy checks | `searchLocalEndpoint()` |
-| Follow typed paths with live callbacks and sibling input assignments | `searchLocalPaths()` |
-| Follow dedicated links between Crossbars | `fastForwardSearch()` and `fastBackwardSearch()` |
+| Follow typed paths with live callbacks and sibling input assignments | `localForwardSearch()` and `localBackwardSearch()` |
+| Follow dedicated links between Crossbars | `followDedicatedOutputs()` and `followDedicatedInputs()` |
 | Find a local extension from a retained branch to an input | `findLocalInputPath()` |
 | Find a constant input path without JUMPs | `findConstantInputPath()` |
 | Check whether a LOCAL has a free resolved Takeoff | `hasFreeTakeoff()` |

@@ -13,6 +13,23 @@ When routing at the current placement fails, Basic can invoke Moving Trunks,
 and Fanouts can invoke Moving Destinations.
 Movement may require recursive routing of affected inputs and displaced outputs.
 
+Use four blocking search functions for signal routing.
+
+| Function | Responsibility |
+|---|---|
+| `fastForwardSearch()` | Choose outgoing JUMPs by angle toward the sink and recurse at each reached DST. |
+| `fastBackwardSearch()` | Choose incoming JUMPs by angle toward the driver and recurse through their SRCs. |
+| `localForwardSearch()` | Follow successor arcs through LOCALs and JOINTs in one Crossbar. |
+| `localBackwardSearch()` | Follow predecessor arcs through LOCALs and JOINTs in one Crossbar. |
+
+Only the fast engines choose JUMP order. They try direct exits first.
+A path through one JOINT consumes one additional depth level. The local
+engines explore longer chains within the same STEP and call the waiting
+continuation while the path is live. Takeoff, Landing, Moving and
+preemption use these same functions. Keep the root budget and timer
+through each recursive descent. Return to the next choice on rejection.
+Never enqueue a continuation.
+
 ## 1.1. Routing execution order
 
 1. **Clock** routes clock sinks through dedicated clock resources.
@@ -417,7 +434,7 @@ skipping the direct DSTs. Crossbar population includes paths through
 arbitrary LOCAL and JOINT chains in this table. The table describes
 connectivity without considering leases.
 
-For one selected DST, `visitBridgedDestination()` checks the live LOCAL and
+For one selected DST, `localBackwardSearch()` checks the live LOCAL and
 JOINT rows against the blocked nodes and remaining STEP depth. It calls
 the next JUMP while the current path is still on the stack. Acceptance
 ends the search. Refusal advances to the next DST. If STEP stopped a
@@ -940,7 +957,7 @@ selected trunk takes ownership.
 # 4. Remote Fanouts with fixed endpoints
 
 Start the forward trace at the mapped output LOCALs.
-Use `visitBridgedSources()` for indirect SRCs inside each Crossbar. The trace
+Use `localForwardSearch()` for indirect SRCs inside each Crossbar. The trace
 keeps both placements and all completed sibling leases in place.
 A blocked JUMP stays occupied. The forward trace records the SRC and DST
 together. If the trace switches direction first, the backward Landing check
@@ -1419,7 +1436,7 @@ for future searches.
         A cycle by itself cannot supply the input.
 
         A dedicated LOCAL link can lead to a disconnected chain.
-        `fastBackwardSearch()` follows the link to its source Tile and
+        `followDedicatedInputs()` follows the link to its source Tile and
         resumes local search there. The placement check needs to reach
         the driving output or a DST with an incoming JUMP.
 
@@ -1513,7 +1530,8 @@ for future searches.
 
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
-        For compact Takeoffs, `visitTakeoffSources()` tries a required SRC or
+        Moving submits each output to `fastForwardSearch()` as a compact Takeoff.
+        Its private helper `visitTakeoffSources()` tries a required SRC or
         visits eligible SRCs in angle order. `selectTakeoffPath()` chooses
         the Crossbar path to each SRC, preferring free JOINTs and excluding
         reserved JOINTs. `visitTakeoffJumps()` resolves the JUMP targets of

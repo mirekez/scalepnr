@@ -7,6 +7,8 @@
 #include <absl/container/flat_hash_map.h>
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <variant>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -16,6 +18,7 @@
 namespace pnr
 {
 
+struct ClockLayer;
 struct RouteSearchBudget;
 struct ForwardRouteProjection;
 
@@ -49,7 +52,7 @@ struct TraceRouteForward
         bool diagnostic_added = false;
 
         // Save the diagnostic Tile snapshot for this forward hop.
-        // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+        // Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
         LeaseScope(fpga::Tile &tile, RouteDiagnostic *diagnostic,
                    TraceRouteForward &trace)
             : tile(tile), diagnostic(diagnostic)
@@ -59,7 +62,7 @@ struct TraceRouteForward
         }
 
         // Reserve a node and remember whether its lease was already present.
-        // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+        // Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
         void lease(NodeMask &mask, int node)
         {
             if (node < 0)
@@ -98,7 +101,7 @@ struct TraceRouteForward
         }
 
         // Release temporary hop leases and remove this hop's diagnostic snapshot.
-        // Called on scope exit in TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+        // Called on scope exit in TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
         ~LeaseScope()
         {
             release();
@@ -128,7 +131,7 @@ struct TraceRouteForward
     const TakeoffPathAccept *accept_join = nullptr;
     // Optional check after the first JUMP of a suffix from an occupied Takeoff.
     const TakeoffPathAccept *accept_first_jump = nullptr;
-    // Report paired leases to the caller without changing occupancy during traceForwardPath.
+    // Report paired leases to the caller without changing occupancy during fastForwardSearch.
     using BlockedJump = absl::FunctionRef<void(fpga::Tile &, int, fpga::Tile &, int)>;
     const BlockedJump *blocked_jump = nullptr;
     bool allow_interior_return = false;
@@ -172,7 +175,7 @@ struct TraceRouteForward
              bool *hop_cutoff = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     void rememberExhaustion(fpga::Coord coord, fpga::CBNodeNameType type,
                             int node, size_t depth);
 
@@ -186,14 +189,8 @@ struct TraceRouteForward
         return octants[y + 1][x + 1];
     }
 
-    // Check a learned dead end while allowing a jump that reaches the destination Tile.
-    // Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeOutTry(),
-    // RouteRepair::RepairSuccessorSearch::sourceAvailable(),
-    // RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(),
-    // RouteRepair::repairFromSource() and extendTree(), with calls in fanout_gap_replay.cpp.
-    // Each physical anchor can have a different Tile and dead-end state.
-    //
-    // Filter SRC choices; a jump directly into the destination may terminate.
+    // Exclude a marked SRC unless it can reach the destination directly.
+    // Called by Moving output checks, clock routing and fanout_gap_replay.cpp.
     static bool isDeadend(fpga::Tile &tile, int src, fpga::Coord destination);
 
     // Mark the SRC as a dead end after exhausting the eligible continuations at every anchor.
@@ -205,32 +202,32 @@ struct TraceRouteForward
     static bool markDeadend(fpga::Tile &tile, int src);
 
     // A marked exit remains a candidate only for an eligible next-hop endpoint.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     // A jump may reach different Tiles and only one may admit the requested terminal.
     bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim,
                        RouteSearchBudget *placement_budget) const;
 
     // Failure replay can read the marks that were visible to the original walk.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     bool markedForTransit(fpga::Tile &tile, int src) const;
     // Report a newly learned mark without deriving it from failed placement probes.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     void recordDeadend(fpga::Tile &tile, int src, size_t depth, size_t cursor);
 
     // Report an occupied node without changing deadend proof.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     void
     blocked(fpga::Tile &tile, const char *reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes);
 
     // Check one selected LOCAL terminal without a same-Tile recursive call.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
                           int arrival, int local, bool terminal_only,
                           size_t cursor, RouteSearchBudget *budget, LocalSearchDepth depth);
 
     // Ask the caller for bounded Landing from a reached endpoint-window candidate.
-    // Called by TraceRouteForward::traceForwardPath().
+    // Called by TraceRouteForward::fastForwardSearch().
     RouteEndpoints::ApproachResult finishApproach(
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
@@ -239,20 +236,70 @@ struct TraceRouteForward
     using ArrivalFilter = absl::FunctionRef<SearchStep(fpga::Tile &, int, size_t)>;
     struct ForwardPruning;
     struct FirstJumpWork;
-    // Trace one physical hop through an available LOCAL or JOINT chain.
-    // Called by run(), fastSearchToTakeoffAnchor(), reverseFastSearchToAnchor() and recursively by traceForwardPath().
-    bool traceForwardPath(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
-                          size_t &queued, ReentryCounts &reentries,
-                          fpga::Tile &tile, int node, fpga::CBNodeNameType type,
-                          long long parent, size_t depth, size_t same_tile_depth,
-                          RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
-                          bool &cutoff, bool terminal_only = false, FirstJumpWork *first_jump_work = nullptr,
-                          const RoutePlacementBounds *placement_bounds = nullptr,
-                          ForwardPruning *pruning = nullptr,
-                          bool share_direct_work = false,
-                          const TracePathLeases *trace_leases = nullptr,
-                          bool *landing_depends_on_departure = nullptr,
-                          const ArrivalFilter *accept_transit = nullptr);
+    // All recursive calls in a STEP pass use the same target, state budget and history.
+    struct ForwardPass
+    {
+        fpga::Coord start, aim, destination;
+        RouteSearchBudget &budget;
+        size_t depth_limit;
+        size_t &states_entered;
+        ReentryCounts &reentries;
+        ForwardPruning *pruning = nullptr;
+        const ArrivalFilter *accept_transit = nullptr;
+    };
+
+    // Only the continuation to the next DST inherits these path-specific limits and leases.
+    struct ForwardStep
+    {
+        size_t expansion_end;
+        bool &cutoff;
+        long long parent = -1;
+        size_t depth = 1;
+        size_t same_tile_depth = 1;
+        bool terminal_only = false;
+        FirstJumpWork *first_jump_work = nullptr;
+        const RoutePlacementBounds *placement_bounds = nullptr;
+        bool share_direct_work = false;
+        const TracePathLeases *leases = nullptr;
+        bool *landing_depends_on_departure = nullptr;
+    };
+
+    struct ForwardRoute
+    {
+        const ForwardPass &pass;
+        LocalSearchNode from;
+        const ForwardStep &step;
+    };
+    struct DirectJumps
+    {
+        const fpga::Tile &tile;
+        fpga::Coord angle;
+        const NodeMask &sources;
+        absl::FunctionRef<bool(int, const fpga::TileJumpTarget &)> visit;
+        absl::FunctionRef<bool()> stopped = +[] { return false; };
+    };
+    struct Takeoff
+    {
+        LocalSearchNode from;
+        fpga::Coord aim;
+        absl::FunctionRef<bool()> stopped;
+        absl::FunctionRef<TakeoffDecision(const fpga::Wire &, fpga::Tile &)> visit;
+        const NodeMask &reserved_joints;
+        int overshoot_tiles;
+    };
+    struct TakeoffSources
+    {
+        LocalSearchNode from;
+        fpga::Coord angle;
+        const NodeMask &excluded;
+        int required_src;
+        absl::FunctionRef<bool()> stopped;
+        absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit;
+        const NodeMask *reserved_joints = nullptr;
+    };
+    using ForwardRequest = std::variant<ForwardRoute, DirectJumps, Takeoff, TakeoffSources,
+        std::reference_wrapper<const ClockLayer>>;
+    bool fastForwardSearch(const ForwardRequest &request);
 };
 
 bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,

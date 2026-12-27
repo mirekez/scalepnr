@@ -102,7 +102,7 @@
 #### 3.4.6.1. Prove a replacement for occupied Landing
 
             Moving Trunks checks the compact Landing entries first. When those
-            fail, searchLocalPaths() walks backward from each mapped input through
+            fail, localBackwardSearch() walks backward from each mapped input through
             JOINTs and intermediate LOCALs in increasing depth order. Each
             intermediate node consumes one level of the enclosing trace's
             current depth. The trace can try longer Landings when STEP grows.
@@ -605,7 +605,7 @@
 
 #### 3.4.35.2. Preserve traversal order and clear active paths
 
-            `searchLocalPaths()` walks the Crossbar in either direction. It considers
+            `localForwardSearch()` and `localBackwardSearch()` walk one Crossbar. They consider
             LOCAL and JOINT paths in every direction, including alternative paths
             after a visitor rejects an exit. For a trace between Tiles, the router
             ranks the eligible JUMPs by angle. The reverse endpoint search holds

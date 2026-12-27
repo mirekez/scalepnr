@@ -20,7 +20,7 @@
             and projected leases to TraceRouteForward::run(). All reverse
             checks, recursive calls and STEP passes use that same budget.
 
-            TraceRouteForward::traceForwardPath() calls searchForwardCrossbar()
+            TraceRouteForward::fastForwardSearch() calls searchForwardCrossbar()
             at each arrival. Direct SRCs precede paths through LOCALs and
             JOINTs. Each JUMP continues the same trace while the current
             Crossbar path stays leased. An exact retained DST finishes the

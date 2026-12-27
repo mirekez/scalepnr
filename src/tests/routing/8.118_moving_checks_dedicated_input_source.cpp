@@ -1,5 +1,6 @@
 #include "Mesh.h"
 #include "TraceRouteForward.h"
+#include "TraceRouteBackward.h"
 #include "on_return.h"
 #include "RouteTaskObserver.h"
 
@@ -22,18 +23,18 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     };
     // Accept the input only after crossing the dedicated link.
     // Called by both the isolated and linked forward searches.
-    const LocalPathSearch output{remote, available, exhausted, true, LocalSearchDirection::output};
-    require(!searchLocalPaths(output, source), "local output search left the source Crossbar");
+    const LocalPathSearch output{remote, available, exhausted, true};
+    require(!localForwardSearch(LocalPinWalk{output, source}), "local output search left the source Crossbar");
     RouteSearchBudget short_budget{"limited dedicated link", 2};
-    require(!fastForwardSearch(mesh.device, 1, output, source, short_budget) && !short_budget.states_left,
+    require(!followDedicatedOutputs(mesh.device, 1, output, source, short_budget) && !short_budget.states_left,
             "entering the second Crossbar refilled the forward state allowance");
     RouteSearchBudget full_budget{"dedicated link", 4};
-    require(fastForwardSearch(mesh.device, 1, output, source, full_budget) && !full_budget.states_left,
+    require(followDedicatedOutputs(mesh.device, 1, output, source, full_budget) && !full_budget.states_left,
             "forward search missed the four-node dedicated path");
 
     RouteSearchBudget from_dst{"dedicated link via a relay", 5};
     const LocalNodePath arrival{{&relay, CB_NODE_DST, 66}, nullptr};
-    require(fastForwardSearch(mesh.device, 1, output, arrival, from_dst) && !from_dst.states_left,
+    require(followDedicatedOutputs(mesh.device, 1, output, arrival, from_dst) && !from_dst.states_left,
             "forward search lost the relay between the incoming DST and dedicated link");
 
     const auto ingress = [&](const LocalNodePath &path)
@@ -45,9 +46,32 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     // Called by both the isolated and linked backward searches.
     const LocalPathSearch backward{ingress, available, exhausted};
     auto index = buildBackwardResolveIndex(mesh.device, sink.coord, 1);
-    require(!searchLocalPaths(backward, input), "local input search left the sink Crossbar");
-    require(!fastBackwardSearch(index, 0, backward, input), "reverse search ignored its radius");
-    require(fastBackwardSearch(index, 1, backward, input), "reverse search missed the remote DST");
+    require(!localBackwardSearch(LocalPinWalk{backward, input}), "local input search left the sink Crossbar");
+    require(!followDedicatedInputs(index, 0, backward, input), "reverse search ignored its radius");
+    require(followDedicatedInputs(index, 1, backward, input), "reverse search missed the remote DST");
+
+    auto &driver = mesh.tile({5, 7});
+    // The dedicated link is one Tile long. The driver is three Tiles from the input.
+    auto jumps = buildBackwardResolveIndex(mesh.device, sink.coord, 3);
+    const auto &outputs = driver.cb_type->local_src.get(output_local).nodes;
+    const auto check_reverse = [&](int src, const TileJumpTarget &target)
+    {
+        if (target.tile != &relay || target.dst_node != 66)
+            return false;
+        const auto match = [&](const BackwardResolveSource &from, CrossbarTransit)
+        {
+            return from.tile == &driver && from.src == src;
+        };
+        // Require the reverse traversal to identify the exact live departure.
+        // Called by fastBackwardSearch() from the forward JUMP callback.
+        return TraceRouteBackward{}.fastBackwardSearch(TraceRouteBackward::IncomingJumps{
+            jumps, relay, 66, driver.coord - relay.coord, match, [] { return false; }});
+    };
+    // Prove the incoming JUMP separately from the following dedicated LOCAL link.
+    // Called by fastForwardSearch() for each reachable target of the driver output.
+    require(TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
+                driver, relay.coord - driver.coord, outputs, check_reverse}),
+            "the two JUMP directions disagree about the driver of the dedicated link");
 
     RouteEndpoints endpoints;
     std::array<Tile *, 1> targets{&sink};

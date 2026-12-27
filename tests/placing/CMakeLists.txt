@@ -15,6 +15,8 @@ target_sources(placing_synth_test PRIVATE
     "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/LocalSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearchDevice.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastForwardSearch.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastBackwardSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteDump.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteFanouts.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteHelpers.cpp"

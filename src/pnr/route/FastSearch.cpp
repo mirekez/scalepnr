@@ -64,54 +64,8 @@ bool visitSourcesByAngle(const CBType &type, Coord angle, const NodeMask &allowe
     return false;
 }
 // Run each live SRC continuation in angle order, checking changes after each refusal.
-// Called by searchForwardCrossbar(), visitTakeoffSources(), visitForwardTransit(), visitBridgedSources(), endpoint joins, Moving and SRC order tests.
+// Called by searchForwardCrossbar(), visitTakeoffSources(), visitForwardTransit(), localForwardSearch(), endpoint joins, Moving and SRC order tests.
 // Each departure can change live leases, cancel the search or finish a route.
-
-bool visitTakeoffSources(Tile &tile, CBNodeNameType kind, int node, Coord angle,
-                         const NodeMask &excluded_srcs, int required_src,
-                         absl::FunctionRef<bool()> stopped,
-                         absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit,
-                         const NodeMask &reserved_joints)
-{
-    if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES || stopped())
-        return false;
-    tile.cb_type->ensureDerivedMasks();
-    const auto *connected = CrossbarTraversal::srcNodes(*tile.cb_type, kind, node);
-    if (!connected)
-        return false;
-    NodeMask rejected = reserved_joints;
-    const auto try_src = [&](int src)
-    {
-        const auto path = selectTakeoffPath(tile, kind, node, src, rejected, true);
-        if (!path)
-            return false;
-        const auto &busy = tile.cb.joint_busy.nodes;
-        const bool occupied = path->joint >= 0 && busy.testBit(path->joint);
-        const bool occupied2 = path->joint2 >= 0 && busy.testBit(path->joint2);
-        const auto decision = visit(src, *path);
-        if (decision == TakeoffDecision::reject)
-        {
-            if (occupied)
-                rejected.setBit(path->joint);
-            if (occupied2)
-                rejected.setBit(path->joint2);
-        }
-        return decision == TakeoffDecision::accept;
-    };
-    // Exclude occupied JOINTs only after a rejected replacement proof.
-    // Called for the requested SRC or by the angle-ordered loop below.
-    if (required_src >= 0)
-        return !excluded_srcs.testBit(required_src) && std::ranges::find(*connected, required_src) != connected->end()
-            && try_src(required_src);
-    NodeMask sources;
-    for (int src : *connected)
-        if (!excluded_srcs.testBit(src))
-            sources.setBit(src);
-    return visitSourcesByAngle(*tile.cb_type, angle, sources, try_src, stopped);
-}
-// Try a fixed Takeoff or follow each angle-ordered SRC through its exact local path.
-// Called by routeOutTry() and visitTakeoffJumps().
-// The compact connectivity list contains individual SRC IDs at unrelated mask positions.
 
 bool visitForwardJoinNodes(const LocalSearchNode &from, Coord angle,
                            absl::FunctionRef<bool(CBNodeNameType, int)> follow,
@@ -121,27 +75,17 @@ bool visitForwardJoinNodes(const LocalSearchNode &from, Coord angle,
     const auto links = forwardSearchMasks(*tile.cb_type, from.type, from.node);
     if (stopped())
         return false;
-    if (links.sources.firstSetBit() >= 0)
-    {
-        for (const int offset : CBType::orderedJumpIds(angle).src_offsets)
+    if (visitSourcesByAngle(*tile.cb_type, angle, links.sources, [&](int src)
         {
-            for (auto lanes = sourceLanes(links.sources, offset); lanes; lanes &= lanes - 1)
-            {
-                const int src = offset * 16 + std::countr_zero(lanes);
-                if (tile.cb.src_busy.nodes.testBit(src))
-                    continue;
-                if (follow(CB_NODE_SRC, src))
-                    return true;
-                if (stopped())
-                    return false;
-            }
-        }
-    }
+            return !tile.cb.src_busy.nodes.testBit(src) && follow(CB_NODE_SRC, src);
+        }, stopped))
+        return true;
+    if (stopped())
+        return false;
     return visitForwardRelays(from, links, follow, stopped);
 }
 // Follow direct SRCs first, then try intermediate JOINTs and LOCALs.
 // Called by the angle priority and source order tests.
-// Each SRC runs a separate recursive continuation that can accept, reject or cancel.
 
 static bool visitRankedDstRow(const DirectionMasks *directions, Coord angle, const NodeMask &row,
                               const NodeMask *direct,
@@ -299,8 +243,17 @@ bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival
         return true;
     if (transit == CrossbarTransit::direct || stopped())
         return false;
-    return visitBridgedSources(type, arrival_type, arrival, blocked_locals, blocked_joints, angle,
-                               blocked_sources, visit, stopped, allow_bridged_exit, depth);
+    const auto select = [&](const NodeMask &exits, absl::FunctionRef<bool(int)> follow)
+    {
+        return visitSourcesByAngle(type, angle, exits, [&](int src)
+        {
+            return !blocked_sources.testBit(src) && (!allow_bridged_exit || (*allow_bridged_exit)(src)) && follow(src);
+        }, stopped);
+    };
+    // Rank only the SRCs reachable through this Crossbar, with the current heading.
+    // Called by localForwardSearch() while each SRC's relay chain is live.
+    return localForwardSearch(ForwardRelays{type, arrival_type, arrival, blocked_locals,
+                                           blocked_joints, select, visit, stopped, depth});
 }
 // Offer each eligible forward SRC directly from the arrival row or through a relay.
 // Called by searchForwardCrossbar() and the forward transit regressions.
@@ -327,7 +280,8 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
         return false;
     const auto try_dst = [&](int dst)
     {
-        return visitBridgedDestination(type, masks, src, dst, blocked_locals, blocked_joints, visit, stopped, depth);
+        return localBackwardSearch(BackwardRelays{type, masks, src, dst, blocked_locals, blocked_joints,
+                                                  visit, stopped, depth});
     };
     // Search only the selected arrival, retaining each recursive relay through its callback.
     // Called by visitRankedDstRow() for indirect transit.
@@ -335,7 +289,7 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
     return visitRankedDstRow(directions, angle, arrivals, &direct, try_dst, stopped);
 }
 // Select the DST by angle before entering the reverse Crossbar path.
-// Called by searchBackwardCrossbar(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
+// Called by fastBackwardSearch(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.
 
 // Estimate the hop increment from the current Tile to the target.
 // Called by both trace roots and iterativeFastSearch().
@@ -363,7 +317,7 @@ bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destinat
 }
 
 // Keep resolved JUMPs within the root and hop bounds, plus the held endpoints when joining.
-// Called by TraceRouteForward::traceForwardPath(), TraceRouteBackward::traceBackwardPath() and mayFeedTakeoffAnchor().
+// Called by TraceRouteForward::fastForwardSearch(), TraceRouteBackward::fastBackwardSearch() and mayFeedTakeoffAnchor().
 bool RouteOvershoot::rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to,
                              fpga::Coord target) const
 {

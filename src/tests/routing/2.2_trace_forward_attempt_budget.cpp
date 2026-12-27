@@ -52,7 +52,7 @@ void case22AttemptBudget()
         return true;
     };
     // Simulate a child that completes under the enclosing connection deadline.
-    // Called by TraceRouteForward::traceForwardPath() after releasing its temporary leases.
+    // Called by TraceRouteForward::fastForwardSearch() after releasing its temporary leases.
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(source), NodeMask{0, 1} << output_local,
         mesh.tile(relay), anchor_node, prefix, takeoff_work, nullptr,
         [&](const Wire &jump, bool) { return jump.jump == expected[1].jump; },
@@ -219,14 +219,14 @@ void case22AttemptBudget()
         [](const pnr::LocalNodePath &, const pnr::LocalSearchNode &) { return true; },
         [](const pnr::LocalNodePath &) {}, false};
     const pnr::LocalNodePath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
-    require(expect_timeout([&] { pnr::searchLocalPaths(endpoint, root); }),
+    require(expect_timeout([&] { pnr::localBackwardSearch(pnr::LocalPinWalk{endpoint, root}); }),
             "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;
-    require(pnr::searchLocalPaths(endpoint, root), "a new typed endpoint search inherited the previous timeout");
+    require(pnr::localBackwardSearch(pnr::LocalPinWalk{endpoint, root}), "a new typed endpoint search inherited the previous timeout");
     auto nested_endpoint = endpoint;
     nested_endpoint.dst_callback_runs_nested_search = true;
     delay_typed = true;
-    require(pnr::searchLocalPaths(nested_endpoint, root),
+    require(pnr::localBackwardSearch(pnr::LocalPinWalk{nested_endpoint, root}),
             "the typed ingress timer counted a separate backward trace");
 
     mesh.audit();

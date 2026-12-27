@@ -3,10 +3,17 @@
 Forward tracing starts at a source or retained branch and searches toward
 a fixed destination or a proposed sink placement.
 
+`TraceRouteForward::run()` in `TraceRouteForward.cpp` binds the origin,
+heading target, overshoot target, state budget and STEP depth in a
+`ForwardPass`. The recursive calls in `FastForwardSearch.cpp` share that
+pass. Each child gets a `ForwardStep` for its path, including its depth,
+cutoff flag and temporary leases. The parent state ID is for diagnostics.
+The monotonically increasing state count does not represent queued work.
+
 ### 3.2.1. Exit order and sink validation
 
-`TraceRouteForward::traceForwardPath()` calls `searchForwardCrossbar()` once per
-Crossbar. The engine tests an exact root join when required, then calls
+`TraceRouteForward::fastForwardSearch()` defines the local callback
+`searchForwardCrossbar()` once per Crossbar. The engine tests an exact root join when required, then calls
 `visitSourcesByAngle()` for direct SRCs. A trace restricted to a mapped
 arrival ends after the direct phase. Otherwise the engine tries eligible
 LOCAL terminals and finally paths through intermediate LOCALs and JOINTs.
@@ -16,7 +23,7 @@ leases. Its optional filter skips an indirect SRC if none of its JUMP
 targets can continue the replacement. The trace emits typed edges for
 each accepted detour so the caller can verify the retained branches.
 
-`visitBridgedSources()` calls the departure callback while its path is live.
+`localForwardSearch()` calls the departure callback while its path is live.
 `visitForwardJumpTargets()` calls the trace for one resolved target at
 a time. Each target can enter another recursive search, try sink placement
 or reject the route. On refusal the parent

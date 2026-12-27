@@ -170,7 +170,7 @@ struct RouteSearchBudget
         return !budget->timed_out;
     }
     // Start each root immediately and check the timer every sixteen recursive expansions.
-    // Called by TraceRouteForward::traceForwardPath() and TraceRouteBackward::traceBackwardPath().
+    // Called by TraceRouteForward::fastForwardSearch() and TraceRouteBackward::fastBackwardSearch().
 
     static bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
     {
@@ -286,7 +286,7 @@ public:
     };
 
     // Report a timeout already observed by the search before route cleanup.
-    // Called by TraceRouteForward::traceForwardPath() after an interrupted search.
+    // Called by TraceRouteForward::fastForwardSearch() after an interrupted search.
     static bool timedOut(const RouteSearchBudget *budget)
     {
         return budget && budget->timed_out;

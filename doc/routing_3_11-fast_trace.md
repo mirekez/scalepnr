@@ -1,5 +1,13 @@
 ## 3.11. Angle-guided fast tracing
 
+`TraceRouteForward::run()` starts a STEP pass in `fastForwardSearch()`
+in `FastForwardSearch.cpp`. The backward ingress visitor starts the
+corresponding `fastBackwardSearch()` in `FastBackwardSearch.cpp`.
+Each pass owns its fixed settings, with references to the root budget
+and results. A step holds only the limits and leases of the active path.
+One-hop probes use the same directional entry points with a callback
+that decides the outcome at the first JUMP.
+
 The forward and backward engines own JUMP order. Each calls the [Crossbar searches](routing_3_12-local_search.md)
 to cross a Tile and receives reached nodes synchronously. The next Tile
 search runs inside the callback, while the previous heading, live path
@@ -12,7 +20,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
 ### 3.10.1. Target direction
 
         The trace tries the target direction first, then nearby angles. At the
-        same angle it prefers shorter JUMPs. `visitBridgedSources()` uses `tryJoint()`
+        same angle it prefers shorter JUMPs. `localForwardSearch()` uses `tryJoint()`
         to walk connected LOCALs and JOINTs. It excludes busy or reserved nodes
         and tracks the active chain with masks. If a child fails, the parent
         tries its next choice. Hops away from the destination remain eligible.
@@ -126,7 +134,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
 ### 3.10.6. Local and compact endpoint searches
 
         For each Crossbar transit pass, try direct exits first. For the remaining
-        exits, visitBridgedSources() visits each available LOCAL and JOINT at most once.
+        exits, localForwardSearch() visits each available LOCAL and JOINT at most once.
         It expands one layer per recursive call and records the first path to
         each exit. A layer with no new nodes ends the recursion. Cycles and
         converging chains cannot multiply the number of node visits.
@@ -139,7 +147,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         When a chain reaches a possible exit, check eligibility before signaling
         that the path to that exit would need another STEP.
 
-        `searchLocalPaths()` follows directed arcs inside a Crossbar without filtering
+        Each local engine follows directed arcs inside a Crossbar without filtering
         them by angle. Takeoff starts at the output LOCAL and follows successors
         to a SRC. Landing starts at the input LOCAL and follows predecessors to
         a DST. Both can cross any number of LOCALs and JOINTs within the search
@@ -153,14 +161,14 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         that an unmatched link consumes no search states. Regressions
         8.195 and 8.200 also guard against rescanning unrelated transit DSTs.
 
-        For a dedicated LOCAL link, fastForwardSearch() resolves the exact
-        target Tile and fastBackwardSearch() uses the incoming link index.
+        For a dedicated LOCAL link, followDedicatedOutputs() resolves the exact
+        target Tile and followDedicatedInputs() uses the incoming link index.
         Both resume local traversal in the reached Crossbar with the same
         STEP, time limit, state allowance and path callbacks.
 
         For transit, the fast search selects the reachable exits and
         orders the JUMPs by angle and distance. For each selected exit,
-        use `visitBridgedSources()` forward or `visitBridgedDestination()` backward.
+        use `localForwardSearch()` forward or `localBackwardSearch()` backward.
 
         A reachability check can visit each node once while occupancy stays fixed.
         When assigning several inputs together, the search marks nodes on the

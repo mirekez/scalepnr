@@ -21,7 +21,7 @@ struct EndpointNodeLease
     }
     // Reserve the node until this frame returns, preserving prior occupancy.
     // Called by fastSearchToTakeoffAnchor(), reverseFastSearchToAnchor(), routeBackwardToTakeoff(),
-    // withEndpointPathLeases(), withTransitLeases() and visitTakeoffPathsViaLocal().
+    // withEndpointPathLeases(), withTransitLeases() and localBackwardSearch().
 
     EndpointNodeLease(const EndpointNodeLease &) = delete;
     EndpointNodeLease &operator=(const EndpointNodeLease &) = delete;

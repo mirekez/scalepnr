@@ -1802,7 +1802,7 @@ foreach(target IN LISTS scalepnr_targets)
     endif()
     if("src/fpga/Wire.cpp" IN_LIST target_sources)
         # Only targets that route through a Device need the inter-Tile search callbacks.
-        foreach(route_source FastSearchDevice RouteEndpoints RouteLanding
+        foreach(route_source FastSearchDevice FastForwardSearch FastBackwardSearch RouteEndpoints RouteLanding
                 BackwardResolve RouteAnchorJoins FastSearchReplacement
                 RouteHelpers RoutePreemption TraceRouteForward
                 RouteDiagnostic RouteDump TraceRouteBackward)

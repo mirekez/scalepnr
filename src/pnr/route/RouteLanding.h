@@ -5,7 +5,7 @@
 namespace pnr
 {
 // Hold intermediate typed leases until the terminal continuation returns.
-// Called by visitTypedLandingEntries() and TraceRouteForward::traceForwardPath().
+// Called by visitTypedLandingEntries() and TraceRouteForward::fastForwardSearch().
 bool withEndpointPathLeases(const LocalNodePath &path, absl::FunctionRef<bool()> visit);
 bool visitLandingEntriesByAngle(fpga::Tile &tile, int pin, fpga::Coord aim, const DirectionMasks *directions,
                                        absl::FunctionRef<bool(int)> allow,

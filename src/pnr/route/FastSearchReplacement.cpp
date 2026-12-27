@@ -133,7 +133,7 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         return state;
     };
     // Keep recursive leases and retained entrances separate from the live route.
-    // Called by traceForwardPath(), finish_local() and accept_join() within this root.
+    // Called by fastForwardSearch(), finish_local() and accept_join() within this root.
 
     const auto node_occupied = [&](const Tile &tile, CBNodeNameType type, int node)
     {
@@ -229,13 +229,13 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         find_arrivals();
         visitDestinationsByAngle(*finish->cb_type, nullptr, first.tile - last.tile, final_arrivals, [&](int dst)
         {
-            return visitIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, *finish, dst),
+            return TraceRouteBackward{}.fastBackwardSearch(TraceRouteBackward::IncomingJumps{index, *finish, dst,
                 first.tile - last.tile, [&](const BackwardResolveSource &source, CrossbarTransit)
                 {
                     if (!node_occupied(*source.tile, CB_NODE_SRC, source.src))
                         final_departures.insert(source.tile);
                     return false;
-                }, stop_transit);
+                }, stop_transit});
         }, stop_transit);
     };
     // Collect the possible final SRC Tiles once under the proposed leases.
@@ -381,7 +381,7 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         return true;
     };
     // Apply the projected arrival leases and reverse distance bounds within the current STEP.
-    // Called by traceForwardPath() before entering a JUMP or building a bridge.
+    // Called by fastForwardSearch() before entering a JUMP or building a bridge.
 
     const auto finish_local = [&](const LocalSearchNode &at, LocalSearchDepth depth)
     {
@@ -414,7 +414,7 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
                                    {at.type, at.node}, available, landing, depth);
     };
     // Reach the exact input through the common backward LOCAL search under projected occupancy.
-    // Called by traceForwardPath() only on the destination Tile for a LOCAL target.
+    // Called by fastForwardSearch() only on the destination Tile for a LOCAL target.
 
     const TakeoffPathAccept accept_join = [&](std::span<const Wire> route)
     {
@@ -424,7 +424,7 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         return combinatorialRouteVisitsValid(forward.fragments);
     };
     // A retained DST joins the tail without adding a second entrance for the same Tile.
-    // Called by traceForwardPath() at the exact DST.
+    // Called by fastForwardSearch() at the exact DST.
 
     RouteEndpoints endpoint;
     Tile *targets[] = {finish};
