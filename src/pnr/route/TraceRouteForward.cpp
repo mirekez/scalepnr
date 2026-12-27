@@ -33,9 +33,9 @@ namespace pnr
 {
 namespace
 {
-constexpr int ROUTE_POS_SOURCE = 0;
-constexpr int ROUTE_POS_TRANSIT = 1;
-constexpr int ROUTE_POS_FORK = 2;
+using route_detail::ROUTE_POS_SOURCE;
+using route_detail::ROUTE_POS_TRANSIT;
+using route_detail::ROUTE_POS_FORK;
 
 bool canGroundMarkedAnchor(const RouteEndpoints &docking, fpga::Tile &tile,
                             fpga::Coord aim, RouteSearchBudget *placement_budget)
@@ -531,7 +531,7 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
     const bool root = depth == 1;
     const bool fork = root && type == fpga::CB_NODE_DST &&
                       state.dst_busy.nodes.testBit(arrival);
-    if (!root && !joins_suffix && node_mask(state, type).testBit(arrival))
+    if (!root && !joins_suffix && RouteEndpoints::terminalMask(state, type).testBit(arrival))
         return false;
     if (!tile.cb_type)
         return false;
@@ -591,7 +591,7 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
             RouteSearchBudget::expired(net_budget))
             return false;
 
-        const bool arrival_was_leased = node_mask(state, type).testBit(arrival);
+        const bool arrival_was_leased = RouteEndpoints::terminalMask(state, type).testBit(arrival);
         const auto finish_sink = [&]
         {
             const RouteSearchBudget::Pause pause{net_budget};
@@ -616,7 +616,7 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
             fragments.back().owns_anchor = owned_anchor;
         cancelled = docking->searchStopped();
         if (cancelled || !trace_leases->available ||
-            node_mask(state, type).testBit(arrival) != arrival_was_leased)
+            RouteEndpoints::terminalMask(state, type).testBit(arrival) != arrival_was_leased)
         {
             lost_arrival = true;
             return false;
@@ -892,7 +892,7 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
             LeaseScope leases{tile, diagnostic, *this};
             leases.lease(state.src_busy.nodes, src);
             if ((projection && type != fpga::CB_NODE_SRC) || !root || type == fpga::CB_NODE_DST)
-                leases.lease(node_mask(state, type), arrival);
+                leases.lease(RouteEndpoints::terminalMask(state, type), arrival);
             if (type == fpga::CB_NODE_SRC)
                 append_arc(fragments, tile.coord, type, arrival, target.tile->coord,
                            fpga::CB_NODE_DST, target.dst_node);
@@ -1007,7 +1007,7 @@ bool TraceRouteForward::traceForwardPath(fpga::Coord start, fpga::Coord aim, fpg
                     return false;
                 const auto type = bridge->bridge.type;
                 const int node = bridge->bridge.node;
-                auto &busy = node_mask(state, type);
+                auto &busy = RouteEndpoints::terminalMask(state, type);
                 if (busy.testBit(node) ||
                     (type == fpga::CB_NODE_JOINT && fpga::packedInputJointReservations(tile).testBit(node)) ||
                     (type == fpga::CB_NODE_LOCAL && blockedTransitLocals(tile).testBit(node)))
@@ -1172,7 +1172,7 @@ bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
     LeaseScope leases{tile, diagnostic, *this};
     const bool owns_arrival = cursor == 0 && arrival_type == fpga::CB_NODE_DST &&
                               !tile.cb.dst_busy.nodes.testBit(arrival);
-    leases.lease(node_mask(tile.cb, arrival_type), arrival);
+    leases.lease(RouteEndpoints::terminalMask(tile.cb, arrival_type), arrival);
     append_arc(fragments, tile.coord, arrival_type, arrival, tile.coord,
                fpga::CB_NODE_LOCAL, local);
     fragments.back().owns_from = owns_arrival;

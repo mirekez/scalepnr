@@ -163,7 +163,6 @@ add_executable(scalepnr
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -385,7 +384,6 @@ add_executable(landing_preemption
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -531,7 +529,6 @@ add_executable(moving_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -789,7 +786,6 @@ add_executable(subtype_test
     src/fpga/Crossbar.cpp
     src/fpga/Tile.cpp
     src/fpga/Wire.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -827,7 +823,6 @@ add_executable(endpoint_search
     src/fpga/Crossbar.cpp
     src/fpga/Tile.cpp
     src/fpga/Wire.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -867,7 +862,6 @@ add_executable(backwards_resolve_test
     src/fpga/Crossbar.cpp
     src/fpga/Tile.cpp
     src/fpga/Wire.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1009,7 +1003,6 @@ add_executable(arena_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1117,7 +1110,6 @@ add_executable(routing_puzzle_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1199,7 +1191,6 @@ set(PLACING_PUZZLE_SOURCES
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1286,7 +1277,6 @@ add_executable(repair_prefixes_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1345,7 +1335,6 @@ add_executable(place_timing_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1426,7 +1415,6 @@ add_executable(swapping_placing_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1485,7 +1473,6 @@ add_executable(sorting_placing_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1579,7 +1566,6 @@ add_executable(outline_design_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1643,7 +1629,6 @@ add_executable(outline_attractor_test
     src/pnr/place/PlaceTiming.cpp
     src/pnr/place/PlaceSorting.cpp
     src/pnr/place/PlaceSwapping.cpp
-    src/pnr/route/FastSearchEndpoints.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
     src/pnr/route/RouteDiagnostic.cpp
@@ -1817,7 +1802,8 @@ foreach(target IN LISTS scalepnr_targets)
     endif()
     if("src/fpga/Wire.cpp" IN_LIST target_sources)
         # Only targets that route through a Device need the inter-Tile search callbacks.
-        foreach(route_source FastSearchDevice LocalSearchDevice FastSearchEndpoints
+        foreach(route_source FastSearchDevice LocalSearchDevice RouteEndpoints RouteLanding
+                BackwardResolve RouteAnchorJoins FastSearchReplacement
                 RouteHelpers RoutePreemption TraceRouteForward
                 RouteDiagnostic RouteDump TraceRouteBackward)
             set(route_file "src/pnr/route/${route_source}.cpp")

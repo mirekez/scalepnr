@@ -64,8 +64,8 @@ an exact arrival.
 `TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:1386`,
 `searchPlacementByStep()` `TraceRouteBackward.cpp:1425` and
 `iterativeFastSearch()` `TraceRouteBackward.cpp:1453`. Definitions:
-`RouteEndpoints::visitLeasedIngress()` `FastSearchEndpoints.cpp:3426`;
-`RouteEndpoints::visitBackwardTerminals()` `FastSearchEndpoints.cpp:3734`;
+`RouteEndpoints::visitLeasedIngress()` `RouteLanding.cpp`;
+`RouteEndpoints::visitBackwardTerminals()` `RouteLanding.cpp`;
 `searchPlacementByStep()` `TraceRouteCommon.h:45–67`;
 `iterativeFastSearch()` `FastSearch.cpp:739`.
 `traceFixedConnection()` configures the initial search in
@@ -238,10 +238,10 @@ to the reversed Backward fragments and the Landing.
 `tryForwardJoin()` `TraceRouteBackward.cpp:524–631`, including
 `search_from_driver()` `TraceRouteBackward.cpp:524–578` and
 `finish_prefix()` `TraceRouteBackward.cpp:539–554`.
-`fastSearchToDirectTakeoffAnchor()` `FastSearchEndpoints.cpp:2010–2018`;
-`fastSearchToTakeoffAnchor()` `FastSearchEndpoints.cpp:2132`;
-`searchFreeTakeoffAnchor()` `FastSearchEndpoints.cpp:1955–2005` calls
-`TraceRouteForward::run()` `FastSearchEndpoints.cpp:1996`.
+`fastSearchToDirectTakeoffAnchor()` `RouteAnchorJoins.cpp`;
+`fastSearchToTakeoffAnchor()` `RouteAnchorJoins.cpp`;
+`searchFreeTakeoffAnchor()` `RouteAnchorJoins.cpp` calls
+`TraceRouteForward::run()` `RouteAnchorJoins.cpp`.
 
 #### 3.1.8.1. Short Takeoff paths
 
@@ -255,9 +255,9 @@ join conditions permit.
 **Locations.**
 `TraceRouteBackward::traceBackwardPath()` `TraceRouteBackward.cpp:857–874,1030`;
 `tryForwardJoin()` `TraceRouteBackward.cpp:561–566`;
-`searchFreeTakeoffAnchor()` `FastSearchEndpoints.cpp:1962–2004`;
-`fastSearchToDirectTakeoffAnchor()` `FastSearchEndpoints.cpp:2010–2018`;
-`fastSearchToTakeoffAnchor()` `FastSearchEndpoints.cpp:2132`.
+`searchFreeTakeoffAnchor()` `RouteAnchorJoins.cpp`;
+`fastSearchToDirectTakeoffAnchor()` `RouteAnchorJoins.cpp`;
+`fastSearchToTakeoffAnchor()` `RouteAnchorJoins.cpp`.
 `TraceRouteForward::run()` `TraceRouteForward.cpp:283–410` schedules short and
 deeper passes.
 
@@ -277,8 +277,8 @@ driver-to-anchor bounds.
 
 **Locations.** `tryForwardJoin()` `TraceRouteBackward.cpp:561–571` passes the
 depth limit and charges work.
-`fastSearchToTakeoffAnchor()` `FastSearchEndpoints.cpp:2132–2245`;
-`searchFreeTakeoffAnchor()` `FastSearchEndpoints.cpp:1974–1999`.
+`fastSearchToTakeoffAnchor()` `RouteAnchorJoins.cpp`;
+`searchFreeTakeoffAnchor()` `RouteAnchorJoins.cpp`.
 `TraceRouteForward::run()` `TraceRouteForward.cpp:283–410` applies depth limits,
 calls `fastSearchCanReachStart()` `TraceRouteForward.cpp:342` when eligible and
 schedules distance guidance and intermediate probes.
@@ -355,12 +355,12 @@ input. Reverse Landing and Takeoff use the same blocking JUMP
 and Crossbar searches. Their callbacks check different endpoints.
 The reachability check only tests connectivity and returns no path.
 
-**Locations.** `reverseFastSearchToAnchor()` `FastSearchEndpoints.cpp:417`;
-`fastSearchCanReachStart()` `FastSearchEndpoints.cpp:2056`;
-`routeBackwardToInput()` `FastSearchEndpoints.cpp:2263`;
-`routeBackwardToTakeoff()` `FastSearchEndpoints.cpp:2279`;
-`routeBackwardToAnchor()` `FastSearchEndpoints.cpp:2908`;
-`routeBackwardToAnchors()` `FastSearchEndpoints.cpp:2925`.
+**Locations.** `reverseFastSearchToAnchor()` `RouteAnchorJoins.cpp`;
+`fastSearchCanReachStart()` `FastSearchDevice.cpp`;
+`routeBackwardToInput()` `RouteAnchorJoins.cpp`;
+`routeBackwardToTakeoff()` `RouteAnchorJoins.cpp`;
+`routeBackwardToAnchor()` `RouteAnchorJoins.cpp`;
+`routeBackwardToAnchors()` `RouteAnchorJoins.cpp`.
 
 #### 3.1.10.1. Backward routing to an input or anchor
 
@@ -372,13 +372,13 @@ The reachability check only tests connectivity and returns no path.
 depth limits. `routeBackwardToInput()` calls the same Takeoff search for an
 input.
 
-**Locations.** `routeBackwardToInput()` `FastSearchEndpoints.cpp:2263` calls
-`routeBackwardToTakeoff()` `FastSearchEndpoints.cpp:2270`, defined at
-`FastSearchEndpoints.cpp:2279–2907`.
-`routeBackwardToAnchor()` `FastSearchEndpoints.cpp:2908` calls
-`routeBackwardToAnchors()` `FastSearchEndpoints.cpp:2917`, defined at
-`FastSearchEndpoints.cpp:2925`. The latter calls
-`routeBackwardToTakeoff()` `FastSearchEndpoints.cpp:2931`.
+**Locations.** `routeBackwardToInput()` `RouteAnchorJoins.cpp` calls
+`routeBackwardToTakeoff()` `RouteAnchorJoins.cpp`, defined at
+`RouteAnchorJoins.cpp`.
+`routeBackwardToAnchor()` `RouteAnchorJoins.cpp` calls
+`routeBackwardToAnchors()` `RouteAnchorJoins.cpp`, defined at
+`RouteAnchorJoins.cpp`. The latter calls
+`routeBackwardToTakeoff()` `RouteAnchorJoins.cpp`.
 `traceMovingConnectionImpl()` `RouteMoving.cpp:3880` calls
 `routeBackwardToAnchors()` `RouteMoving.cpp:3880`;
 `RouteDesign::tryCompleteMovingSourcePrefix()` `RouteMoving.cpp:11323` calls
@@ -392,10 +392,10 @@ input.
 checking resource availability and Landing limits. Return the suffix in signal
 order from the anchor to the input.
 
-**Locations.** `fastSearchToLandingAnchor()` `FastSearchEndpoints.cpp:1928`
+**Locations.** `fastSearchToLandingAnchor()` `RouteAnchorJoins.cpp`
 prepares the reverse index and calls
-`reverseFastSearchToAnchor()` `FastSearchEndpoints.cpp:1935`, defined at
-`FastSearchEndpoints.cpp:417`. `traceFixedConnection()` `RouteDesign.cpp:2527`
+`reverseFastSearchToAnchor()` `RouteAnchorJoins.cpp`, defined at
+`RouteAnchorJoins.cpp`. `traceFixedConnection()` `RouteDesign.cpp:2527`
 calls `fastSearchToLandingAnchor()` `RouteDesign.cpp:2527`;
 `traceMovingConnectionImpl()` `RouteMoving.cpp:2434` calls
 `fastSearchToLandingAnchor()` `RouteMoving.cpp:2434`.
@@ -414,8 +414,8 @@ false result to rule out unreachable targets. A true result does not
 supply a route.
 
 **Locations.** `searchBackwardComponent()` in
-`FastSearchEndpoints.cpp`.
-`fastSearchCanReachStart()` `FastSearchEndpoints.cpp:2056–2126`. Callers:
+`FastSearchDevice.cpp`.
+`fastSearchCanReachStart()` `FastSearchDevice.cpp`. Callers:
 `TraceRouteForward::run()` `TraceRouteForward.cpp:342`;
 `RouteDesign::routeFanoutConnection()` `RouteFanouts.cpp:1670`;
 `MovedSourceTrunks::planReconnections()` `RoutePreemption.cpp:6719,6773`.

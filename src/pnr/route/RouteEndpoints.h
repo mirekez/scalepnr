@@ -655,11 +655,8 @@ struct RouteEndpoints
     // Called by TraceRouteForward::traceForwardPath().
     bool canContinueIn(const fpga::Tile &tile) const;
     // A reserved input LOCAL may be visited only when this docking attempt can accept it as its own terminal.
-    // Called by RouteEndpoints::canEnterReservedLocal(), TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
+    // Called by TraceRouteForward::traceForwardPath() and TraceRouteForward::tryLocalTerminal().
     bool hasLocalTerminal() const;
-    // Allow a reserved input LOCAL only when RouteEndpoints has a local terminal to test.
-    // No in-tree callers.
-    bool canEnterReservedLocal(fpga::Tile &tile, int node) const;
     // Protect an input LOCAL from use as an intermediate transit node.
     // Called by TraceRouteForward::traceForwardPath().
     bool blocksReservedTransit(fpga::Tile &tile, int node, bool root) const;

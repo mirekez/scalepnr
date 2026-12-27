@@ -1,9 +1,18 @@
+#include "RouteDiagnostic.h"
+#include "RouteEndpoints.h"
+#include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
+#include "RouteTaskTiming.h"
+#include "InputRepairBudget.h"
+#include "RouteHelpers.h"
 #include "FastSearch.h"
 #include "JumpEncoding.h"
 #include "Tile.h"
 #include "TraceRouteCommon.h"
 #include "FastSearchTree.h"
 #include <deque>
+
+#include <absl/container/flat_hash_set.h>
 
 namespace pnr
 {
@@ -269,5 +278,121 @@ bool searchBackwardCrossbar(const LocalSearchNode &from, const BackwardCrossbarM
 }
 // Run each reverse continuation inside the active SRC scan, including the retained preference.
 // Called by TraceRouteBackward::traceBackwardPath() for direct and bridged transit.
+
+} // namespace pnr
+
+namespace pnr
+{
+bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode &from,
+                             LandingLinks links, VisitComponentNode enter, CheckComponentLink follow,
+                             size_t jumps, size_t max_jumps)
+{
+    auto &tile = *from.tile;
+    if (!tile.cb_type || from.node < 0 || from.node >= CB_MAX_NODES)
+        return false;
+    const auto follow_links = [&](fpga::CBNodeNameType type, int node)
+    {
+        if (jumps >= max_jumps)
+            return false;
+        bool done = false;
+        visitBackwardPhysicalSources(index, tile.coord, type, node,
+            [&](fpga::Coord at, fpga::CBNodeNameType before, int input)
+            {
+                if (done)
+                    return;
+                auto child_links = links;
+                const auto action = follow({&tile, type, node}, at, before, child_links);
+                if (action != SearchStep::expand)
+                {
+                    done = action == SearchStep::done;
+                    return;
+                }
+                if (auto *source = fpga::Device::current().getTile(at.x, at.y))
+                    done = searchBackwardComponent(index, {source, before, input}, child_links, enter, follow,
+                                                   jumps + (before == fpga::CB_NODE_SRC), max_jumps);
+            });
+        return done;
+    };
+    // A rejected child leaves the link status of its siblings unchanged.
+    // Called by traverseLocalNodes() after traversing the Crossbar predecessors of a node.
+    return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, from.type, from.node,
+        [&](fpga::CBNodeNameType kind, int id) { return enter(tile, kind, id, links, jumps); }, follow_links);
+}
+// Traverse a free component through the same blocking local and physical predecessor calls.
+// Called by traceMovingConnectionImpl(), fastSearchCanReachStart(), fastSearchToTakeoffAnchor(), searchReplacementPath() and recursively.
+
+bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
+                             fpga::CBNodeNameType target_type, const NodeMask &targets,
+                             std::span<const RouteStartNode> starts, size_t &work_left,
+                             absl::FunctionRef<bool()> cancelled)
+{
+    using namespace fpga;
+    RouteEndpoints::prepareBackwardTrace(index);
+    if (!index.completeTopology())
+        return true;
+
+    using Node = std::tuple<Tile *, int, CBNodeNameType>;
+    const absl::flat_hash_set<Node> origins(starts.begin(), starts.end());
+    RoutePlacementBounds corridor{sink.coord, sink.coord};
+    bool retained_return = false;
+    for (const auto &[tile, node, type] : starts)
+    {
+        const auto at = tile->coord;
+        corridor.minimum.x = std::min(corridor.minimum.x, at.x);
+        corridor.minimum.y = std::min(corridor.minimum.y, at.y);
+        corridor.maximum.x = std::max(corridor.maximum.x, at.x);
+        corridor.maximum.y = std::max(corridor.maximum.y, at.y);
+        retained_return |= tile == &sink && type == CB_NODE_DST;
+    }
+    const int overshoot = retained_return ? held_route_overshoot_tiles : route_overshoot_tiles;
+    corridor.minimum = corridor.minimum - Coord{overshoot, overshoot};
+    corridor.maximum = corridor.maximum + Coord{overshoot, overshoot};
+    absl::flat_hash_set<Node> visited;
+    const size_t limit = std::min(work_left, route_detail::full_search_states_per_hop);
+    RouteSearchBudget budget{"fastSearchCanReachStart", limit};
+    const auto enter = [&](Tile &tile, CBNodeNameType type, int node, LandingLinks, size_t)
+    {
+        const Node key{&tile, node, type};
+        if (origins.contains(key))
+            return SearchStep::done;
+        const bool retained = target_type == CB_NODE_DST && &tile == &sink &&
+                              type == CB_NODE_DST && targets.testBit(node);
+        if (visited.contains(key) || (!retained && (RouteEndpoints::terminalMask(tile, type).testBit(node) ||
+            (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)))))
+            return SearchStep::stop;
+        if (cancelled() || !routeSearchHasStackRoom() ||
+            !RouteSearchBudget::enterSearch(&budget) || !budget.consumeState())
+            return SearchStep::done;
+        visited.insert(key);
+        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+        return SearchStep::expand;
+    };
+    // Stop on any retained start or when the remaining budget cannot prove disconnection.
+    // Called by searchBackwardComponent() for the reverse connectivity check.
+    const auto follow = [&](const LocalSearchNode &from, Coord at, CBNodeNameType before, LandingLinks &)
+    {
+        const auto to = from.tile->coord;
+        // A moved output may use any mapped Takeoff. Avoid pruning its paths
+        // with a corridor aimed at a different driver Tile.
+        if (target_type == CB_NODE_DST)
+            return SearchStep::expand;
+        // An external LOCAL can change the start of the return to this Crossbar.
+        if (retained_return && before == CB_NODE_LOCAL && at != to)
+            return SearchStep::done;
+        if (!corridor.contains(at) || jumpOvershootsTarget(at, to, sink.coord, overshoot))
+            return SearchStep::stop;
+        return SearchStep::expand;
+    };
+    // Restrict incoming JUMPs to the widest corridor available to these starts.
+    // Called by searchBackwardComponent() before changing Tiles.
+    const bool possible = targets.for_each_set_bit([&](int node)
+    {
+        return searchBackwardComponent(index, {&sink, target_type, node}, LandingLinks::jumps, enter, follow);
+    });
+    work_left -= limit - budget.states_left;
+    return possible || cancelled() || RouteSearchBudget::expired(&budget);
+}
+// Rule out a free connection only after exhausting the incoming paths to every target.
+// Called by TraceRouteForward::run(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 
 } // namespace pnr

@@ -1,3 +1,6 @@
+#include "FastSearchReplacement.h"
+#include "RouteLanding.h"
+#include "RouteTileVisit.h"
 #include "RouteHelpers.h"
 #include "RouteDebugFilter.h"
 
@@ -1558,5 +1561,193 @@ size_t countDeadendTiles()
 
     return count;
 }
+
+} // namespace pnr
+
+namespace pnr
+{
+// Encode a directed transition between two typed RouteEndpoints nodes as a wire.
+// Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitJumps(), routeBackwardToTakeoff() and visitTypedLandingEntries().
+fpga::Wire typedEndpointEdge(const LocalSearchNode &from,
+                            const LocalSearchNode &to)
+{
+    fpga::Wire edge;
+    edge.type = fpga::Wire::WIRE_ROUTE_EDGE;
+    edge.from = from.tile->coord;
+    edge.to = to.tile->coord;
+    edge.from_node_type = from.type;
+    edge.from_node = from.node;
+    edge.to_node_type = to.type;
+    edge.to_node = to.node;
+    return edge;
+}
+
+// Preserve the compact wire representation for paths through zero to two JOINTs.
+// Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
+std::optional<LocalPath> RouteEndpoints::compactEndpointPath(const LocalNodePath &path)
+{
+    using namespace fpga;
+    if (path.size == 2)
+        return LocalPath{};
+    if (path.size > 4 || path.size < 3 || path.parent->node.type != CB_NODE_JOINT)
+        return std::nullopt;
+    const int adjacent = path.parent->node.node;
+    if (path.size == 3)
+        return LocalPath{adjacent};
+    if (path.parent->parent->node.type != CB_NODE_JOINT)
+        return std::nullopt;
+    const int other = path.parent->parent->node.node;
+    return path.node.type == CB_NODE_DST ? LocalPath{other, adjacent} : LocalPath{adjacent, other};
+}
+
+// Emit the exact internal arcs in physical route order.
+// Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
+void RouteEndpoints::appendLocalEndpointEdges(const LocalNodePath &path,
+                                        LocalSearchDirection direction,
+                                        std::vector<fpga::Wire> &edges)
+{
+    if (!path.parent)
+        return;
+    if (direction == LocalSearchDirection::output)
+    {
+        appendLocalEndpointEdges(*path.parent, direction, edges);
+        edges.push_back(typedEndpointEdge(path.parent->node, path.node));
+    }
+
+    else
+    {
+        edges.push_back(typedEndpointEdge(path.node, path.parent->node));
+        appendLocalEndpointEdges(*path.parent, direction, edges);
+    }
+
+}
+
+template<class Visit>
+static bool visitRouteEntrances(std::span<const Wire> route, Visit visit)
+{
+    Coord previous{-1, -1};
+    const auto enter = [&](Coord at)
+    {
+        if (at.x < 0 || at.y < 0 || at == previous)
+            return true;
+        previous = at;
+        return visit(at);
+    };
+    // Count a continuous run of fragments in one Tile as a single entrance.
+    // Called by visitRouteEntrances() at both ends of each wire.
+    for (const auto &wire : route)
+        if (!enter(wire.from) || !enter(wire.to))
+            return false;
+    return true;
+}
+// Visit each consecutive Tile entrance in route order.
+// Called by combinatorialRouteVisitsValid() and countReplacementTileVisits().
+// A mask cannot distinguish reentry after leaving a Tile from consecutive internal arcs.
+
+bool combinatorialRouteVisitsValid(const std::vector<Wire> &route, unsigned max_visits)
+{
+    if (!max_visits)
+        return route.empty();
+    std::unordered_map<uint64_t, unsigned> visits;
+    return visitRouteEntrances(route, [&](Coord at)
+    {
+        const auto key = (uint64_t(uint32_t(at.x)) << 32) | uint32_t(at.y);
+        return ++visits[key] <= max_visits;
+    });
+}
+// Validate the visit limit without requiring a loaded Device.
+// Called by endpoint joins, Moving, preemption, trace validation and route regressions.
+
+// Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
+// Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
+bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
+                              ReverseJoinResult &result)
+{
+    if (!bridge.valid || !bridge.joins_frontiers ||
+        bridge.backward_suffix.empty())
+    {
+        return false;
+    }
+
+    const fpga::Wire &edge = bridge.backward_suffix.front();
+    if (edge.type != fpga::Wire::WIRE_CROSSBAR ||
+        edge.from.x != bridge.tile.x || edge.from.y != bridge.tile.y ||
+        edge.local != bridge.dst || edge.jump != bridge.src ||
+        edge.joint != bridge.joint || edge.joint2 != bridge.joint2 ||
+        edge.to.x != bridge.anchor_tile.x ||
+        edge.to.y != bridge.anchor_tile.y || edge.dst != bridge.anchor_dst)
+    {
+        return false;
+    }
+
+    if (!bridge.forward_prefix.empty())
+    {
+        const fpga::Wire &prefix_end = bridge.forward_prefix.back();
+        if (prefix_end.to.x != bridge.tile.x ||
+            prefix_end.to.y != bridge.tile.y || prefix_end.dst != bridge.dst)
+        {
+            return false;
+        }
+
+    }
+
+    result.fragments = bridge.forward_prefix;
+    result.fragments.insert(result.fragments.end(),
+                            bridge.backward_suffix.begin(),
+                            bridge.backward_suffix.end());
+    if (!combinatorialRouteVisitsValid(result.fragments))
+    {
+        result.fragments.clear();
+        ++result.tile_visit_reject_count;
+        return false;
+    }
+
+    result.success = true;
+    return true;
+}
+
+// Access the exact typed occupancy bit used by an ingress path.
+// Called by RouteEndpoints::TerminalLeaseScope::~TerminalLeaseScope(), RouteEndpoints::visitLeasedIngress() and ForwardJoinSearch::next().
+NodeMask &RouteEndpoints::terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type)
+{
+    return terminalMask(tile.cb, type);
+}
+
+// Access a typed node mask in a caller-supplied occupancy view.
+// Called by terminalMask() and RouteDesign::routeOutTry().
+NodeMask &RouteEndpoints::terminalMask(fpga::CBState &state, fpga::CBNodeNameType type)
+{
+    switch (type)
+    {
+    case fpga::CB_NODE_LOCAL:
+        return state.local_busy.nodes;
+    case fpga::CB_NODE_JOINT:
+        return state.joint_busy.nodes;
+    case fpga::CB_NODE_DST:
+        return state.dst_busy.nodes;
+    default:
+        return state.src_busy.nodes;
+    }
+
+}
+
+bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previous,
+                                ReplacementTileVisits &visits)
+{
+    const auto append = [&](Coord coord)
+    {
+        const auto *tile = Device::current().getTile(coord.x, coord.y);
+        if (!tile || tile == previous)
+            return true;
+        previous = tile;
+        return ++visits[tile] <= RouteTileVisit::limit;
+    };
+    // Count a new entrance beyond the current Crossbar.
+    // Called for both ends of each retained fragment.
+    return visitRouteEntrances(route, append);
+}
+// Count consecutive physical entrances in a retained prefix or tail once.
+// Called by searchReplacementPath() for the prefix and proveTransitReturn() for the tail.
+// Counting a new entrance requires the preceding fragment's last Crossbar.
 
 } // namespace pnr

@@ -1,0 +1,16 @@
+#pragma once
+
+#include "RouteEndpoints.h"
+
+namespace pnr
+{
+bool visitLandingEntriesByAngle(fpga::Tile &tile, int pin, fpga::Coord aim, const DirectionMasks *directions,
+                                       absl::FunctionRef<bool(int)> allow,
+                                       absl::FunctionRef<bool(const fpga::CBType::TerminalEntry &)> visit,
+                                       absl::FunctionRef<bool()> stopped);
+std::array<fpga::Wire, 2> terminalWires(
+    const fpga::Tile &tile, int pin, const fpga::CBType::TerminalEntry &entry);
+fpga::Wire typedEndpointEdge(const LocalSearchNode &from,
+                            const LocalSearchNode &to);
+
+} // namespace pnr

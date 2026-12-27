@@ -186,16 +186,6 @@ struct TraceRouteForward
         return octants[y + 1][x + 1];
     }
 
-    static NodeMask &node_mask(fpga::CBState &state, fpga::CBNodeNameType type)
-    {
-        return type == fpga::CB_NODE_LOCAL   ? state.local_busy.nodes
-               : type == fpga::CB_NODE_JOINT ? state.joint_busy.nodes
-               : type == fpga::CB_NODE_SRC   ? state.src_busy.nodes
-                                             : state.dst_busy.nodes;
-    }
-    // Select the lease mask in the live or projected Crossbar.
-    // Called by traceForwardPath() and tryLocalTerminal().
-
     // Check a learned dead end while allowing a jump that reaches the destination Tile.
     // Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeOutTry(),
     // RouteRepair::RepairSuccessorSearch::sourceAvailable(),

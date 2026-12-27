@@ -115,7 +115,7 @@ struct RoutePlacementBounds
 
 // Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.
 // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::blocksReservedTransit(),
-// RouteEndpoints::canEnterReservedLocal(), RouteEndpoints::visitLeasedIngress(), ForwardJoinSearch::next(),
+// RouteEndpoints::visitLeasedIngress(), ForwardJoinSearch::next(),
 // RouteDiagnostic::local(), TraceRouteBackward::traceBackwardPath(), TraceRouteForward::traceForwardPath() and routeBackwardToTakeoff().
 inline bool inputLocalReserved(fpga::Tile &tile, int node)
 {
