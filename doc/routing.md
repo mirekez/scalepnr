@@ -946,8 +946,8 @@ selected trunk takes ownership.
 [Clock routing](routing_3_10-clock_routing.md)
 :::
 
-::: {.include file="routing_3_11-fast_trace.md"}
-[Fast trace](routing_3_11-fast_trace.md)
+::: {.include file="routing_3_11-fast_search.md"}
+[Fast search](routing_3_11-fast_search.md)
 :::
 
 ::: {.include file="routing_3_12-local_search.md"}

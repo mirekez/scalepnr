@@ -1,4 +1,4 @@
-## 3.11. Angle-guided fast tracing
+## 3.11. Angle-guided fast search
 
 `TraceRouteForward::run()` starts a STEP pass in `fastForwardSearch()`
 in `FastForwardSearch.cpp`. The backward ingress visitor starts the
@@ -17,7 +17,7 @@ with its remaining choices. No tracer advances a JUMP cursor.
 See [backward tracing](routing_3_01-backward_trace.md) and
 [forward tracing](routing_3_02-forward_trace.md) for the call sequences.
 
-### 3.10.1. Target direction
+### 3.11.1. Target direction
 
         The trace tries the target direction first, then nearby angles. At the
         same angle it prefers shorter JUMPs. `localForwardSearch()` uses `tryJoint()`
@@ -36,7 +36,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         check only collects reachable sink DSTs and leases nothing. The
         subsequent route search still verifies the complete path.
 
-### 3.10.2. Direct JUMPs and internal chains
+### 3.11.2. Direct JUMPs and internal chains
 
         Each recursive Tile call tries its direct JUMPs before searching internal
         LOCAL or JOINT routes. Both groups use angle order. On the internal fallback,
@@ -66,7 +66,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         the same rule for transit nodes, Takeoff and Landing. Angle order
         and the existing direct JUMP priority apply within a pass.
 
-### 3.10.3. Direction-specific depth passes
+### 3.11.3. Direction-specific depth passes
 
         Forward and backward roots compute STEP from their own start and target.
         After any bounded endpoint probes, they search at STEP, 2 × STEP, and up to
@@ -87,14 +87,14 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         STEP of 14 reaches seven JUMPs. The second pass reaches all nine.
         Tests moving_source_trace and 2.2_trace_forward_depth check both directions.
 
-### 3.10.4. Wider retries from mapped endpoints
+### 3.11.4. Wider retries from mapped endpoints
 
         On a wider retry from a mapped
         driver, each nearby forward join can spend at most 250 states. Charge
         all joins against the same backward allowance so that later arrivals
         remain eligible. Endpoint checks and the active Tile visit limit still apply.
 
-#### 3.10.4.1. Exact Takeoffs
+#### 3.11.4.1. Exact Takeoffs
 
             Check short routes first for exact Takeoffs, including a Landing DST on
             the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
@@ -122,7 +122,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
             earlier path lease or an interrupted search cannot prove failure
             for a different path.
 
-### 3.10.5. Using work left after a wider pass
+### 3.11.5. Using work left after a wider pass
 
         When the wider pass finds a long route, its unused work can trace a
         shorter path through the placed driver's exact first arrival.
@@ -131,7 +131,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         and require free transit after it. A complete component rules out
         unconnected first arrivals before their occupied leases are evaluated.
 
-### 3.10.6. Local and compact endpoint searches
+### 3.11.6. Local and compact endpoint searches
 
         For each Crossbar transit pass, try direct exits first. For the remaining
         exits, localForwardSearch() visits each available LOCAL and JOINT at most once.
@@ -178,7 +178,7 @@ See [backward tracing](routing_3_01-backward_trace.md) and
         Test 3.2 also checks that ordinary searches offer a rejected SRC or
         DST once when two internal paths reach it.
 
-### 3.10.7. Shared fanout branch selection
+### 3.11.7. Shared fanout branch selection
 
         A driver path stores its physical steps once. A branch starts with
         WIRE_FORK and stores only the steps from that node to its own input pin.
