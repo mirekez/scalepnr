@@ -7995,10 +7995,14 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                 !isIoBuffer(*focus, Tech::current().buffers_ports))
             {
                 auto cluster = strictMoveCluster(focus);
-                std::erase_if(cluster, [](auto *member)
-                              { return isGeneratedPassthroughInst(member); });
+                if (!moving_trunks_stage)
+                    std::erase_if(cluster, [](auto *member)
+                                  { return isGeneratedPassthroughInst(member); });
                 if (cluster.empty())
                     cluster.push_back(focus);
+                if (moving_trunks_stage && task->from &&
+                    std::ranges::find(cluster, task->from) == cluster.end())
+                    cluster.push_back(task->from);
                 const auto candidates = dumpFailurePlacementMap(
                     *fpga, *focus, clusterPlacementOrders(cluster), placements);
                 // The map is distance-ordered for reporting only; retain four
@@ -8546,7 +8550,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         throw std::runtime_error("routing failed: " + std::string(reason));
     std::exit(EXIT_FAILURE);
 }
-// Capture the failed connection's Crossbar endpoints, movable placement owner and rendered views.
+// Capture the failed connection, the placement cluster tested by Moving and rendered views.
 // Called by the routing scheduler, Moving, preemption and TaskCongestionDiagnostic::failSearchTimeout().
 
 const RouteDesign::RouteTask *
