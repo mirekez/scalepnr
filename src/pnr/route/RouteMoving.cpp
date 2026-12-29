@@ -6507,6 +6507,7 @@ struct RouteDesign::SinkLandingOrder
 
     struct RejectedOutput
     {
+        uint64_t site;
         std::vector<std::tuple<rtl::Inst *, Tile *, int>> placement;
         std::vector<Wire> trigger;
 
@@ -6694,8 +6695,11 @@ bool RouteDesign::moveSinkAndReconnect(
             tried.insert(tried.end(), landing_order.free_sites.begin(), landing_order.free_sites.end());
             landing_order.free_sites.clear();
         }
-        // Mixed passes can have different incident routes after the driver probe.
-        landing_order.rejected_outputs.reset();
+        else
+        {
+            // Mixed passes can have different incident routes after the driver probe.
+            landing_order.rejected_outputs.reset();
+        }
     }
     const auto finish_placement = [&](MovedRouteConnections &connections,
                                       const std::vector<RouteTask> &affected)
@@ -6800,13 +6804,18 @@ bool RouteDesign::moveSinkAndReconnect(
         {
             original.restore();
             displaced_outputs.clear();
-            // If every slot failed before the trigger was installed, moving children cannot
-            // help those output proofs. Keep the tried slots so the restart reaches new ones.
-            if (!landing_order.rejected_outputs || landing_order.rejected_outputs->size() != moving_depth_limit)
-                tried.resize(earlier_choices);
-            else
-                // No held site remains eligible. The next site can need a transit cut.
-                landing_order.free_sites.clear();
+            // A full pass may have failed some fixed retraces or reached a held
+            // neighbor. Retry those slots, but keep failed output proofs from
+            // spending the remaining trials before a new site can be reached.
+            tried.resize(earlier_choices);
+            if (!original.canMove(moving_depth_limit) && landing_order.rejected_outputs)
+            {
+                for (const auto &rejected : *landing_order.rejected_outputs)
+                {
+                    tried.push_back(rejected.site);
+                    landing_order.free_sites.erase(rejected.site);
+                }
+            }
             move_failed_scans[cluster_key] = earlier_failed_scans;
             original.restartWithChildMoves();
             held_neighbors = nullptr;
@@ -6827,7 +6836,7 @@ bool RouteDesign::moveSinkAndReconnect(
     }
     return completed;
 }
-// Report reached sink placements and restore rejected sites before enabling child moves.
+// Retain failed output slots on an exhausted sink pass and retry sites that can benefit from child moves.
 // Called by moveUnfinishedDestinationImpl(), routeWithDriverMoving(), Fanout routing and the Moving regressions.
 
 static std::optional<RoutePlacementBounds> distantInputGroup(
@@ -7372,7 +7381,7 @@ bool RouteDesign::sinkMoving(
         add_candidate_route_task(route_task);
         // Moving this sink would remove a completed input to a cell that cannot move.
         // Direct feedback can still reconnect both directions inside the triggering move.
-        const auto *trigger_driver = movingSourcePlacementOwner(route_task.from);
+        auto *trigger_driver = movingSourcePlacementOwner(route_task.from);
         for (const auto &other : candidate_route_tasks)
         {
             if (!moved_endpoint(other.from) || moved_endpoint(other.to) || !other.to)
@@ -8032,10 +8041,10 @@ bool RouteDesign::sinkMoving(
 
         };
 
-        // A sink that drives its own source must also reach that source on the return path.
+        // The return path reaches the source cell, even when a passthrough drives the trigger.
         std::optional<Coord> feedback_receiver;
-        if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer && route_task.from)
-            for (const RouteTask &input : movingInputTasks(*route_task.from))
+        if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer)
+            for (const RouteTask &input : movingInputTasks(*trigger_driver))
                 if (moved_endpoint(input.from) && !routeTaskIsComplete(input))
                 {
                     feedback_receiver = trigger_driver->coord;
@@ -9201,9 +9210,12 @@ bool RouteDesign::sinkMoving(
                     if (nearby_feedback || (nearest > 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE &&
                                             (has_nearby_output || connected_inputs > 1 || started_far)))
                     {
-                        // A nearby start can immediately leave the receiver's neighborhood
-                        // on a long JUMP. Prefer placements within the return search radius.
-                        preferred_distance = nearby_feedback ? feedback_radius : nearest / 2;
+                        // A long JUMP can leave a feedback receiver behind. Use the same
+                        // short radius when every held trial failed to reach an output fork.
+                        const bool all_outputs_rejected = allow_child_moves && landing_order.rejected_outputs &&
+                            landing_order.rejected_outputs->size() == moving_depth_limit;
+                        preferred_distance = nearby_feedback || all_outputs_rejected
+                            ? fpga::ROUTE_DIRECTION_SWITCH_DISTANCE : nearest / 2;
                         docking.inspect_ineligible_arrivals = false;
                         // This pass ranks sites before the ordinary search. Size each independent
                         // root by the number of alternatives so a large tree can still try both.
@@ -10140,6 +10152,7 @@ bool RouteDesign::sinkMoving(
                     if (!allow_child_moves && rejections && !InputRepairBudget::stopped() && !routeStageSearchCancelled())
                     {
                         auto &rejected = rejections->emplace_back();
+                        rejected.site = placementKey(new_tile->coord, new_pos);
                         for (auto *cell : moving_endpoint_closure)
                             rejected.placement.emplace_back(cell, cell->tile.peer, cell->pos);
                         rejected.trigger = forward.fragments;
@@ -10841,7 +10854,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Try sink placements near distant input drivers before the ordinary trace and reconnect affected routes.
+// Trace and reconnect reached sink placements, recording slots that cannot restore an output branch.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -12410,20 +12423,20 @@ bool RouteDesign::routeWithDriverMoving(
             // Moving a driver disconnects its existing output tree. Keeping it fixed
             // can also block every sink position if the return path cannot reach it.
             // Use the short Landing entries to choose which endpoint to move first.
-            if (probe_current_site && allow_sink_move && task.to && task.to->tile.peer)
+            if (probe_current_site && allow_sink_move && driver && driver->tile.peer && task.to && task.to->tile.peer)
             {
-                const auto inputs = movingInputTasks(*task.from);
+                const auto inputs = movingInputTasks(*driver);
                 const auto prefer_fixed_feedback_driver = [&](const RouteTask &input)
                 {
                     if (input.from != task.to)
                         return false;
                     if (routeTaskIsComplete(input))
                         return true;
-                    auto *target = Device::current().routeTile(*task.from->tile.peer);
+                    auto *target = Device::current().routeTile(*driver->tile.peer);
                     if (!target || !target->cb_type)
                         return true;
-                    const auto pins = routeTileEndpointNodes(*target, *task.from, input.to_port, false);
-                    const auto reserved = fpga::packedInputJointReservations(*target, task.from, input.to_port);
+                    const auto pins = routeTileEndpointNodes(*target, *driver, input.to_port, false);
+                    const auto reserved = fpga::packedInputJointReservations(*target, driver, input.to_port);
                     const auto incoming = incomingDstMaskForRouteTile(*target);
                     return pins.for_each_set_bit([&](int pin)
                     {
@@ -12660,7 +12673,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Restore held placements and prioritize reachable sink sites before moving neighboring drivers.
+// Check feedback at the driver that owns the output and try eligible sink moves before relocating it.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 

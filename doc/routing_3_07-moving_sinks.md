@@ -267,6 +267,9 @@ Other preferences depend on the surrounding routes:
   within half that start's distance of the preferred site. For example,
   a nearest start 20 Tiles away gives a radius of 10 Tiles when the
   distance test passes.
+  If every held trial failed to reconnect an output branch, the
+  child pass uses one direction-switch distance for this preference.
+  The ordinary search can still reach sites outside that radius.
 - An upstream driver can supply a better heading when it accounts
   for more inputs than the directly connected group.
 - For nearby feedback, the first search tries to keep the sink within
@@ -578,13 +581,16 @@ connection deadline.
 
 The router normally restores the earlier tried-site list so that a
 placement blocked by a held neighbor can succeed with child moves.
-There is one exception. If every trial in the full placement allowance
-failed to reconnect an existing output before installing the trigger,
-the restart keeps those slots marked as tried. Moving a child happens
-after this check, so repeating those slots can consume the entire
-second pass before any child gets a chance to move. Other slots on
-the same Tile remain eligible. Remove those rejected slots from the
-free sites as well, so a transit cut can be considered at the next site.
+If a direct sink search spends its full placement allowance, its
+restart keeps only the new slots with a recorded output failure in
+the tried list. The output check runs before installing the trigger
+and before any child can move. Remove those slots from the free sites
+as well, so they cannot block a transit cut at the next site.
+A failed fixed retrace or a held input at a different slot remains
+eligible. Otherwise a single such failure could make the second pass
+repeat all the output failures without reaching a new placement.
+With trials left, the restart still checks for an exact match of the
+packing and the input path before reusing a failed output check.
 
 A fixed driver in Moving Trunks can start the two sink passes in separate
 calls before probing its own placement. If the first pass spent every

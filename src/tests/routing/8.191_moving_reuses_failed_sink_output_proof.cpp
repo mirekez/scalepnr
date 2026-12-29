@@ -8,13 +8,19 @@
 
 namespace routing_engines
 {
-static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool crossing = false)
+enum class SinkRestart { spare_trials, output_only, blocked_input, distant_driver };
+
+static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false, bool crossing = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(12, 10);
-    constexpr Coord source{1, 3}, rejected{3, 3}, selected{5, 5}, old{8, 3};
-    constexpr Coord fork{8, 5}, left{7, 6}, right{9, 6}, input{9, 2}, alternate{5, 7};
+    const bool mixed = scenario == SinkRestart::blocked_input;
+    const bool distant = scenario == SinkRestart::distant_driver;
+    const bool limited = scenario != SinkRestart::spare_trials;
+    Mesh mesh(distant ? 22 : 12, 10);
+    const int dx = distant ? 10 : 0;
+    const Coord source{1, 3}, rejected{distant ? 10 : 3, 3}, selected{dx + 5, 5}, old{dx + 8, 3};
+    const Coord fork{dx + 8, 5}, left{dx + 7, 6}, right{dx + 9, 6}, input{dx + 9, 2}, alternate{dx + 5, 7};
     auto &driver = mesh.cell(source, "trigger_driver", {{"O", true}});
     auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
     auto &upstream = mesh.cell(input, "upstream", {{"O", true}}, true);
@@ -34,8 +40,22 @@ static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool
 
     const auto old_feed = mesh.line({input, old}, output_local, secondary_local);
     mesh.line({source, rejected});
-    const auto expected = mesh.line({source, rejected, selected});
-    mesh.jump(rejected, {4, 3}, output_local, 44, 0, true);
+    // This extra slot either loses its input or lies too far from the retained fork.
+    const Coord intermediate = distant ? Coord{11, 3} : Coord{4, 4};
+    if (mixed || distant)
+    {
+        mesh.packable(intermediate);
+        mesh.line({source, rejected, intermediate});
+        if (mixed)
+            mesh.jump(intermediate, fork, output_local, anchor_node, 0, true);
+        else
+            mesh.jump(intermediate, {11, 4}, output_local, 44, 0, true);
+        mesh.jump(mixed ? Coord{4, 1} : alternate, intermediate, output_local, 45, 0, true);
+        mesh.arc(intermediate, CB_NODE_DST, 45, CB_NODE_LOCAL, secondary_local);
+    }
+    const auto expected = mixed || distant ? mesh.line({source, rejected, intermediate, selected})
+                                           : mesh.line({source, rejected, selected});
+    mesh.jump(rejected, {rejected.x + 1, 3}, output_local, 44, 1, true);
     for (Coord site : {rejected, selected})
     {
         mesh.jump(alternate, site, output_local, 45, 0, true);
@@ -47,7 +67,7 @@ static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool
     tail.back().pos = ROUTE_POS_FORK;
     tail.back().owns_dst = false;
     mesh.ground(tail, right, anchor_node);
-    constexpr Coord upstream_start{3, 1}, downstream{3, 7};
+    const Coord upstream_start{rejected.x, 1}, downstream{rejected.x, 7};
     auto &other = mesh.cell(upstream_start, "transit_driver", {{"O", true}});
     auto &load = mesh.cell(downstream, "transit_load", {{"I0", false}});
     auto transit = mesh.task(mesh.net(other, "O", load, "I0", "transit"), other, load);
@@ -66,7 +86,7 @@ static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool
         mesh.ground(occupied, downstream, anchor_node);
     }
     mesh.finalize();
-    if (one_trial)
+    if (limited)
         mesh.store(transit, crossing ? occupied : path);
 
     mesh.store(feed, old_feed);
@@ -81,11 +101,11 @@ static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    router.moving_trunks_stage = router.route_preemption_enabled = one_trial;
+    router.moving_trunks_stage = router.route_preemption_enabled = limited;
     auto &limit = pnr::route_detail::moving_depth_limit;
     const auto previous = limit;
-    if (one_trial)
-        limit = 1;
+    if (limited)
+        limit = mixed ? 2 : 1;
     const on_return restore([&] { limit = previous; });
     // Restore the production trial allowance when the fixture exits.
     // Called on return from checkSinkOutputRestart().
@@ -108,31 +128,38 @@ static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool
     // Called by checkSinkOutputRestart() after the recursive sink move completes.
     // The decision history stores independent event strings.
     require(count_rejects("new sink position could not reach an existing output branch") == 1 &&
-            count_rejects("existing output branch already failed at this sink placement") == !one_trial,
-            "only a mixed first pass should retry the rejected site and reuse its output proof");
+            count_rejects("existing output branch already failed at this sink placement") == !limited,
+            "only a pass with spare trials should repeat the failed output slot");
+    if (mixed)
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
+        {
+            return decision.contains("MOVING_TRUNK_REJECT") && decision.contains("moving_sink.feed");
+        }), "the child pass must retry the blocked upstream driver before reaching the third site");
     require(router.routeTaskIsComplete(first) && router.routeTaskIsComplete(second) &&
             router.routeTaskIsComplete(feed) && router.routeTaskIsComplete(trigger),
             "the accepted sink must retain both branches and finish both inputs");
     expectPath(mesh.route(trigger), expected);
     require(!mesh.tile(rejected).isPinNodeLeased(input_local), "the rejected input stayed leased");
-    // The selected site can use DST 45 only after rerouting the transit net directly to (3,3).
-    if (one_trial)
+    // A crossing transit must leave DST 45 free at the selected site.
+    if (limited)
         expectPath(mesh.route(transit), path);
     for (const auto &[cell, positions] : router.move_tried_placements)
         require(positions.empty(), "the sink restart leaked a tried slot to its caller");
     mesh.audit();
 }
-// Check output rejection during a sink restart and during the two passes of a fixed driver.
+// Check which failed sink sites remain available to a direct restart or a fixed driver.
 // Called by case8191().
 
 void case8191()
 {
-    checkSinkOutputRestart(false);
-    checkSinkOutputRestart(true);
-    checkSinkOutputRestart(true, true);
-    checkSinkOutputRestart(true, false, true);
-    checkSinkOutputRestart(true, true, true);
+    checkSinkOutputRestart(SinkRestart::spare_trials);
+    checkSinkOutputRestart(SinkRestart::blocked_input);
+    checkSinkOutputRestart(SinkRestart::distant_driver, true);
+    checkSinkOutputRestart(SinkRestart::output_only);
+    checkSinkOutputRestart(SinkRestart::output_only, true);
+    checkSinkOutputRestart(SinkRestart::output_only, false, true);
+    checkSinkOutputRestart(SinkRestart::output_only, true, true);
 }
-// Check that a failed output never consumes every trial on both passes.
+// Check full and partial sink passes with output failures and blocked inputs.
 // Called by runRoutingEngineRegression() for 8.191_moving_reuses_failed_sink_output_proof.
 }
