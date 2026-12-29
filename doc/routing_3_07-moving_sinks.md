@@ -621,11 +621,14 @@ repeat all the output failures without reaching a new placement.
 With trials left, the restart still checks for an exact match of the
 packing and the input path before reusing a failed output check.
 
-A fixed driver in Moving Trunks can start the two sink passes in separate
-calls before probing its own placement. If the first pass spent every
-trial on failed output proofs, the second call excludes those slots for
-its own duration. Mixed passes discard the proofs across the driver probe.
-Each sink call restores the caller's tried-site list when it returns.
+In Moving Trunks, the two sink passes can start in separate calls.
+This happens with a fixed driver and also when a movable driver has
+no retained output to probe and a failed move restores its original site.
+If every trial in the first call failed to reconnect the sink's outputs,
+the second call skips those slots. The output check runs before children
+can move, so repeating those trials can consume the entire allowance
+before a new site is reached. A mixed pass discards its output proofs
+across the driver probe. Each call restores the caller's tried-site list.
 
 If the repair ultimately fails, `moveSinkAndReconnect()` restores the
 original checkpoint, clears the published-move and already-complete

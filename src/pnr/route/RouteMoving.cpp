@@ -6725,7 +6725,7 @@ bool RouteDesign::moveSinkAndReconnect(
     auto &landing_order = parent_landing_order ? *parent_landing_order : local_order;
     if (parent_landing_order && allow_child_moves && landing_order.rejected_outputs)
     {
-        // A fixed driver restarts in a separate sink call. Its first call restored
+        // The driver restarts in a separate sink call. Its first call restored
         // tried, so exclude the failed slots again only for this child pass.
         if (landing_order.rejected_outputs->size() == moving_depth_limit)
         {
@@ -12462,8 +12462,9 @@ bool RouteDesign::routeWithDriverMoving(
             !driver->pnr_completed && !driver->pnr_reopened;
         const bool movable_sink = allow_sink_move && placed_sink &&
             (!task.to->outline.fixed || task.to->pnr_completed || task.to->pnr_reopened);
-        // Only this case starts both passes at the same fixed source before any driver search.
-        if (fixed_driver && movable_sink && held_neighbors && moving_trunks_stage)
+        // A failed relocation restores the original driver. With no retained
+        // exit to probe, both sink passes start from the same driver output.
+        if (movable_sink && held_neighbors && moving_trunks_stage && (fixed_driver || !probe_current_site))
             sink_landing_order.rejected_outputs.emplace();
         if (movable_sink && (fixed_driver || task.fanout || prefer_reached_sink) && trace_sink(task))
             return true;
@@ -12628,7 +12629,7 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return completed;
     };
-    // Order the two traces using the trigger and input routes found with neighbors held.
+    // Order driver and sink traces and retain output failures across passes from the same driver.
     // Called by routeWithDriverMoving() with neighbors held and then, if needed, movable.
 
     bool completed = tryFirstMovingAttempt(*this, task, original, !fixed_endpoints,
@@ -12731,7 +12732,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Check feedback at the driver that owns the output and try eligible sink moves before relocating it.
+// Try driver and sink moves without repeating a full pass of failed output proofs from the same source.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 

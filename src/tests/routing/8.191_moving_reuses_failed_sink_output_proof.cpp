@@ -8,7 +8,11 @@
 
 namespace routing_engines
 {
-enum class SinkRestart { spare_trials, output_only, blocked_input, distant_driver };
+enum class SinkRestart
+{
+    spare_trials, output_only, blocked_input, distant_driver, movable_driver
+};
+
 
 static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false, bool crossing = false)
 {
@@ -17,16 +21,18 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
     const bool mixed = scenario == SinkRestart::blocked_input;
     const bool distant = scenario == SinkRestart::distant_driver;
     const bool limited = scenario != SinkRestart::spare_trials;
+    const bool movable = scenario == SinkRestart::movable_driver;
     Mesh mesh(distant ? 22 : 12, 10);
     const int dx = distant ? 10 : 0;
     const Coord source{1, 3}, rejected{distant ? 10 : 3, 3}, selected{dx + 5, 5}, old{dx + 8, 3};
     const Coord fork{dx + 8, 5}, left{dx + 7, 6}, right{dx + 9, 6}, input{dx + 9, 2}, alternate{dx + 5, 7};
-    auto &driver = mesh.cell(source, "trigger_driver", {{"O", true}});
+    auto &driver = mesh.cell(source, "trigger_driver", {{"O", true}}, movable);
     auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
     auto &upstream = mesh.cell(input, "upstream", {{"O", true}}, true);
     auto &a = mesh.cell(left, "first", {{"I0", false}});
     auto &b = mesh.cell(right, "second", {{"I0", false}});
-    driver.outline.fixed = a.outline.fixed = b.outline.fixed = true;
+    driver.outline.fixed = !movable;
+    a.outline.fixed = b.outline.fixed = true;
     mesh.packable(rejected);
     mesh.packable(selected);
     mesh.packable(alternate);
@@ -114,8 +120,8 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
         ? router.routeWithDriverMoving(trigger, nullptr, &reason)
         : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected, reason);
-    require(sink.coord == selected && upstream.coord == alternate,
-            "the alternate sink placement must allow its input driver to move");
+    require(driver.coord == source && sink.coord == selected && upstream.coord == alternate,
+            "the alternate sink must keep the trigger driver and allow the other input driver to move");
 
     const auto count_rejects = [&](std::string_view detail)
     {
@@ -147,11 +153,12 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
         require(positions.empty(), "the sink restart leaked a tried slot to its caller");
     mesh.audit();
 }
-// Check which failed sink sites remain available to a direct restart or a fixed driver.
+// Check which sink sites remain available after a direct restart or a failed driver move.
 // Called by case8191().
 
 void case8191()
 {
+    checkSinkOutputRestart(SinkRestart::movable_driver, true);
     checkSinkOutputRestart(SinkRestart::spare_trials);
     checkSinkOutputRestart(SinkRestart::blocked_input);
     checkSinkOutputRestart(SinkRestart::distant_driver, true);
