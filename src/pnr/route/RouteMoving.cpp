@@ -12766,13 +12766,14 @@ static bool visitTrunkLanding(
     }))
         return true;
 
-    // localBackwardSearch() and localForwardSearch() handles the remaining paths, including chains through intermediate LOCALs.
-    // The pin occupies one stack level. Only intermediate nodes consume route depth.
-    // A retained branch can start at the DST, so leave the JUMP check to the trace.
-    BackwardRouteDepth depth{.limit = 2};
-    while (depth.limit - 1 <= route_depth_limit)
+    // This scan accepts only the current exact depth. A shorter prefix in the
+    // same pass cannot substitute for it. Keep one visit per node per pass
+    // and apply the depth check at admission, before charging relay work.
+    bool cutoff = false;
+    LocalSearchDepth depth{2, &cutoff};
+    while (depth.remaining - 1 <= route_depth_limit)
     {
-        depth.cutoff = false;
+        cutoff = false;
         const bool finished = pins.for_each_set_bit([&](int pin)
         {
             if (stopped())
@@ -12788,7 +12789,7 @@ static bool visitTrunkLanding(
                     return SearchStep::expand;
                 }
                 const int dst = path.node.node;
-                if (path.size != depth.limit + 1 || RouteEndpoints::compactEndpointPath(path) ||
+                if (path.size != depth.remaining + 1 || RouteEndpoints::compactEndpointPath(path) ||
                     !incoming.testBit(dst) || !eligible_arrival(dst) ||
                     (incoming_index && !target.cb.dst_busy.nodes.testBit(dst)))
                     return SearchStep::stop;
@@ -12801,30 +12802,29 @@ static bool visitTrunkLanding(
                 return offer(std::move(ingress)) || stopped() ? SearchStep::done : SearchStep::stop;
             };
             // Offer each noncompact path once at its first eligible depth.
-            // Called by localBackwardSearch() and localForwardSearch() at every predecessor of this pin.
-            const auto available = [&](const LocalNodePath &, const LocalSearchNode &node)
+            // Called by localBackwardSearch() at every predecessor of this pin.
+            const auto available = [&](const LocalNodePath &path, const LocalSearchNode &node)
             {
-                if (node.type == CB_NODE_LOCAL)
-                    return !target.isPinNodeLeased(node.node) && !inputLocalReserved(target, node.node);
-                if (node.type == CB_NODE_JOINT)
-                    return !reserved.testBit(node.node);
-                return node.type == CB_NODE_DST;
+                const bool allowed = node.type == CB_NODE_LOCAL
+                    ? !target.isPinNodeLeased(node.node) && !inputLocalReserved(target, node.node)
+                    : node.type == CB_NODE_JOINT ? !reserved.testBit(node.node) : node.type == CB_NODE_DST;
+                return allowed && depth.allows(path.size);
             };
             // Leave busy transit nodes visible for preemption while respecting packing reservations.
-            // Called by localBackwardSearch() and localForwardSearch() before entering each predecessor.
+            // Called by localBackwardSearch() before entering each predecessor.
             const LocalPathSearch search{
                 .enter = enter,
                 .available = available, .exhausted = [](const LocalNodePath &) {},
                 .count_root = false, .stopped = stopped,
                 .check_joint_deadends = false,
-                .dst_callback_runs_nested_search = true, .depth = {depth.limit, &depth.cutoff}};
+                .dst_callback_runs_nested_search = true};
             return localBackwardSearch(LocalPinWalk{search, {{&target, CB_NODE_LOCAL, pin}, nullptr}});
         });
         if (finished || stopped())
             return true;
-        if (!depth.cutoff)
+        if (!cutoff)
             break;
-        ++depth.limit;
+        ++depth.remaining;
     }
     return false;
 }

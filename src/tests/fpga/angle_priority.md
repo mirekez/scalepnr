@@ -14,7 +14,7 @@ An encoded displacement of -8 uses numeric fallback.
 Check all 4,096 SRC IDs and 225 DST directions for every target angle.
 Both sizes must resume the next live lane after a nested opposite search.
 Compare dense SRC callbacks with the expected order without a cached list.
-Recheck the available mask after rejection and offer each eligible SRC once.
+Clear DST 7 and 145 during a callback. Visit 5, 3075 and 4095 once each.
 Try direct exits first, then remaining exits in angle order.
 Skip each rejected SRC, DST or terminal JOINT until the next scan.
 A new scan can use a different path through a JOINT or LOCAL.
@@ -27,4 +27,4 @@ Acceptance and cancellation must both prevent further callbacks.
 ## History
 
 Example 1 exposed repeated attempts through converging paths.
-Explicit loops now check live SRCs before following JOINTs and LOCALs.
+Sparse DST scans now skip exhausted words while checking live lanes.

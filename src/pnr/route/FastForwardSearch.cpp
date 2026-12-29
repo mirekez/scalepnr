@@ -989,12 +989,13 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         const auto masks = forwardSearchMasks(cb_type, from.type, from.node);
         const auto direct = [&](bool exact)
         {
-            const auto sources = masks.sources & ~excluded_sources & ~excluded;
-            auto untried = sources;
+            auto sources = masks.sources & ~excluded_sources & ~excluded;
             return visitSourcesByAngle(cb_type, angle, sources, [&](int src)
             {
-                untried.clearBit(src);
-                return depart(src, nullptr, exact, untried != NodeMask{}) == DepartureResult::accepted;
+                if (step.share_direct_work)
+                    sources.clearBit(src);
+                const bool more = step.share_direct_work && sources != empty_mask;
+                return depart(src, nullptr, exact, more) == DepartureResult::accepted;
             }, stopped);
         };
         // Offer other physical targets of the exact SRC during the ordinary pass.

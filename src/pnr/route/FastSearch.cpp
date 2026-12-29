@@ -30,6 +30,8 @@ bool visitSourcesByAngle(const CBType &type, Coord angle, const NodeMask &allowe
     const int first = allowed.firstSetBit();
     if (first < 0)
         return false;
+    if (allowed.nextSetBit(first + 1) < 0)
+        return visit(first);
     const auto &order = CBType::orderedJumpIds(angle);
     NodeMask256 ranks;
     if (!type.size)
@@ -91,47 +93,50 @@ static bool visitRankedDstRow(const DirectionMasks *directions, Coord angle, con
                               const NodeMask *direct,
                               absl::FunctionRef<bool(int)> visit, absl::FunctionRef<bool()> stopped)
 {
-    NodeMask tried;
-    const auto available = [&](int word)
-    {
-        return row.words[word] & ~tried.words[word] & ~(direct ? direct->words[word] : 0);
-    };
-    // Read the current connectivity word without copying the row into an iterator.
-    // Called by visitRankedDstRow() before and after each continuation.
-    int first_word = 0;
-    const auto scan = [&](const NodeMask *bucket) -> std::optional<bool>
-    {
-        for (int word = first_word; word < NodeMask::words_count; ++word)
-        {
-            const auto direction = bucket ? bucket->words[word] : ~__uint128_t{0};
-            while (const auto live = available(word) & direction)
-            {
-                const int dst = word * 128 + NodeMask::ctz128(live);
-                if (stopped())
-                    return false;
-                tried.setBit(dst);
-                if (visit(dst))
-                    return true;
-            }
-        }
-        return std::nullopt;
-    };
-    // A value ends the search. An exhausted bucket yields to the next direction.
-    // Called by visitRankedDstRow() for ranked DSTs and the unranked remainder.
-    // The callback may clear later candidates or finish the entire route.
     const int first = row.firstSetBit();
     if (first < 0)
         return false;
-    if (directions && row.nextSetBit(first + 1) >= 0)
+    if (row.nextSetBit(first + 1) < 0)
+        return (!direct || !direct->testBit(first)) && !stopped() && visit(first);
+
+    static_assert(NodeMask::words_count <= 32);
+    uint32_t live_words = 0;
+    NodeMask tried = direct ? *direct : NodeMask{};
+    for (int word = first / 128; word < NodeMask::words_count; ++word)
+        if (row.words[word] & ~tried.words[word])
+            live_words |= uint32_t{1} << word;
+    if (!live_words)
+        return false;
+    const auto scan = [&](const NodeMask *bucket) -> std::optional<bool>
     {
-        const auto &order = CBType::orderedJumpIds(angle).dst_directions;
-        const auto &entries = directions->values.read();
-        for (const auto direction : order)
+        for (auto pending = live_words; pending; pending &= pending - 1)
         {
-            while (first_word < NodeMask::words_count && !available(first_word))
-                ++first_word;
-            if (first_word == NodeMask::words_count)
-                return false;
+            const int word = std::countr_zero(pending);
+            const auto direction = bucket ? bucket->words[word] : ~__uint128_t{0};
+            auto live = row.words[word] & ~tried.words[word];
+            while (const auto candidates = live & direction)
+            {
+                if (stopped())
+                    return false;
+                const int dst = word * 128 + NodeMask::ctz128(candidates);
+                tried.setBit(dst);
+                if (visit(dst))
+                    return true;
+                live = row.words[word] & ~tried.words[word];
+            }
+            if (!live)
+                live_words &= ~(uint32_t{1} << word);
+        }
+        return live_words ? std::nullopt : std::optional{false};
+    };
+    // Retire exhausted words and recheck live candidates after every callback.
+    // Called by visitRankedDstRow() for ranked DSTs and the unranked remainder.
+    // The callback may clear later candidates or finish the entire route.
+    if (directions && !directions->values.empty())
+    {
+        const auto &entries = directions->values.read();
+        for (const auto direction : CBType::orderedJumpIds(angle).dst_directions)
+        {
             const auto entry = entries.find(direction);
             if (entry != entries.end())
                 if (const auto result = scan(&entry->second.nodes))

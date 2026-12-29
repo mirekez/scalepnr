@@ -533,6 +533,42 @@ void testForwardIterationAfterRejection()
 // Called by main().
 // The two searches use different size settings and change availability inside a callback.
 
+void testSparseDestinations()
+{
+    fpga::CBType type;
+    pnr::DirectionMasks directions;
+    NodeMask available;
+    for (int dst : {5, 7, 145, 3075, 4095})
+        available.setBit(dst);
+    auto &east = directions[fpga::CBType::hopDirectionIndex({1, 0})].nodes;
+    auto &west = directions[fpga::CBType::hopDirectionIndex({-1, 0})].nodes;
+    east.setBit(5);
+    east.setBit(7);
+    east.setBit(3075);
+    west.setBit(5);
+    west.setBit(145);
+    west.setBit(4095);
+    std::vector<int> visited;
+    const auto visit = [&](int dst)
+    {
+        visited.push_back(dst);
+        if (dst == 5)
+        {
+            available.clearBit(7);
+            available.clearBit(145);
+        }
+        return false;
+    };
+    // Clear a later lane in this word and the only candidate in a different word.
+    // Called by visitDestinationsByAngle() in testSparseDestinations().
+    require(!pnr::visitDestinationsByAngle(type, &directions, {1, 0}, available, visit,
+                [] { return false; }) && visited == std::vector<int>{5, 3075, 4095},
+            "a cleared or overlapping DST was offered again, or a high DST was lost");
+}
+// Check overlapping buckets and live removals across the entire sparse DST mask.
+// Called by main().
+// Each DST belongs to a distinct word or lane whose callback order must be checked.
+
 void testForwardNodeOrder()
 {
     const int east = encodeJump(1, 0, 0), west = encodeJump(-1, 0, 0);
@@ -694,6 +730,7 @@ int main()
         testTypedAvailabilityMasks();
         testOrderedDirections();
         testForwardIterationAfterRejection();
+        testSparseDestinations();
         testForwardNodeOrder();
         testForwardBridgePriority();
         testRejectedNodes();

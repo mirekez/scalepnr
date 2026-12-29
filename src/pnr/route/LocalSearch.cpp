@@ -1100,10 +1100,10 @@ static bool followToDst(const BackwardRelays &request)
     NodeMask seen_locals, seen_joints;
     std::optional<bool> decision;
     // Only an incomplete subtree needs a depth. Completed and active relays use one bit.
-    std::unordered_map<int, size_t> limited_at;
+    std::unordered_map<int, size_t> incomplete_at;
     const auto descend = [&](const auto &self, const NodeMask &locals, const NodeMask &joints,
                              const NodeMask *prior_locals, const NodeMask *prior_joints,
-                             const CrossbarPath *parent, bool &limited) -> bool
+                             const CrossbarPath *parent, bool &incomplete) -> bool
     {
         if (!routeSearchHasStackRoom())
             return false;
@@ -1119,22 +1119,29 @@ static bool followToDst(const BackwardRelays &request)
                 const auto *prior = local ? prior_locals : prior_joints;
                 for (int node = row.firstSetBit(); node >= 0; node = row.nextSetBit(node + 1))
                 {
-                    // The parent can take this relay directly, saving one level of STEP.
-                    if (blocked.testBit(node) || seen.testBit(node) || (prior && prior->testBit(node)))
+                    if (blocked.testBit(node))
                         continue;
-                    const int key = node + (local ? 0 : CB_MAX_NODES);
-                    if (!limited_at.empty())
+                    // An ancestor or the parent shortcut can reach this node first,
+                    // but a shorter prefix may need the skipped arc to fit in STEP.
+                    if (seen.testBit(node) || (prior && prior->testBit(node)))
                     {
-                        const auto previous = limited_at.find(key);
-                        if (previous != limited_at.end() && previous->second <= level)
+                        if (depth.remaining != std::numeric_limits<size_t>::max())
+                            incomplete = true;
+                        continue;
+                    }
+                    const int key = node + (local ? 0 : CB_MAX_NODES);
+                    if (!incomplete_at.empty())
+                    {
+                        const auto previous = incomplete_at.find(key);
+                        if (previous != incomplete_at.end() && previous->second <= level)
                         {
-                            limited = true;
+                            incomplete = true;
                             continue;
                         }
                     }
                     if (!depth.allows(level))
                     {
-                        limited = true;
+                        incomplete = true;
                         return false;
                     }
                     if (follow(CrossbarBridge{kind, node}, seen, key))
@@ -1166,7 +1173,7 @@ static bool followToDst(const BackwardRelays &request)
                     if (depth.allows(path.depth))
                         decision = visit(dst, &path);
                     else
-                        limited = true;
+                        incomplete = true;
                     return true;
                 }
             }
@@ -1195,15 +1202,15 @@ static bool followToDst(const BackwardRelays &request)
             const auto &next_locals = local ? reverse.local_locals : reverse.joint_locals;
             const auto &next_joints = local ? reverse.local_joints : reverse.joint_joints;
             const CrossbarPath path{relay, parent, level};
-            bool child_limited = false;
+            bool child_incomplete = false;
             if (self(self, next_locals.get(relay.node).nodes, next_joints.get(relay.node).nodes,
-                     &locals, &joints, &path, child_limited))
+                     &locals, &joints, &path, child_incomplete))
                 return true;
-            if (child_limited)
+            if (child_incomplete)
             {
-                limited = true;
+                incomplete = true;
                 seen.clearBit(relay.node);
-                limited_at[key] = level;
+                incomplete_at[key] = level;
             }
             return false;
         });
@@ -1211,9 +1218,9 @@ static bool followToDst(const BackwardRelays &request)
     // Keep one relay on the stack until its entire continuation returns.
     // Called by localBackwardSearch() and recursively for the next JOINT or LOCAL.
     // Each reverse row has different predecessors and each callback can end the search.
-    bool limited = false;
+    bool incomplete = false;
     descend(descend, reverse.source_locals.get(src).nodes, reverse.source_joints.get(src).nodes,
-            nullptr, nullptr, nullptr, limited);
+            nullptr, nullptr, nullptr, incomplete);
     return decision.value_or(false);
 }
 // Walk incoming arcs from the SRC without materializing reachable exits or paths.
@@ -1344,8 +1351,8 @@ static bool followViaLocal(const TakeoffViaLocal &request)
         return false;
     // A JOINT reached before any LOCAL cannot offer a DST yet. Once a LOCAL
     // has been traversed it has a different set of usable predecessors.
-    std::array<NodeMask, CB_NODE_DST + 1> attempted{};
-    NodeMask joints_before_local, sources_before_local;
+    NodeMask offered_dsts;
+    std::unordered_map<int, size_t> shortest_prefix;
     // Walk one reverse arc while keeping this frame marked until its visitor returns.
     // Called by localBackwardSearch() at the SRC and recursively for each available relay.
     const auto search = [&](const auto &self, CrossbarBridge current, const CrossbarPath *path,
@@ -1365,20 +1372,27 @@ static bool followViaLocal(const TakeoffViaLocal &request)
                 return false;
             if (kind == fpga::CB_NODE_SRC && live.src_busy.nodes.testBit(node))
                 return false;
-            if (kind == fpga::CB_NODE_DST && !has_local)
-                return false;
-            auto &seen = !has_local && kind == CB_NODE_JOINT ? joints_before_local :
-                         !has_local && kind == CB_NODE_SRC ? sources_before_local : attempted[kind];
-            if (seen.testBit(node) || (kind != CB_NODE_DST && !depth.allows(path ? path->depth + 1 : 1)))
-                return false;
-            seen.setBit(node);
-            if (kind == CB_NODE_DST)
+            if (kind == fpga::CB_NODE_DST)
+            {
+                if (!has_local || offered_dsts.testBit(node) || stopped())
+                    return false;
+                offered_dsts.setBit(node);
                 return visit(node, path);
+            }
+            const bool crosses_local = has_local || kind == fpga::CB_NODE_LOCAL;
+            const int key = (2 * kind + crosses_local) * CB_MAX_NODES + node;
+            const size_t level = path ? path->depth + 1 : 1;
+            if (!depth.allows(level))
+                return false;
+            auto [prefix, fresh] = shortest_prefix.try_emplace(key, level);
+            if (!fresh && prefix->second <= level)
+                return false;
+            prefix->second = level;
             auto &mask = kind == CB_NODE_LOCAL ? live.local_busy.nodes :
                          kind == CB_NODE_JOINT ? live.joint_busy.nodes : live.src_busy.nodes;
             const EndpointNodeLease lease{mask, node};
             const CrossbarPath child{{kind, node}, path};
-            return self(self, child.bridge, &child, has_local || kind == fpga::CB_NODE_LOCAL);
+            return self(self, child.bridge, &child, crosses_local);
         };
         // Follow the inverse arcs with the current Crossbar leases.
         // Called for each reachable predecessor of SRC, LOCAL and JOINT.
@@ -1493,8 +1507,8 @@ bool withTransitLeases(fpga::CBState &state, const CrossbarPath *path,
         return false;
     if (!path)
         return visit();
-    auto &occupied = path->bridge.type == fpga::CB_NODE_LOCAL
-        ? state.local_busy.nodes : state.joint_busy.nodes;
+    auto &occupied = path->bridge.type == fpga::CB_NODE_LOCAL ? state.local_busy.nodes :
+                     path->bridge.type == fpga::CB_NODE_SRC ? state.src_busy.nodes : state.joint_busy.nodes;
     const EndpointNodeLease lease{occupied, path->bridge.node};
     return withTransitLeases(state, path->previous, visit);
 }
@@ -1623,7 +1637,20 @@ static bool visitLocalPath(const LocalPathSearch &search,
                 reached_dst = true;
                 return false;
             }
-            keep = !search.assign_sibling_inputs;
+            if (!search.assign_sibling_inputs)
+            {
+                keep = search.depth.remaining == std::numeric_limits<size_t>::max();
+                if (!keep)
+                {
+                    // The active bit still prevents cycles. A later, shorter prefix
+                    // can afford a continuation that did not fit on this approach.
+                    const int key = node.type * CB_MAX_NODES + node.node;
+                    auto [prefix, fresh] = active.shortest_prefix.try_emplace(key, used);
+                    if (!fresh && prefix->second <= used)
+                        return false;
+                    prefix->second = used;
+                }
+            }
         }
         if (!budget.consumeState() || !routeSearchHasStackRoom() ||
             timer.expired(&budget, search.parent_budget))

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "RouteSearchBudget.h"
 #include "TraceRouteForward.h"
 
 namespace routing_engines
@@ -99,13 +100,99 @@ static void checkReverseDepth()
     mesh.audit();
 }
 
-// Verify shortest-first routing and the deeper alternative with the same local topology.
-// Called by runRoutingEngineRegression() for 3.24_local_search_shares_step_depth.
+static void checkLocalTakeoff(size_t limit, bool cancel = false)
+{
+    using namespace fpga;
+    using namespace pnr;
+    Tile tile{};
+    CBType cb;
+    tile.cb_type = &cb;
+    constexpr int src = 16, dst = 32, relay_src = 12;
+    cb.local_src[1].nodes.setBit(src);
+    cb.local_src[9].nodes.setBit(src);
+    cb.local_local[2].nodes.setBit(1);
+    cb.local_local[3].nodes.setBit(2);
+    cb.local_local[3].nodes.setBit(9);
+    cb.joint_local[4].nodes.setBit(3);
+    cb.src_joint[relay_src].nodes.setBit(4);
+    cb.local_src[5].nodes.setBit(relay_src);
+    cb.dst_local[dst].nodes.setBit(5);
+    cb.dst_local[dst + 1].nodes.setBit(5);
+    const auto reverse = cb.buildBackwardMasks();
+    RouteSearchBudget budget{"localBackwardSearch", 32};
+    int calls = 0;
+    bool cutoff = false;
+    const auto verify = [&](int reached, const CrossbarPath *path)
+    {
+        ++calls;
+        require(calls == 1, "cancelled Takeoff offered a second DST");
+        require(reached == dst && path && path->depth == limit, "wrong Takeoff depth or DST");
+        return withTransitLeases(tile.cb, path, [&]
+        {
+            require(tile.cb.src_busy.nodes.testBit(relay_src) && tile.cb.joint_busy.nodes.testBit(4) &&
+                    !tile.cb.joint_busy.nodes.testBit(relay_src), "intermediate SRC leased a JOINT");
+            return !cancel;
+        });
+    };
+    // Verify the relay types while the actual Takeoff chain is leased.
+    // Called by localBackwardSearch() when the DST can be reached within STEP.
+    const bool found = localBackwardSearch(TakeoffViaLocal{tile, src, tile.cb, reverse, {}, {}, budget,
+        [&] { return cancel && calls != 0; }, [](int) {}, verify, {limit, &cutoff}});
+    require(limit < 5 ? !found && cutoff && !calls : found == !cancel && calls == 1,
+            "the long approach prevented a shorter LOCAL Takeoff");
+    require(tile.cb.src_busy.nodes == NodeMask{} && tile.cb.joint_busy.nodes == NodeMask{} &&
+            tile.cb.local_busy.nodes == NodeMask{}, "Takeoff left relay leases behind");
+}
+// Reach one shared LOCAL through two prefixes and check the typed relay leases.
+// Called by case324() below, at and above the shortest Takeoff depth.
+
+static void checkPinShortcut(bool backward)
+{
+    using namespace fpga;
+    using namespace pnr;
+    CBType cb;
+    Tile tile{};
+    tile.cb_type = &cb;
+    cb.local_local[0].nodes.setBit(1);
+    cb.local_joint[1].nodes.setBit(2);
+    cb.joint_joint[2].nodes.setBit(3);
+    cb.joint_local[3].nodes.setBit(4);
+    cb.local_local[1].nodes.setBit(4);
+    cb.local_local[4].nodes.setBit(5);
+    bool cutoff = false;
+    const auto enter = [&](const LocalNodePath &path)
+    {
+        if (path.node.type != CB_NODE_LOCAL || path.node.node != (backward ? 0 : 5))
+            return SearchStep::expand;
+        require(path.size == 4, "pin shortcut retained the two-JOINT detour");
+        return SearchStep::done;
+    };
+    // Accept only the far pin reached through the shortcut.
+    // Called by both directions of the local pin walk.
+    const LocalPathSearch search{.enter = enter,
+        .available = [](const LocalNodePath &, const LocalSearchNode &) { return true; },
+        .exhausted = [](const LocalNodePath &) {}, .depth = {4, &cutoff}};
+    const LocalNodePath root{{&tile, CB_NODE_LOCAL, backward ? 5 : 0}, nullptr};
+    const LocalPinWalk walk{search, root};
+    const bool reached = backward ? localBackwardSearch(walk) : localForwardSearch(walk);
+    require(cutoff && reached, "a depth-limited JOINT detour hid the direct LOCAL arc");
+}
+// A bounded pin walk must resume at the direct LOCAL arc after a longer path runs out of STEP.
+// Called by case324() in both directions.
+
 void case324()
 {
     checkLandingDepth(false);
     checkLandingDepth(true);
     checkReverseDepth();
+    checkLocalTakeoff(4);
+    checkLocalTakeoff(5);
+    checkLocalTakeoff(6);
+    checkLocalTakeoff(6, true);
+    checkPinShortcut(false);
+    checkPinShortcut(true);
 }
+// Verify shared STEP depth and typed leases for forward and reverse local paths.
+// Called by runRoutingEngineRegression() for 3.24_local_search_shares_step_depth.
 
 } // namespace routing_engines

@@ -35,6 +35,60 @@ static void checkShorterApproach()
 // A relay reached with too little STEP depth may still work through a shorter approach.
 // Called by case12BridgeDepth().
 
+static void checkSkippedPredecessor(bool cycle)
+{
+    using namespace fpga;
+    CBType cb;
+    constexpr int src = 16, dst = 32;
+    cb.joint_src[1].nodes.setBit(src);
+    cb.joint_src[9].nodes.setBit(src);
+    cb.joint_joint[2].nodes.setBit(1);
+    if (cycle)
+    {
+        cb.joint_joint[8].nodes.setBit(2);
+        cb.joint_joint[10].nodes.setBit(8);
+        cb.joint_joint[3].nodes.setBit(10);
+        cb.joint_joint[3].nodes.setBit(4);
+    }
+    else
+    {
+        cb.joint_joint[3].nodes.setBit(2);
+        cb.joint_joint[5].nodes.setBit(4);
+    }
+    cb.joint_joint[4].nodes.setBit(3);
+    cb.joint_joint[4].nodes.setBit(9);
+    cb.joint_joint[5].nodes.setBit(3);
+    cb.joint_joint[6].nodes.setBit(5);
+    cb.joint_joint[7].nodes.setBit(6);
+    cb.dst_joint[dst].nodes.setBit(7);
+    cb.rebuildOutgoingSrcs();
+    const auto reverse = cb.buildBackwardMasks();
+    const std::vector<int> expected = cycle ? std::vector{7, 6, 5, 3, 4, 9} : std::vector{7, 6, 5, 4, 9};
+    std::vector<int> chain;
+    bool cutoff = false;
+    const auto accept = [&](int reached, const pnr::CrossbarPath *path)
+    {
+        for (; path; path = path->previous)
+            chain.push_back(path->bridge.node);
+        return reached == dst;
+    };
+    // Collect the exact chain in signal order, including any unwanted extra callbacks.
+    // Called by visitBackwardTransit() for the two depth limits below.
+    // The ordered predecessor links cannot be recovered from a membership mask.
+    const auto search = [&](size_t limit)
+    {
+        return pnr::visitBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
+            [] { return false; }, pnr::CrossbarTransit::bridged, {limit, &cutoff});
+    };
+    // Trace the same graph with only the available STEP depth changed.
+    // Called by checkSkippedPredecessor() before and at the first feasible depth.
+    require(!search(expected.size() - 1) && cutoff && chain.empty(), "over-depth chain reached the DST");
+    require(search(expected.size()) && chain == expected,
+            cycle ? "an active ancestor hid the short route" : "a parent shortcut hid the short route");
+}
+// Check that a skipped arc at JOINT 4 remains available via the shorter JOINT 9 approach.
+// Called by case12BridgeDepth() for a parent shortcut and for a cycle.
+
 static void checkReverseRelayOrder()
 {
     using namespace fpga;
@@ -74,6 +128,8 @@ void case12BridgeDepth()
 {
     using namespace fpga;
     checkShorterApproach();
+    checkSkippedPredecessor(false);
+    checkSkippedPredecessor(true);
     checkReverseRelayOrder();
     Mesh mesh;
     constexpr Coord source{4, 4}, relay{6, 4}, sink{8, 4};

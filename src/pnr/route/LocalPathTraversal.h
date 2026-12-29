@@ -5,6 +5,7 @@
 #include "RouteSearchBudget.h"
 
 #include <memory>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace pnr::route_detail
@@ -19,6 +20,9 @@ class CrossbarVisits
     std::unordered_set<uint64_t> undeclared;
 
 public:
+    // Only bounded pin walks need a depth for each admitted node on this Tile.
+    std::unordered_map<int, size_t> shortest_prefix;
+
     explicit CrossbarVisits(fpga::CBType &type)
     {
         if (!type.node_banks_valid)
