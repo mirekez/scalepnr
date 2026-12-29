@@ -4,6 +4,7 @@
 #include "MovedSourceTrunks.h"
 #include "FinishDriverPlacement.h"
 #include "MovingRollback.h"
+#include "MovingLimits.h"
 
 namespace routing_engines
 {
@@ -56,7 +57,7 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
                     Router::DriverPlacementSearch::relocation_allowed, path, nullptr, &finish),
                 "the new placement disconnected both sinks");
     };
-    // Reach the same slot through the normal driver trace on both passes.
+    // Trace toward the disconnected slot with the current placement policy.
     // Called by checkRepeatedOutputFailure() before and after enabling child moves.
     const auto before = outputReconnectionWork();
     trace();
@@ -78,14 +79,14 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
     const auto retry_work = outputReconnectionWork() - restart;
     require(retry_work < first_work, "output checks took " + std::to_string(first_work) +
             " states with neighbors held and " + std::to_string(retry_work) + " with child moves");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
-            { return decision.contains("existing output branch already failed"); }),
-            "the child pass repeated the same output plan");
+    const auto limit = pnr::route_detail::moving_depth_limit;
+    const auto remaining = pnr::MovingRollback::remainingPlacements(limit);
+    require(remaining == limit, "the failed packing consumed " + std::to_string(limit - remaining) +
+            " new placement trials after restoring the same fork");
     original.restore();
 }
-// Reject the same driver packing twice while searching for its existing fork only once.
+// Exclude a failed driver packing from the second pass even when the first had trials to spare.
 // Called by checkMovedFork() with a blocked fork and a third unreachable load.
-// The decision history consists of individual events with their own diagnostic strings.
 
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
                            bool dense_reverse = false, bool typed_relay = false)

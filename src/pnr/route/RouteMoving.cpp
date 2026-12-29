@@ -14024,6 +14024,15 @@ bool RouteDesign::driverMoving(
                                 for (auto *member : packing_order)
                                     placements.push_back({member, member->pos});
 
+                                // The held pass proved this exact packing cannot restore
+                                // its output tree before any neighbor can move. Keep it out
+                                // of the cached positions for every Takeoff on this Tile.
+                                if (finish_candidate && finish_candidate->rejected(candidate, placements))
+                                {
+                                    preview.rollback(checkpoint);
+                                    continue;
+                                }
+
                                 auto source_choice = std::find_if(
                                     placements.begin(), placements.end(),
                                     [&](const fpga::ElementPackingChoice
@@ -14085,17 +14094,11 @@ bool RouteDesign::driverMoving(
 
                     return known->second;
                 };
-                // Cache legal packings while the reverse trace explores different paths.
+                // Cache legal driver packings that still need an output check on this pass.
                 // Called by placement_probe(), try_local_driver() and trace_placements().
 
                 const auto position_available = [&](const CandidatePosition &position)
                 {
-                    // When every held trial failed at its output tree, charging the same
-                    // packings again would leave no trial for a new driver placement.
-                    if (!fixed_placement && finish_candidate &&
-                        finish_candidate->rejected_outputs.size() == moving_depth_limit &&
-                        finish_candidate->rejected(position.tile, position.placements))
-                        return false;
                     // A rejected move can retire the original slot after this Tile was cached.
                     // Offering it again would retry the same Takeoff without advancing the trace.
                     return fixed_placement ||
@@ -14103,7 +14106,7 @@ bool RouteDesign::driverMoving(
                          !placementWasTried(move_tried_placements[source_cluster_key],
                                             position.tile->coord, position.source_pos));
                 };
-                // Check a cached slot against rejections made since its packing preview.
+                // Exclude slots tried since their packing preview in the current pass.
                 // Called by placement_probe() and try_local_driver() before checking the route.
 
                 const BackwardTerminalIngress *projected_landing = nullptr;
@@ -15976,11 +15979,8 @@ bool RouteDesign::driverMoving(
             choice.inst->coord = selected_resource->coord;
         }
 
-        // No child can move until these fixed output trees have been reconnected.
-        // This placement still counts towards depth in both passes.
+        // Record only failures before child moves can change the incident routes.
         auto *owner = reached->owner;
-        if (owner && owner->rejected(selected_resource, selected_placements))
-            return fail("existing output branch already failed at this driver placement");
         if (!output_trunks.planReconnections(*this, incident, endpoints, true))
         {
             if (owner && !owner->child_pass && !InputRepairBudget::stopped() && !routeStageSearchCancelled())
@@ -16238,7 +16238,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace a trunk, validate its output trees and reconnect inputs while leaving protected trees in place.
+// Trace a trunk through eligible driver packings, restore its output trees and reconnect inputs.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
