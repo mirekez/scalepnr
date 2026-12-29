@@ -9,7 +9,7 @@
 
 namespace routing_engines
 {
-static void checkDriverOutputRestart(bool allow_restart)
+static void checkMovedDriverOutput(bool allow_restart, bool local_trigger = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -19,7 +19,10 @@ static void checkDriverOutputRestart(bool allow_restart)
     auto &driver = mesh.cell(old, "driver", {{"O", true}}, true);
     auto &a = mesh.cell(left, "first", {{"I0", false}});
     auto &b = mesh.cell(right, "second", {{"I0", false}});
-    auto &load = mesh.cell(sink, "trigger", {{"I0", false}});
+    if (local_trigger)
+        mesh.tile(selected).tile_type->pin_map.nodes[{"LUT6", "I0", 11}].setBit(input_local);
+    auto &load = mesh.cell(local_trigger ? selected : sink, "trigger", {{"I0", false}},
+                           false, "LUT6", local_trigger ? 11 : 3);
     auto &net = mesh.net(driver, "O", a, "I0", "shared");
     mesh.net(driver, "O", b, "I0", "shared");
     mesh.net(driver, "O", load, "I0", "shared");
@@ -33,10 +36,15 @@ static void checkDriverOutputRestart(bool allow_restart)
     mesh.ground(tail, right, anchor_node);
     mesh.packable(rejected);
     mesh.packable(selected);
-    mesh.jump(rejected, sink, output_local, 45, 0, true);
-    mesh.arc(sink, CB_NODE_DST, 45, CB_NODE_LOCAL, input_local);
-    mesh.jump(selected, sink, output_local, 46, 1, true);
-    mesh.arc(sink, CB_NODE_DST, 46, CB_NODE_LOCAL, input_local);
+    if (local_trigger)
+        mesh.arc(selected, CB_NODE_LOCAL, output_local, CB_NODE_LOCAL, input_local);
+    else
+    {
+        mesh.jump(rejected, sink, output_local, 45, 0, true);
+        mesh.arc(sink, CB_NODE_DST, 45, CB_NODE_LOCAL, input_local);
+        mesh.jump(selected, sink, output_local, 46, 1, true);
+        mesh.arc(sink, CB_NODE_DST, 46, CB_NODE_LOCAL, input_local);
+    }
     mesh.jump(selected, fork, output_local, anchor_node, 0, true);
     mesh.finalize();
     mesh.store(first, original);
@@ -74,7 +82,7 @@ static void checkDriverOutputRestart(bool allow_restart)
         moving_depth_limit = limit;
     });
     // Restore the observer and the placement limit after either outcome.
-    // Called on return from checkDriverOutputRestart().
+    // Called on return from checkMovedDriverOutput().
     pnr::RouteDesign::MovingConnectionFailure parent;
     std::string reason;
     const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
@@ -84,9 +92,9 @@ static void checkDriverOutputRestart(bool allow_restart)
     };
     // Count a trial only when the reached placement was actually rejected.
     // Called by count_if() after the driver trace returns.
-    require(std::ranges::count_if(router.failure_decisions, rejected_placement) == 1,
-            "the disconnected driver slot must consume exactly one trial");
-    require(requested == allow_restart && connected == allow_restart, "unexpected driver result " + reason);
+    require(std::ranges::count_if(router.failure_decisions, rejected_placement) == !local_trigger,
+            "only a remote trigger should reach the disconnected driver slot");
+    require(requested == allow_restart && connected == (allow_restart || local_trigger), "unexpected driver result " + reason);
     require(driver.coord == (connected ? selected : old), "incorrect driver placement");
     require(router.routeTaskIsComplete(trigger) == connected && router.routeTaskIsComplete(first) &&
             router.routeTaskIsComplete(second), "the trigger or a retained branch has the wrong state");
@@ -94,6 +102,17 @@ static void checkDriverOutputRestart(bool allow_restart)
     {
         require(mesh.route(first).front().from == selected && mesh.route(second).front().type == Wire::WIRE_FORK &&
                 mesh.route(second).front().to == fork, "lost the shared output fork");
+        require(!mesh.tile(selected).cb.local_busy.nodes.testBit(output_local),
+                "the installed branch marked the driver output as a busy LOCAL");
+        if (local_trigger)
+        {
+            const auto &path = mesh.route(trigger);
+            require(path.size() == 3 && path[1].type == Wire::WIRE_ROUTE_EDGE &&
+                    path[1].from_node_type == CB_NODE_LOCAL && path[1].from_node == output_local &&
+                    path[1].to_node_type == CB_NODE_LOCAL && path[1].to_node == input_local &&
+                    mesh.tile(selected).isPinNodeLeased(input_local),
+                    "the local trigger must share the output and own its input");
+        }
         require(!mesh.tile(rejected).isPinNodeLeased(output_local), "the rejected driver pin stayed leased");
     }
     else
@@ -103,14 +122,15 @@ static void checkDriverOutputRestart(bool allow_restart)
     }
     mesh.audit();
 }
-// Keep the second pass available for a driver slot that reaches both the trigger and the fork.
+// Check that the relocated driver retains its fork and can still serve the trigger from the same LOCAL.
 // Called by case8205() with and without permission to start the second pass.
 
 void case8205()
 {
-    checkDriverOutputRestart(false);
-    checkDriverOutputRestart(true);
+    checkMovedDriverOutput(false, true);
+    checkMovedDriverOutput(false);
+    checkMovedDriverOutput(true);
 }
-// Check exhaustion of the held driver trials before enabling child moves.
+// Exercise a local trigger and both outcomes of the remote placement restart.
 // Called by runRoutingEngineRegression() for 8.205_moving_skips_exhausted_driver_packings.
 }

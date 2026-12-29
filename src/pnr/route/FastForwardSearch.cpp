@@ -759,7 +759,10 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             if (type == fpga::CB_NODE_SRC)
                 appendRouteEdge(fragments, tile.coord, type, arrival, target.tile->coord,
                            fpga::CB_NODE_DST, target.dst_node);
-            else if (typed_path || type == fpga::CB_NODE_JOINT)
+            // Keep the exact node type when the branch leaves a leased LOCAL relay.
+            else if (typed_path || type == fpga::CB_NODE_JOINT ||
+                     (root && engine == RouteSearchEngine::moving_destination &&
+                      type == fpga::CB_NODE_LOCAL && state.local_busy.nodes.testBit(arrival)))
             {
                 const auto append_chain = [&](const auto &self, const CrossbarPath *step,
                                               fpga::CBNodeNameType next_type, int next_node) -> void
@@ -1143,7 +1146,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace direct and bridged exits in angle order within the current root depth pass.
+// Trace angle-ranked exits and keep typed departures from shared relays unowned.
 // Called by run(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), visitTakeoffJumps(),
 // placedTakeoffNeedsExtraOvershoot(), tracePlacedTakeoffArrivals(), traceMovingConnectionImpl(),
 // driverMoving(), searchClockTree() and recursively by fastForwardSearch().

@@ -6113,6 +6113,11 @@ void MovedSourceTrunks::install()
         MovingRollback::trying(trunk.prefix);
         RouteMasksByTile leases;
         addRouteNodes(leases, trunk.prefix);
+        // As in commitPreparedRoute(), the output binding identifies the driver.
+        // A LOCAL busy bit here would block this driver's own local Fanout.
+        const auto &start = trunk.prefix.front();
+        if (start.type == Wire::WIRE_TILE_PIN && start.endpoint().pin_dir == TILE_PIN_OUTPUT)
+            leases.at(start.from)[CB_NODE_LOCAL].clearBit(start.local);
         for (const auto &[coord, nodes] : leases)
         {
             auto &tile = *Device::current().getTile(coord.x, coord.y);
@@ -6129,7 +6134,7 @@ void MovedSourceTrunks::install()
     }
     clearRouteLeases(old, true);
 }
-// Replace the trunk once on its owner and leave existing branch vectors untouched.
+// Install each replacement trunk while keeping its output LOCAL available to the same driver.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree().
 // Each branch has a separate route vector and the old trunk may cross several Tiles.
 

@@ -7909,8 +7909,7 @@ bool RouteDesign::sinkMoving(
         std::vector<std::vector<Wire>> branch_prefixes;
         std::vector<bool> anchor_retains_trigger;
         // The trigger and its parent can both name the same departure node.
-        std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash>
-            branch_nodes;
+        absl::flat_hash_set<RouteStartNode> branch_nodes;
         auto add_anchor =
             [&](const std::vector<Wire> &route, size_t count, bool trigger)
         {
@@ -7918,23 +7917,57 @@ bool RouteDesign::sinkMoving(
                 return;
             const Wire &last = route[count - 1];
             const int dst = movingBranchAnchorDst(last);
+            auto kind = CB_NODE_DST;
+            int node = dst;
             if (dst < 0)
-                return;
+            {
+                // Only borrow a surviving internal relay. The final input belongs to the sibling.
+                if (trigger || !route_task.fanout || !last.owns_dst || last.anchor_unrouted || count >= route.size())
+                    return;
+                if (last.type == Wire::WIRE_CROSSBAR && last.joint >= 0)
+                {
+                    kind = CB_NODE_JOINT;
+                    node = last.joint;
+                }
+                else if (last.type == Wire::WIRE_ROUTE_EDGE && route[count].type == Wire::WIRE_ROUTE_EDGE)
+                {
+                    kind = static_cast<CBNodeNameType>(last.to_node_type);
+                    if (kind != CB_NODE_JOINT && kind != CB_NODE_LOCAL)
+                        return;
+                    node = last.to_node;
+                }
+                else
+                    return;
+            }
+
             Tile *tile = fpga->getTile(last.to.x, last.to.y);
-            if (!tile || !tile->cb_type ||
-                (last.anchor_unrouted && tile->cb.dst_busy.nodes.testBit(dst)))
+            if (!tile || !tile->cb_type || node < 0 || node >= CB_MAX_NODES ||
+                (last.anchor_unrouted && tile->cb.dst_busy.nodes.testBit(node)))
                 return;
-            if (!branch_nodes.insert({tile->coord.x, tile->coord.y, dst})
-                     .second)
+            if (dst < 0)
+            {
+                const auto same_driver = [&](const fpga::NetRouteRef &owner)
+                {
+                    const auto &binding = owner.net->routes[owner.binding_index];
+                    return samePhysicalSource(binding.from, binding.from_port, route_task.from, route_task.from_port);
+                };
+                // Check the output that actually owns the relay at this placement.
+                // Called by allNetOwnersMatch() before adding a borrowed start.
+                if (!RouteEndpoints::terminalMask(*tile, kind).testBit(node) ||
+                    !fpga::allNetOwnersMatch(*tile, kind, node, same_driver))
+                    return;
+            }
+
+            if (!branch_nodes.emplace(tile, node, kind).second)
                 return;
-            anchors.emplace_back(tile, dst, fpga::CB_NODE_DST);
+            anchors.emplace_back(tile, node, kind);
             if (trigger)
                 branch_prefixes.emplace_back(route.begin(), route.begin() + count);
             else
                 branch_prefixes.push_back({fpga::forkAfter(last)});
             anchor_retains_trigger.push_back(trigger);
         };
-        // Preserve the trigger's own steps, or just the departure node of a sibling.
+        // Retain the trigger path or borrow one typed fork without changing its owner.
         // Called by sinkMoving() while collecting placement starts.
 
         const auto add_trigger_starts = [&]
@@ -9443,8 +9476,9 @@ bool RouteDesign::sinkMoving(
                         (suffix_work_left && !*suffix_work_left))
                         return;
                     const auto [tile, node, type] = starts[start_index];
+                    // Compact occupied Takeoffs encode only a driver LOCAL or a DST fork.
                     if (!tile || !valid_start(starts, start_index) ||
-                        (type == fpga::CB_NODE_DST && !fanout_preemption_enabled))
+                        (&starts != &source_starts && (type != fpga::CB_NODE_DST || !fanout_preemption_enabled)))
                         continue;
                     if (!pnr::visitTakeoffJumps(*tile, type, node, aim, scan_cancelled,
                         [&](const Wire &takeoff, Tile &anchor)
@@ -9866,19 +9900,10 @@ bool RouteDesign::sinkMoving(
                                 {
                                     const Wire &wire = (*route)[i];
                                     ++fragments;
-                                    const int dst =
-                                        wire.type == Wire::WIRE_ROUTE_EDGE &&
-                                                wire.to_node_type ==
-                                                    fpga::CB_NODE_DST
-                                            ? wire.to_node
-                                        : wire.type == Wire::WIRE_CROSSBAR &&
-                                                wire.jump >= 0
-                                            ? wire.dst
-                                            : -1;
-                                    const bool selected =
-                                        dst >= 0 &&
-                                        branch_nodes.contains(
-                                            {wire.to.x, wire.to.y, dst});
+                                    const auto fork = fpga::forkAfter(wire);
+                                    const bool selected = branch_nodes.contains(
+                                        {fpga->getTile(wire.to.x, wire.to.y), fork.to_node,
+                                         static_cast<fpga::CBNodeNameType>(fork.to_node_type)});
                                     tree
                                         << "FRAGMENT index=" << i
                                         << " type=" << wireTypeForDump(wire)
@@ -9887,9 +9912,9 @@ bool RouteDesign::sinkMoving(
                                         << " owns_anchor=" << wire.owns_anchor
                                         << " pos=" << wire.pos
                                         << " proven=" << (i < keep)
-                                        << " selected_dst=" << selected
+                                        << " selected_start=" << selected
                                         << " exclusion="
-                                        << (dst < 0  ? "not_dst_anchor"
+                                        << (!selected && movingBranchAnchorDst(wire) < 0 ? "not_dst_anchor"
                                             : moving ? "moving_endpoint"
                                             : i >= keep
                                                 ? "outside_proven_prefix"
@@ -9956,7 +9981,7 @@ bool RouteDesign::sinkMoving(
                         tree << "TREE_TOTAL bindings=" << matching
                              << " fragments=" << fragments
                              << " tiles=" << tree_tiles.size()
-                             << " selected_dst_anchors=" << anchors.size()
+                             << " selected_branch_starts=" << anchors.size()
                              << '\n';
                         if (!replay_ownership_index)
                             replay_ownership_index.emplace(replay_nets);
@@ -10848,7 +10873,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace sink placements and reconnect incident routes from their packed endpoints.
+// Move a sink from a retained branch or driver output and reconnect its packed endpoints.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -14011,6 +14036,15 @@ bool RouteDesign::driverMoving(
                                 for (auto *member : packing_order)
                                     placements.push_back({member, member->pos});
 
+                                // The held pass proved this exact packing cannot restore
+                                // its output tree before any neighbor can move. Keep it out
+                                // of the cached positions for every Takeoff on this Tile.
+                                if (finish_candidate && finish_candidate->rejected(candidate, placements))
+                                {
+                                    preview.rollback(checkpoint);
+                                    continue;
+                                }
+
                                 auto source_choice = std::find_if(
                                     placements.begin(), placements.end(),
                                     [&](const fpga::ElementPackingChoice
@@ -14072,17 +14106,11 @@ bool RouteDesign::driverMoving(
 
                     return known->second;
                 };
-                // Cache legal packings while the reverse trace explores different paths.
+                // Cache legal driver packings that still need an output check on this pass.
                 // Called by placement_probe(), try_local_driver() and trace_placements().
 
                 const auto position_available = [&](const CandidatePosition &position)
                 {
-                    // When every held trial failed at its output tree, charging the same
-                    // packings again would leave no trial for a new driver placement.
-                    if (!fixed_placement && finish_candidate &&
-                        finish_candidate->rejected_outputs.size() == moving_depth_limit &&
-                        finish_candidate->rejected(position.tile, position.placements))
-                        return false;
                     // A rejected move can retire the original slot after this Tile was cached.
                     // Offering it again would retry the same Takeoff without advancing the trace.
                     return fixed_placement ||
@@ -14090,7 +14118,7 @@ bool RouteDesign::driverMoving(
                          !placementWasTried(move_tried_placements[source_cluster_key],
                                             position.tile->coord, position.source_pos));
                 };
-                // Check a cached slot against rejections made since its packing preview.
+                // Exclude slots tried since their packing preview in the current pass.
                 // Called by placement_probe() and try_local_driver() before checking the route.
 
                 const BackwardTerminalIngress *projected_landing = nullptr;
@@ -15963,11 +15991,8 @@ bool RouteDesign::driverMoving(
             choice.inst->coord = selected_resource->coord;
         }
 
-        // No child can move until these fixed output trees have been reconnected.
-        // This placement still counts towards depth in both passes.
+        // Record only failures before child moves can change the incident routes.
         auto *owner = reached->owner;
-        if (owner && owner->rejected(selected_resource, selected_placements))
-            return fail("existing output branch already failed at this driver placement");
         if (!output_trunks.planReconnections(*this, incident, endpoints, true))
         {
             if (owner && !owner->child_pass && !InputRepairBudget::stopped() && !routeStageSearchCancelled())
@@ -16225,7 +16250,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace driver placements, checking held feedback at its existing site before moving other cells.
+// Trace eligible driver packings, restore output trees and check feedback at the held site.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

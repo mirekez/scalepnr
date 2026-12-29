@@ -28,7 +28,7 @@ struct RouteDesign::FinishDriverPlacement
         });
     }
     // Match the entire driver cluster at the same Tile after restoring this move's original routes.
-    // Called by driverMoving() before planning the existing output trees.
+    // Called by candidate_positions() in driverMoving() and checkRepeatedOutputFailure() in 8.182.
     // A slot mask cannot distinguish which cluster member occupied each slot.
 };
 }

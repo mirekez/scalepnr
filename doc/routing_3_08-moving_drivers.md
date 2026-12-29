@@ -389,6 +389,12 @@ the existing tree can otherwise spend most of its time trying to
 reconnect the same output at successive placements. Section 2.4.4 of
 `routing.md` describes how the branches share this limit.
 
+When installing a replacement Trunk, the output binding identifies
+the driver of the first LOCAL, as it does for a prepared Takeoff.
+Setting a busy bit there would block a local Fanout from that same
+driver. Keep the leases on relay LOCALs, JOINTs, JUMPs and input pins.
+Regressions 4.5 and 8.205 check ownership and same-Crossbar reuse.
+
 Outputs that still need routing are collected without duplicating the
 triggering request or work already recorded as cut. The router uses the
 live tree when processing each output. A surviving complete exit makes
@@ -565,9 +571,9 @@ a different choice from a driver with a distant input.
 The second pass can reuse failures that do not depend on permission
 to move neighbors. For example, if an existing output tree cannot
 reach a particular complete packing before child moves are possible,
-the same packing can be skipped after restoration. If these failures
-used every held trial, the child pass skips those exact packings before
-charging a placement trial. A different Tile, slot or assignment of
+the child pass excludes that packing when building its candidate list.
+This saves the placement trial even when the held pass had trials left
+or other candidates failed later. A different Tile, slot or assignment of
 cluster members remains eligible. A failed connection that needed a
 child move must be reconsidered. Regressions 8.182 and 8.205 exercise
 both the ordinary restart and the exhausted pass.
