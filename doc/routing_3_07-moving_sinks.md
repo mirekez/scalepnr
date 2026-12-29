@@ -494,11 +494,12 @@ surviving branch or disconnect an already repaired sibling.
 
 **Solution**
 
-Collect displaced outputs from affected bindings and incident tasks
-without adding the same connection twice. A task that lost its
-prepared flag during merging may still have a checked Takeoff. The
-router preserves that information for displaced routes and feedback
-to the held driver.
+Merge affected bindings and incident tasks once. For each output of
+the moved cluster, keep the physical source selected during packing.
+This includes connections that had no route before the move. Preparing
+one of those endpoints again can insert a mux with a different Takeoff
+and leave it behind if the placement fails. Regression 7.110 checks
+both a displaced route and an unstarted output.
 
 `rerouteMovedOutputs()` first considers the existing physical tree.
 Where a route is still valid, it can be reused. Where only a branch

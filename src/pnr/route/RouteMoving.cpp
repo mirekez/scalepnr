@@ -10703,18 +10703,12 @@ bool RouteDesign::sinkMoving(
                 else
                     appendMovingConnection(connections.inputs, affected);
             }
-            const size_t displaced_output_count = connections.outputs.size();
             collectMovedConnections(move_cluster, route_task, connections);
-            // Cut bindings and pending tasks can lose the prepared flag during merging.
-            // Keep the checked Takeoff of displaced routes and of feedback to the held driver.
-            const auto *held_driver = routeSourceEndpoint(route_task.from, route_task.from_port).first;
-            for (size_t index = 0; index < connections.outputs.size(); ++index)
-            {
-                auto &output = connections.outputs[index];
-                if (moved_endpoint(output.from) &&
-                    (index < displaced_output_count || (held_driver && movingPlacementTarget(output.to) == held_driver)))
+            // Pending connections need the same packed source as displaced routes.
+            // Inserting a mux here can leave it at a rejected placement.
+            for (auto &output : connections.outputs)
+                if (moved_endpoint(output.from))
                     output.endpoints_prepared = true;
-            }
             connections.cell = inst;
             connections.trigger_net = route_task.net;
             connections.trigger_route_id = trigger_route_id;
@@ -10854,7 +10848,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace and reconnect reached sink placements, recording slots that cannot restore an output branch.
+// Trace sink placements and reconnect incident routes from their packed endpoints.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -13192,18 +13186,11 @@ bool RouteDesign::driverMoving(
         // The current driver site and the fixed retrace after a move each get this allowance.
         constexpr size_t occupied_input_scan_budget = 2 * moving_trace_budget;
         const bool profile_source = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
-        // A feedback path returns to a driver whose slot is held by an enclosing move.
-        // Only that slot can connect. Share the fixed-site work across its Landings
-        // before returning to the parent to try the next placement.
-        if (active_driver && !fixed_endpoints && !occupied_landing_probe_work)
-        {
-            placement_scan.free = moving_trace_budget;
-            placement_scan.occupied = occupied_input_scan_budget;
-            if (profile_source)
-                std::cout << std::format("MOVING_FEEDBACK net=\"{}\" driver=({},{})/{} sink=({},{})/{}\n",
-                    task.net_name, source->tile->coord.x, source->tile->coord.y, source->pos,
-                    task.to->tile->coord.x, task.to->tile->coord.y, task.to->pos);
-        }
+        const bool feedback = active_driver && !fixed_endpoints && !occupied_landing_probe_work;
+        if (feedback && profile_source)
+            std::cout << std::format("MOVING_FEEDBACK net=\"{}\" driver=({},{})/{} sink=({},{})/{}\n",
+                task.net_name, source->tile->coord.x, source->tile->coord.y, source->pos,
+                task.to->tile->coord.x, task.to->tile->coord.y, task.to->pos);
         const bool probe_existing_site = placement_search == DriverPlacementSearch::current_site_probe;
         const bool required_by_enclosing_move = (reconnect_driver_inputs || probe_existing_site) &&
                                                 enclosingMoveUsesPlacementFrom(*this, cluster);
@@ -13221,7 +13208,7 @@ bool RouteDesign::driverMoving(
         // A single downstream route can justify a longer proof for the first sibling.
         // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
         const bool preserve_fanouts = displaced_probe && drivesAtLeast(task.to, after_sibling ? large_fanout : 1);
-        if (displaced_probe || required_by_enclosing_move)
+        if (displaced_probe || required_by_enclosing_move || feedback)
         {
             // A held driver cannot move closer. When the parent is placing
             // the sink, it also needs time to try the next position.
@@ -16238,7 +16225,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace a trunk, validate its output trees and reconnect inputs while leaving protected trees in place.
+// Trace driver placements, checking held feedback at its existing site before moving other cells.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
