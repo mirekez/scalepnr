@@ -12423,20 +12423,20 @@ bool RouteDesign::routeWithDriverMoving(
             // Moving a driver disconnects its existing output tree. Keeping it fixed
             // can also block every sink position if the return path cannot reach it.
             // Use the short Landing entries to choose which endpoint to move first.
-            if (probe_current_site && allow_sink_move && task.to && task.to->tile.peer)
+            if (probe_current_site && allow_sink_move && driver && driver->tile.peer && task.to && task.to->tile.peer)
             {
-                const auto inputs = movingInputTasks(*task.from);
+                const auto inputs = movingInputTasks(*driver);
                 const auto prefer_fixed_feedback_driver = [&](const RouteTask &input)
                 {
                     if (input.from != task.to)
                         return false;
                     if (routeTaskIsComplete(input))
                         return true;
-                    auto *target = Device::current().routeTile(*task.from->tile.peer);
+                    auto *target = Device::current().routeTile(*driver->tile.peer);
                     if (!target || !target->cb_type)
                         return true;
-                    const auto pins = routeTileEndpointNodes(*target, *task.from, input.to_port, false);
-                    const auto reserved = fpga::packedInputJointReservations(*target, task.from, input.to_port);
+                    const auto pins = routeTileEndpointNodes(*target, *driver, input.to_port, false);
+                    const auto reserved = fpga::packedInputJointReservations(*target, driver, input.to_port);
                     const auto incoming = incomingDstMaskForRouteTile(*target);
                     return pins.for_each_set_bit([&](int pin)
                     {
@@ -12673,7 +12673,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Restore held placements and prioritize reachable sink sites before moving neighboring drivers.
+// Check feedback at the driver that owns the output and try eligible sink moves before relocating it.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 

@@ -1,11 +1,15 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
+#include "RouteTaskObserver.h"
+#include "on_return.h"
 
 #include <optional>
+#include <utility>
 
 namespace routing_engines
 {
-static void checkNearbyFeedback(bool near_available, bool occupied = false, bool adapted = false)
+static void checkNearbyFeedback(bool near_available, bool occupied = false, bool adapted = false,
+                                bool branched = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -38,7 +42,7 @@ static void checkNearbyFeedback(bool near_available, bool occupied = false, bool
     }
 
     auto &sink = mesh.cell(original, "sink", {{"I0", false}, {"O", true}}, true);
-    receiver.outline.fixed = true;
+    receiver.outline.fixed = !branched;
     mesh.packable(far);
     if (near_available)
         mesh.packable(near);
@@ -54,7 +58,19 @@ static void checkNearbyFeedback(bool near_available, bool occupied = false, bool
     std::optional<Transit> incumbent;
     if (occupied)
         incumbent = occupyJump(mesh, outward[1]);
+    std::optional<Task> sibling;
+    Route branch;
+    if (branched)
+    {
+        auto &load = mesh.cell({1, 2}, "load", {{"I0", false}});
+        mesh.net(*source, "O", load, "I0", "trigger");
+        sibling = mesh.task(input, *source, load);
+        branch = mesh.line({fixed, {1, 2}}, output_local, input_local, 2);
+    }
+
     mesh.finalize();
+    if (sibling)
+        mesh.store(*sibling, branch);
 
     auto &router = mesh.router;
     router.route_preemption_enabled = occupied;
@@ -62,6 +78,17 @@ static void checkNearbyFeedback(bool near_available, bool occupied = false, bool
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     startMovingStageTimers(router);
+    unsigned driver_searches = 0;
+    const auto observe = [&](const Task &task, std::string_view operation, bool entering)
+    {
+        if (entering && task.to == &sink && operation == "driverMoving")
+            ++driver_searches;
+    };
+    // Count driver searches for the trigger while leaving placements untouched.
+    // Called by RouteTaskObserver when a search starts or returns.
+    const RouteTaskObserver::Callback callback(observe);
+    const auto previous = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore([&] { RouteTaskObserver::current = previous; });
     std::string reason;
     pnr::RouteDesign::ActiveRouteRequest outer(router, trigger, true);
     const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason);
@@ -71,11 +98,18 @@ static void checkNearbyFeedback(bool near_available, bool occupied = false, bool
     require(receiver.coord == fixed && router.routeTaskIsComplete(trigger) &&
             router.routeTaskIsComplete(feedback) && !router.routeStageSearchCancelled(),
             "the move must complete both directions and keep the receiver fixed");
+    if (sibling)
+    {
+        expectPath(mesh.route(*sibling), branch);
+        require(driver_searches == 1, std::string(adapted ? "adapted" : "direct") +
+                " output expected one fixed-site probe, got " + std::to_string(driver_searches));
+    }
+
     if (incumbent)
         expectPath(mesh.route(incumbent->task), incumbent->bypass);
     mesh.audit();
 }
-// Test a nearby feedback loop with a more distant site in the original search direction.
+// Check nearby feedback placement and preserve any existing branch without a second driver search.
 // Called by case7114() with a direct or adapted output and optional nearby capacity.
 
 void case7114()
@@ -86,7 +120,9 @@ void case7114()
     checkNearbyFeedback(false, true);
     checkNearbyFeedback(true, false, true);
     checkNearbyFeedback(false, false, true);
+    checkNearbyFeedback(true, false, false, true);
+    checkNearbyFeedback(true, false, true, true);
 }
-// Check both feedback directions through direct and generated outputs.
+// Compare direct and generated outputs with fixed and movable feedback receivers.
 // Called by runRoutingEngineRegression() for 7.114_moving_prefers_nearby_feedback.
 } // namespace routing_engines
