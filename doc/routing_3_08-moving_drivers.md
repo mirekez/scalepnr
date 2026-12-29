@@ -287,11 +287,11 @@ replaced before accepting the new Trunk.
 On refusal the router can remember the path at the selected position,
 the departure JUMP or the Landing cut. Landing cuts are compared by
 Tile, node type and node number, independently of JOINT order. A
-detour that needs every resource in a refused Landing cut still needs
-that replacement. Moving skips it even if the detour would displace
-more owners. For example, after a refusal at JOINT 60, skip the path
-through JOINT 60 and JOINT 61. A path through JOINT 61 alone remains
-eligible, even if both paths start at the same DST.
+refusal involving several resources only rules out that exact set.
+It does not identify which resource blocked the replacement. If the
+only contested Landing resource was JOINT 60, skip a detour through
+JOINT 60 and JOINT 61. A path through JOINT 61 alone remains eligible,
+even if both paths start at the same DST.
 
 See [Landing](routing_3_03-landing_route.md),
 [Takeoff](routing_3_04-takeoff_route.md) and

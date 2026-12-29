@@ -13219,18 +13219,18 @@ bool RouteDesign::driverMoving(
     {
         return std::ranges::any_of(rejected_landing_cuts, [&](const auto &rejected)
         {
-            if (rejected.empty() || rejected.size() > cuts.size())
-                return false;
-            return std::ranges::all_of(rejected, [&](const auto &blocked)
+            const auto same_node = [](const auto &left, const auto &right)
             {
-                return std::ranges::any_of(cuts, [&](const auto &cut)
-                {
-                    return blocked.tile == cut.tile && blocked.type == cut.type && blocked.node == cut.node;
-                });
-            });
+                return left.tile == right.tile && left.type == right.type && left.node == right.node;
+            };
+            // Compare physical resources independently of their position in a Landing.
+            // Called by landing_cut_was_rejected() for exact cuts and JOINT detours.
+            if (rejected.size() == 1 && rejected.front().type == CB_NODE_JOINT)
+                return std::ranges::any_of(cuts, [&](const auto &cut) { return same_node(rejected.front(), cut); });
+            return std::ranges::is_permutation(rejected, cuts, same_node);
         });
     };
-    // Skip Landings requiring the whole refused cut, including detours through additional busy JOINTs.
+    // Skip a refused single JOINT on detours and compare multi-node cuts as complete sets.
     // Called before trying or remembering an occupied Landing in driverMoving().
     TrunkScanWork placement_scan, own_fixed_scan;
     auto &fixed_scan = reached ? reached->fixed_scan : own_fixed_scan;
@@ -16300,7 +16300,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Retrace the active binding through its own leases and skip Landing paths that require the full refused cut.
+// Retrace the active binding through its own leases and avoid repeated Landing proofs.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
