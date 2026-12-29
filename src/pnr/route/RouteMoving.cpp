@@ -5970,7 +5970,7 @@ static bool placementInputsCanGround(
                         router.route_preemption_enabled && router.canCutRoutes() &&
                         owner.net->routeCanBePreempted() && !owner.net->distributed_source &&
                         !bindingGroundsInTile(binding, *tile) &&
-                        (!allow_transit_cuts || !preemptionOwnerIsProtected(&router, *owner.net, binding)) &&
+                        !preemptionOwnerIsProtected(&router, *owner.net, binding) &&
                         fpga::canPreemptNetRouteFromNodes(*owner.net, owner.binding_index,
                                                        {{tile->coord, kind, id}});
                     if (cuttable && skipped_transit)
@@ -6208,7 +6208,7 @@ static bool placementInputsCanGround(
     }
     return success;
 }
-// Check simultaneous input Landing within the remaining work for this packing choice.
+// Check simultaneous input Landing, respecting protected owners in both preview and allocation.
 // Called by sinkMoving(), driverMoving() and MovingInputLandings::allocate().
 
 class MovingInputLandings
