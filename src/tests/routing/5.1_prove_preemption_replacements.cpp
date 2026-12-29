@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingRollback.h"
 
 namespace routing_engines
 {
@@ -36,6 +37,10 @@ void checkBothVictimsAreRequired()
     const auto first = mesh.line({{1, 3}, {2, 3}, {3, 3}, {5, 3}, {7, 3}});
     const auto second = mesh.line({{1, 5}, {2, 5}, {3, 5}, {5, 5}, {7, 5}});
     const auto candidate = mesh.line({{2, 1}, {5, 1}});
+    const auto arrival = mesh.line({{2, 1}, {7, 5}, {5, 1}});
+    Route alternate{mesh.pin({1, 5}, output_local, true),
+                    mesh.jump({1, 5}, {7, 5}, output_local, anchor_node + 1, 1, true)};
+    mesh.ground(alternate, {7, 5}, anchor_node + 1);
     mesh.store(one, first);
     mesh.store(two, second);
     const auto &hop = first[3];
@@ -51,8 +56,20 @@ void checkBothVictimsAreRequired()
     require(mesh.router.route_stats.preempt_success == 0 && mesh.router.pending_route_todo.empty(),
             "a failed proof published routing changes or queued work");
     mesh.audit();
+
+    // The retained prefix cannot reach the alternate arrival, but the original driver can.
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    pnr::RouteDesign::ActiveRouteRequest request(router, requester, true);
+    pnr::MovingRollback movement(&request.cuts);
+    require(router.replacePreemptedRoutes(requester, {{{7, 5}, fpga::CB_NODE_DST, anchor_node}}, arrival),
+            "displaced sink skipped its free route at the existing placement");
+    expectPath(mesh.route(two), alternate);
+    mesh.store(requester, arrival);
+    require(request.finish(true), "the requester failed to use the vacated arrival");
+    mesh.audit();
 }
-// Check that even a proved first victim stays unchanged if another victim has no route.
+// Verify rollback after a failed joint proof and placed recovery after a Landing cut.
 // Called by case51().
 
 } // namespace

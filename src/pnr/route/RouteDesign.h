@@ -688,15 +688,11 @@ struct RouteDesign
     // Called by moveInputSources(), rerouteMovedOutputs() and reconnectPlacedConnection().
     bool reconnectPlacedConnection(RouteTask &task, route_detail::MovingForwardProbe probe,
                                    MovingConnectionFailure *placement_failure, bool *needs_child_moves);
-    // Restore displaced outputs when the driver must remain at its current placement.
-    // Called by moveInputSources(), routeWithDriverMoving(), routeNetTask() and the placement completion helpers.
-    bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
-                             MovingConnectionFailure &failure);
-    // Keep displaced outputs at their placed endpoints during the first placement pass.
-    // Called by both placement completions, moveInputSources(), finishUnfinishedMovedConnections() and rerouteMovedOutputs().
-    bool rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
-                             MovingConnectionFailure &failure, bool *needs_child_moves,
-                             bool prioritize_large_sinks);
+    // Reconnect displaced outputs in place before considering downstream relocation.
+    // Called by Moving, routeNetTask(), movePreemptedEndpoints() and the placed output regressions.
+    bool rerouteMovedOutputs(std::span<RouteTask> outputs, std::string *reason,
+                             MovingConnectionFailure &failure, bool *needs_child_moves = nullptr,
+                             bool prioritize_large_sinks = false);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
     // Used in 6.2_finish_retained_gap.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
     // Report unsuccessful whole-connection attempts without treating them as complete.

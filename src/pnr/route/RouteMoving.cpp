@@ -11829,15 +11829,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 // Reconnect inputs at the placed endpoints, allowing upstream relocation only in the second placement pass.
 // Called by moveInputSources(), moveSinkAndReconnect(), routeWithDriverMoving() and finishUnfinishedMovedConnections().
 
-bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
-                                      MovingConnectionFailure &failure)
-{
-    return rerouteMovedOutputs(outputs, reason, failure, nullptr, false);
-}
-// Reconnect displaced outputs for callers that can relocate a disconnected downstream sink.
-// Called by routeNetTask() and the placed output regressions.
-
-bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
+bool RouteDesign::rerouteMovedOutputs(std::span<RouteTask> outputs, std::string *reason,
                                       MovingConnectionFailure &failure, bool *needs_child_moves,
                                       bool prioritize_large_sinks)
 {
@@ -11977,7 +11969,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         }
         if (can_move_sink && route_preemption_enabled)
         {
-            const bool sibling_reconnected = std::ranges::any_of(std::span(outputs).first(index),
+            const bool sibling_reconnected = std::ranges::any_of(outputs.first(index),
                 [&](const RouteTask &sibling)
             {
                 return samePhysicalSource(sibling.from, sibling.from_port, output.from, output.from_port) &&
@@ -12060,7 +12052,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
     return true;
 }
 // Reconnect displaced outputs at placed endpoints before considering downstream relocation.
-// Called by both Moving placement completions, moveInputSources(), finishUnfinishedMovedConnections() and rerouteMovedOutputs().
+// Called by both Moving placement completions, moveInputSources(), finishUnfinishedMovedConnections(), routeNetTask(), movePreemptedEndpoints() and placed output regressions.
 
 namespace pnr::route_detail
 {

@@ -430,9 +430,11 @@ Suspend the parent's replacement allowance while the independent
 child searches run. Resume it afterwards without refunding work
 already spent by the parent.
 
-Move and reconnect each displaced sink or driver that still requires
-a connection. Resolve the resulting task sources and verify that
-every displaced task is complete.
+For each displaced sink, `rerouteMovedOutputs()` first tries a route
+between the placed endpoints. A failed detour from the retained prefix
+can still leave another path from the driver. Move the sink only if
+placed routing fails. For a displaced driver, use `routeWithDriverMoving()`.
+Resolve the resulting task sources and verify every displaced connection.
 
 If any task fails or the routing stage is cancelled, restore the
 attempt, including earlier successful child moves. Discard cached

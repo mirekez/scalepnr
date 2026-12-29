@@ -33,7 +33,7 @@ void case8192()
     const auto displaced = captured_route(4467, 0);
     const auto output = captured_route(1094, 0);
     auto *sink = displaced.to;
-    require(sink && sink->makeName(FULL_NAME_LIMIT).ends_with("$28988") && sink->coord == Coord{52, 96} &&
+    require(sink && sink->makeName(FULL_NAME_LIMIT).ends_with("$28988") && sink->coord == Coord{52, 96} && sink->pos == 135 &&
             displaced.to_port == "I1" && data.to == sink && data.to_port == "I0" && output.from == sink &&
             router.routeTaskIsComplete(data) && router.routeTaskIsComplete(displaced) && router.routeTaskIsComplete(output),
             "expected both inputs and the output of 28988 to be routed before preemption");
@@ -54,11 +54,13 @@ void case8192()
     const bool connected = active.finish(router.routeTaskOrFail(trigger, "Basic routing", false, false, true));
     require(connected && router.routeTaskIsComplete(trigger) && !router.routeStageSearchCancelled(),
             "Moving did not finish 15895/Q to 28817/I3");
-    require(sink->coord == Coord{52, 73} && sink->pos == 15 && router.routeTaskIsComplete(data) &&
-            router.routeTaskIsComplete(displaced) && router.routeTaskIsComplete(output),
-            "expected both inputs and output of relocated 28988 to remain connected");
+    require(router.routeTaskIsComplete(data), "28988/I0 lost its driver");
+    require(router.routeTaskIsComplete(displaced), "28988/I1 lost its driver");
+    require(router.routeTaskIsComplete(output), "28988 lost its output");
+    require(sink->coord == Coord{52, 96} && sink->pos == 135,
+            "28988 moved despite a complete route to its original site");
     require(driver_moves == 0, "the preferred search retried a site that needed the input driver to move");
 }
-// Prefer sites with proved inputs before recursively moving another driver for the displaced sink.
+// Preserve the site with both inputs connected when Preemption can reroute the displaced input.
 // Called by runRoutingEngineRegression() for 8.192_moving_prefers_sites_with_connected_inputs.
 } // namespace routing_engines

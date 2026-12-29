@@ -5456,7 +5456,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
                 last.from.x, last.from.y, last.local, int(last.type), cuts.size());
         }
         const bool connected = endpoint == PreemptedEndpoint::sink
-            ? router.moveSinkAndReconnect(task, nullptr, &task, nullptr, false, nullptr, &failure)
+            ? router.rerouteMovedOutputs({&task, 1}, nullptr, failure)
             : router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr, nullptr, &failure);
         if (profile)
             std::cout << std::format("PREEMPTION_MOVE requester=\"{}\" owner=\"{}\" endpoint={} "
@@ -5476,7 +5476,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
     keep = true;
     return true;
 }
-// Reconnect displaced endpoints recursively after ordinary replacement has failed.
+// Reconnect displaced sinks at their placed sites before moving them when a joint replacement fails.
 // Called by replacePreemptedRoutes(), preemptTakeoff() and preemptLandingTerminal().
 
 } // namespace

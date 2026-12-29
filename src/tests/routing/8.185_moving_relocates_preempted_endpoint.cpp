@@ -103,17 +103,21 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     }
     using namespace pnr::route_detail;
     bool observed_child = false;
-    const auto observe = [&](const Task &task, std::string_view, bool entering)
+    const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering || task.net != &net || observed_child)
             return;
+        size_t unused = 0;
+        if (operation == "routeNetTask")
+            require(RouteReplacementBudget::workLeft(unused) > 1, "placed search inherited the one-state parent budget");
+        if (operation != "moveSinkAndReconnect" && operation != "routeWithDriverMoving")
+            return;
         observed_child = true;
         const RouteReplacementBudget child(17);
-        size_t unused = 0;
         require(RouteReplacementBudget::workLeft(unused) == 17,
                 "child relocation inherited the requester's replacement allowance");
     };
-    // Check the first child search before it starts its own replacement proofs.
+    // Check the placed search budget separately from the fresh allowance on entry to Moving.
     // Called by RouteTaskObserver during preemption of the owner.
     const RouteTaskObserver::Callback callback = observe;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
