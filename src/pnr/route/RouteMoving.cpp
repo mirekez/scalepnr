@@ -13443,6 +13443,12 @@ bool RouteDesign::driverMoving(
                 else if (fragment.type == Wire::WIRE_ROUTE_EDGE &&
                          !fragment.shared)
                 {
+                    // The first typed edge of a retained island can own its
+                    // input without a preceding JUMP to expose that node.
+                    if (fragment.owns_from)
+                        clear_owned_node(fpga->getTile(fragment.from.x, fragment.from.y),
+                                         static_cast<fpga::CBNodeNameType>(fragment.from_node_type),
+                                         fragment.from_node);
                     Tile *to_tile = fpga->getTile(fragment.to.x, fragment.to.y);
                     clear_owned_node(to_tile,
                                      static_cast<fpga::CBNodeNameType>(
@@ -13454,6 +13460,8 @@ bool RouteDesign::driverMoving(
 
         };
 
+        // Expose exclusively owned nodes of the active route in the temporary Backward view.
+        // Called by route_from_sink() in driverMoving() before searching for a driver placement.
         project_existing_route();
         Tile *selected_resource = nullptr;
         int selected_pos = -1;
@@ -16280,7 +16288,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace driver packings, restore output trees and skip repeated Landing cuts at the held site.
+// Trace driver packings through the active binding's own leases and restore existing output trees.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
