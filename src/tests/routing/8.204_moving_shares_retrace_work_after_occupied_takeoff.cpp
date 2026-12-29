@@ -1,7 +1,9 @@
 #include "MovingCheckpoint.h"
 #include "MovingLimits.h"
+#include "RoutePreemption.h"
 
 #include <filesystem>
+#include <sstream>
 
 namespace routing_engines
 {
@@ -23,8 +25,22 @@ void case8204()
     require(connected && router.routeTaskIsComplete(trigger), "13600/Q to 31348/I4 failed: " + reason);
     for (const auto &input : router.movingInputTasks(*driver))
         require(router.routeTaskIsComplete(input), std::format("unfinished driver input 13600/{}", input.to_port));
+
+    std::vector<rtl::Net *> nets;
+    for (auto &net : checkpoint.module->nets)
+        nets.push_back(&net);
+    const fpga::CongestionAuditIndex owners(nets);
+    for (auto &tile : checkpoint.device.tile_grid)
+    {
+        if (!tile.cb_type)
+            continue;
+        std::ostringstream detail;
+        const auto audit = fpga::auditTileCongestion(tile, detail, owners);
+        require(!audit.orphan_leases && !audit.missing_leases && !audit.conflicting_driver_nodes &&
+                !audit.missing_registrations && !audit.stale_registrations, detail.str());
+    }
 }
-// Check that a refused Takeoff leaves enough work to finish the trunk and the driver's inputs.
+// Check that the trunk and driver inputs finish and rejected placements leave no Crossbar leases.
 // Called by runRoutingEngineRegression() for 8.204_moving_shares_retrace_work_after_occupied_takeoff.
-// Each input has its own binding and may have changed source during Moving.
+// Inputs can change drivers, so each Tile's leases must be matched to the individual bindings left after Moving.
 } // namespace routing_engines
