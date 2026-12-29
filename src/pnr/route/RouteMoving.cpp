@@ -7448,6 +7448,7 @@ bool RouteDesign::sinkMoving(
         // takeoff.
         bool has_nearby_output = false;
         size_t connected_inputs = 0;
+        size_t connected_loads = 0;
         size_t most_upstream_inputs = 0;
         Coord upstream_site = search_origin.first;
         for (const RouteTask &other : candidate_route_tasks)
@@ -7478,11 +7479,15 @@ bool RouteDesign::sinkMoving(
             {
                 add_external_output(other.from, other.from_port);
                 // Preserve both the original nearby loads and short branches connected during a previous attempt.
-                if (!has_nearby_output && other.to && other.to->tile.peer &&
+                const bool nearby = !has_nearby_output && other.to && other.to->tile.peer &&
                     (withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
                      (old_coord != search_origin.first &&
-                      withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))))
-                    has_nearby_output = routeTaskIsComplete(other);
+                      withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)));
+                if ((nearby || route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX) && routeTaskIsComplete(other))
+                {
+                    ++connected_loads;
+                    has_nearby_output |= nearby;
+                }
             }
         }
 
@@ -8025,8 +8030,8 @@ bool RouteDesign::sinkMoving(
                 const auto *route = fpga::routeBindingStorage(binding);
                 if (route && !route->empty())
                 {
-                    // Read the remaining source-connected path from the live trigger binding.
-                    const size_t connected = route->size();
+                    // A leased island can be retraced, but cannot drive a new sink.
+                    const size_t connected = movingConnectedPrefixSize(binding);
                     if (RouteCongestionTrace::current)
                         RouteCongestionTrace::current->stream()
                             << "MOVING_TRIGGER_PREFIX fragments="
@@ -8041,8 +8046,9 @@ bool RouteDesign::sinkMoving(
             }
 
         };
-        // Include each eligible anchor retained by the current trigger binding.
+        // Use only the trigger's live source-connected prefix for placement starts.
         // Called before tracing and after a folded move releases its rejected branch.
+        // Each binding has a different endpoint and an ordered sequence of leased fragments.
 
         add_trigger_starts();
         // Try the last retained JUMP first, then rank earlier and sibling starts by distance.
@@ -8585,7 +8591,8 @@ bool RouteDesign::sinkMoving(
         {
             const bool fixed_sink = placement_start.has_value();
             const auto *placement_starts = fixed_sink ? active_starts : nullptr;
-            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
+            // An upstream heading must justify displacing the sink's routed loads as well as its inputs.
+            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs + connected_loads
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
             bool prefer_input_group = false;
@@ -10912,7 +10919,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Move a sink from a retained branch, sibling relay or driver output and reconnect its packed endpoints.
+// Trace from a connected start and favor placements that preserve the sink's routed inputs and loads.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -13212,13 +13219,18 @@ bool RouteDesign::driverMoving(
     {
         return std::ranges::any_of(rejected_landing_cuts, [&](const auto &rejected)
         {
-            return std::ranges::is_permutation(rejected, cuts, [](const auto &left, const auto &right)
+            const auto same_node = [](const auto &left, const auto &right)
             {
                 return left.tile == right.tile && left.type == right.type && left.node == right.node;
-            });
+            };
+            // Compare physical resources independently of their position in a Landing.
+            // Called by landing_cut_was_rejected() for exact cuts and JOINT detours.
+            if (rejected.size() == 1 && rejected.front().type == CB_NODE_JOINT)
+                return std::ranges::any_of(cuts, [&](const auto &cut) { return same_node(rejected.front(), cut); });
+            return std::ranges::is_permutation(rejected, cuts, same_node);
         });
     };
-    // Compare cut resources independently of the requester path and JOINT order.
+    // Skip a refused single JOINT on detours and compare multi-node cuts as complete sets.
     // Called before trying or remembering an occupied Landing in driverMoving().
     TrunkScanWork placement_scan, own_fixed_scan;
     auto &fixed_scan = reached ? reached->fixed_scan : own_fixed_scan;
@@ -13443,6 +13455,12 @@ bool RouteDesign::driverMoving(
                 else if (fragment.type == Wire::WIRE_ROUTE_EDGE &&
                          !fragment.shared)
                 {
+                    // The first typed edge of a retained island can own its
+                    // input without a preceding JUMP to expose that node.
+                    if (fragment.owns_from)
+                        clear_owned_node(fpga->getTile(fragment.from.x, fragment.from.y),
+                                         static_cast<fpga::CBNodeNameType>(fragment.from_node_type),
+                                         fragment.from_node);
                     Tile *to_tile = fpga->getTile(fragment.to.x, fragment.to.y);
                     clear_owned_node(to_tile,
                                      static_cast<fpga::CBNodeNameType>(
@@ -13454,6 +13472,8 @@ bool RouteDesign::driverMoving(
 
         };
 
+        // Expose exclusively owned nodes of the active route in the temporary Backward view.
+        // Called by route_from_sink() in driverMoving() before searching for a driver placement.
         project_existing_route();
         Tile *selected_resource = nullptr;
         int selected_pos = -1;
@@ -16280,7 +16300,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace driver packings, restore output trees and skip repeated Landing cuts at the held site.
+// Retrace the active binding through its own leases and avoid repeated Landing proofs.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
