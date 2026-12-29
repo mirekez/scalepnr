@@ -414,6 +414,7 @@ void case8202();
 void case8203();
 void case8204();
 void case8205();
+void case8206();
 void case8100();
 void case91();
 void case92();
@@ -846,6 +847,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.203_moving_releases_rejected_crossing", case8203},
         Test{"8.204_moving_shares_retrace_work_after_occupied_takeoff", case8204},
         Test{"8.205_moving_skips_exhausted_driver_packings", case8205},
+        Test{"8.206_moving_preserves_free_direct_input_landings", case8206},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

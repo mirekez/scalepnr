@@ -494,6 +494,13 @@ allocating Landings because the reservations refer to individual input
 tasks. If the Landings cannot coexist, the placement fails before any
 upstream driver moves.
 
+When input Landings require transit replacement, try a free direct
+DST for each pin before choosing a path through JOINTs. A lower
+numbered DST on that longer path may be the only free arrival for
+another pin. Keep the remaining choices available if the direct path
+blocks a sibling. Regression 8.206 checks that only the necessary
+transit owner changes its route.
+
 The router hands off each reservation as it processes the input. A
 nested move can introduce a new physical source, so the router resolves
 the source again and protects the actual output before checking whether

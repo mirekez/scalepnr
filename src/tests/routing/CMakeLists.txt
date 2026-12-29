@@ -407,6 +407,7 @@ set(routing_engine_cases
     8.203_moving_releases_rejected_crossing
     8.204_moving_shares_retrace_work_after_occupied_takeoff
     8.205_moving_skips_exhausted_driver_packings
+    8.206_moving_preserves_free_direct_input_landings
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

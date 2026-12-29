@@ -6041,7 +6041,15 @@ static bool placementInputsCanGround(
             if (independent_failure || stopped() || !available({tile, CB_NODE_LOCAL, pin}))
                 return false;
             if (!input.constant)
-                for (const auto &entry : localSearchEntries(type, pin))
+            {
+                // A lower numbered DST reached through JOINTs may be the only
+                // free direct Landing for a later input. Try this pin's own
+                // direct arrival before asking for a transit replacement.
+                const int direct = can_cut && !occupied && type.backward_masks
+                    ? (type.backward_masks->local_dsts.get(pin).nodes & incoming_dsts &
+                       ~live[CB_NODE_DST] & ~other_signals[CB_NODE_DST]).firstSetBit()
+                    : -1;
+                const auto try_entry = [&](const fpga::CBType::TerminalEntry &entry)
                 {
                     if (!work_left)
                         return false;
@@ -6049,17 +6057,28 @@ static bool placementInputsCanGround(
                     if (!incoming_dsts.testBit(entry.dst) || !available_in_pass({tile, CB_NODE_DST, entry.dst}) ||
                         (entry.joint >= 0 && !available({tile, CB_NODE_JOINT, entry.joint})) ||
                         (entry.joint2 >= 0 && !available({tile, CB_NODE_JOINT, entry.joint2})))
-                        continue;
+                        return false;
                     PlacementLandingNodes path;
                     path[CB_NODE_LOCAL].setBit(pin);
                     path[CB_NODE_DST].setBit(entry.dst);
                     path[CB_NODE_JOINT].setBit(entry.joint);
                     path[CB_NODE_JOINT].setBit(entry.joint2);
-                    if (accept(path, pin))
-                        return true;
-                    if (independent_failure)
+                    return accept(path, pin);
+                };
+                // Check one compact Landing and reserve its nodes while assigning the other inputs.
+                // Called by try_paths() for the preferred direct arrival and remaining entries.
+                if (direct >= 0 && try_entry({static_cast<uint16_t>(direct)}))
+                    return true;
+                for (const auto &entry : localSearchEntries(type, pin))
+                {
+                    if (independent_failure || !work_left)
                         return false;
+                    if (entry.dst == direct && entry.joint < 0)
+                        continue;
+                    if (try_entry(entry))
+                        return true;
                 }
+            }
 
             // A dedicated LOCAL link can be one edge of a disconnected chain.
             // Follow it within the wider held-input bounds before accepting this site.
