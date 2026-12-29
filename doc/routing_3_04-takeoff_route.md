@@ -1,626 +1,422 @@
 ## 3.4. Takeoff route (test family 4)
 
-    Takeoff is a situation where forward or backward search finds a route to a source local resource from some transit anchor near to source Tile.
-
-### 3.4.1. Proving endpoint preemption
-
-        Ordinary routing may preempt eligible transit at Takeoff or Landing.
-        `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
-        requester's resources aside in its search masks, and proves replacement
-        paths from the fragment immediately before the first cut. Keep every
-        preceding fragment. When a cut takes the DST of an incoming JUMP,
-        the JUMP itself belongs to the cut. Another route from the same driver
-        cannot provide a different starting point.
-
-### 3.4.2. Moving replacement allowances
-
-        `replacePreemptionVictims()` shares any replacement budget supplied by
-        the caller across displaced routes. Without one it provides 32,768
-        states. Each call to fastSearchReplacement() starts a fresh one-second
-        timer and receives at most 32,768 states, reduced to the caller's
-        remaining allowance when that is smaller. Recursive calls and STEP
-        passes stay within that root.
-
-        The normal placed connection search inherits an enclosing replacement
-        allowance or starts one with 32,768 states. In particular, when a sink
-        move fails and Moving retries its Fanout at the original placements,
-        all occupied alternatives draw from that one allowance. Regression
-        5.11 checks this retry separately from the 4,000-state held input.
-
-        `replacePreemptedRoutes()` explicitly allows up to 4,000 states for a
-        single binding displaced by a proposed route. A placed input set
-        inherits its placement allowance even for a single binding.
-        MovingInputLandings::allocate shares one trace allowance of
-        32,768 states across an outer Moving Trunk placement's input
-        combinations. A nested placement uses 4,000 states. For
-        multiple bindings in Moving Trunks the router inherits the enclosing
-        allowance or provides 32,768 states when none is active.
-        Charge the enclosing move only for consumed states.
-        A contested path needs replacement work available at entry, even
-        if an earlier preview succeeded. Try to replace the owner's route
-        first. If that proof fails, an eligible owner can still move.
-        Each displaced endpoint then uses its own normal replacement
-        budgets. On return, the caller keeps exactly the states left
-        after its proof, including zero. The stage deadline never resets.
-        A refused candidate leaves its owners in place and the next candidate
-        keeps the enclosing connection deadline.
-
-### 3.4.3. Short placement and direct Landing
-
-        When a short driver placement trace uses an occupied Landing, the first
-        fixed retrace checks that arrival and input pin against the live placement.
-        If one JUMP connects the driver directly to that Landing and both ends
-        belong to the same transit, check its exact SRC and DST together. Otherwise
-        try a free Takeoff within the placement trace's STEP depth. If the placement
-        needed independent replacements at both ends, give other Landings their
-        bounded chance to use a free Takeoff. A failed replacement at another
-        Landing leaves the original arrival and pin available for this driver
-        slot. Recheck them with a replaceable Takeoff at the placement depth before
-        searching deeper. The router must prove every replacement before committing.
-
-### 3.4.4. Cutting a completed shared trunk
-
-        When a direct JUMP cuts a completed shared trunk at Takeoff and Landing,
-        first check for one bounded replacement between the existing prefix and
-        the shared downstream DST. This check uses part of the candidate's
-        replacement allowance. Keep each downstream branch leased and verify
-        every complete path before publishing the new transit.
-        The first replacement edge claims the retained origin DST before the old
-        compact departure releases its lease.
-
-        When a cut leaves a downstream fanout attached to the displaced route,
-        reconnect the first surviving branch point after the cut. Keep the
-        remaining fragments and all dependent branches leased. For a branch
-        inside a Crossbar, retain the path from its incoming DST. Count the
-        retained path's Tile visits when checking each possible replacement.
-        A branch that depends on the missing connection cannot supply its own
-        replacement. Search only from the last intact fragment. If no replacement works, reject the preemption without
-        changing the tree. Regression 3.17 covers both outcomes.
-
-### 3.4.5. Depth and reachability of the replacement
-
-        The replacement trace estimates the minimum remaining JUMPs from the
-        current Tile and each proposed arrival. It skips continuations that
-        cannot fit the depth of this pass. The estimate uses the device's
-        maximum JUMP spans without walking backward from the sink.
-        When one or two JUMPs remain after a proposed arrival, check the loaded
-        outgoing Tile connections for a direct JUMP or, with two remaining,
-        a path through one intermediate Tile. Skip a proven miss at this depth
-        and keep the candidate eligible for deeper passes. If the topology
-        is unavailable, let the ordinary trace decide.
-
-### 3.4.6. Publishing replacements and retaining owners
-
-        After every proof succeeds, publish complete replacements, transfer shared
-        claims to surviving bindings and release claims with no owner.
-        Reject a replacement that would remove
-        another surviving branch's departure node. A logical input sharing the
-        same physical input pin can follow its owner's replacement when the pin
-        stays fixed. Update that fork during publication and leave the pin lease
-        with the owner. Tests 3.3 and 3.17 check ownership and rejection of a sibling origin.
-
-#### 3.4.6.1. Prove a replacement for occupied Landing
-
-            Moving Trunks checks the compact Landing entries first. When those
-            fail, localBackwardSearch() walks backward from each mapped input through
-            JOINTs and intermediate LOCALs in increasing depth order. Each
-            intermediate node consumes one level of the enclosing trace's
-            current depth. The trace can try longer Landings when STEP grows.
-            The occupied search budget and the search deadline still apply.
-            The two JOINT fields in a compact fragment only describe its encoding.
-
-            For a longer Landing, the placement trace and fixed retrace retain
-            each directed edge from the DST to the input. Check the owners of
-            all occupied nodes along that path and recheck pin reservations
-            before committing the replacement. A rejected attempt must restore
-            the occupancy view for every node it temporarily cleared.
-
-            When a request has its own free arrival, it can use an occupied Landing
-            JOINT after proving a replacement to the owner's existing input LOCAL on
-            the same Crossbar. The owner's mandatory pin reservations still apply.
-
-            For both Landing and Takeoff, try to reroute the owner at its
-            current placement first. When that fails at an endpoint, the
-            first Moving pass may request a second pass with child moves.
-            A conflict on the owner's input can call moveSinkAndReconnect().
-            A conflict on its output can call routeWithDriverMoving().
-            Protect cells already held by an enclosing move.
-
-            Keep the proposed route reserved while reconnecting the owner.
-            The recursive call must finish the displaced connection and the
-            other connections affected by the placement. Restore the old
-            placement, paths and leases if any connection fails. The parent
-            can still roll back a successful child if it rejects the route.
-            All of this work stays on the current call stack.
-
-#### 3.4.6.2. Resume Takeoff after rejecting a replacement
-
-            If an owner cannot be reconnected during a held trunk search, keep its route
-            and return to the active Takeoff search. Skip the rejected path within the
-            remaining allowance. Compare typed arcs by their directed nodes and resolved
-            JUMP because the compact Takeoff can record extra fragment fields. A compact
-            transit and a sequence of directed arcs describe the same path when the
-            ordered nodes, Tiles and resolved JUMP match. A different continuation stays
-            eligible.
-
-### 3.4.7. Continuing after placement rejection
-
-        Moving Trunks uses the same candidate continuation for the current driver
-        site and new placements. A direct backward arrival, a joined Takeoff, or a
-        retained first arrival can reach that continuation. The fixed-site retrace
-        proves occupied endpoint replacements while its own search is active. A
-        refused replacement returns to another path within that allowance. If the
-        fixed retrace exhausts its paths, the enclosing trace resumes at its reached
-        driver candidate. An open search and a fixed retrace both advance
-        to the next Takeoff after a callback refuses the current one.
-        During one fixed placement, a failed occupied Landing excludes its DST.
-        A failed occupied Takeoff with a free Landing excludes its SRC.
-        These exclusions stay local to that placement.
-
-        A reverse trace can visit a Tile before and after a rejected move.
-        Recheck each cached slot before probing its Takeoff or local route.
-        Once the search excludes the original placement, restoring that placement
-        on rollback must leave it excluded. Other slots in that Tile remain eligible.
-
-        For a rejected driver slot, MOVING_DRIVER_REJECT records the Tile,
-        slot and whether installation or reconnection failed. When a child
-        connection fails, MOVING_TRUNK_REJECT reports that connection's
-        failure. A separate search_stop field records why the parent stopped
-        trying other placements if the two reasons differ.
-
-### 3.4.8. Free scans and held sinks
-
-        The placement scan and fixed retrace each keep separate free
-        and occupied search allowances across driver placements for the same sink.
-        For a movable driver feeding a sink held by either Moving stage,
-        share 32,768 free placement states across all Landing entries and
-        passes. Limit the occupied placement scan to 8,000 states. When
-        trying an occupied Takeoff with a free sink arrival, use at most
-        half the remaining placement states so the search can also try
-        occupied Landings. Share 65,536 occupied retrace states across
-        reached driver positions. This leaves
-        the enclosing call time to try another sink position.
-
-### 3.4.9. Occupied retrace exhaustion
-
-        When both endpoints can move and child moves are enabled, a driver
-        slot reached through an occupied Landing may spend up to 32,768
-        states of the shared occupied retrace budget. Keep the rest available
-        to the enclosing backward trace. Charge only the states actually used.
-        A refused replacement at one slot does not rule out another slot,
-        even in the same Tile, because its output can reach other SRCs.
-
-        Check the remaining occupied retrace states both before entering a
-        Landing scan and inside the trace after trying a driver. Once these
-        states run out, stop trying new sites that need this retrace. Free arrivals, fixed-driver
-        proofs and separate occupied Landing probes can use their own allowances.
-        When both fixed-position scans are exhausted, stop the current search
-        for new driver positions. Later placement scans can still accept a
-        direct free JUMP because Moving can revalidate it after packing without
-        running a fixed-position search. Check the actual path before installing
-        the driver, including when the Landing extends into another Tile.
-
-### 3.4.10. Starting again from new Landing
-
-        Moving the sink starts a new search at its new Landing.
-        When the driver has a complete source exit or the input retains a route
-        prefix, check the existing site before relocating the driver. Normally
-        the free and occupied scans each get the initial 4,000 states. If the
-        enclosing move holds the sink and the input driver can move, give the
-        occupied scan up to 65,536 states before relocating that driver. Even
-        a driver with few sinks may require moving its own input drivers and
-        reconnecting their Fanouts. A rejected replacement can leave another
-        Landing available at the same placement.
-
-### 3.4.11. Probing the current driver site
-
-        When probing a movable input driver at its existing site, first try
-        a replaceable Takeoff toward a free Landing. After a refusal try
-        one more path. If both paths fail, use the remaining occupied states
-        to check other Landings, including those that need a replacement.
-        This leaves all 32,768 states available to find the first candidate.
-        Each replacement must still succeed before the router can take a lease.
-
-### 3.4.12. Small unpacked driver groups
-
-        The backward trace uses STEP for both small and large driver groups.
-        Keep the free scan and the individual replacement proofs at 4,000 states.
-        A fixed or held group still gets only the initial scan allowances.
-        If the proof fails, start the full driver search.
-
-### 3.4.13. Moving depth and rollback
-
-        Each new driver or sink search starts with 15 placement trials.
-        Each proposed slot consumes one trial before fixed retracing. Restoring
-        the routes after rejection leaves that trial spent. After 15 trials
-        the search can still route between fixed endpoints.
-
-        A child starts with all 15 trials even if its parent just spent the last
-        one. When the child returns, the parent resumes with its own remaining
-        count. Restarting the search with child moves enabled gives the new pass
-        all 15 trials. The outer move can renew the connection timer once
-        when it enables child moves, independently of search roots (section 7).
-        STEP controls path length separately from the placement count.
-
-        The enclosing move saves each affected route and placement before
-        its first change. A nested move protects its own entry state and that
-        of its parent. If reconnection fails, restore the original placements,
-        route bindings, fragments, Tile registrations and leases before trying
-        the next candidate. No unfinished connection goes to a queue.
-        In both passes, a rejected driver placement can leave the original
-        driver in place while Moving traces the sink. A failed driver input
-        alone does not rule out that direction. The sink starts with all
-        its trials even when the driver spent its last one. Test 7.116
-        repeats the move with one trial per search and requires the sink
-        and its other input source to move in the second pass.
-
-        Nested searches for the same connection share its active request.
-        Save the length of that request's cut list before each move.
-        On rollback, remove only entries appended by the rejected move.
-
-        A Const net can serve many unrelated Tiles. Before moving a driver,
-        save local paths on both the old and proposed resource Tiles and their
-        attached Crossbars. The cell and its input route can have different
-        coordinates. If a later edit needs the full net, add the remaining
-        paths without overwriting the ones saved before the first trial.
-
-        Generated source passthroughs can survive a rejected placement.
-        Save the previous source lookup in each enclosing move before changing
-        it. On rollback, restore that lookup along with the bindings and remove
-        entries first created during the rejected move. A
-        restored binding can therefore name the original output while the
-        next task names a passthrough. When replacing that output, use
-        `rtl::sameRouteSource()` for both unrouting and retargeting. Keep the
-        binding ID so the new path replaces the released path for that input.
-        A retry that reuses a passthrough can skip retargeting. If the exact
-        binding is missing at attachment, check the upstream pins. When the
-        route starts at the original LUT, also follow the sink pin to its
-        generated output. Check that both outputs resolve to the same driver
-        pin before looking up the generated output's binding. Reuse a unique
-        unfinished binding with the same net, sink, sink port and route name.
-        Keep its ID and leave completed routes alone. Regression 8.196 checks
-        that the switch back to the earlier output leaves one record for I0.
-
-        Moving also compares each incident task with the connection that
-        triggered the move. The original driver and its generated output can
-        identify the same sink pin on the same branch. Skip that connection
-        after installing its route, even when the stage still names the old
-        driver. Otherwise the second request can branch from its own terminal.
-        Keep other input pins on the same sink as separate requests.
-
-### 3.4.14. Retained Fanout proofs
-
-#### 3.4.14.1. Check placed Fanout before extending a retained prefix
-
-            For a moved input with a retained prefix, check the placed component before
-            continuing from the old tip. A completed disconnection check leaves the
-            immediate and occupied approaches available before trying driver relocation.
-
-#### 3.4.14.2. Try alternate mapped outputs and backward proofs
-
-            If the placed Fanout still needs a separate Takeoff, include each usable
-            LOCAL mapped to its driver pin. For a distant connection between two mapped
-            Crossbars, try a bounded backward proof before the deeper Forward trace.
-            This proof uses the remaining placed search allowance and keeps both
-            endpoints at their current positions.
-
-### 3.4.15. Fixed-sink Fanout bounds
-
-        Fixed-endpoint Fanout branches reverse search within five Tiles of the mapped sink.
-        Landing keeps the selected Forward branch as the origin for its overshoot checks.
-        Landing probes share one expansion allowance across the candidate branch
-        points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
-        hop's expansion allowance. The scheduled Fanouts stage tries up to 64
-        branch and target pairs before calling Moving destinations for the active connection.
-
-### 3.4.16. Sharing work across eligible pairs
-
-        When several pairs are eligible, the first pass shares half of the
-        Landing allowance and caps each pair at one hop's work. The remaining
-        work is available to the pairs that reached their first-pass limit.
-
-#### 3.4.16.1. Check free predecessors for disconnected movable sinks
-
-            For a movable sink with one mapped Crossbar, first check whether any free
-            predecessor reaches one of the Fanout starts. A complete disconnection proof
-            leaves a smaller allowance for occupied Takeoff and Landing before Moving.
-            The component check and the branch attempts use the same allowance.
-
-#### 3.4.16.2. Share the Landing allowance within a retained tree
-
-            A Moving connection with fixed endpoints shares the same allowance across its
-            Landing probes within its retained tree. Each forward start receives an
-            equal share of the work left for the untried branches. Hitting that share
-            ends the forward trace from the current branch. Unused work carries
-            forward to the remaining branches. An eligible occupied Landing proof can
-            use the states reserved for it after the free probes spend their share.
-
-### 3.4.17. Proving occupied Takeoffs
-
-        When a sink placement requires an occupied Takeoff, Moving checks the
-        requester path and tries to reconnect its owners at their current sites.
-        If that fails, the placement is still worth trying when every owner can
-        be considered for a child move. The placement search discards its path,
-        so it leaves all owners in place. Only the fixed retrace can move them.
-        It must reconnect every displaced owner before accepting the route.
-        A failed move restores the owners and their routes. Regression 8.185
-        checks both rollback and the number of child moves on success.
-        Speculative suffixes from the same physical Takeoff JUMP share one Moving trace
-        allowance for replacement expansions. All speculative suffixes in the placement
-        scan share two such allowances. When one JUMP exhausts its allowance, the scan
-        can try another while shared work remains. Direct Landing and the
-        fixed-placement retrace keep their own proof budgets.
-        During the fixed retrace, the router checks the complete path before
-        returning success. If that path prevents the owner from rerouting, the
-        same search can try another path from the same Takeoff to the fixed sink.
-        These alternatives share a fresh replacement budget with the same
-        per-JUMP and per-scan limits as the placement search. Regression 7.53
-        checks that the owner can use the straight path while the sink takes a detour.
-
-#### 3.4.17.1. Reserve budget for a second Takeoff at the placed driver
-
-            A second Takeoff from the
-            driver's existing output has its own Landing allowance and can still
-            complete the Fanout before Moving considers relocation. When a Takeoff cut is
-            eligible, the placed-driver search reserves part of this allowance for the
-            occupied exit. Exhausting the free share ends the free trace and allows that
-            occupied Takeoff proof to run. Each first anchor
-            from the mapped driver has one hop's expansion allowance during Moving
-            Trunks and for Moving Fanouts, including inside a parent move. The same
-            allowance applies to each first JUMP from a retained branch during a bounded
-            Moving probe, including inputs whose sink is held by an enclosing move.
-
-### 3.4.18. Takeoff work for nearby and moved drivers
-
-        When preemption is disabled and the nearby driver has a free seven-Tile exit,
-        give its first arrivals up to 1,000 states from the reserved driver work
-        before the deep retained scan. The shallow retained checks run first.
-        For a placed Takeoff, a short Forward pass spends only part of each anchor's
-        allowance before the deeper trace. Both passes use the same root timer.
-        When reconnecting a Fanout from a moved driver, its short and deep occupied
-        Takeoff passes share 4,000 states for each search from the retained tree or
-        the driver if the sink can move and every start is outside the short placement
-        corridor. The free placed probe has its own 4,000-state limit. Moving can
-        then search for a new sink placement.
-
-        For a Fanout whose driver is more than ten Tiles from the mapped sink,
-        the placed probe shares two hops' search allowance across the driver's
-        first anchors when relocation is available.
-
-### 3.4.19. Driver fallback after Landing
-
-        When the free Landing component reaches its work limit, a distant mapped
-        driver with a free seven-Tile Takeoff can use its reserved work before the
-        deep retained trace.
-        When the retained search finishes, its unused share stays available to the
-        driver. This leaves more of the connection deadline for the sink move and
-        for routing its affected inputs and outputs in the same recursive call.
-
-### 3.4.20. Moved inputs and register arrivals
-
-        For a single moved register, check which LOCALs the current arrival can
-        reach before packing any position in its mapped Crossbar. Skip positions
-        whose input has no path from that arrival. A reachable position still
-        needs legal packing and Landing under the live leases.
-        A moved input with one mapped Crossbar and a retained prefix first checks
-        an immediate continuation. When its distant driver also maps to one
-        Crossbar, a bounded backward search tries the placed Takeoff before
-        deepening the retained trace. Both approaches share the Landing allowance.
-
-### 3.4.21. Unrouted drivers and displaced trunks
-
-        When a moved driver has no routed exit and preemption is enabled, try
-        the occupied Takeoff before moving the sink. Keep the 32,768-state Forward
-        limit for this search at the current placements. Prove
-        every displaced route under a shared limit of 65,536 replacement states.
-
-#### 3.4.21.1. Widen arrivals for remote displaced trunks
-
-            For a remote displaced trunk, use the remaining Landing allowance for
-            wider first arrivals when the placed Forward trace fails.
-            A displaced trunk with endpoints six to ten Tiles apart also tries the
-            bounded Takeoff if its mapped output has a free first JUMP that needs
-            the seven-Tile allowance.
-
-#### 3.4.21.2. Try sink relocation without repeating the placed search
-
-            If this fails, Moving can relocate the sink in the same call. Do not repeat
-            the same placed search after a failed relocation.
-
-### 3.4.22. Protected drivers and displaced outputs
-
-        A recursive input with a protected driver and a displaced output with a
-        protected sink use the bounded placed Forward allowance so the parent can
-        try another placement. A remote trunk with a held sink can spend that same
-        allowance on a free recursive Landing proof within seven Tiles of
-        overshoot. The proof ranks typed paths by length and remaining distance to
-        the driver. It leaves one quarter of the available work for the source-side
-        trace and leases a selected path through the ordinary placed route commit.
-
-### 3.4.23. Bounded Fanout component checks
-
-        A bounded Fanout reserves Forward work for the driver Takeoff before trying
-        the retained tree. Moving can skip deeper retained branch searches
-        after exhausting the sink's reverse component with no path to a branch.
-        The component includes eligible occupied compact Landing entries.
-        With preemption disabled, a completed component that reaches neither a
-        branch nor the mapped driver lets Moving proceed directly to sink relocation.
-        An incomplete prefix may end at a free arrival. If the arrival is occupied,
-        Moving keeps it only when its registered owners share the prefix's physical
-        driver. Otherwise Moving considers the earlier source-connected branches.
-
-### 3.4.24. Returning from a placed trace
-
-        During Moving, the placed trace returns to its parent frame when Landing
-        fails within five Tiles of every mapped sink.
-        After the direction switch, reverse Landing keeps the configured overshoot
-        bounds from the original Forward start to the mapped sink. The same limit
-        applies to each JUMP in the suffix.
-
-### 3.4.25. Destination placement and retrace budgets
-
-        The Moving destination placement scan and the fresh forward search to a
-        packed destination share the same depth rule and deepen only after
-        checking the exits at that limit. If the old sink is far away, an
-        open placement can still succeed nearby. Check nearby depths with
-        STEP one before the first STEP based on the old distance. The old
-        position still guides the angle throughout the trace. For a nearby
-        sink use its ordinary STEP sequence directly.
-        The fixed search uses the mapped Crossbar for the target
-        when there is a single mapping. Retrying the old heading changes exit order
-        within the fixed sink's hop and overshoot bounds. Each JUMP in the placement
-        scan narrows the range of destinations allowed by the fixed search's
-        overshoot bounds. The production limit is 22 Tiles on each axis.
-        Test 7.115 checks a path that crosses 18 columns to the west, then
-        returns 18 columns east to the only reachable sink placement.
-
-#### 3.4.25.1. Prune destinations before deepening
-
-            Before deepening, intersect that range with the rectangle
-            bounding the Crossbars attached to packing resources. The first occupied
-            Takeoff JUMP also narrows that range before its suffix is searched. The scan
-            abandons a branch as soon as its JUMPs exclude every destination.
-
-### 3.4.26. First-anchor and nearby Takeoff proofs
-
-        Shallow placement and retrace probes bound the work at each first anchor
-        before trying another exit from the same branch point or driver.
-        The deep placement search and the deep packed-sink retrace first give
-        competing JUMPs their bounded work. If that pass fails after a JUMP hits
-        its allowance, resume at the affected depth with the states and time
-        remaining on that root.
-        Increase the pass depth when an eligible branch reaches the depth limit
-        with search states remaining.
-        For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
-        two more physical JUMPs from an arrival six to ten Tiles from the sink.
-        The first JUMP can exceed the usual five-Tile margin for this short proof.
-        These checks use part of the shared Landing allowance before deeper
-        Forward tracing. If compact reverse Landing fails at a long anchor with an
-        available LOCAL exit, the short probe can follow that typed exit Forward.
-        When a free Takeoff to an exact DST has more than one full hop
-        of search work, its short probe may check up to 64 predecessor
-        states before tracing deeper. Smaller shares go to the trace itself.
-        A closed component that excludes the driver LOCAL rules out that join.
-        An incomplete check leaves the join eligible under the same root budget.
-
-### 3.4.27. Limits on two-JUMP proofs
-
-        It shares the active anchor's Tile visit and uses the same two-JUMP limit.
-        Its last JUMP must enter a mapped sink Crossbar. A two-JUMP reverse proof
-        also screens relays within five Tiles of either endpoint. The deeper placed
-        Takeoff search uses the usual margin and gives each free or occupied first
-        anchor up to one hop's work allowance before trying another exit from the
-        driver or retained branch point. Each path uses the same hop limit as
-        fixed-endpoint Basic routing.
-
-### 3.4.28. First occupied Takeoff and placed search
-
-        The first occupied Takeoff pass checks compact reverse Landing and typed
-        entries from the screened short arrivals. The deeper pass also searches
-        longer LOCAL and JOINT terminal chains. When an occupied Takeoff lands at an
-        anchor that can leave through a free LOCAL, the deeper pass screens up to
-        three JUMPs to find an exact sink DST. This uses the same state allowance.
-        For a placed Moving connection,
-        both passes respect the forward corridor from the occupied Takeoff to the
-        sink, including after the direction switch.
-
-### 3.4.29. Forward entry and search counters
-
-        Basic starts, retained continuations and Fanout branches enter the forward
-        trace. Moving selects the direction that reaches the endpoint it can relocate.
-        `ROUT_SEARCH_STATS` counts forward and backward transit, direction joins,
-        and moving placement searches.
-
-### 3.4.30. Moving and recursive packing
-
-        **Moving.** Moving Trunks finds Landing at the original or a nearby sink,
-        then traces backward to a routable driver placement. A forward JUMP crossing
-        the fixed input's coordinate on either axis may go at most five Tiles past
-        it. Check this before testing the next driver placement or Crossbar.
-        If replacement for occupied Landing fails, restore the rejected driver
-        placement and try an eligible sink placement before trying more driver
-        positions. Moving Destinations traces forward to a routable Fanout sink placement.
-        Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
-        Then recursively route or move the input drivers. Keep both endpoints of a
-        completed enclosing connection in place during unrelated nested moves.
-
-### 3.4.31. Completed outputs and feedback
-
-        Before relocating a sink, check its cluster's completed outputs. If one
-        already drives an input of a cell held by an enclosing move, preserve that
-        connection and let the caller try another driver position. Otherwise each
-        driver placement could inherit the same disconnected output between two
-        unchanged endpoints. For direct feedback to the triggering driver, the
-        sink can move and reconnect both directions in the same call. Once that move
-        completes the trunk and its incident connections, return success from the
-        active driver placement.
-
-#### 3.4.31.1. Keep held feedback with the enclosing call
-
-            If the feedback driver is already active, leave its input Landings
-            with the enclosing call. When installing an occupied Takeoff recursively,
-            only the search that registered the driver may remove that registration.
-            A recursive request to relocate that driver can only use its current site.
-            Share 32,768 free states and 65,536 occupied states across its Landings
-            before returning to the enclosing placement search. Regression 8.127
-            checks the free scan with either the sink or both endpoints held.
-
-### 3.4.32. Displaced inputs and outputs
-
-        When a driver stays at its current site, its input can also be a displaced
-        output of a move still reconnecting inputs on the call stack. Match the
-        net, endpoints and ports against that move's outputs. Leave this feedback
-        connection to the enclosing move, which must reconnect the output before
-        returning success. Moving the driver itself still requires all its inputs.
-        Preserve the checked physical source when reconnecting a displaced output
-        after merging cut outputs, displaced bindings and pending tasks. When
-        placement rehomes a generated endpoint, its relocated output supplies the
-        Takeoff for the reconnection. This also applies to feedback into the held driver.
-
-### 3.4.33. Physical outputs in nested moves
-
-        An input reconstructed during a nested move keeps the physical output of a
-        driver held by an enclosing move. Its placed reconnection can prepare the new
-        sink endpoint and reuse any existing source passthrough.
-
-### 3.4.34. Deadend marks and direction filters
-
-        **Deadends:** each Tile has persistent, symmetric `CBState::src_deadend` and `CBState::dst_deadend` masks, separate from occupancy.
-        Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST marks. A mark requires every eligible SRC in each next Tile, or every eligible DST in each predecessor Tile for reverse tracing, to be persistently marked already. An empty eligible mask also qualifies. Occupancy blocks a hop during the current search, but leases can be released when a recursive branch returns or by later preemption; occupancy alone cannot prove a deadend that must never be rolled back.
-        Forward searches filter SRC deadends. Backward searches filter DST deadends.
-
-### 3.4.35. Node masks and active paths
-
-        Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
-        type. The owning table or Tile field identifies the node role.
-
-#### 3.4.35.1. Translate topology nodes to dense search IDs
-
-            Fast and local searches use the same selected
-            bank width when iterating typed candidates. In the 256-bit case, the
-            in-bank ID is a one-byte `CBNode`. Each Crossbar stores jump geometry by
-            DST/SRC bank number for angle ranking. The searches translate candidate numbers
-            from device topology into dense search IDs and translate selected nodes back
-            for lease checks and saved routes.
-
-#### 3.4.35.2. Preserve traversal order and clear active paths
-
-            `localForwardSearch()` and `localBackwardSearch()` walk one Crossbar. They consider
-            LOCAL and JOINT paths in every direction, including alternative paths
-            after a visitor rejects an exit. For a trace between Tiles, the router
-            ranks the eligible JUMPs by angle. The reverse endpoint search holds
-            each Crossbar lease through the next recursive call. If the caller
-            supplies a projected state for a Tile, the search checks and leases
-            that state. Other Tiles use their live Crossbar state. Returning
-            releases the temporary leases in the same state that acquired them.
-
-### 3.4.36. Terminal and moving exceptions
-
-        A marked jump may be used when its next Tile is the destination routing CB and the connection finishes there without another jump. A resource Tile and its mapped CB refer to that same destination.
-        Source and Destination moving keep a free next hop for transit even when its Tile cannot host the cell; extend the prefix/suffix without a placement attempt there. Skip an occupied or deadend exit when its next-hop Tile cannot host the cell. An eligible next-hop Tile permits an endpoint attempt, subject to normal ownership and preemption checks. Reverse Moving applies the same rule to DST exits.
-        Completed-path validation checks ownership and reservations without rechecking deadends. Lease restoration, unrouting, and preemption dont remove deadend masks.
-
-### 3.4.37. Packing clusters and output checks
-
-        **Packing cluster:** cells that must stay together because of dedicated connectivity. A proposed position must satisfy resource, connectivity and shared-control rules.
-        `routeOutTry()` checks local output takeoff availability, not complete routes to downstream cells.
+Takeoff connects a physical driver output to the routing network. It starts
+at an output LOCAL of the mapped routing Crossbar, reaches an outgoing SRC
+and follows a physical JUMP to its arrival DST.
+
+The router can select the departure from the driver or resolve it from an
+SRC reached by Backward tracing. For a fixed driver, it can also search
+Forward from the mapped outputs to an exact DST on the backward route.
+
+These operations answer different questions. An available output does not
+identify a physical JUMP. A usable JUMP does not establish that the route
+can reach the required destination.
+
+### 3.4.1. Selecting the driver output
+
+**Problem.** The logical driver port does not by itself identify the
+routing Tile and output LOCAL from which the connection can start.
+
+**Solution.** Resolve the physical output for the driver's placement and
+port. Use its mapping to obtain the routing Tile and candidate output LOCAL
+nodes. When the mapping exposes outputs on several Tiles, keep the LOCAL
+nodes associated with their respective Crossbars.
+
+For each routing Tile, combine its mapped output nodes with the placement
+output candidates according to the Tile coordinates and supported LOCAL
+nodes. Test ownership on that Tile. A LOCAL owned by a different endpoint
+cannot serve as the driver's output.
+
+When testing several outputs of a proposed placement, also exclude LOCAL
+nodes already reserved by an earlier output of that placement.
+
+The router distinguishes two checks:
+
+- A routable output has a directed connection to an SRC with a physical
+  destination. If the compact output lookup does not establish this,
+  the router can traverse the typed local connections.
+- The free Takeoff check examines direct exits and exits through available
+  JOINTs. It excludes busy and deadend SRCs and requires a nonempty
+  destination list for the selected SRC.
+
+The free check stops when it finds a suitable exit or exhausts its search
+allowance. It does not reserve that exit, select an arrival Tile or check
+whether the route can continue from the arrival DST.
+
+**Locations.** `RouteDesign.cpp`: `RouteDesign::routePlacedConnection()`,
+`anyFreeRoutableOutputCandidate()` and
+`sourceLocalOwnedByDifferentEndpoint()`.
+`RouteMoving.cpp`: `routeOutTry()`.
+`LocalSearch.cpp`: `isRoutableOutputLocal()` and `hasFreeTakeoff()`.
+
+### 3.4.2. Compact Takeoff paths
+
+**Problem.** Several local connections can lead from the same output
+LOCAL to the requested SRC. The shortest connection may use a JOINT
+which is busy or reserved.
+
+**Solution.** Find a path to the particular SRC, rather than selecting
+a JOINT independently of the exit. The compact representation supports
+three forms:
+
+- `LOCAL → SRC`
+- `LOCAL → JOINT → SRC`
+- `LOCAL → JOINT → JOINT → SRC`
+
+The selected path records the intermediate nodes in `joint` and `joint2`.
+An unused position is `-1`. A direct connection needs neither JOINT.
+
+The compact search prefers shorter paths under the supplied exclusions.
+It first excludes both busy and explicitly rejected JOINTs. If the
+preferred connection is unavailable, another eligible connection to the
+same SRC can still be used.
+
+A caller checking a possible replacement can permit occupied JOINTs.
+Only when the free search fails does the selector repeat the lookup
+without excluding all busy JOINTs. Explicit exclusions remain in force.
+
+The Takeoff source visitor initializes those exclusions with the reserved
+JOINTs. If the caller rejects an occupied path, the visitor adds its busy
+JOINTs to the exclusions for the remaining source scan. It does not reject
+a free JOINT merely because the route beyond the departure failed.
+
+**Locations.** `LocalSearch.cpp`: `findCompactPathToSrc()`,
+`selectTakeoffPath()` and `selectJointToSrc()`.
+`FastForwardSearch.cpp`: `visitTakeoffSources()`.
+
+### 3.4.3. Typed Takeoff paths
+
+**Problem.** An output can reach an SRC through another LOCAL or through
+a chain which cannot be described by two JOINT numbers. Discarding the
+intermediate nodes would lose both the physical connections and their
+resource requirements.
+
+**Solution.** Follow the directed local connections with their node types.
+For example, the path
+
+`LOCAL → LOCAL → JOINT → SRC`
+
+contains an intermediate LOCAL as well as a JOINT. The two nodes require
+separate occupancy checks even when their numeric identifiers coincide.
+
+During blocking local search the visitor examines the candidate while
+the path is still active. If the visitor does not accept it, the traversal
+can return to an earlier node and try another eligible connection.
+
+For a proposed driver placement, the mapped pin search checks intermediate
+LOCAL nodes against occupancy, pin leases and input and output reservations.
+It checks JOINTs against occupancy and packed input reservations. The SRC
+must be available and have a physical destination. For the required output
+it must also be the exact SRC requested by Backward tracing.
+
+After selecting the path, the placement probe marks its nodes in the
+candidate Crossbar state. Subsequent outputs of the same placement cannot
+reuse those resources.
+
+A backward driver choice can carry the individual local connections in
+`local_edges`. When this list is nonempty, the router preserves the edges
+in departure order and represents the following physical JUMP as a
+separate `SRC → DST` route edge. The first local edge identifies the
+driver output.
+
+The depth check reserves one step for the physical JUMP. For a compact
+path it also counts each selected JOINT. For a typed path containing
+`n` local edges it counts `n - 1` intermediate nodes. The example above
+therefore needs two intermediate steps in addition to the JUMP.
+
+**Locations.** `LocalSearch.cpp`: `localForwardSearch()` and
+`localBackwardSearch()`.
+`RouteMoving.cpp`: `routeOutTry()`.
+`RouteEndpoints.h`: `BackwardTakeoffChoice`.
+`FastBackwardSearch.cpp`: `takeoffFits()`.
+`TraceRouteBackward.cpp`: `TraceRouteBackward::prependTakeoff()`.
+
+### 3.4.4. Selecting the first physical JUMP
+
+**Problem.** An SRC identifies an exit from a Crossbar, but it can have
+several physical destinations. One destination can be unusable while
+another provides a valid continuation.
+
+**Solution.** Obtain the SRCs connected to the selected departure node.
+For a required SRC, check that it belongs to the connectivity list and
+has not been excluded. Otherwise visit the eligible SRCs in angle order
+toward the requested destination.
+
+For each SRC, select its local path and resolve the physical JUMPs of
+that SRC. Ignore targets without a usable Tile, Crossbar or DST. Apply
+the requested overshoot bounds. A departure from a retained DST must not
+jump directly back to the same DST on the same Tile.
+
+Construct the candidate with the departure and arrival coordinates, the
+output LOCAL, the selected JOINTs, the SRC, the physical JUMP identifier
+and the arrival DST. Preserve the corresponding wire names when available.
+
+The visitor checks the candidate under the caller's occupancy, reservation
+and deadend rules. The source and target scans distinguish three
+decisions:
+
+- `skip` continues with another physical target of the SRC.
+- `reject` ends the target scan for this SRC and records any rejected
+  occupied JOINTs before considering another SRC.
+- `accept` ends the Takeoff search successfully.
+
+Reaching the first DST only supplies the starting point for the remaining
+route unless that DST is itself the requested anchor.
+
+**Locations.** `FastForwardSearch.cpp`: `visitTakeoffSources()`,
+`tryTakeoff()` and `TraceRouteForward::fastForwardSearch()`.
+`LocalSearch.cpp`: `selectTakeoffPath()`.
+
+### 3.4.5. Leasing the active Takeoff path
+
+**Problem.** A nested routing or placement callback can examine the same
+Crossbar while the router is testing a departure. It must not use the
+temporary path as free routing space or mistake it for a committed route.
+
+**Solution.** Hold the resources of the active path for the duration of
+the search which depends on them. For a compact occupied departure the
+first-hop leases cover the output LOCAL, the SRC and the selected JOINTs.
+The Forward continuation starts at the physical arrival DST.
+
+Each lease preserves the previous occupancy of its node. Releasing a
+temporary lease must not clear a busy bit belonging to an incumbent route.
+
+A driver placement probe can supply a saved Crossbar state for a Tile.
+Endpoint checks using the driver state read this projected state when it
+exists and otherwise use the live Tile state. This permits a proposed
+placement to be checked without installing it as the current placement.
+
+When the caller must attempt route acceptance against live occupancy,
+the router suspends the temporary path leases. If the caller refuses the
+route, the search can resume only after recovering the leases. For the
+occupied first hop, every leased bit must still have its expected prior
+occupancy before any of the bits are restored.
+
+If a callback changed the underlying route and the leases cannot be
+recovered, the router stops using that path. It must not continue the
+search with the old assumptions about resource availability.
+
+**Locations.** `RouteEndpoints.cpp`: `RouteEndpoints::driverState()`
+and `RouteEndpoints::driverStateOverride()`.
+`RouteAnchorJoins.cpp`: `fastSearchToTakeoffAnchor()`.
+`FastBackwardSearch.cpp`: `TraceRouteBackward::acceptReachedDriver()`.
+
+### 3.4.6. Resolving a driver during Backward tracing
+
+**Problem.** Backward tracing has identified a physical SRC which can
+reach the current arrival DST. It has not yet established that the driver
+can use that SRC or that the caller will accept the resulting placement.
+
+**Solution.** Check whether the source Tile is eligible for the driver
+probe. A fixed retrace with known output Tiles restricts the probe to
+those Tiles. A placement search can also impose bounds on the candidate.
+
+The driver probe receives the source Tile and SRC. It selects the output
+LOCAL and returns a `BackwardTakeoffChoice` containing the compact JOINTs
+or the exact typed local edges. A probe which found no physical placement
+candidate can indicate that it should not consume the expensive-probe
+allowance.
+
+Check that the selected departure and physical JUMP fit the remaining
+depth. Construct the suffix from the already traced edges, then prepend
+the Takeoff so that the fragments run from the driver toward the sink.
+
+The resulting route is offered to two distinct checks when supplied:
+
+1. `accept_route` examines the proposed route fragments.
+2. `try_reached_driver` examines the reached driver and the complete
+   route with the temporary trace leases suspended.
+
+A successful local probe is not a substitute for either check. If a
+rejected placement attempt could have moved the driver, the router drops
+the previous fixed-driver information unless this is a fixed retrace.
+
+**Locations.** `RouteEndpoints.cpp`: `RouteEndpoints::tryDriver()`.
+`RouteEndpoints.h`: `BackwardTakeoffChoice` and `BackwardTakeoffRoute`.
+`FastBackwardSearch.cpp`: `TraceRouteBackward::fastBackwardSearch()`,
+`mayProbeDriverTile()` and `TraceRouteBackward::acceptReachedDriver()`.
+`TraceRouteBackward.cpp`: `TraceRouteBackward::prependTakeoff()`.
+
+### 3.4.7. Forward search to a Takeoff anchor
+
+**Problem.** A fixed driver may be able to reach a DST already reached
+by Backward tracing without following the next proposed backward JUMP.
+The prefix must end at that exact Tile and DST, not merely near the
+backward route.
+
+**Solution.** Use the reached Tile and numeric DST as the Takeoff anchor.
+Keep the backward suffix while searching Forward from the mapped driver
+outputs.
+
+Before starting a nearby join, check whether the anchor has a possible
+physical ingress. A dedicated local ingress can satisfy this check.
+Otherwise inspect the incoming JUMPs and their source Tiles. A source
+outside the driver Tile must itself have a possible ingress.
+
+The check accounts for the current leases. A free approach cannot use
+an occupied SRC. An approach authorized to consider occupied Takeoff
+resources can consider such an SRC on the driver Tile, but not on an
+arbitrary intermediate Tile.
+
+An incomplete topology index does not prove disconnection. Neither does
+an interrupted predecessor traversal. The router keeps an inconclusive
+candidate eligible for the actual search.
+
+For a nearby driver, try the unleased mapped output LOCAL nodes with the
+exact Tile and DST as the Forward target. A prefix may consist of one
+JUMP or several JUMPs within the remaining depth and work allowances.
+A driver outside the direction-switch window can still join through a
+direct physical JUMP when it appears among the anchor's incoming sources.
+
+The Forward search spends work from the backward attempt. It cannot
+start a new unrestricted route for every anchor. When a prefix reaches
+the required DST, append the backward edges in routing order and then
+the terminal suffix. The caller checks this complete candidate.
+
+**Locations.** `FastBackwardSearch.cpp`: `mayFeedTakeoffSource()`,
+`mayFeedTakeoffAnchor()` and `TraceRouteBackward::tryForwardJoin()`.
+`RouteAnchorJoins.cpp`: `searchFreeTakeoffAnchor()`,
+`fastSearchToDirectTakeoffAnchor()` and `fastSearchToTakeoffAnchor()`.
+
+### 3.4.8. Takeoff from retained branches
+
+**Problem.** An existing routing tree can already carry the driver's
+signal to a useful DST. Starting again at the physical driver would
+duplicate the retained path and could claim resources already owned by
+the same tree.
+
+**Solution.** Use the retained Tile and DST as the departure point for
+the new branch. The original Takeoff remains part of the existing route.
+The new departure connects the retained DST to an outgoing SRC and
+follows a physical JUMP from there.
+
+The compact departure distinguishes the two origins explicitly:
+
+- A driver LOCAL produces a source departure.
+- A retained DST produces a fork departure with `owns_dst` cleared.
+  The existing tree continues to own the branch point.
+
+A backward search can identify a retained anchor by its Tile and numeric
+DST. The associated route offset identifies where the new suffix joins
+the retained route. There is no need to resolve another driver output
+when the suffix already reaches the retained anchor.
+
+When trimming a compact route to its Takeoff, the router finds the first
+Crossbar fragment which contains a JUMP to a different Tile and retains
+the route through that fragment. When extending a partial route, it
+recovers the open endpoint from the retained tail. A fork fragment must
+identify a DST to serve as that endpoint.
+
+When Backward tracing reaches a retained anchor within the permitted
+bounds, it constructs the suffix without adding a new driver departure.
+For a compact first fragment it sets the fork position and clears
+`owns_dst`. For a typed first edge it clears `owns_from` instead.
+
+The router marks the graph arrivals and checks the suffix before offering
+the retained route offset and fragments to the caller. The extension owns
+its new resources without claiming the retained branch point a second
+time.
+
+**Locations.** `FastForwardSearch.cpp`: `tryTakeoff()`.
+`FastBackwardSearch.cpp`: `TraceRouteBackward::fastBackwardSearch()`.
+`RouteEndpoints.h`: `RouteAnchorOffsets`.
+`RouteHelpers.cpp`: `firstTakeoffEnd()` and `partialRouteEndpoint()`.
+`RoutePreemption.cpp`: `trimNetRouteToTakeoff()`.
+
+### 3.4.9. Takeoff through occupied resources
+
+**Problem.** A fixed driver may have no free departure even though a
+complete route would be possible after releasing an occupied SRC, JOINT
+or first-arrival DST. A busy bit alone does not authorize replacement.
+
+**Solution.** Try the free connection first. When the caller permits an
+occupied Takeoff, examine the exact first JUMP and its local path. Skip
+leased output pins and exclude JOINTs reserved for packed inputs.
+
+Distinguish the two possible first arrivals:
+
+- An intermediate DST can be occupied by another route. Its owner must
+  be considered when checking the proposed departure.
+- The exact traced anchor already has a lease from the backward suffix.
+  That lease is not evidence of a victim requiring preemption.
+
+For an intermediate arrival, exclude a marked deadend SRC and check
+whether the arrival can still reach the required anchor. A completed
+reverse reachability check can rule out a disconnected arrival. An
+incomplete check cannot. The measurement records an occupied first DST
+without traversing through its owner.
+
+Offer the exact departure and the traced-anchor indication to the
+preemption probe. If the probe authorizes the departure, hold its
+temporary leases, subtract the first JUMP and intermediate JOINTs from
+the remaining depth and continue ordinary Forward search from the DST.
+The authorization does not permit arbitrary occupied transit farther
+along the route.
+
+Backward tracing can also offer a blocked physical JUMP to a driver
+probe. The returned route records the selected Takeoff and sets
+`takeoff_needs_preemption`. A rejected candidate does not retain this
+flag or its proposed fragments.
+
+Before authorizing replacement, the preemption code verifies that the
+departure belongs to the requesting driver or to its retained tree and
+that the proposed local arcs exist. It collects the occupied SRC, JOINTs
+and applicable arrival DST. A busy node without an identifiable route
+owner is not sufficient grounds for replacement.
+
+Takeoff search establishes the proposed connection. Identifying and
+replacing incumbent routes remains the responsibility of preemption.
+
+**Locations.** `RouteAnchorJoins.cpp`: `fastSearchToTakeoffAnchor()`.
+`FastBackwardSearch.cpp`: `TraceRouteBackward::tryBlockedTakeoff()`
+and `TraceRouteBackward::tryForwardJoin()`.
+`RoutePreemption.cpp`: `RouteDesign::preemptTakeoff()`.
+
+### 3.4.10. Takeoff completion and failure
+
+**Problem.** A selected output, an available departure and a complete
+accepted route represent different stages of Takeoff. A failed attempt
+must not leave a partial candidate installed as a successful connection.
+
+**Solution.** Construct the fragments in physical routing order. A
+compact Takeoff carries the output LOCAL, optional JOINTs and physical
+JUMP in its first Crossbar fragment. A typed Takeoff places its local
+edges before the separate `SRC → DST` edge.
+
+For a backward route, append the traced suffix after the departure. For
+a Forward join, retain the complete prefix through the exact anchor and
+append the backward continuation. Mark the graph arrivals after assembling
+the route.
+
+A saved blocked bridge can be materialized only if it joins the two
+search frontiers and has a backward suffix. Check the first fragment
+of that suffix against the saved departure Tile, starting node, SRC,
+JOINTs and exact arrival. If a Forward prefix exists, its last arrival
+must match the start of the bridge. Reject the assembled route if its
+Tile visits are invalid.
+
+Respect the ownership of retained nodes and submit the route to the
+caller's acceptance checks. On refusal, discard the candidate and try
+another eligible alternative while the active search can still continue.
+
+Interpret the result according to what the search established:
+
+- **Accepted.** The requested connection has passed the applicable
+  checks. A route requiring preemption still identifies that requirement.
+- **Blocked.** A particular departure needs resources which are not
+  available or whose replacement was not authorized.
+- **Exhausted.** The search has tried the eligible alternatives under
+  the current placement, occupancy and search bounds.
+- **Interrupted.** A cutoff, cancellation, expired allowance or changed
+  lease state prevented the search from completing its examination.
+
+Diagnostic fragments can describe an attempted path even when no route
+was accepted. They do not constitute a successful Takeoff. An interrupted
+search does not establish that the driver is physically disconnected.
+
+**Locations.** `TraceRouteBackward.cpp`:
+`TraceRouteBackward::prependTakeoff()`.
+`FastBackwardSearch.cpp`: `TraceRouteBackward::acceptReachedDriver()`
+and `TraceRouteBackward::tryForwardJoin()`.
+`RouteHelpers.cpp`: `materializeBlockedTakeoff()`.
+`RouteEndpoints.h`: `BackwardTakeoffRoute`.

@@ -1,220 +1,502 @@
 ## 3.5. Route Preemption (test family 5)
 
-    Preemption allows Takeoff or Landing functions to break already existent fabric-to-fabric connections (JUMPs) inside crossbar to help current Takeoff or Landing.
-    Preemption must find another way to reconnect preempted transit route before breaking it.
+Route Preemption allows a Takeoff or Landing to use an occupied routing
+resource when the router can keep its existing users connected.
 
-### 3.5.1. Replacement depth and visit limits
+The connection requesting the resource is the **requester**. A route
+binding that must change to release the resource is a **victim**.
+Several victims can share part of a physical route, even when their
+logical net names differ.
 
-        Prove a detour for each displaced owner before changing any route.
-        The fragment immediately before the cut stays in place and supplies
-        the only start. A compact JUMP whose destination is requested belongs
-        to the cut, even when the following fragment holds its DST lease.
-        If any proof fails, keep the original routes and leases and let the
-        requester continue with its next candidate.
+The router identifies the affected bindings, determines which parts of
+their routes must remain connected and searches for replacements. During
+the ordinary replacement search, the original routes remain installed.
 
-#### 3.5.1.1. Search roots
+A successful search for one victim does not authorize the cut. The router
+must account for every affected binding, preserve the surviving branches
+and establish that the requester can acquire its own leases.
 
-            fastSearchReplacement() starts a one-second timer and gives the
-            root at most 32,768 states, subject to the caller's remaining work.
-            searchReplacementPath() supplies the endpoints, retained visits
-            and projected leases to TraceRouteForward::run(). All reverse
-            checks, recursive calls and STEP passes use that same budget.
+### 3.5.1. Occupied Takeoff and Landing candidates
 
-            TraceRouteForward::fastForwardSearch() calls searchForwardCrossbar()
-            at each arrival. Direct SRCs precede paths through LOCALs and
-            JOINTs. Each JUMP continues the same trace while the current
-            Crossbar path stays leased. An exact retained DST finishes the
-            detour. At an input LOCAL, searchLocalEndpoint() works backward
-            from that pin to the arrival within the remaining STEP depth.
+**Problem.** A suitable physical JUMP or local Crossbar path can contain
+occupied nodes. Rejecting every such path can exclude the only approach
+that connects the requester to its destination.
 
-            Only the proof sees the proposed releases and requester claims.
-            A claim overrides a release. The trace returns typed edges so
-            preemption can verify every shared fragment. Failure or timeout
-            leaves the original prefix and live Crossbar leases intact.
+**Solution.** Examine the occupied nodes of the particular path selected
+by the caller. Identify each node by its routing Tile, node type and
+node number.
 
-            searchBackwardComponent() can rule out a closed target component.
-            If the forward search encounters many failed arrivals, it can
-            also check the last four JUMPs backward. Apply these distance
-            bounds only if the check completes. An incomplete check leaves
-            the forward search responsible for deciding reachability.
+For a Takeoff, consider the departure through the driver's Crossbar and
+the arrival of the selected physical JUMP. An available SRC does not
+establish that its destination DST is available.
 
-#### 3.5.1.2. Tile visits in replacement suffixes
+When the JUMP returns to the retained branch DST of the requesting tree,
+the arrival belongs to that tree. It is not a foreign transit resource
+to acquire by preemption.
 
-            Count visits in both the retained prefix and tail. The shared
-            RouteTileVisit guard counts each new entrance in the projected
-            Crossbar and restores it when the recursive call returns.
-            Reject a fourth entrance before accepting the replacement.
+For a Landing, examine the DST and the internal JOINTs of the selected
+path to the input LOCAL. The arrival can be free or retained while an
+internal JOINT still requires preemption.
 
-### 3.5.2. Retained arrival and bridged SRCs
+An alternative free DST on the same Tile does not invalidate this
+candidate. The caller has established an approach to the selected DST,
+not necessarily to the alternative one.
 
-        Keep the same origin through every STEP of the detour.
-        Before constructing a LOCAL or JOINT path to a bridged SRC, check
-        whether a JUMP from it can continue within the remaining depth and leases.
-        A rejected SRC consumes that departure for this scan. Continue with
-        the next eligible SRC in angle order.
+A physical JUMP can involve occupied resources on both Tiles. Resolve
+the affected resources together rather than accepting the departure
+independently of its arrival.
 
-### 3.5.3. Single-victim and paired Landing
+The candidate describes what the requester needs. It does not yet
+authorize a change to any existing route.
 
-        When a proposed Landing cuts the sole victim at its input Crossbar,
-        check that its input can still reach a retained origin or a free DST
-        through local predecessors. Include the leases released by the cut and
-        exclude the contested nodes. A closed predecessor graph rules out the
-        terminal before tracing the requester's approaches. An incomplete check
-        leaves the terminal eligible for the complete replacement proof.
-        The complete proof can repeat this check with the requester's exact leases
-        included, before tracing a replacement from the retained fragment.
+**Locations.** `RoutePreemption.cpp`: `RouteDesign::preemptTakeoff()`,
+`landingPreemptionPath()` and `RouteDesign::preemptLandingTerminal()`.
 
-#### 3.5.3.1. Paired cuts through transit JUMPs
+### 3.5.2. Identifying the owners of occupied nodes
 
-            When paired Landing cuts a transit JUMP during Moving Trunks, including a
-            call inside a destination move, first try a bounded detour to the exact DST
-            where the affected routes rejoin their retained tails. This proof applies
-            to a single route and to branches that share the affected segment. Reserve
-            all nodes in the requester and the common prefix while proving the detour.
+**Problem.** A busy bit identifies an occupied resource but does not
+identify all route bindings that depend on it. A diagnostic net name
+can describe only one of several users of the same physical route.
 
-### 3.5.4. Shared-return detours
+**Solution.** Find the candidate bindings registered on the affected
+Tiles and check their stored route fragments against the requested
+nodes.
 
-        For one affected route, use the ordinary JUMP depth bound within the
-        reserved return allowance.
-        With complete reverse JUMP topology, check predecessors of the exact
-        retained DST before a deep return proof. Skip that proof if the
-        predecessor component closes without reaching the retained origin.
-        A bounded check that runs out of work leaves the forward search eligible.
-        Keep the downstream leases and publish the detour after every affected route
-        passes the visit checks.
-        Count the retained tail's Tile entrances before tracing the detour. A JUMP
-        that would exceed the visit limit for any affected route leaves the search
-        free to try another return to the same downstream DST.
+The router distinguishes the physical dependencies represented by
+different fragment types:
 
-#### 3.5.4.1. Shared returns for occupied JOINTs
+- A compact Crossbar fragment can describe a LOCAL or DST at its
+  origin, internal JOINTs, an outgoing SRC and an arrival DST.
+- An explicit route edge describes a directed connection between
+  typed nodes. Its destination ownership determines whether the
+  fragment carries the destination lease.
+- A Tile pin identifies a LOCAL associated with an endpoint.
+- A fork identifies an attachment to an existing physical branch
+  rather than an independent copy of its upstream path.
 
-            The same shared-return proof can replace a transit segment when the requester
-            uses one occupied Landing JOINT. Reserve the full requester and reconnect
-            all owners to the existing downstream DST before transferring the JOINT.
-            When a destination move holds the requesting input, this proof can also
-            reconnect a single transit owner to its existing downstream DST. The route
-            keeps its original tail if the detour succeeds within the replacement budget.
+The route binding and its physical source determine how the connection
+participates in the route tree. A logical alias can depend on resources
+held by another binding.
 
-### 3.5.5. Held Fanout ingress and corridor proofs
+Use the registered fragment ranges where available. A binding without
+an exact range can require inspection of its stored route instead.
 
-        If a held Fanout's free ingress is disconnected, Moving Destinations can
-        check a free arrival through an occupied Landing JOINT at the placed driver.
+Collect the affected bindings without treating repeated occurrences of
+the same binding as separate victims. Conversely, do not merge distinct
+branches merely because they belong to the same signal.
 
-        When an enclosing trunk move holds either Fanout endpoint and the free
-        ingress check rules out its forward trace, the placed driver can still try
-        the occupied final JUMP using its reserved Landing work. This search
-        keeps both resource positions and proves every incumbent replacement
-        before the Fanout takes the paired leases.
-        For a held input trunk without a retained route, a failed placed Takeoff
-        can also check paired Landing. First verify that the free input component
-        is disconnected, then run the bounded proof at the existing endpoints.
+The router must account for the actual users of a contested resource.
+A reported blocker name alone is insufficient evidence of ownership.
 
-### 3.5.6. Typed predecessors for remote held trunks
+**Locations.** `RoutePreemption.cpp`: `indexedCutVictims()`,
+`findNetRouteCutVictims()`, `routeUsesNode()` and `routeNodeCut()`.
 
-        For a remote held trunk, free typed predecessors of the input can expose
-        an occupied JOINT beyond the compact Landing paths. After the free
-        probe fails, examine those JOINTs under the remaining Forward state allowance.
-        Permit one occupied JOINT per candidate path and keep other leases and
-        packed reservations in force. Transfer the JOINT only after the complete
-        requester and its incumbent replacements can coexist.
+### 3.5.3. Selecting routes eligible for preemption
 
-#### 3.5.6.1. Occupied interior JUMPs for held trunks
+**Problem.** An occupied node can belong to the requesting route tree,
+to a protected connection or to a part of a route that cannot be
+replaced as ordinary transit.
 
-            If a remote held trunk still has no free route, consider a paired
-            JUMP observed during the forward trace. Use only the Landing
-            work left by the ordinary search. Check both leases and all live owners
-            at the reached JUMP and keep the requester and the replacement on their
-            existing endpoint placements.
+**Solution.** Check the owner's eligibility separately from the physical
+node lookup.
 
-### 3.5.7. Retained reverse search and work bounds
+The router protects the net of each active routing request and bindings
+with the same physical source as an active request. It also checks the
+source keys protected by the surrounding transaction.
 
-        For a held Fanout input in Moving Trunks, the retained reverse search can
-        start before an eligible occupied final JUMP after the short approaches
-        fail. Keep that exact JUMP in the terminal suffix and bound the search for
-        free preceding JUMPs. Validate the entire suffix against the sink corridor
-        and prove the incumbent replacement before committing the paired cut.
+The physical source comparison is necessary when different logical nets
+refer to the same driver and output port. Changing the name of a net
+does not make its route tree an independent victim.
 
-#### 3.5.7.1. Estimating the remaining JUMPs
+For a transit cut, check that the net permits preemption, the binding
+exists and its stored route contains the requested resource.
 
-            For a retained arrival in the owner's input Crossbar, try exact local
-            Landing first. The forward replacement search checks the proposed leases,
-            packed JOINT and LOCAL reservations, overshoot and Tile visits as it proceeds.
+Locate the beginning of the affected Tile visit. The preceding route
+must already contain a physical JUMP between different Tiles. Both
+compact Crossbar JUMPs and explicit SRC-to-DST edges count.
 
-            `ReplacementDistances::estimate_minimum()` computes a lower bound in constant
-            time. On each axis, divide the remaining Tile distance by the largest
-            physical JUMP span and round up. Take the larger of the two counts because
-            one JUMP may advance on both axes. A zero span prevents travel along that
-            axis. Without verified routing Tile spans, any different Tile is at least
-            one JUMP away. Each proof computes two reciprocal scales once. The recursive
-            check uses integer multiplication and rounding, with no division, routing
-            states or lookup tables.
+This condition protects the first physical JUMP from an ordinary
+transit cut. A sequence of local edges before that JUMP does not
+constitute an earlier departure.
 
-            Skip the current node if its estimate exceeds the remaining depth. A
-            proposed JUMP uses one unit of depth, so its arrival must have an estimate
-            strictly below the current depth. A branch excluded by depth can still
-            participate in a deeper STEP pass.
+A distributed source requires a separate check for an alternative
+connection to the input. A conflict at a driver's output or a sink's
+input can instead require Moving permission.
 
-            To check the final JUMP, use the exact retained DST for a downstream
-            fork. For an input LOCAL, use `searchLocalEndpoint()` in reverse once per suffix
-            to find every available DST that can reach it. Apply the proposed releases,
-            requester leases, earlier replacements and packed input reservations.
-            Reaching another DST in that Tile can still help on a deeper pass.
+Finding an eligible owner only permits the router to investigate a
+replacement. It does not establish that the resource can be released.
 
-            Where the reverse topology covers the entire search, read `src_by_dst`
-            for those arrivals and keep the Tiles with an available departure SRC.
-            Before deepening an off-Tile replacement, reject it if no departure
-            remains. Same-Tile routes can still use a local connection.
-            With one JUMP left, the route must be on one of these Tiles. With two
-            left, it can also reach one through a directed neighbor. Without complete
-            reverse topology, skip this Tile check. The recursive search still
-            validates every selected arc, lease and visit before publication.
+**Locations.** `RoutePreemption.cpp`: `preemptionOwnerIsProtected()`,
+`canPreemptNetRouteFromNodes()`, `firstCutTileFragment()`,
+`proveConstCanUseOtherWay()` and `preemptedEndpoint()`.
 
-            Within one origin's forward search, remember the depth already explored
-            from a DST under the same leases and overshoot. Discard a failed result
-            if it depended on an active Tile visit, a complete path check, or an
-            interruption. A deeper search can revisit a DST that reached a depth limit.
+### 3.5.4. Previewing the route cut
 
-### 3.5.8. Replacement depth
+**Problem.** The fragment holding a contested lease does not always
+identify the correct physical boundary of the cut. Removing a route
+suffix can also affect resources still needed by other bindings.
 
-        Try the direct connection before the normal STEP passes. Each
-        intermediate LOCAL or JOINT and each JUMP consumes one level.
-        Add the minimum Landing depth to the remaining JUMP estimate.
+**Solution.** Locate the first fragment using a requested node and
+determine the affected Tile visit before changing any route.
 
-        Before deepening an off-Tile replacement to an input LOCAL, check
-        its incoming component under the requester and released route leases
-        when the reverse topology is complete. Reject an origin only if the
-        component is exhausted without reaching it. A bounded check that
-        reaches its limit leaves the origin eligible for the forward proof.
+For a compact JUMP, the destination DST can be represented at the end
+of the JUMP while the following fragment holds its lease. If the
+requester takes that DST, retaining the incoming JUMP would leave the
+victim connected to a resource it can no longer use.
 
-### 3.5.9. Local detours
+Check the physical endpoint of the preceding fragment as well as the
+fragment carrying the lease. Move the retained boundary backwards while
+its endpoint is itself one of the requested nodes.
 
-        A contested Landing JOINT can leave a surviving arrival on the
-        input Crossbar. Try searchLocalEndpoint() there first. A path that leaves
-        and returns must keep that arrival and respect the Tile visit cap.
+The router distinguishes two replacement boundaries:
 
-### 3.5.10. Sharing proved replacements
+- A suffix replacement keeps the route before the cut and reconnects
+  it to the original sink.
+- A transit replacement keeps both the prefix and a downstream segment.
+  Only the intervening part of the route needs a detour.
 
-        Two displaced bindings with the same physical driver and identical
-        retained prefix may use the same new edges from the cut. The second
-        path must follow the same directed edges until it branches away.
-        Store the common part once and attach the second binding at the fork.
-        A completed sibling outside this cut never supplies a new origin.
+For a transit cut, examine all affected visits. A conflict on the
+departure side of a JUMP and a conflict on its arrival side can select
+different visits. The end of the cut must account for the last
+affected visit.
 
-### 3.5.11. Publishing replacements and held endpoints
+A retained downstream segment must start at a DST matching the
+physical arrival immediately before it. Matching the Tile alone is
+insufficient.
 
-        Publish all proved replacements in the requesting call, then release old
-        nodes which no route uses. If a replacement search fails, reject that
-        candidate and continue the requester search.
+Preview the resources contributed by the affected fragments. Exclude
+retained anchors and remove candidates still required by surviving
+route users. Inspect shared fragments and physical endpoints as well
+as the fragments that directly hold the leases.
 
-#### 3.5.11.1. Refused cuts and occupied budgets at held endpoints
+For example, two branches can share an upstream JOINT. Replacing the
+suffix of one branch does not release that JOINT while the other
+branch still depends on it.
 
-            When Moving holds both endpoints, try Landing through different occupied
-            resources before searching another approach to a refused cut. This order also
-            applies when the refused route needed a Takeoff cut. The caller can
-            still retry that cut after exploring the other entries.
-            For a Fanout with both endpoints held, share 8,000 occupied search states
-            across the Landings. The enclosing move needs time to try another site
-            when this placement fails. A caller that supplies its own occupied probe
-            allowance keeps that allowance. The free search is unchanged.
-            If a nested Moving Trunks call holds the sink, continue the search at
-            the existing driver within the remaining scan allowance after a refusal.
+The preview returns the resources that can actually become available.
+It does not truncate the live routes or clear their leases.
+
+**Locations.** `RoutePreemption.cpp`: `routeNodeCut()`,
+`firstCutTileFragment()`, `retainedPrefixSize()`, `transitCutEnd()`,
+`previewNetRouteCut()` and `previewNetRouteCuts()`.
+
+### 3.5.5. Retaining the prefix and downstream branches
+
+**Problem.** A detour that reconnects the victim's sink can still
+disconnect another branch attached to the replaced part of its route.
+
+**Solution.** Determine the two endpoints of the replacement from the
+physical route that must survive.
+
+The last retained fragment supplies the replacement origin:
+
+- An explicit route edge or fork supplies its typed destination.
+- A compact Crossbar fragment supplies its arrival DST.
+- A retained Tile pin supplies its LOCAL.
+
+An unrelated completed sibling cannot supply an alternative origin
+merely because it belongs to the same physical source tree.
+
+For a complete route without a dependent downstream branch, the
+replacement can extend to the original sink LOCAL.
+
+When a surviving branch depends on the downstream route, locate its
+first attachment after the cut. Ignore bindings that are themselves
+being replaced when identifying surviving children.
+
+If a child attaches to an internal edge of a Crossbar, retain the
+entry to that Crossbar as well. Find the corresponding arrival DST
+and use it as the replacement destination.
+
+The required DST must be usable under the proposed reservations.
+The retained suffix must not contain another requested cut node.
+
+The replacement must return to that exact DST. Another arrival on
+the same Tile can lead to different local connections and cannot
+stand in for the retained attachment.
+
+A shared alias of the same terminal pin can follow the replacement
+rather than forcing the old terminal path to remain in place.
+
+Before accepting the plan, check the surviving branch points of all
+affected bindings. Reject a replacement that would remove an attachment
+still required by a surviving child.
+
+**Locations.** `RoutePreemption.cpp`: `replacementStart()`,
+`retainedPrefixSize()`, `firstDownstreamFork()`,
+`preservesBranchPoints()`, `proveTransitReturn()` and
+`replacePreemptionVictims()`.
+
+### 3.5.6. Projecting released and reserved resources
+
+**Problem.** Searching with the original occupancy masks can hide a
+valid detour through resources that will be released. Searching with
+all victim resources free can authorize a detour through the requester
+or a surviving branch.
+
+**Solution.** Construct a projected Crossbar state for the replacement
+search. Keep separate masks for released and reserved nodes on each
+routing Tile.
+
+The released masks describe leases that the cut preview established
+can disappear. For a suffix replacement, every requested cut node must
+be included in the previewed release set.
+
+The reserved masks describe resources that the replacement must leave
+available to other users of the proposed routing arrangement. Include:
+
+- The contested nodes requested by the caller.
+- The other nodes of the prepared requester route.
+- The retained prefixes and required downstream segments.
+- The replacement paths already proved for earlier victims.
+
+A contested node can appear in both the released and reserved masks.
+The old owner releases it, but the requester needs it. The replacement
+must not acquire it again.
+
+For example, suppose the requester needs a JOINT and the victim's old
+path uses that JOINT and a second JOINT. If neither is needed by a
+surviving branch, the cut can release both. The requester reserves the
+first JOINT, so the detour can use only the second of these two nodes.
+
+Apply these changes to the search projection rather than removing
+the original victim routes from the device.
+
+During Forward tracing, account for temporary leases acquired by the
+current search path separately from the fixed projection. Backtracking
+can then discard a trial path without losing the requester reservations
+or leases belonging to an earlier proof.
+
+The `ForwardRouteProjection` also carries the retained Tile visits
+needed to check the complete replacement. A path that is legal in
+isolation can be invalid when joined to its retained prefix and tail.
+
+**Locations.** `RoutePreemption.cpp`: `previewNetRouteCuts()`,
+`addRouteNodes()`, `proveTransitReturn()` and
+`replacePreemptionVictims()`.
+`FastSearchReplacement.cpp`: `searchReplacementPath()` and
+`fastSearchReplacement()`.
+
+### 3.5.7. Proving a replacement path
+
+**Problem.** Reaching the destination Tile does not establish that a
+detour can reconnect the victim. The search must reach the required
+physical node and respect the constraints of the retained route.
+
+**Solution.** Start the Forward replacement search at the endpoint
+of the retained prefix. Supply the fixed destination, projected leases,
+retained Tile visits and the caller's search allowance.
+
+The completion condition depends on the part being replaced:
+
+- A transit replacement must reach the specified arrival DST of the
+  retained downstream segment.
+- A terminal replacement must complete a legal Landing at the victim's
+  input LOCAL.
+
+When the origin and destination permit a local connection, the
+replacement can finish inside a Crossbar without another physical
+JUMP. A JOINT at the origin must also respect the reservations of
+packed inputs on the terminal Tile.
+
+For a single complete victim with a cut on its sink Tile, the router
+can check whether the projected Crossbar still admits an approach to
+the input before starting the full detour search.
+
+That check can reject an impossible Landing. It does not prove that
+a path from the retained origin reaches an acceptable arrival.
+
+The Forward search can exclude unsuitable arrivals and departures.
+Where the device supplies the required topology, it can also check
+whether the remaining physical JUMPs and the final Landing fit within
+the available search depth.
+
+A completed reverse connectivity check can rule out an unreachable
+destination. An interrupted check cannot establish disconnection.
+The Forward search must then decide whether it can reach the target
+within its remaining allowance.
+
+Count the visits of the retained prefix and tail together with those
+of the proposed detour. When rejoining an existing tail, validate the
+assembled route before accepting the replacement.
+
+A placement change can leave only the connected prefix of a victim.
+In that case, resolve candidate input Tiles and LOCAL nodes from the
+new placement instead of requiring the detached old input pin.
+
+A distributed source follows a separate alternative-path proof. Its
+replacement must also avoid resources already reserved for the
+requester and earlier victims.
+
+Each search has a deadline and a state allowance limited by the
+remaining replacement work. Nested proofs can share the same allowance.
+A local cap reserves part of the parent's remaining work without
+refunding states already consumed.
+
+Stop on exhaustion, cancellation or insufficient stack space. A
+failed search restores the supplied prefix and does not install a
+partial detour.
+
+The traversal itself is described in
+[Forward trace](routing_3_02-forward_trace.md) and
+[Fast search](routing_3_11-fast_search.md).
+
+**Locations.** `RoutePreemption.cpp`: `replacementMayEnterSink()`,
+`proveTransitReturn()`, `replacePreemptionVictims()` and
+`proveConstCanUseOtherWay()`.
+`FastSearchReplacement.cpp`: `fastSearchReplacement()` and
+`searchReplacementPath()`.
+`RouteReplacementBudget.h`: `RouteReplacementBudget`.
+
+### 3.5.8. Sharing replacements between affected branches
+
+**Problem.** Several victims can lose the same physical segment.
+Reserving the first proved detour unconditionally can prevent another
+branch from following it. Allowing arbitrary reuse can join unrelated
+routes or create conflicting leases.
+
+**Solution.** Compare the physical sources and retained prefixes before
+offering a previously proved detour to another victim.
+
+The routes must have the same physical source, replacement origin and
+retained prefix length. Their retained fragments must describe the
+same physical path in the same order.
+
+When both replacements extend to the same terminal and neither
+retains a downstream tail, the later binding can reuse the proved
+detour and supply its own terminal pin.
+
+For different destinations, the router can offer the common part of
+an earlier detour to the next search. Exclude the earlier retained
+tail and trim the offered path to a physical arrival DST.
+
+A matching busy-node mask is insufficient. The new search must
+follow the same directed fragments at corresponding positions before
+it can share the claims of the earlier path.
+
+After the paths diverge, each branch must establish its own legal
+continuation. A replacement with a retained tail must still return
+to its own required arrival.
+
+Before publication, compare the proved routes again. If their common
+physical path extends beyond the original replacement boundary, store
+that path on the earlier binding and attach the later branch with
+a fork.
+
+The first edge after the fork does not acquire the shared origin a
+second time. This preserves the physical sharing without storing an
+independent leased copy of the detour on every binding.
+
+**Locations.** `RoutePreemption.cpp`: `samePhysicalFragment()`,
+`replacePreemptionVictims()`, `compactReplacementBranches()` and
+`publishVictimRoutes()`.
+`FastSearchReplacement.cpp`: `searchReplacementPath()`.
+
+### 3.5.9. Moving displaced endpoints
+
+**Problem.** An occupied resource can belong to the driver's Takeoff
+or the sink's Landing rather than a replaceable transit segment.
+A detour from the retained route may then be insufficient.
+
+**Solution.** When ordinary replacement fails, check whether Moving
+can reconnect every displaced endpoint.
+
+The router must permit route cuts. The owner must be an eligible,
+complete route with a known driver and sink. Distributed sources and
+protected route trees do not enter this endpoint movement path.
+
+Identify the affected endpoint from the actual node use and its
+routing Tile. A DST alone does not identify a driver departure, and
+an SRC alone does not identify a sink arrival.
+
+Resolve the cell that owns the source placement or the target of the
+sink placement. Exclude cells already being moved, cells whose moves
+are finished and the endpoint cells of enclosing routing requests.
+The enclosing Moving operation must also permit a child move.
+
+A placement probe can establish that a detour exists or that every
+victim qualifies for a movement attempt. Permission to try Moving is
+not proof that the placement and reconnection will succeed.
+
+For the actual attempt, retain the displaced connection tasks and
+start a rollback scope. Remove the affected branches inside that
+scope and verify that no requested node remains occupied.
+
+Reserve the whole requester route for the nested searches. Add only
+the previously free occupancy bits so that releasing these temporary
+reservations does not clear an unrelated lease.
+
+Suspend the parent's replacement allowance while the independent
+child searches run. Resume it afterwards without refunding work
+already spent by the parent.
+
+Move and reconnect each displaced sink or driver that still requires
+a connection. Resolve the resulting task sources and verify that
+every displaced task is complete.
+
+If any task fails or the routing stage is cancelled, restore the
+attempt, including earlier successful child moves. Discard cached
+Fanout branch indexes that no longer describe the restored routes.
+
+**Locations.** `RoutePreemption.cpp`: `preemptedEndpoint()`,
+`canTryPreemptingTakeoff()` and `movePreemptedEndpoints()`.
+`MovingRollback.h`: `MovingRollback`.
+`RouteReplacementBudget.h`: `RouteReplacementBudget::exchangeWork()`.
+
+### 3.5.10. Publishing replacements and transferring ownership
+
+**Problem.** A proved detour does not guarantee that the prepared
+requester can acquire all its leases. Changing the victims first
+could leave the router with a failed requester and unnecessarily
+modified routes.
+
+**Solution.** Separate the requester lease check from publication of
+the victim replacements.
+
+Save the Crossbar leases and pin state of the affected Tiles.
+Temporarily clear the requested cut nodes. For a LOCAL, clear the
+corresponding pin lease as well.
+
+Record the resulting available state and attempt to commit the
+prepared requester route against it. If a fragment cannot acquire
+its leases, restore the original state and reject the candidate
+without changing the victims.
+
+On success, retain only the leases added by the requester relative
+to the available state. Restore the original Crossbar and pin states
+before calling the victim operation.
+
+Without a victim callback, this procedure is a lease preflight.
+A successful preflight does not install the requester or remove a
+victim.
+
+The victim operation must leave the original connections intact on
+rejection. For ordinary replacement, finish the proofs and validate
+the surviving branch points before publishing the routes. A Moving
+attempt instead uses its rollback scope to undo a failed change.
+
+When publishing proved routes, compact shared detours, redirect
+terminal pin aliases and preserve source prefixes still required
+by surviving branches.
+
+Install the replacement fragments and account for the leases they
+acquire. Release obsolete resources without releasing nodes still
+required by the resulting route tree.
+
+Once the victim operation succeeds, add the saved requester leases
+to the resulting live state. No further route search or fallible
+lease acquisition is needed after this transfer.
+
+Restoring the entire state produced by the requester probe would
+be incorrect. On a shared Tile it could restore leases belonging
+to an obsolete victim tail or overwrite changes made by a successful
+replacement.
+
+If the candidate is rejected, the requester can investigate another
+path subject to the remaining routing allowance.
+
+**Locations.** `RoutePreemption.cpp`:
+`commitPreparedRouteWithPreemption()`, `replacePreemptionVictims()`,
+`preservesBranchPoints()`, `compactReplacementBranches()` and
+`publishVictimRoutes()`.
+`RoutePreemption.h`: `commitPreparedRouteWithPreemption()`.

@@ -1,210 +1,595 @@
 ## 3.7. Moving sinks (test family 7)
 
-    All Trunks or Fanouts which failed to route are scheduled for Trunks/Fanouts moving substage which finds new places for drivers/sinks.
-    Moving sinks function traces a direct route from a driver or trunk branching point. Moving Trunks substage tries to move both sink and driver.
+Moving a sink changes the physical input that a route must reach. It can
+also change the starting point of every route driven by the same cell.
+For example, moving a two-input cell may shorten the unfinished Trunk to
+its first input, disconnect a Fanout at its second input and leave two
+downstream sinks without their common driver.
 
-    Trace forward from the driver's mapped LOCAL or a source-connected retained
-    branch, aiming toward the original sink. At a reached Landing, check the
-    exact packing position, input reservations, and output Takeoffs. Suspend
-    the speculative Forward leases while retracing that fixed site. This retrace
-    uses the reached path's JUMP count and proves any Takeoff replacements before
-    claiming their nodes. When the retrace would take an occupied departure
-    and child moves are enabled, first check whether the proposed sink can
-    reconnect its existing output branches. If it cannot, refuse the departure
-    before moving its owner. Recheck the outputs with the new leases in place
-    before publishing the move.
+Moving Trunks, Moving Fanouts and Moving Destinations can all encounter
+this problem. The router distinguishes three results:
 
-    A pending output can also make distant placements impractical. If every
-    held trial connects the inputs and fails on an output, compare the first
-    trial with the original sink. If it covered less than half the distance,
-    use the existing nearby search before trying to move neighbors. Keep the
-    ordinary search available when the nearer sites fail.
+1. A Forward trace reaches a place where the sink can be packed.
+2. A route connects the triggering signal to its exact mapped input.
+3. The other inputs, displaced outputs and any connections reopened by
+   the repair are complete.
 
-### 3.7.1. Recursive completion and rollback
+The router needs all three results to keep the move. A failed retrace or a
+failed downstream connection can send the search back to another packing
+position, even when the first Forward trace reached the intended Tile.
 
-        Once the trigger route is installed, finish the sink's other inputs
-        and affected outputs while the forward trace is still active. A rejected
-        placement restores the original routes and cells, including children
-        moved during that attempt. Reacquire the speculative path and continue
-        at the next slot or JUMP if placement depth remains. The search's
-        state, stack and time limits remain in effect.
+The searches use the mechanisms described in
+[Backward tracing](routing_3_01-backward_trace.md),
+[Forward tracing](routing_3_02-forward_trace.md),
+[Landing](routing_3_03-landing_route.md) and
+[Takeoff](routing_3_04-takeoff_route.md).
+See [Preemption](routing_3_05-preempt_route.md) for the rules for replacing
+occupied routes and [Trunks and Fanouts](routing_3_06-trunks_fanouts.md)
+for the structure of a shared output tree.
 
-        When a DST connects only to LOCALs with no free transit exit,
-        try other slots on the same arrival. Each rejected placement must
-        consume a trial and restore the path before the next slot. A DST
-        with an SRC or JOINT exit keeps its ordinary traversal order even
-        when that exit is busy. See fpga.destination_input_preemption_component_open
-        and 8.192_moving_prefers_sites_with_connected_inputs.
+### 3.7.1. Selecting a sink for movement
 
-### 3.7.2. Placed prechecks and retained arrivals
+**Problem**
 
-        When a placed Fanout has nearby and remote retained arrivals, try the
-        Forward suffix before the deep backward search for remote arrivals if the
-        nearby return finished within its ordinary allowance. Keep part of the
-        existing Landing allowance for that remote search if the Forward attempt
-        fails.
-        The placed Landing precheck follows JUMPs inside the bounds of the
-        available endpoints. A path made of JUMPs must also fit the widest allowed
-        overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
-        the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
-        LOCAL outside the combined bounds can leave the precheck inconclusive.
+An unfinished connection identifies a driver output and a destination
+input. It does not tell the router which cell can move, or whether either
+endpoint still needs repair.
 
-### 3.7.3. Separate Takeoff and wider free searches
+**Solution**
 
-        For a separate Takeoff from the placed driver, measure the component
-        inside its corridor. A resolved LOCAL outside that corridor can keep the
-        backward Takeoff eligible after the Forward Takeoff has been ruled out.
-        After a retained branch fails,
-        check a separate free Forward Takeoff within the mapped driver's corridor.
-        Its search must reach the output LOCAL through free resources. Reaching a
-        leased retained DST only establishes a possible branch from that DST.
+`moveUnfinishedDestination()` enters destination repair through
+`routeWithSinkMoving()`. An unfinished Trunk may need a route from the
+driver itself. An unfinished Fanout may already have a usable branch of
+the same physical output. In either case the destination is the cell
+whose input must be reached, not necessarily the only cell affected.
 
-### 3.7.4. Shared wider search for remote held trunks
+A request can also come from another move. For example, relocating a
+driver can leave a connection to a previously placed sink unfinished.
+`moveSinkAndReconnect()` distinguishes the task selecting the sink from
+the optional triggering task. The selection identifies the placement
+to change. The trigger, when supplied, identifies the connection that
+the new placement must satisfy.
 
-        For a remote held trunk with no retained route, share the wider free
-        search allowance between tracing backward from the input and forward
-        from the placed driver. The forward trace uses the work left when the
-        backward trace fails. Both traces honor the same Tile corridor, visit
-        limits and packed reservations. A free JUMP whose two ends are inside
-        the rectangle between the fixed driver and sink may cross back to
-        another lane. If either end is outside that rectangle, apply the
-        normal overshoot check. A search that can preempt a route always
-        applies the normal check.
+A logical endpoint need not own a packed position. For an unplaced
+generated passthrough, `movingPlacementTarget()` follows its connections
+to find a placed sink or driver. The router can then identify the cell
+whose placement matters to the repair.
 
-### 3.7.5. Sink placement and reconnection
+Before looking up branches or reserving pins, `sinkMoving()` resolves
+the trigger's current physical source. A previous repair may have
+changed the source without updating the saved copy of the trigger.
 
-        Probe packing along the forward trace for an unfixed sink.
-        The fixed sink trace uses at most the hop count already
-        proved during placement. After a sink move, first reconnect
-        Fanout inputs whose drivers are within the direction switch distance.
+The original coordinate and packing position provide a reference for
+the search. They do not override placement restrictions. A fixed or I/O
+destination must be reached where it is placed. If source relocation is
+permitted, a failed placed connection can instead require driver
+movement. A feedback connection may route to a cell already held by an
+enclosing move, but it cannot recursively relocate that cell again.
 
-### 3.7.6. Second-pass direction switches
+**Locations**
 
-        When a backward trunk search switches to forward sink placement and
-        those sites require a neighboring cell to move, restart the forward
-        search with the original sink heading. Allow neighbor moves immediately
-        on this second pass. Starting backward from the last rejected sink
-        position can force an input driver to rebuild its entire output tree.
+- `src/pnr/route/RouteMoving.cpp:16217` - `moveUnfinishedDestination()`.
+- `src/pnr/route/RouteMoving.cpp:16225` - `routeWithSinkMoving()`.
+- `src/pnr/route/RouteMoving.cpp:16269` - I/O rejection and dispatch.
+- `src/pnr/route/RouteMoving.cpp:16287` - `movingPlacementTarget()`.
+- `src/pnr/route/RouteMoving.cpp:6642` - `moveSinkAndReconnect()`.
+- `src/pnr/route/RouteMoving.cpp:6873` - trigger source resolution.
+- `src/pnr/route/RouteMoving.cpp:7077` - active feedback cell check.
 
-### 3.7.7. Input ordering for candidate sinks
+### 3.7.2. Reconnecting the sink without moving it
 
-        For Moving Fanouts, check a new sink's other inputs in the signal
-        order used when reserving their Landings. Changing that order can
-        admit a placement where an existing driver then fails to reconnect.
-        In Moving Trunks, rank independent inputs at candidate sink sites
-        by increasing free direct DST count. Use that rule again when
-        leasing the other inputs after the fixed route is in place. This
-        gives the least flexible pins first choice of the remaining DSTs.
+**Problem**
 
-#### 3.7.7.1. Free DST counts and signal order
+A queued destination may already be connected. Even when the last part
+of its route is missing, moving the entire cell can destroy useful routes
+that have nothing to do with the failure.
 
-            Exclude occupied DSTs and the proposed route from this count.
-            Keep the triggering signal first and preserve input order on ties.
-            When multiple pins share a signal, retain the original signal groups.
-            The count only orders the search. A pin with no free direct DST can
-            still use a JOINT, LOCAL or a compatible shared path.
+**Solution**
 
-### 3.7.8. Sink packing and placement budgets
+Check the current binding first. A nested move can finish a queued task
+before the caller reaches it. `sinkMoving()` reports this case through
+`already_complete` and returns without preparing a placement search.
 
-        When Moving Trunks tries a sink placement, each packing choice at
-        a target Crossbar gets one allowance of 32,768 states to check
-        the other inputs against proposed Landings for the triggering pin.
-        Free and occupied arrivals spend that allowance together. Once the
-        placement has used it, continue with the next packing choice.
-        Each new trace still starts its own timer.
+A retained prefix provides a starting point only while it remains
+connected to the driver. For example, if a Trunk still reaches the
+Crossbar serving the sink, a local Landing may suffice. The router
+can test that Landing before looking for incoming JUMPs. An isolated
+fragment near the sink cannot supply the signal.
 
-#### 3.7.8.1. Placement near the old sink
+Placed repair can use several searches, depending on the endpoints,
+the surviving tree and the active Moving stage:
 
-            During Moving Trunks, check whether the sink has at least two
-            distinct placed signal drivers grouped far from its original site.
-            Include unrouted inputs and ignore distributed signals. Measure
-            the distance from the original site to the drivers' bounding
-            rectangle using the larger axis distance. If it exceeds the
-            rectangle's longest span plus twice the direction switch distance,
-            aim first at the center of the group. Accept packing sites inside
-            the rectangle expanded by one switch distance on each side.
-            Use the same per-start allowance as the nearby search below.
-            Skip this preference for feedback to the triggering driver.
-            If no site works, continue with the usual placements in this call.
+- Try local Landing at the mapped input. Where repacking is legal,
+  another position on the same Tile can expose a different input
+  without requiring a search for another Tile.
+- Trace Forward from a usable source or Backward from a candidate
+  Landing. A reverse search for a retained branch must actually join
+  the source-connected tree.
+- Consider a separate Takeoff when an existing branch cannot reach the
+  input. For a remote Fanout with its endpoints held, the router can
+  test mapped first arrivals before searching retained branches deeply.
+- Where preemption is allowed, test occupied Takeoff or Landing
+  resources under the replacement rules. Occupancy alone is not
+  permission to remove the existing route.
 
-            Favor the old site when the sink drives a nearby routed output.
-            On a retry, check for routed loads near both the original sink site
-            and its current position. This preserves the original preference
-            while accounting for short branches built during the first attempt.
-            During Moving destinations, also use a preferred site when at
-            least two connected inputs come from outside the moving cluster.
-            Count the connected inputs of each of their drivers, ignoring
-            distributed signals throughout. Aim at the driver with the most
-            connected inputs only if it has more than the sink itself. Otherwise
-            aim at the old sink site. This helps keep upstream routes intact.
-            If every start in the Forward trace is more than twice the direction
-            switch distance from the preferred site, first try to reduce the Manhattan
-            distance to that site by at least half. Measure from the closest start.
-            Divide 32,768 by the number of starting points in this pass.
-            Give each start that many states, with a minimum of 200 and a
-            maximum of 4,000. Each root counts independently. Keep the usual
-            packing and Landing checks. If this pass fails, restore the full
-            placement range and try the ordinary search in the same call.
+A failed search does not automatically justify a wider detour. In the
+retained Backward search, the router records whether it saw an anchor
+outside the ordinary overshoot bound that the wider bound would admit.
+It retries with `held_route_overshoot_tiles` only if such an anchor
+was seen, work remains and the search has not been stopped. A placed
+Takeoff search can reserve work for a wider pass when the first JUMP
+needs the extra allowance or a remote held Fanout qualifies.
 
-            During Moving Trunks, a sink may also drive an unrouted input
-            of its own source. If the original pair is within the direction
-            switch distance, first try sites within that same distance of
-            the receiver on each axis. JUMPs retain the full overshoot
-            allowance during this search. Measure at the packing
-            Tile. Apply this preference to free departures, newly connected
-            branches and paths after occupied Takeoffs. The first probes
-            after occupied Takeoffs use up to 4,000 states from the existing
-            suffix budget. Keep the ordinary placement search available when
-            no nearby site can complete the move.
+These are conditional alternatives, not a fixed sequence for every
+task. For example, a nearby nested non-Fanout in Moving Destinations
+can try a wider placed trace before preparing the cluster. This probe
+does not allow displacement of a completed victim.
 
-            When retracing to a fixed sink, check the one-JUMP options at
-            every start first. Keep the usual distance order with up to
-            eight starts. With more starts, give the branch that found the
-            placement a 4,000-state search before probing the alternatives.
-            Aim at the fixed sink, then try the preferred heading if it
-            differs. Both searches must reach the same fixed input within
-            the JUMP count of the placement trace. If neither succeeds,
-            keep the other starts eligible in the same call.
+If placed repair succeeds, there is no reason to search for a new Tile.
+Otherwise the caller's movement permissions determine which endpoint
+can be reconsidered.
 
-### 3.7.9. Output rebuild order for smaller groups
+**Locations**
 
-        When rebuilding outputs of one physical driver with no surviving exit,
-        order the sinks by distance from that driver.
-        For fewer than 16 outputs during destination placement, check whether
-        another ordinary input shares a Tile with its source. Ignore the
-        trigger pin and distributed constants. If changing sites would
-        separate such an input, keep the distance order.
-        Otherwise try sinks that drive at least 16 loads on a port first.
-        Preserve distance order within both groups. Testing these sinks
-        early leaves the driver free to try a different site before a
-        sibling has moved, even when a remote input needs reconnecting.
+- `src/pnr/route/RouteMoving.cpp:6878` - completion and nearby probe.
+- `src/pnr/route/RouteMoving.cpp:3579` - retained reverse search.
+- `src/pnr/route/RouteMoving.cpp:3800` - wider retained search.
+- `src/pnr/route/RouteMoving.cpp:1749` - first JUMP overshoot test.
+- `src/pnr/route/RouteMoving.cpp:4511` - placed Takeoff search bounds.
+- `src/pnr/route/RouteMoving.cpp:4685` - held remote Takeoff handling.
 
-### 3.7.10. Local Landing before incoming JUMPs
+### 3.7.3. Preparing the sink and its placement cluster
 
-        When a fixed driver shares a resource Tile with a movable sink, check
-        for local Landing at the current sink position and at other legal
-        positions on that Tile before walking incoming JUMPs.
-        When free Landing exhausts without an ingress at a movable sink's
-        only mapped Crossbar, check another legal position on the same resource
-        Tile for free Landing before starting occupied endpoint proofs.
+**Problem**
 
-### 3.7.11. Packed sink input checks
+The selected sink may share a packing constraint with other cells.
+Treating it as an independent cell can leave an illegal cluster, stale
+endpoint mappings or routes attached to the old placement.
 
-        For a packed trunk sink candidate, first check whether each other input
-        can Ground on its own. Reject a candidate with a disconnected input before
-        trying combinations with the triggering input. A check that reaches its
-        work limit leaves the simultaneous Landing search available.
-        With a nearby driver hint, start with four JUMPs and spend at most half
-        the root allowance, up to 4,000 states, on that short placement scan.
-        The short and deep passes share the same root timer and state allowance.
-        When fixed Landing can follow LOCAL links outside the sink Crossbar,
-        run a STEP pass over the complete backward route.
+**Solution**
 
-### 3.7.12. Retained branches and wider Backward retries
+`destinationMoveCluster()` starts with the strict placement cluster.
+It keeps the members that must be packed together and handles generated
+endpoints separately. Generated endpoints are rehomed after the packed
+members move. Passthrough insertion can change cluster membership, so
+the search identifies the current cluster owner rather than relying on
+an earlier instance list.
 
-        In Moving Destinations, try retained branches nearest the old sink first
-        when selecting a placement. Prefer the trigger's retained prefix to
-        equivalent starts borrowed from sibling routes.
-        For a moved sink's Fanout input, try free Backward Landing at the
-        current placements if the Forward search failed and a free first JUMP
-        needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
+Classify connections by their physical endpoints. A connection between
+two moving members depends on the new packing of both. An external
+input needs a route from a source outside the cluster. An external
+output can lose its old Takeoff even if its destination never moves.
+The trigger is handled separately so that the router can establish it
+before completing the remaining connections.
+
+The router must be able to undo both packing and routing changes.
+`moveSinkAndReconnect()` opens a `MovingRollback` checkpoint at the
+current end of the active request's cut list. It registers the changing
+net and remembers the destination's storage. Further changes must
+preserve the original bindings, placements and affected resources for
+that checkpoint.
+
+The placement search tries legal member orders and positions together.
+It must account for each member's mapped pins, existing reservations
+and dependencies on passthroughs. A slot that fits the selected sink
+but leaves no legal position for another required member is not a
+cluster placement.
+
+When a trial fails before the trigger is installed, the router restores
+the cluster and detached passthroughs. A failure after installation can
+also require restoring routes changed by recursive repairs.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:761` - `destinationMoveCluster()`.
+- `src/pnr/route/RouteMoving.cpp:774` - canonical cluster ownership.
+- `src/pnr/route/RouteMoving.cpp:6651` - original checkpoint and storage.
+- `src/pnr/route/RouteMoving.cpp:7055` - sink cluster preparation.
+- `src/pnr/route/RouteMoving.cpp:10769` - rejected retrace restoration.
+- `src/pnr/route/MovingRollback.h:176` - checkpoint and cut boundary.
+
+### 3.7.4. Forward tracing to a new sink placement
+
+**Problem**
+
+A conventional trace has a known target pin. During sink movement the
+router cannot know the final input pin until it has found a legal
+packing position. Enumerating empty positions alone says nothing about
+whether the driver can reach them.
+
+**Solution**
+
+Search from the signal toward possible placements. For a new departure,
+start at the driver's mapped LOCAL. For a partially routed signal,
+include usable Trunk and Fanout branches that remain connected to that
+physical output. A retained trigger prefix can avoid rebuilding the
+part of the path already owned by the signal.
+
+The search keeps the retained prefix first and ranks other starts by
+distance to the old sink or to a feedback receiver. The selected start
+identifies the branch to which a successful new path must connect.
+
+Forward traversal uses the old or preferred position as a heading.
+When it reaches a DST, it can examine the packing resources served by
+that Crossbar. The routing Tile and the resource hosting the cell need
+not be the same. The router checks the appropriate placement resource
+and maps candidate positions back to the reached input network.
+
+A failed position does not by itself rule out the DST. Another packing
+position can map the same logical input to a different pin and leave
+different resources available for the other inputs. If no position
+works, the trace can continue to another arrival.
+
+Free departures and eligible occupied departures offer different ways
+out of the source. An occupied departure requires a replacement proof
+before its resources can be claimed. A newly available prefix can add
+a starting point to the search. In all cases the reached Crossbar is
+only evidence of reachability, not a completed route to the sink.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:7934` - retained trigger prefix.
+- `src/pnr/route/RouteMoving.cpp:8036` - branch ranking target.
+- `src/pnr/route/RouteMoving.cpp:8406` - candidate input feasibility.
+- `src/pnr/route/RouteMoving.cpp:9004` - reached placement resources.
+- `src/pnr/route/RouteMoving.cpp:9073` - reached sink callback.
+- `src/pnr/route/RouteMoving.cpp:9614` - newly added trigger starts.
+
+### 3.7.5. Placement preferences and search limits
+
+**Problem**
+
+The first reachable site can be a poor choice for the rest of the
+cell. A site close to the triggering driver may be far from every
+other input driver or separate the sink from nearby routed outputs.
+
+**Solution**
+
+The router uses short, directed searches to try promising regions
+before spending the ordinary Forward allowance. A preference narrows
+an early search. It does not make sites outside that region illegal.
+
+During Moving Trunks, `distantInputGroup()` builds a bounding box
+around the placed, non-distributed signal drivers. It requires at
+least two distinct drivers. An unplaced signal driver prevents the
+router from using this geometric preference.
+
+The router compares the distance from the old sink to the nearest
+point in the box with the box's span plus twice the direction-switch
+margin. Only a sufficiently distant group qualifies. The preferred
+box then extends one margin beyond the drivers in each direction.
+
+Other preferences depend on the surrounding routes:
+
+- A nearby output or more than one connected input can justify an
+  early search near the preferred site. If the nearest start is more
+  than twice `ROUTE_DIRECTION_SWITCH_DISTANCE` away, this pass looks
+  within half that start's distance of the preferred site. For example,
+  a nearest start 20 Tiles away gives a radius of 10 Tiles when the
+  distance test passes.
+- An upstream driver can supply a better heading when it accounts
+  for more inputs than the directly connected group.
+- For nearby feedback, the first search tries to keep the sink within
+  `ROUTE_DIRECTION_SWITCH_DISTANCE` of the feedback receiver.
+- If all available held trials connected the inputs but failed on
+  outputs, the restart can favor the original area when the first
+  held site was still too far away. The preferred pass can also try
+  sites where all inputs connected before considering other sites.
+
+For the input group and nearby passes, the router divides
+`moving_trace_budget` by the number of remaining starts. It clamps
+the result between `fixed_trace_budget` and
+`initial_moving_placement_states`. This gives each start a bounded
+probe even when a large tree supplies many alternatives.
+
+Outside replay, the router also checks Landings reachable with at
+most one JUMP before following an exit more deeply. For example, if
+one LOCAL has two free exits, the second can reach a legal site
+directly even though the first leads to a long search.
+
+The search limits measure different things:
+
+- The state allowance bounds the work spent exploring a start.
+  `initial_moving_placement_states` is twice
+  `full_search_states_per_hop`. The ordinary `moving_trace_budget`
+  uses `RouteSearchBudget::default_state_limit`.
+- A JUMP limit bounds route depth, not the number of states explored.
+  Two paths of the same depth can require very different search work.
+- The connection timer can stop several searches sharing one request.
+  Finding a new start does not by itself start a new request.
+
+`MovingRollback::beginPlacement()` charges a reached slot before its
+fixed-site retrace. Restoring the rejected route does not refund that
+trial. Merely skipping a site in the preferred scan does not charge it.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:6816` - `distantInputGroup()`.
+- `src/pnr/route/RouteMoving.cpp:8019` - feedback receiver and radius.
+- `src/pnr/route/RouteMoving.cpp:8490` - preferred site and distance.
+- `src/pnr/route/RouteMoving.cpp:9148` - input group search.
+- `src/pnr/route/RouteMoving.cpp:9172` - nearby placement scan.
+- `src/pnr/route/RouteMoving.cpp:9189` - preferred search radius.
+- `src/pnr/route/RouteMoving.cpp:9193` - per-start preferred work.
+- `src/pnr/route/RouteMoving.cpp:9211` - direct Landing pass.
+- `src/pnr/route/RouteMoving.cpp:10707` - skipped and charged sites.
+- `src/pnr/route/MovingRollback.h:138` - `beginPlacement()`.
+- `src/pnr/route/TraceRouteCommon.h:77` - initial placement allowance.
+- `src/pnr/route/TraceRouteCommon.h:79` - ordinary Moving allowance.
+
+### 3.7.6. Sink packing and input reservations
+
+**Problem**
+
+Two inputs can each have a legal Landing when tested separately but
+require the same exclusive resource. Installing the trigger alone can
+therefore leave a packed sink that cannot receive its other signals.
+
+**Solution**
+
+For each packing choice, map the member positions to physical
+Crossbars and pins. Check the available packing resources and current
+input reservations. The trigger must be able to reach its mapped
+input from the candidate arrival.
+
+`placementInputsCanGround()` checks whether the inputs can Ground and
+then looks for compatible Landing paths. The second check is essential.
+For example, suppose input A can use DST 2 or DST 5 while input B can
+use only DST 2. Choosing DST 2 for A makes B impossible. A simultaneous
+assignment can instead reserve DST 2 for B and DST 5 for A.
+
+The trigger's signal comes first. For independent signals the router
+counts the available direct DSTs, using the intersection of direct
+and available resources. Trying the more constrained signals early
+reduces the number of conflicting choices. Inputs sharing a signal
+must retain their grouping and required signal order.
+
+A tentative assignment reserves the resources needed by the other
+inputs while the router checks the remaining paths and the cell's
+output Takeoffs. Changing one Landing can make a different assignment
+possible without changing the packing. Alternative Landings for one
+packing choice share the applicable search allowance.
+
+Passing this test establishes that the local resources can coexist.
+It does not establish a route all the way from each remote driver.
+Those routes are completed after the trigger is installed.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:5716` - `placementInputsCanGround()`.
+- `src/pnr/route/RouteMoving.cpp:5866` - available direct DST count.
+- `src/pnr/route/RouteMoving.cpp:5872` - trigger and Landing ordering.
+- `src/pnr/route/RouteMoving.cpp:8405` - sink packing and transit policy.
+- `src/pnr/route/RouteMoving.cpp:11679` - provisional input Landings.
+
+### 3.7.7. Retracing the route to the fixed sink position
+
+**Problem**
+
+The discovery trace reached the candidate while holding temporary
+routing resources. Keeping those resources during a second search
+can block the very path that the router needs to prove. Accepting
+the discovery path without a retrace can connect the wrong input.
+
+**Solution**
+
+`finish_reached_sink()` checks that the candidate is still at the
+selected Tile and position. It records the starting branch, route
+depth and fragment count. The depth is measured in JUMPs, not by
+counting every fragment of the route.
+
+The router saves the Forward search state and suspends speculative
+leases. The packing position and mapped input now stay fixed.
+`scan_move_candidate()` must find a route to that input within the
+JUMP depth established by discovery.
+
+After testing direct JUMPs, the router can give the branch that
+found the slot a separate retrace. For a fixed sink, the ordinary
+deep search divides `moving_trace_budget` among the remaining starts,
+with a minimum of `fixed_trace_budget` per start. This share can be
+too small to repeat the search that discovered the placement.
+
+If more than one JUMP is allowed, the discovery start is still among
+the alternatives and its share is below
+`initial_moving_placement_states`, the router can retry that start
+with the full initial allowance. It first aims at the search target
+and can then try the preferred site as a different heading. Neither
+heading changes the required input, the packing or the JUMP limit.
+
+Before displacing an owner at an occupied Takeoff, the router checks
+whether existing output branches can serve the connection and whether
+the required replacement can be proved. A speculative path through an
+occupied resource is not an installed replacement.
+
+On success, `publish_move()` installs the trigger, collects the
+affected routes and invokes the placement completion callback while
+the Forward search is suspended. Publication is still reversible.
+
+If the retrace fails, the router restores the cluster and detached
+passthroughs. If the trigger was published but a later repair failed,
+the router rebuilds the starting points from the restored bindings
+before continuing the suspended search. It must not reuse branches
+that existed only during the failed repair.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:9230` - fixed-site work per start.
+- `src/pnr/route/RouteMoving.cpp:9246` - discovery start and headings.
+- `src/pnr/route/RouteMoving.cpp:10677` - incident route collection.
+- `src/pnr/route/RouteMoving.cpp:10702` - `finish_reached_sink()`.
+- `src/pnr/route/RouteMoving.cpp:10734` - depth and saved search state.
+- `src/pnr/route/RouteMoving.cpp:10756` - fixed-site retrace and publish.
+- `src/pnr/route/RouteMoving.cpp:10784` - rebuild restored starts.
+
+### 3.7.8. Reconnecting the other sink inputs
+
+**Problem**
+
+Once the trigger is connected, a remote input can consume a branch
+needed by a nearby Fanout. A recursive driver move can also reopen an
+input that the router has already finished.
+
+**Solution**
+
+The completion callback first brings nearby placed Fanout inputs to
+the front, preserving order within each group. It uses the direction
+switch window to identify nearby endpoints. This happens before the
+Landing leases refer to individual tasks.
+
+`moveInputSources()` checks the endpoints, protects the input routes
+and handles constant tasks immediately. For a newly placed cell it
+then gives priority to inputs whose source placement owners are
+already active in the recursion. These sources cannot move again to
+rescue the candidate.
+
+`MovingInputLandings` leases compatible Landings for the inputs.
+Failure to allocate them rejects the placement. While the leases are
+held, the router can also test outputs leading back to a held sink:
+moving that sink later cannot rescue a failed feedback connection.
+
+For each remaining input, the router resolves the current source and
+checks completion again. It hands off the provisional Landing for
+that input and reclaims shared resources as connections complete.
+It tries to reuse the existing route or reconnect the placed
+endpoints. In eligible cases a further Landing probe can use a
+retained prefix or an existing driver exit without moving the driver.
+
+When neighboring cells are held, failure of placed repair can request
+a pass with child moves. When movement is allowed, the router can
+call `routeWithDriverMoving()` for the unfinished input. It rechecks
+earlier inputs after a nested move rather than relying on a queue
+entry that may already have been retired.
+
+After a successful driver move the input scan restarts at index zero.
+For example, if moving B's driver invalidates the completed route to
+A, the router repairs A before it can finish the input pass.
+
+A failed nested repair reports the deepest unfinished connection.
+After all inputs succeed, `InputRouteProtection` keeps output repair
+from completing one route by evicting a required input.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:6701` - nearby Fanout ordering.
+- `src/pnr/route/RouteMoving.cpp:6728` - completed input protection.
+- `src/pnr/route/RouteMoving.cpp:11654` - `moveInputSources()`.
+- `src/pnr/route/RouteMoving.cpp:11686` - outputs to held sinks.
+- `src/pnr/route/RouteMoving.cpp:11751` - Landing handoff and probes.
+- `src/pnr/route/RouteMoving.cpp:11776` - reuse and placed repair.
+- `src/pnr/route/RouteMoving.cpp:11800` - child move policy.
+- `src/pnr/route/RouteMoving.cpp:11811` - `routeWithDriverMoving()`.
+- `src/pnr/route/RouteMoving.cpp:11824` - restart the input scan.
+
+### 3.7.9. Rebuilding the moved sink's output routes
+
+**Problem**
+
+The moved cell is itself a driver. Its old output routes can include
+a common Trunk, several Fanouts and feedback to a cell held by the
+current move. Rebuilding every route independently can waste a
+surviving branch or disconnect an already repaired sibling.
+
+**Solution**
+
+Collect displaced outputs from affected bindings and incident tasks
+without adding the same connection twice. A task that lost its
+prepared flag during merging may still have a checked Takeoff. The
+router preserves that information for displaced routes and feedback
+to the held driver.
+
+`rerouteMovedOutputs()` first considers the existing physical tree.
+Where a route is still valid, it can be reused. Where only a branch
+survives, that branch can support a new connection to the sink at its
+current placement.
+
+For several outputs of one physical driver with no complete exit,
+the router uses a stable distance sort. The first successful route
+can provide the Trunk for the remaining sinks. This ordering is not
+applied indiscriminately to mixed sources or an existing complete
+exit.
+
+Within that distance-sorted list, a second preference applies only
+when `prioritize_large_sinks` is set and the list has fewer than
+`large_fanout` entries. Sinks driving at least `large_fanout` loads
+come first. A stable partition preserves distance order within each
+group. The two counts describe different things: the size of the
+displaced list and the size of each sink's own downstream tree.
+
+Testing a difficult downstream tree early can reject a poor driver
+site before a sibling has to move. The caller suppresses this
+preference when changing sites could separate another local input
+from its driver.
+
+A placed reconnection failure may require moving the downstream sink.
+With neighbors held, the caller must instead record the need for a
+child move. After a recursive repair the router rechecks siblings
+whose routes could have changed. A previously successful return is
+not proof that the same binding is still complete.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:10671` - input and output collection.
+- `src/pnr/route/RouteMoving.cpp:10678` - checked output Takeoffs.
+- `src/pnr/route/RouteMoving.cpp:6729` - local input exception.
+- `src/pnr/route/RouteMoving.cpp:6739` - output repair and final check.
+- `src/pnr/route/RouteMoving.cpp:11852` - common driver and exit test.
+- `src/pnr/route/RouteMoving.cpp:11861` - stable distance ordering.
+- `src/pnr/route/RouteMoving.cpp:11864` - large downstream trees first.
+
+### 3.7.10. Completing, rejecting and restarting a sink move
+
+**Problem**
+
+A successful trigger can coexist with an unfinished input, a lost
+output branch or a connection reopened by preemption. Retrying with
+neighbors movable must not start from the partial state of a rejected
+placement.
+
+**Solution**
+
+After the input and output passes, the completion callback calls
+`finishUnfinishedMovedConnections()`. It also checks cancellation
+before reporting success. Only then does it append the affected tasks
+to the caller's list without duplicates and clear the failure reason.
+The surrounding active repair request must still finish successfully.
+
+When a connection fails, the router distinguishes an input failure
+from an output failure and preserves the responsible connection and
+its diagnostic details. The failure can be returned to an enclosing
+move. Restoring a rejected trial must restore the original packing,
+routing bindings, resource ownership and completion state, including
+the effects of cuts made after the checkpoint.
+
+There are two different ways to continue:
+
+- **Try another site.** Restore the rejected trial and resume the
+  placement search while its work, time and placement limits permit.
+  The failed trial remains charged.
+- **Allow child moves.** A held neighbor, a blocking owner or an
+  eligible skipped transit can indicate that placed repair alone was
+  insufficient. A nested request can report that need to its parent.
+  Otherwise, if the search has not been cancelled, the caller restores
+  the original checkpoint before restarting.
+
+For a restart, the router clears displaced outputs, restores the
+earlier tried-site list and failed-scan count, resets placement depth
+and releases the hold on neighboring cells. Only the outermost move
+starts a new child-move connection deadline. The search may remember
+promising site coordinates from the held pass, but it must establish
+their routes again.
+
+If the repair ultimately fails, `moveSinkAndReconnect()` restores the
+original checkpoint, clears the published-move and already-complete
+indications and propagates the failure when requested. No partial
+placement is accepted merely because the trigger once connected.
+
+**Locations**
+
+- `src/pnr/route/RouteMoving.cpp:6671` - scoped placement history.
+- `src/pnr/route/RouteMoving.cpp:6720` - sites with connected inputs.
+- `src/pnr/route/RouteMoving.cpp:6739` - final checks and affected tasks.
+- `src/pnr/route/RouteMoving.cpp:6753` - recursive rejection reason.
+- `src/pnr/route/RouteMoving.cpp:6779` - first attempt and restart.
+- `src/pnr/route/RouteMoving.cpp:6800` - request finish and restoration.
+- `src/pnr/route/MovingRollback.h:155` - `requestChildMove()`.
+- `src/pnr/route/MovingRollback.h:166` - `restartWithChildMoves()`.
