@@ -601,8 +601,16 @@ selected trunk takes ownership.
         tree of the same output and route the private sink through a new
         Landing during this move. If no tree survives or the sink cannot
         reconnect, roll back the move. A cutoff alone does not justify
-        splitting the tree or releasing a private branch. A moved output
-        shares 131,072 states across all of its forks for that placement.
+        splitting the tree or releasing a private branch.
+
+        At each proposed placement, set the search allowance once per
+        moved output. If its first retained fork is farther from the
+        proposed driver than the overshoot limit on either axis (22 Tiles
+        by default), allow 8,000 states. Otherwise allow 131,072 states.
+        Advancing to another JUMP or splitting the tree consumes the same
+        allowance. Exhausting it rejects this placement without declaring
+        the fork unreachable. Other outputs and child moves keep their
+        own search limits.
         Prove all replacements before publishing any of them. If a proof
         fails, reject the attempted placement and keep the old tree intact.
 

@@ -381,8 +381,13 @@ output determines where subsequent Fanouts can branch.
 The router identifies existing output bindings by physical source and
 distinguishes them from unfinished output requests. It plans the
 reconnection of existing trees at the selected packing before starting
-child moves. Reusable downstream branches need a connection to the new
-source, not a separate new Trunk for every sink.
+child moves. A single new Trunk can reconnect several downstream branches.
+
+`MovedSourceTrunks::planReconnections()` sets the work limit for each
+output from the distance to its first retained fork. A move far from
+the existing tree can otherwise spend most of its time trying to
+reconnect the same output at successive placements. Section 2.4.4 of
+`routing.md` describes how the branches share this limit.
 
 Outputs that still need routing are collected without duplicating the
 triggering request or work already recorded as cut. The router uses the

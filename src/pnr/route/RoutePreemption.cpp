@@ -5784,9 +5784,11 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 visits[tile] = std::max(visits[tile], count);
         }
 
-        // Advancing a JUMP or splitting a fork changes the destination,
-        // but all those branches still belong to the same moved output.
-        auto &work = output_work.try_emplace(sourceRouteKey(source, port), 4 * moving_trace_budget).first->second;
+        // A distant first fork gets a short proof before trying another placement.
+        // Advancing or splitting the fork must never refill this output's allowance.
+        const bool distant = !withinSearchWindow(source->coord, last.tile, route_overshoot_tiles);
+        auto &work = output_work.try_emplace(sourceRouteKey(source, port),
+            4 * (distant ? full_search_states_per_hop : moving_trace_budget)).first->second;
         if (!work)
             return false;
         const size_t work_before = work;
@@ -6064,7 +6066,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     }
     return true;
 }
-// Reconnect output forks through earlier branches or a bounded Takeoff, preserving proven suffixes.
+// Reconnect retained forks within one search allowance per moved output at this placement.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork() and checkSplitForkOrder().
 
 void MovedSourceTrunks::install()
