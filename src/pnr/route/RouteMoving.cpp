@@ -7372,7 +7372,7 @@ bool RouteDesign::sinkMoving(
         add_candidate_route_task(route_task);
         // Moving this sink would remove a completed input to a cell that cannot move.
         // Direct feedback can still reconnect both directions inside the triggering move.
-        const auto *trigger_driver = movingSourcePlacementOwner(route_task.from);
+        auto *trigger_driver = movingSourcePlacementOwner(route_task.from);
         for (const auto &other : candidate_route_tasks)
         {
             if (!moved_endpoint(other.from) || moved_endpoint(other.to) || !other.to)
@@ -8032,10 +8032,10 @@ bool RouteDesign::sinkMoving(
 
         };
 
-        // A sink that drives its own source must also reach that source on the return path.
+        // The return path reaches the source cell, even when a passthrough drives the trigger.
         std::optional<Coord> feedback_receiver;
-        if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer && route_task.from)
-            for (const RouteTask &input : movingInputTasks(*route_task.from))
+        if (moving_trunks_stage && trigger_driver && trigger_driver->tile.peer)
+            for (const RouteTask &input : movingInputTasks(*trigger_driver))
                 if (moved_endpoint(input.from) && !routeTaskIsComplete(input))
                 {
                     feedback_receiver = trigger_driver->coord;
@@ -10841,7 +10841,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Try sink placements near distant input drivers before the ordinary trace and reconnect affected routes.
+// Try sink placements near input drivers or the feedback receiver and reconnect affected routes.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
