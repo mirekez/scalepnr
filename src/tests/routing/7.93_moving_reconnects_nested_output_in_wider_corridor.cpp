@@ -10,7 +10,9 @@ namespace
 
 enum class RemoteTakeoff { free, replaceable, blocked };
 
-void checkRemoteHeldOutput(RemoteTakeoff takeoff)
+enum class RemoteSink { held, movable };
+
+void checkRemoteOutput(RemoteTakeoff takeoff, RemoteSink mode)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -20,15 +22,27 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
     auto &held = mesh.cell(sink, "held_sink", {{"I0", false}, {"I1", false}});
     auto &parent_from = mesh.cell(parent_driver, "parent_driver", {{"O", true}});
     auto request = mesh.task(mesh.net(from, "O", held, "I0", "held_input"), from, held);
-    const auto parent = mesh.task(mesh.net(parent_from, "O", held, "I1", "parent"),
-                                  parent_from, held, "I1");
+    const bool displaced = mode == RemoteSink::movable;
+    constexpr Coord independent_sink{14, 4};
+    auto &parent_to = displaced
+        ? mesh.cell(independent_sink, "parent_sink", {{"I0", false}})
+        : held;
+    const auto parent_port = displaced ? "I0" : "I1";
+    const auto parent = mesh.task(mesh.net(parent_from, "O", parent_to, parent_port, "parent"),
+                                  parent_from, parent_to, parent_port);
     const auto expected = mesh.line({driver, {12, 65}, {12, 61}, {12, 57}, {12, 53},
         {12, 49}, {12, 45}, {12, 41}, {5, 40}, {5, 36}, {5, 32}, {5, 28}, {5, 24},
         {5, 20}, {11, 16}, {12, 12}, {12, 8}, sink});
     constexpr int parent_arrival = 38;
-    Route parent_route{mesh.pin(parent_driver, output_local, true),
-        mesh.jump(parent_driver, sink, output_local, parent_arrival, 1, true)};
-    mesh.ground(parent_route, sink, parent_arrival, secondary_local);
+    Route parent_route;
+    if (displaced)
+        parent_route = mesh.line({parent_driver, independent_sink});
+    else
+    {
+        parent_route = {mesh.pin(parent_driver, output_local, true),
+            mesh.jump(parent_driver, sink, output_local, parent_arrival, 1, true)};
+        mesh.ground(parent_route, sink, parent_arrival, secondary_local);
+    }
     std::optional<Task> incumbent;
     Route incumbent_route, bypass_route;
     if (takeoff != RemoteTakeoff::free)
@@ -56,12 +70,15 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    router.moving_input_cells.insert(&held);
+    router.moving_input_cells.insert(displaced ? &from : &held);
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
-    const bool complete = router.reconnectPlacedConnection(request, MovingForwardProbe::protected_endpoint);
+    const auto probe = displaced ? MovingForwardProbe::displaced_output_trunk
+                                 : MovingForwardProbe::protected_endpoint;
+    const bool complete = router.reconnectPlacedConnection(request, probe);
     require(complete == (takeoff != RemoteTakeoff::blocked),
             complete ? "the wider route cut an incumbent without a replacement"
-                     : "the held sink missed its remote placed route in the wider corridor");
+                     : displaced ? "the displaced output missed its remote placed route in the wider corridor"
+                                 : "the held sink missed its remote placed route in the wider corridor");
     if (takeoff == RemoteTakeoff::free)
     {
         require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
@@ -71,14 +88,15 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
     }
     else
     {
-        require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
-        {
-            return event.contains("phase=source_wider_occupied_takeoff") &&
-                   event.contains(complete ? "success=true" : "success=false");
-        }), "the wider occupied Takeoff did not check the incumbent");
+        if (!displaced)
+            require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+            {
+                return event.contains("phase=source_wider_occupied_takeoff") &&
+                       event.contains(complete ? "success=true" : "success=false");
+            }), "the wider occupied Takeoff did not check the incumbent");
         expectPath(mesh.route(*incumbent), complete ? bypass_route : incumbent_route);
     }
-    require(enclosing.finish(true), "the held sink lost its already routed input");
+    require(enclosing.finish(true), "the enclosing move lost its already routed connection");
     require(from.coord == driver && held.coord == sink &&
             router.route_stats.preempt_success == (takeoff == RemoteTakeoff::replaceable ? 1 : 0),
             "the wider route moved an endpoint or cut an unexpected route");
@@ -87,8 +105,8 @@ void checkRemoteHeldOutput(RemoteTakeoff takeoff)
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Reconnect a remote held input whose route needs a wider detour after an ordinary Takeoff.
-// Called by case793() for free, replaceable and blocked arrivals.
+// Reconnect a held input or displaced output through a remote wider detour.
+// Called by case793() with a held sink or an independent completed parent.
 
 void checkNearbyNestedOutput()
 {
@@ -167,11 +185,13 @@ void case793()
 {
     checkNearbyNestedOutput();
     checkDisplacedOutputWithWiderFirstJump();
-    checkRemoteHeldOutput(RemoteTakeoff::free);
-    checkRemoteHeldOutput(RemoteTakeoff::replaceable);
-    checkRemoteHeldOutput(RemoteTakeoff::blocked);
+    checkRemoteOutput(RemoteTakeoff::free, RemoteSink::held);
+    checkRemoteOutput(RemoteTakeoff::replaceable, RemoteSink::held);
+    checkRemoteOutput(RemoteTakeoff::blocked, RemoteSink::held);
+    checkRemoteOutput(RemoteTakeoff::blocked, RemoteSink::movable);
+    checkRemoteOutput(RemoteTakeoff::replaceable, RemoteSink::movable);
 }
-// Check nearby and remote nested outputs against the existing wider corridor.
+// Check the occupied Takeoff with and without a bypass for held and movable sinks.
 // Called by runRoutingEngineRegression() for 7.93_moving_reconnects_nested_output_in_wider_corridor.
 
 } // namespace routing_engines

@@ -1096,6 +1096,23 @@ void pnr::MovingRollback::changingSourceRetarget(RouteDesign &router, const std:
 // Called by RouteDesign::prepareRouteTaskEndpoints().
 // Enclosing moves can have different saved endpoints for the same source key.
 
+void pnr::route_detail::InputLandingClaim::release()
+{
+    for (const auto type : {CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST})
+    {
+        RouteEndpoints::terminalMask(*path.tile, type) &= ~leased[type];
+        leased[type] = {};
+    }
+    if (pin_leased)
+    {
+        path.tile->pin_state.leased_nodes.clearBit(path.pin);
+        pin_leased = false;
+    }
+}
+// Release only bits owned by this provisional Landing.
+// Called by MovingRollback::restore(), MovingInputLandings::~MovingInputLandings() and allocate().
+// Each node kind owns a separate lease mask.
+
 void pnr::MovingRollback::restore()
 {
     // Nested searches for the same connection use the enclosing request.
@@ -1215,6 +1232,13 @@ void pnr::MovingRollback::restore()
         for (const auto &path : paths)
             abandoned.push_back(&path);
     }
+    for (auto &[owner, original] : saved_landings)
+    {
+        // A sibling may have acquired some of the borrowed bits.
+        for (auto &claim : *owner)
+            claim.release();
+        owner->swap(original);
+    }
     for (const auto &[tile, old] : tiles)
     {
         tile->cb.restoreLeases(old.cb);
@@ -1223,9 +1247,19 @@ void pnr::MovingRollback::restore()
     // A new path can extend beyond all of the saved Tiles. Release its nodes
     // only after every restored sibling is again visible to the owner lookup.
     fpga::releaseRouteLeases(abandoned);
+    // Provisional Landings have no bound route to protect them during cleanup.
+    for (auto &saved : saved_landings)
+        for (const auto &claim : *saved.owner)
+        {
+            for (const auto type : {CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST})
+                RouteEndpoints::terminalMask(*claim.path.tile, type) |= claim.leased[type];
+            if (claim.pin_leased)
+                claim.path.tile->pin_state.leased_nodes.setBit(claim.path.pin);
+        }
+    saved_landings.clear();
     dirty = false;
 }
-// Restore the entry placement, source lookups, bound paths, Tile ownership and leases.
+// Restore the entry placement, bound paths, Tile leases and enclosing input reservations.
 // Called by Moving, preemption previews, rejectDriver() and exception rollback.
 
 namespace pnr::route_detail
@@ -5171,7 +5205,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             {
                 if (!try_takeoff(source_starts, result, true) && !needs_direct_takeoff())
                     try_takeoff(source_starts, result, false);
-                if (!result.success && remote_held_trunk && forward_expansions_left && !stop_trace())
+                // A remote displaced output also needs the occupied Takeoff check before moving its sink.
+                if (!result.success && (remote_held_trunk || (displaced_output_trunk && distant_placed_trunk)) &&
+                    forward_expansions_left && !stop_trace())
                 {
                     const auto before = forward_expansions_left;
                     const bool joined = try_takeoff(source_starts, result, false, true);
@@ -5294,7 +5330,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Reconnect placed endpoints through live retained branches, free Takeoffs or eligible cuts.
+// Reconnect placed endpoints and check remote occupied Takeoffs before moving the sink of a displaced output.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -5690,17 +5726,6 @@ static bool finishUnfinishedMovedConnections(
 }
 // Finish retained child connections once the new placement's incident connections are routed.
 // Called by RouteDesign::moveSinkAndReconnect() and RouteDesign::routeWithDriverMoving().
-
-using PlacementLandingNodes = std::array<NodeMask, CB_NODE_DST + 1>;
-
-struct InputLandingAllocation
-{
-    const RouteDesign::RouteTask *input;
-    Tile *tile;
-    int pin;
-    PlacementLandingNodes nodes;
-    NodeMask transit_cuts;
-};
 
 // Record only the leases and Takeoff nodes that prevented a complete input assignment.
 // Used by placementInputsCanGround() for one driver packing choice in driverMoving().
@@ -6213,13 +6238,8 @@ static bool placementInputsCanGround(
 
 class MovingInputLandings
 {
-    struct Claim
-    {
-        InputLandingAllocation path;
-        PlacementLandingNodes leased;
-        bool pin_leased = false;
-        bool handed_to_nested_route = false;
-    };
+    using Claim = InputLandingClaim;
+    MovingRollback::LandingScope checkpoint;
     // Every claim remains in its owning moveInputSources() stack frame.
     inline static thread_local MovingInputLandings *current = nullptr;
     RouteDesign &router;
@@ -6227,22 +6247,6 @@ class MovingInputLandings
     std::span<const RouteDesign::RouteTask> displaced_outputs;
     std::vector<Claim> claims;
     static constexpr std::array types{CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST};
-
-    // Release only leases acquired by this claim, leaving live routes and parent claims in place.
-    // Called by the destructor and by handoff() before the current input searches.
-    void release(Claim &claim)
-    {
-        for (const auto type : types)
-        {
-            RouteEndpoints::terminalMask(*claim.path.tile, type) &= ~claim.leased[type];
-            claim.leased[type] = {};
-        }
-        if (claim.pin_leased)
-        {
-            claim.path.tile->pin_state.leased_nodes.clearBit(claim.path.pin);
-            claim.pin_leased = false;
-        }
-    }
 
     // Claim the still-free nodes of one proved Landing while retaining any same-signal leases.
     // Called by allocate() and reclaimShared() after an input is routed.
@@ -6302,13 +6306,13 @@ public:
     // Called by RouteDesign::driverMoving() when the driver stays at its original site.
     // Each recursive call owns a different output list identified by net, endpoints and ports.
 
-    // Release claims remaining after the input recursion returns or aborts.
+    // Release the remaining claims, including any restored after nested placement failures.
     // Called on exit from RouteDesign::moveInputSources().
     ~MovingInputLandings()
     {
         current = previous;
         for (auto &claim : claims)
-            release(claim);
+            claim.release();
     }
 
     bool allocate(std::span<const RouteDesign::RouteTask> inputs)
@@ -6392,7 +6396,7 @@ public:
                     return true;
                 while (claims.size() > first_claim)
                 {
-                    release(claims.back());
+                    claims.back().release();
                     claims.pop_back();
                 }
                 cuts.resize(first_cut);
@@ -6415,7 +6419,7 @@ public:
         // Each resource has separate input mappings and packing choices.
         return select_resource(select_resource, 0);
     }
-    // Share one trace budget across the provisional input Landings for this placement.
+    // Allocate provisional Landings under one trace budget and release rejected claims.
     // Called by RouteDesign::moveInputSources() after Const inputs have been committed.
 
     // Transfer this input's leases to its synchronous route search, including same-signal sharing.
@@ -6464,6 +6468,7 @@ public:
                     continue;
                 owner = scope;
                 input = claim->path.input;
+                owner->checkpoint.beforeHandoff(owner->claims);
                 claim->handed_to_nested_route = true;
                 owner->releaseOverlappingLeases(claim->path);
                 router.rememberFailureDecision(std::format(
@@ -6471,7 +6476,7 @@ public:
                 break;
             }
         }
-        // Lend a pending input's reserved Landing to a recursive reconnect of that same binding.
+        // Protect an enclosing reservation before lending it to the same input in a child move.
         // Called by RouteDesign::rerouteMovedOutputs() while the enclosing input loop is still active.
         // Each enclosing call owns a distinct set of reservations that must be searched in stack order.
 

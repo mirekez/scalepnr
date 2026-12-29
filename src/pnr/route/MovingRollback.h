@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RouteDesign.h"
 #include "RoutePreemption.h"
 #include "RouteSearchBudget.h"
 #include "Device.h"
@@ -8,12 +9,44 @@
 #include <algorithm>
 #include <array>
 
+namespace pnr::route_detail
+{
+using PlacementLandingNodes = std::array<NodeMask, fpga::CB_NODE_DST + 1>;
+
+struct InputLandingAllocation
+{
+    const RouteDesign::RouteTask *input;
+    fpga::Tile *tile;
+    int pin;
+    PlacementLandingNodes nodes;
+    NodeMask transit_cuts;
+};
+
+struct InputLandingClaim
+{
+    InputLandingAllocation path;
+    PlacementLandingNodes leased;
+    bool pin_leased = false;
+    bool handed_to_nested_route = false;
+
+    void release();
+};
+}
+
 namespace pnr
 {
 // The owning move keeps one original copy across both search passes.
 // A nested move captures its own starting state and also protects its parent.
 class MovingRollback
 {
+    using Claims = std::vector<route_detail::InputLandingClaim>;
+    struct SavedLandings
+    {
+        Claims *owner;
+        Claims original;
+    };
+    std::vector<SavedLandings> saved_landings;
+
     struct SavedNet
     {
         std::vector<rtl::NetRouteBinding> bindings;
@@ -114,6 +147,28 @@ class MovingRollback
     // Each variable-length route owns distinct storage and touches different Tiles.
 
   public:
+    class LandingScope
+    {
+        MovingRollback *const boundary = active;
+
+      public:
+        void beforeHandoff(Claims &claims) const
+        {
+            // Only moves started inside the owning input frame can restore it.
+            for (auto *scope = active; scope && scope != boundary; scope = scope->parent)
+            {
+                auto &saved = scope->saved_landings;
+                if (std::ranges::find(saved, &claims, &SavedLandings::owner) != saved.end())
+                    continue;
+                saved.push_back({&claims, claims});
+                scope->dirty = true;
+            }
+        }
+        // Remember the original input leases before a child borrows a shared Landing.
+        // Called by MovingInputLandings::HeldInputHandoff().
+        // Each nested move can roll back independently after a deeper move succeeds.
+    };
+
     bool outermost() const
     {
         return parent == nullptr;
