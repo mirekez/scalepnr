@@ -461,6 +461,13 @@ Failure to allocate them rejects the placement. While the leases are
 held, the router can also test outputs leading back to a held sink:
 moving that sink later cannot rescue a failed feedback connection.
 
+When a child reconnects an input of the held sink, it borrows that
+input's reservation. Each nested placement saves the enclosing
+claims before the first loan. If another connection rejects that
+placement, rollback restores the claims and reapplies their leases
+after releasing the rejected routes. Regression 7.102 checks that
+the next placement can borrow the same Landing again.
+
 For each remaining input, the router resolves the current source and
 checks completion again. It hands off the provisional Landing for
 that input and reclaims shared resources as connections complete.
@@ -505,16 +512,23 @@ surviving branch or disconnect an already repaired sibling.
 
 **Solution**
 
-Collect displaced outputs from affected bindings and incident tasks
-without adding the same connection twice. A task that lost its
-prepared flag during merging may still have a checked Takeoff. The
-router preserves that information for displaced routes and feedback
-to the held driver.
+Merge affected bindings and incident tasks once. For each output of
+the moved cluster, keep the physical source selected during packing.
+This includes connections that had no route before the move. Preparing
+one of those endpoints again can insert a mux with a different Takeoff
+and leave it behind if the placement fails. Regression 7.110 checks
+both a displaced route and an unstarted output.
 
 `rerouteMovedOutputs()` first considers the existing physical tree.
 Where a route is still valid, it can be reused. Where only a branch
 survives, that branch can support a new connection to the sink at its
 current placement.
+
+A distant displaced Trunk can need an occupied first JUMP. Before
+moving its sink, use the same Takeoff bounds as for a held sink
+within the remaining Forward budget. Both the requested route and
+the current owner's replacement must succeed. Regression 7.93
+checks this with and without a replacement path.
 
 For several outputs of one physical driver with no complete exit,
 the router uses a stable distance sort. The first successful route

@@ -515,7 +515,13 @@ probe does not apply to a Fanout or to a protected source.
 
 For feedback, the active driver remains in its slot. The recursive
 request can route to that output but cannot take over the driver's
-input work. For another source, failed placed reconnection can request
+input work. When a placement trial returns to that driver, use the
+held-site limits of 16,384 states for free paths and 8,000 for
+occupied paths. The enclosing placement can then try another site
+if the return connection fails. A separate fixed retrace keeps its
+own allowance.
+
+For another source, failed placed reconnection can request
 a child move. If allowed, the router calls `routeWithDriverMoving()` on
 that input and preserves the deepest failing connection for diagnostics.
 

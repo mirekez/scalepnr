@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case7110()
+static void checkMovedOutputSource(bool previously_routed)
 {
     using namespace fpga;
     Mesh mesh;
@@ -29,25 +29,38 @@ void case7110()
     const auto original = mesh.line({old, load_tile});
     const auto replacement = mesh.line({selected, load_tile});
     mesh.finalize();
-    mesh.store(output, original);
-
     auto &router = mesh.router;
+    if (previously_routed)
+        mesh.store(output, original);
+    else
+    {
+        router.route_todo.push_back(output);
+        router.route_todo.back().endpoints_prepared = false;
+    }
     router.moving_stage = true;
     std::string reason;
     const bool complete = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(complete, reason);
     require(moving.coord == selected && load.coord == load_tile,
-            "Moving failed to reconnect the displaced output at the fixed load");
+            "Moving failed to connect the output to the fixed load");
     auto *load_input = load["I0"];
     const auto *physical_driver = load_input ? load_input->follow() : nullptr;
     require(physical_driver && physical_driver->inst_ref.peer == &moving &&
                 router.routeTaskIsComplete(output),
-            "Moving lost the checked physical source of the displaced output");
+            "Moving lost the checked physical source of the output");
     expectPath(mesh.route(trigger), trigger_path);
     expectPath(mesh.route(output), replacement);
     mesh.audit();
 }
-// Preserve a moved LUT's checked physical source when reconnecting an unrelated external load.
+// Check that Moving uses the packed LUT output for the fixed external load.
+// Called by case7110() for a displaced route and an unstarted connection.
+
+void case7110()
+{
+    checkMovedOutputSource(true);
+    checkMovedOutputSource(false);
+}
+// Check both ways an output can enter the list of connections for a moved sink.
 // Called by runRoutingEngineRegression() for 7.110_moving_preserves_checked_output_source.
 
 }
