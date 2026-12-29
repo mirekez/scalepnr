@@ -5,13 +5,14 @@
 namespace routing_engines
 {
 
-void case828()
+static void checkLandingRefusal(bool shared_arrival)
 {
     using namespace fpga;
     Mesh mesh;
     constexpr Coord original{1, 2}, driver{1, 4}, sink{8, 4};
     constexpr Coord blocked_source{7, 2}, replaceable_source{7, 6}, bypass{8, 6};
-    constexpr int blocked_dst = 40, free_after_replacement_dst = 41;
+    constexpr int blocked_dst = 40;
+    const int alternate_dst = shared_arrival ? blocked_dst : 41;
     constexpr int blocked_joint = 60, replaceable_joint = 61;
     constexpr int blocked_owner_dst = 42, replaceable_owner_dst = 43, bypass_dst = 44;
     constexpr int third_input = 94;
@@ -21,16 +22,19 @@ void case828()
     mesh.packable(driver);
     auto &net = mesh.net(moving_driver, "O", load, "I0", "moving_trunk");
     auto task = mesh.task(net, moving_driver, load);
-    mesh.jump(driver, sink, output_local, blocked_dst, 1, true);
-    for (const Coord relay : {Coord{4, 4}, Coord{4, 5}})
+    if (!shared_arrival)
     {
-        mesh.jump(driver, relay, output_local, anchor_node, 0, true);
-        mesh.jump(relay, sink, anchor_node, blocked_dst);
+        mesh.jump(driver, sink, output_local, blocked_dst, 1, true);
+        for (const Coord relay : {Coord{4, 4}, Coord{4, 5}})
+        {
+            mesh.jump(driver, relay, output_local, anchor_node, 0, true);
+            mesh.jump(relay, sink, anchor_node, blocked_dst);
+        }
     }
     mesh.arc(sink, CB_NODE_DST, blocked_dst, CB_NODE_JOINT, blocked_joint);
     mesh.arc(sink, CB_NODE_JOINT, blocked_joint, CB_NODE_LOCAL, input_local);
-    Route expected{mesh.jump(driver, sink, output_local, free_after_replacement_dst, 0, true)};
-    mesh.ground(expected, sink, free_after_replacement_dst, input_local, replaceable_joint);
+    Route expected{mesh.jump(driver, sink, output_local, alternate_dst, 0, true)};
+    mesh.ground(expected, sink, alternate_dst, input_local, replaceable_joint);
 
     auto &blocked_driver = mesh.cell(blocked_source, "blocked_driver", {{"O", true}});
     auto &blocked_load = mesh.cell(sink, "blocked_load", {{"I1", false}});
@@ -82,6 +86,14 @@ void case828()
     expectPath(mesh.route(blocked), blocked_route);
     expectPath(mesh.route(replaceable), replacement);
     mesh.audit();
+}
+// Check that one refusal excludes only the occupied resources of that Landing.
+// Called by case828() for distinct arrival DSTs and one shared DST.
+
+void case828()
+{
+    checkLandingRefusal(false);
+    checkLandingRefusal(true);
 }
 // Verify that a relocated driver tries a different Landing after one refused replacement.
 // Called by runRoutingEngineRegression() for 8.28_moving_relocated_driver_tries_other_landing.
