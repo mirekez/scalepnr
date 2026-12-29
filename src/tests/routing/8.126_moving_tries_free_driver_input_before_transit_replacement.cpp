@@ -7,7 +7,7 @@
 
 namespace routing_engines
 {
-void case8126()
+static void checkDriverInputLanding(bool protected_transit)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -44,8 +44,10 @@ void case8126()
     const auto occupied = mesh.task(transit, owner, owner_load);
 
     mesh.line({crowded, sink_at});
-    const auto output = mesh.line({clear, {3, 5}, {4, 5}, {5, 5}, {6, 5}, {7, 5}, sink_at},
-                                  output_local, input_local, 2);
+    Route output;
+    if (!protected_transit)
+        output = mesh.line({clear, {3, 5}, {4, 5}, {5, 5}, {6, 5}, {7, 5}, sink_at},
+                           output_local, input_local, 2);
     Route control_path{mesh.pin(control_at, output_local, true),
                        mesh.jump(control_at, clear, output_local, free_arrival, 4, true)};
     mesh.ground(control_path, clear, free_arrival, control_local);
@@ -65,6 +67,8 @@ void case8126()
     router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     router.moving_stage = router.moving_trunks_stage = true;
+    if (protected_transit)
+        router.preemption_protected_source_keys.insert(pnr::sourceRouteKey(&owner, "O"));
     startMovingStageTimers(router);
     bool published_crowded_site = false;
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
@@ -80,8 +84,17 @@ void case8126()
 
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;
-    require(router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr, nullptr, &failure), reason);
-    require(!published_crowded_site, "Moving published a position with occupied input Landing before the free site");
+    const bool complete = router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr, nullptr, &failure);
+    require(!published_crowded_site, "Moving published a driver position with a blocked control input");
+    if (protected_transit)
+    {
+        require(!complete, "the only placement requires cutting protected transit");
+        expectPath(mesh.route(occupied), transit_path);
+        mesh.audit();
+        return;
+    }
+
+    require(complete, reason);
     require(driver.coord == clear && router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input),
             "Moving did not finish the output trunk and its control input at the free site");
     expectPath(mesh.route(trigger), output);
@@ -89,6 +102,14 @@ void case8126()
     expectPath(mesh.route(occupied), transit_path);
     mesh.audit();
 }
-// Pick the six-JUMP placement with free control Landing and preserve the existing transit route.
+// Verify placement selection when the control input would need an occupied transit DST.
+// Called by case8126() with and without a reachable alternative.
+
+void case8126()
+{
+    checkDriverInputLanding(false);
+    checkDriverInputLanding(true);
+}
+// Check free Landing priority and rejection of protected transit before publishing a placement.
 // Called by runRoutingEngineRegression() for 8.126.
 }
