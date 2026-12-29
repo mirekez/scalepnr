@@ -199,11 +199,22 @@ whether the driver can reach them.
 
 **Solution**
 
-Search from the signal toward possible placements. For a new departure,
-start at the driver's mapped LOCAL. For a partially routed signal,
-include usable Trunk and Fanout branches that remain connected to that
-physical output. A retained trigger prefix can avoid rebuilding the
-part of the path already owned by the signal.
+Try to move only the failing Fanout's sink. Keep the driver's output
+and the other sinks in place. Search from the trigger's connected
+prefix and from surviving Trunk and Fanout fragments of the same
+physical output before trying another Takeoff at the driver LOCAL.
+
+A branch may leave a retained DST, an internal JOINT or LOCAL on a
+typed path, or the last JOINT of a compact Landing. Identify the
+fork by Tile, node type and node number. A borrowed relay must be
+leased by the same physical output. Exclude the sibling's input pin
+and fragments that the move will detach.
+
+The parent retains its path and leases. Store one fork reference and
+the new suffix on the requesting Fanout. A failed departure leaves the
+parent available to the next attempt. Only free departures can start
+at a borrowed relay. Occupied Takeoffs still require a driver LOCAL
+or a retained DST and a proven replacement.
 
 The search keeps the retained prefix first and ranks other starts by
 distance to the old sink or to a feedback receiver. The selected start

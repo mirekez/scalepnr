@@ -44,9 +44,10 @@ Never enqueue a continuation.
    to existing source-connected routes.
    If routing at the current placement fails, it can invoke **Moving Destinations**.
 
-   4.1. **Moving Destinations** searches for a legal sink placement and
-   restores connections affected by movement, invoking Moving Trunks
-   when necessary.
+   4.1. **Moving Destinations** first tries to move only the failing
+   sink. It can fork from a connected fragment of the same physical
+   output while preserving the other Fanouts. It restores connections
+   affected by the move and invokes Moving Trunks when necessary.
 
 # 2. Routing stages
 

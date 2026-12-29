@@ -107,6 +107,62 @@ void checkBranchSelection(BranchSelection selection)
 // Check that each selected branch uses an actual fork and follows the expected path.
 // Called by case70() with indexed, additional and occupied branches.
 
+void checkRelayFork(fpga::CBNodeNameType relay_type, bool compact = false)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, stable{4, 4}, selected{6, 4}, old{9, 4};
+    auto trunk = connection(mesh, source, stable);
+    auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}}, true);
+    mesh.net(*trunk.from, "O", sink, "I0", "request");
+    auto request = mesh.task(*trunk.net, *trunk.from, sink);
+    request.fanout = true;
+    mesh.packable(selected);
+
+    // The DST and relay deliberately share a number. Only the relay has a free exit.
+    Route retained{mesh.pin(source, output_local, true),
+                   mesh.jump(source, stable, output_local, anchor_node, 0, true)};
+    if (compact)
+        mesh.ground(retained, stable, anchor_node, input_local, anchor_node);
+    else
+    {
+        mesh.arc(stable, CB_NODE_DST, anchor_node, relay_type, anchor_node);
+        mesh.arc(stable, relay_type, anchor_node, CB_NODE_LOCAL, input_local);
+        pnr::appendRouteEdge(retained, stable, CB_NODE_DST, anchor_node, stable, relay_type, anchor_node);
+        pnr::appendRouteEdge(retained, stable, relay_type, anchor_node, stable, CB_NODE_LOCAL, input_local);
+        retained.push_back(mesh.pin(stable, input_local, false));
+    }
+
+    const auto exit = mesh.jump(stable, selected, 71);
+    mesh.arc(stable, relay_type, anchor_node, CB_NODE_SRC, exit.jump);
+    Route expected{retained[0], retained[1], exit};
+    mesh.ground(expected, selected, anchor_node);
+    mesh.finalize();
+    mesh.store(trunk, retained);
+    mesh.router.moving_stage = true;
+    std::string reason;
+    const bool completed = mesh.router.moveSinkAndReconnect(request, nullptr, &request, &reason);
+    require(completed, reason);
+    const auto &branch = mesh.route(request);
+    require(sink.coord == selected && branch.size() > 1 && branch.front().type == Wire::WIRE_FORK &&
+                branch.front().to_node_type == relay_type && branch.front().to_node == anchor_node,
+            "the moved Fanout did not fork from the retained relay");
+    require(branch[1].type == Wire::WIRE_ROUTE_EDGE && !branch[1].owns_from &&
+                branch[1].from_node_type == relay_type && branch[1].to_node == exit.jump,
+            "the new exit did not leave ownership of the relay with its parent");
+    expectPath(branch, expected);
+    expectPath(mesh.route(trunk), retained);
+    const auto &parent = mesh.route(trunk);
+    require(parent.size() == retained.size() && parent[2].type == retained[2].type &&
+                (compact ? parent[2].joint == anchor_node : parent[2].to_node == anchor_node && parent[2].owns_dst),
+            "the parent lost its Landing relay");
+    require(mesh.router.route_stats.preempt_success == 0 && trunk.to->coord == stable,
+            "the free relay exit disturbed the existing sink");
+    mesh.audit();
+}
+// Move one sink using a sibling's leased relay without cutting or copying the parent path.
+// Called by case70() for JOINT and LOCAL relays.
+
 // Give each branch a fresh trace budget and keep the explicit caller limit available.
 // Used by case70() for fixed-endpoint Moving Fanout fallback.
 void checkBranchRootBudgets()
@@ -161,6 +217,11 @@ void case70()
     checkBranchSelection(BranchSelection::additional);
     checkBranchSelection(BranchSelection::occupied_takeoff);
     checkBranchRootBudgets();
+    checkRelayFork(fpga::CB_NODE_JOINT);
+    checkRelayFork(fpga::CB_NODE_LOCAL);
+    checkRelayFork(fpga::CB_NODE_JOINT, true);
 }
+// Exercise Fanout departures from retained arrivals and internal relays.
+// Called by runRoutingEngineRegression() for 7.0_moving_destination_find_branch.
 
 } // namespace routing_engines
