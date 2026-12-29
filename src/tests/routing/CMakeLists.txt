@@ -409,6 +409,7 @@ set(routing_engine_cases
     8.205_moving_skips_exhausted_driver_packings
     8.206_moving_preserves_free_direct_input_landings
     8.207_moving_splits_fork_at_landing_relay
+    8.208_moving_replays_deep_feedback
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
@@ -440,6 +441,9 @@ set_tests_properties(8.187_moving_continues_driver_search_after_trunk_retrace PR
 set_tests_properties(8.188_moving_reroutes_private_leaf_after_fork_split PROPERTIES TIMEOUT 90)
 set_tests_properties(8.189_moving_reserves_retrace_states_for_other_driver_slots PROPERTIES TIMEOUT 90)
 set_tests_properties(8.204_moving_shares_retrace_work_after_occupied_takeoff PROPERTIES TIMEOUT 180)
+# Match the Example 1 connection limit and allow time to load the full device before the stage starts.
+set_tests_properties(8.208_moving_replays_deep_feedback PROPERTIES TIMEOUT 4950
+    ENVIRONMENT "SCALEPNR_FAILURE_ARTIFACT_DIR=${CMAKE_CURRENT_BINARY_DIR}/8.208_moving_replays_deep_feedback;SCALEPNR_ROUTE_CONNECTION_TIMEOUT=40")
 set_tests_properties(8.192_moving_prefers_sites_with_connected_inputs PROPERTIES TIMEOUT 150)
 set_tests_properties(8.194_moving_reconnects_aliases_of_one_input PROPERTIES TIMEOUT 90)
 set_tests_properties(8.195_moving_checks_takeoff_path_before_relocating_owner PROPERTIES TIMEOUT 180)
