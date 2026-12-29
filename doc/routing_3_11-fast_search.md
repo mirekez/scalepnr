@@ -1,240 +1,380 @@
 ## 3.11. Angle-guided fast search
 
-`TraceRouteForward::run()` starts a STEP pass in `fastForwardSearch()`
-in `FastForwardSearch.cpp`. The backward ingress visitor starts the
-corresponding `fastBackwardSearch()` in `FastBackwardSearch.cpp`.
-Each pass owns its fixed settings, with references to the root budget
-and results. A step holds only the limits and leases of the active path.
-One-hop probes use the same directional entry points with a callback
-that decides the outcome at the first JUMP.
+A JUMP connects an SRC in one Crossbar to a DST in the routing fabric.
+For example, consider this part of a route in signal order.
 
-The forward and backward engines own JUMP order. Each calls the [Crossbar searches](routing_3_12-local_search.md)
-to cross a Tile and receives reached nodes synchronously. The next Tile
-search runs inside the callback, while the previous heading, live path
-and leases are still on the stack. On rejection, the engine continues
-with its remaining choices. No tracer advances a JUMP cursor.
+```text
+A.DST_4 -> A.JOINT_2 -> A.SRC_7  --JUMP-->  B.DST_9 -> B.SRC_3
+```
 
-See [backward tracing](routing_3_01-backward_trace.md) and
-[forward tracing](routing_3_02-forward_trace.md) for the call sequences.
+Forward search at `A.DST_4` must find an exit, cross to `B.DST_9` and
+continue from that arrival. Backward search at `B.DST_9` must find the
+incoming JUMP from `A.SRC_7` and determine what can drive that SRC in A.
+Both searches need the path through `A.JOINT_2`. Only the JUMP has a
+direction in the Tile grid.
 
-### 3.11.1. Target direction
+`TraceRouteForward::run()` and `TraceRouteBackward::run()` arrange the
+attempts. `fastForwardSearch()` and `fastBackwardSearch()` perform the
+blocking JUMP searches. They use [local search](routing_3_12-local_search.md)
+for paths inside a Crossbar. See [Forward tracing](routing_3_02-forward_trace.md)
+and [Backward tracing](routing_3_01-backward_trace.md) for the endpoint
+conditions and the route fragments returned to each caller.
 
-        The trace tries the target direction first, then nearby angles. At the
-        same angle it prefers shorter JUMPs. `localForwardSearch()` uses `tryJoint()`
-        to walk connected LOCALs and JOINTs. It excludes busy or reserved nodes
-        and tracks the active chain with masks. If a child fails, the parent
-        tries its next choice. Hops away from the destination remain eligible.
+### 3.11.1. Continuing a route across a JUMP
 
-        On wide Crossbars, a forward scan reads the sixteen lane bits for
-        each offset in angle order. A backward scan intersects the remaining
-        DSTs with each incoming direction mask. Both remove a selected node
-        before its callback and exclude newly busy nodes when it returns.
+**Problem.** An exit can be free and point towards the destination, yet
+lead to a DST from which the connection cannot be completed. How does the
+search return to the other exits in the first Crossbar?
 
-        When checking whether a sink can be reached in three JUMPs, each
-        arrival at the first relay has its own reachable SRCs. The check
-        follows each of those SRCs once per Tile. This is safe because the
-        check only collects reachable sink DSTs and leases nothing. The
-        subsequent route search still verifies the complete path.
+**Solution.** The search calls the continuation for one choice and waits
+for its result. In the example, the Forward search can reach `A.SRC_7`
+through `A.JOINT_2`. The departure callback resolves the JUMP, checks
+`B.DST_9` and enters the next Forward search while the path through A is
+still available. At B the search can finish, follow a direct departure
+such as `B.SRC_3` or ask for another local path.
 
-### 3.11.2. Direct JUMPs and internal chains
+If B fails, control returns to the callback in A. The search restores
+temporary leases and removes the rejected fragments. If the search can
+continue, it tries the remaining targets of the SRC or the next departure.
+An accepted route keeps the chosen fragments as the calls unwind.
 
-        Each recursive Tile call tries its direct JUMPs before searching internal
-        LOCAL or JOINT routes. Both groups use angle order. On the internal fallback,
-        the call computes `STEP = max(1, ceil(1.5 × square_distance))` using its
-        own Tile and the destination. Each JUMP and each intermediate JOINT or
-        LOCAL consumes one level of the same depth. Direct Takeoff and Landing
-        at the mapped pins add no intermediate nodes. Compact wires count the
-        same as the corresponding sequence of individual arcs.
+In reverse, the callback for `A.SRC_7` can finish at a driver or ask for
+a predecessor DST. When it finds `A.DST_4`, it can recurse there before
+returning to the incoming JUMP visitor at B. The caller receives the
+completed route in signal order.
 
-        A one-JUMP probe can therefore finish through a direct DST to LOCAL.
-        If reaching the pin requires two JOINTs, the route needs depth three.
-        The same rule applies in reverse from the input to the driver.
-        A branch cut off by that bound can be tried again under 2 × STEP,
-        3 × STEP, and up to 10 × STEP, within the enclosing depth limit.
+**Locations.** `FastForwardSearch.cpp` (`fastForwardSearch()`, `depart`,
+`follow_target`) and `FastBackwardSearch.cpp` (`fastBackwardSearch()`,
+`follow`, `visit_predecessor`, `advance`).
 
-        For a mapped pin, searchMappedPin() checks every reachable node at one
-        depth before descending to the next. A longer path cannot claim a
-        shared node before a shorter one. Placement and fixed retrace both
-        charge the intermediate nodes on the selected path. A search wholly
-        within a Crossbar has STEP one. Each recursive layer checks the paths
-        at that depth before opening the next one. See test 3.24.
+### 3.11.2. Choosing the heading and ordering JUMPs
 
-        The STEP depth is the route length limit. Stored fragment counts
-        are diagnostics because one compact fragment can encode two JOINTs
-        and a JUMP. A retrace that must improve a route uses a smaller depth
-        limit before searching. Replacement proofs during preemption follow
-        the same rule for transit nodes, Takeoff and Landing. Angle order
-        and the existing direct JUMP priority apply within a pass.
+**Problem.** Several JUMPs may approach the target from different angles.
+Two can have the same angle and different lengths. Several SRCs can also
+have the same offset.
 
-### 3.11.3. Direction-specific depth passes
+**Solution.** The trace supplies a heading from the current Tile towards
+its aim. Backward search normally aims towards the source hint. The aim
+can guide a search for a moving cell even when the final placement is
+unknown.
 
-        Forward and backward roots compute STEP from their own start and target.
-        After any bounded endpoint probes, they search at STEP, 2 × STEP, and up to
-        10 × STEP, subject to any smaller depth supplied by the caller. They deepen
-        only when a branch reached the current depth limit. The same schedule applies
-        to Takeoff and Landing after a direction switch. All passes share the root
-        timer and state allowance. A backward root charges each forward Takeoff join
-        against that allowance. The Takeoff can use only the depth left after counting
-        the backward suffix in the current STEP. An exact Forward join requests a
-        deeper backward STEP when it reaches that remaining hop limit. A held remote
-        Fanout uses the full allowance when both overshoot bounds are equal.
-        Only fixtures with a larger second bound reserve work for extra JUMPs.
+`CBType::orderedJumpIds()` returns the tables for the heading. The tables
+rank offsets by angular difference. For equal angles the smaller sum of
+the absolute X and Y offsets comes first. The X and then Y components
+break remaining ties. With no preferred heading, the direction comparison
+ties and the length and coordinate rules determine the order.
 
-        A recursive JUMP keeps the depth limit of its root pass. At each Tile
-        the trace tries direct exits first, then JOINT and LOCAL bridges using
-        the remaining depth. Only the root starts the next STEP. For example,
-        nine unit JUMPs with eight intermediate JOINTs need depth 17. The first
-        STEP of 14 reaches seven JUMPs. The second pass reaches all nine.
-        Tests moving_source_trace and 2.2_trace_forward_depth check both directions.
+For example, with a heading along positive X, the ordinary offsets
+`(1,0)`, `(3,0)` and `(1,1)` occur in that order. The diagonal JUMP
+is shorter than the second JUMP but points farther away from the desired
+angle. A JUMP pointing away from the target can still be tried if the
+bounds and leases allow it.
 
-### 3.11.4. Wider retries from mapped endpoints
+The Forward visitor reads the sixteen lane bits for each encoded offset.
+It tries the lowest eligible lane first. On a small Crossbar it builds
+a mask of the ranks present in the SRC row so it can skip empty offsets.
+On a large Crossbar it reads the offsets in table order. The visitor
+checks that the SRC is still allowed before invoking its callback.
 
-        On a wider retry from a mapped
-        driver, each nearby forward join can spend at most 250 states. Charge
-        all joins against the same backward allowance so that later arrivals
-        remain eligible. Endpoint checks and the active Tile visit limit still apply.
+**Locations.** `src/fpga/Crossbar.cpp` (`jumpBucketBefore()`,
+`buildJumpOrders()`, `CBType::directionIndex()`, `CBType::orderedJumpIds()`)
+and `FastSearch.cpp` (`sourceLanes()`, `visitSourcesByAngle()`).
+The `fpga.angle_priority` regression checks ordering and nested callbacks.
 
-#### 3.11.4.1. Exact Takeoffs
+### 3.11.3. Resolving the other end of a JUMP
 
-            Check short routes first for exact Takeoffs, including a Landing DST on
-            the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
-            the exact DST. Leave other arrivals eligible when the search deepens.
+**Problem.** Knowing the direction of an SRC does not identify every
+Tile and DST it can reach. Conversely, knowing the arrival Tile does
+not identify which SRCs feed a particular DST.
 
-            For a longer Takeoff, minDistance() estimates the fewest remaining
-            JUMPs from the Tile coordinates. Divide each axis distance by the
-            largest JUMP span on that axis and round up. Use the larger answer
-            because a diagonal JUMP can advance on both axes. The device records
-            these spans when it builds the reverse topology. The calculation
-            reads no clock and visits no routing nodes. If the target DST has
-            just one incoming JUMP, estimate the distance to its SRC Tile
-            and count the final JUMP separately. With one hop left the
-            current DST must connect directly to that SRC. When the first
-            JUMP leaves two hops and lands on a different Tile, check the
-            physical neighbor table for a JUMP to the SRC Tile if available.
-            Restrict this check to the first JUMP so it preserves the work
-            distribution among deeper paths. A deeper STEP can still use
-            a detour or JOINT through the same first arrival.
+**Solution.** Forward search selects an SRC in the current Crossbar.
+On a device with resolved JUMP tables, `visitForwardJumpTargets()` reads
+the `dst_by_src` row for that SRC and offers its targets individually.
+A callback can reject one target and accept another. The encoded SRC
+offset supplies a priority. The resolved entry supplies the actual
+offset and destination node. On a synthetic or partially loaded device
+without these tables, `Device::nextJumpTarget()` resolves the targets.
 
-            Skip a departure if its minimum exceeds the depth left in this STEP.
-            Within one fixed Takeoff, remember failed continuations by Tile and
-            DST. Reuse a failure only at depths already covered, unless the
-            search exhausted all continuations. A refusal by the caller, an
-            earlier path lease or an interrupted search cannot prove failure
-            for a different path.
+Backward search starts with the exact arrival, such as `B.DST_9`.
+`incomingJumps()` uses the resolved `src_by_dst` row when available.
+For a fabric with explicit connections the reverse index can supply the
+sources instead. The search ranks incoming entries by the offset from B
+back to their source Tile. For equal ranks it uses squared physical
+distance and then the original entry order. It keeps that order for
+both transit phases.
 
-### 3.11.5. Using work left after a wider pass
+After choosing `A.SRC_7`, the search has a different question to answer.
+Which DSTs in A can drive this SRC? The next section describes that
+Crossbar check. A DST elsewhere in B cannot replace `B.DST_9` in this
+JUMP.
 
-        When the wider pass finds a long route, its unused work can trace a
-        shorter path through the placed driver's exact first arrival.
-        An occupied Takeoff can share a bounded reverse component across its
-        candidate first arrivals. Record a busy DST as a possible first arrival
-        and require free transit after it. A complete component rules out
-        unconnected first arrivals before their occupied leases are evaluated.
+**Locations.** `FastSearchDevice.cpp` (`visitForwardJumpTargets()`),
+`TraceRouteBackward.cpp` (`incomingJumps()`), `BackwardResolve.cpp`
+and `FastSearch.cpp` (`incomingRank()`, `orderBackwardIncoming()`,
+`visitIncomingJumpsByAngle()`).
 
-### 3.11.6. Local and compact endpoint searches
+### 3.11.4. Direct departures and paths through relays
 
-        For each Crossbar transit pass, try direct exits first. For the remaining
-        exits, localForwardSearch() visits each available LOCAL and JOINT at most once.
-        It expands one layer per recursive call and records the first path to
-        each exit. A layer with no new nodes ends the recursion. Cycles and
-        converging chains cannot multiply the number of node visits.
+**Problem.** The best aligned SRC may require a JOINT while another SRC
+is directly accessible. Which one gets the first attempt?
 
-        The trace selects exits in angle order. The scan removes a choice
-        before invoking the callback. Each SRC in forward transit and each DST
-        in reverse transit can reach that callback once per pass. The bound
-        applies separately to each Crossbar scan. A deeper STEP can start a
-        new scan after a depth cutoff. A fresh search reads the current leases.
-        When a chain reaches a possible exit, check eligibility before signaling
-        that the path to that exit would need another STEP.
+**Solution.** At an ordinary Forward arrival the search tries direct
+departures first. Each group has its own angle order. If direct departures
+fail and the search can continue, it checks eligible terminal LOCALs
+and asks `localForwardSearch()` for indirect exits. The fast engine
+selects an SRC from the reachable mask and receives the path to it.
+An exact join can give direct JUMPs to the requested DST an earlier
+opportunity. A root already at an SRC starts with that SRC.
 
-        Each local engine follows directed arcs inside a Crossbar without filtering
-        them by angle. Takeoff starts at the output LOCAL and follows successors
-        to a SRC. Landing starts at the input LOCAL and follows predecessors to
-        a DST. Both can cross any number of LOCALs and JOINTs within the search
-        budget. The compact endpoint table covers paths with up to two JOINTs.
+In reverse, the search can try all incoming JUMPs for direct transit
+before trying them for transit through relays. At each upstream SRC,
+`visitBackwardTransit()` reads the direct DSTs first. For indirect transit
+it excludes the direct row from the possible predecessors, chooses a
+DST by angle and asks `localBackwardSearch()` for a path to that DST.
 
-        After ordinary departures fail, a forward trace can follow a
-        dedicated link to a mapped input when the current LOCAL has an
-        outgoing link to an actual neighbor. The same CBType can appear
-        beside different neighbors. Check the target Tile and its base
-        Crossbar type before entering the search. Regression 8.118 checks
-        that an unmatched link consumes no search states. Regressions
-        8.195 and 8.200 also guard against rescanning unrelated transit DSTs.
+A DST can occur in several incoming direction masks. The visitor marks
+it tried before calling the continuation. It checks any remaining DSTs
+without a direction entry after the ranked ones. A preferred direct
+predecessor tried for a retained route is skipped in the ordinary scan.
 
-        For a dedicated LOCAL link, followDedicatedOutputs() resolves the exact
-        target Tile and followDedicatedInputs() uses the incoming link index.
-        Both resume local traversal in the reached Crossbar with the same
-        STEP, time limit, state allowance and path callbacks.
+In the example, a direct `A.DST_6 -> A.SRC_7` gets its turn before
+`A.DST_4 -> A.JOINT_2 -> A.SRC_7`. A refusal of the first path leaves
+the second one available.
 
-        For transit, the fast search selects the reachable exits and
-        orders the JUMPs by angle and distance. For each selected exit,
-        use `localForwardSearch()` forward or `localBackwardSearch()` backward.
+**Locations.** `FastForwardSearch.cpp` (`searchForwardCrossbar`),
+`FastBackwardSearch.cpp` (`follow`, `preferredRetainedPredecessor()`),
+`FastSearch.cpp` (`visitForwardTransit()`, `visitBackwardTransit()`,
+`visitRankedDstRow()`) and `LocalSearch.cpp` (`followToSrcs()`,
+`followToDst()`).
 
-        A reachability check can visit each node once while occupancy stays fixed.
-        When assigning several inputs together, the search marks nodes on the
-        current path and clears those marks on return. If one input blocks another,
-        it can try a different JOINT assignment to the same DST. Only the
-        placement check with remaining sibling inputs enables this behavior.
-        Test 3.2 also checks that ordinary searches offer a rejected SRC or
-        DST once when two internal paths reach it.
+### 3.11.5. Selecting the depth of a STEP pass
 
-### 3.11.7. Shared fanout branch selection
+**Problem.** A long detour can succeed before the search tries a short
+route through a different departure. Restrict the depth initially and
+increase it when the current limit has excluded a continuation.
 
-        A driver path stores its physical steps once. A branch starts with
-        WIRE_FORK and stores only the steps from that node to its own input pin.
-        The fork identifies a Tile, node type and node number on the same physical
-        output. It has no lease. A branch can itself own later forks.
-        The owning path supplies all steps before the fork, including the JUMP
-        that reaches it. A sink attached directly there needs only the reference
-        and its pin.
+**Solution.** The root computes the increment from the starting Tile and
+the target used for depth.
 
-        When an owning sink moves, the child that branches furthest along its path
-        takes over the trunk. Earlier children still refer to the same nodes.
-        Moving a driver replaces each independent trunk once, up to the first
-        fork. For later branches, check whether the fork can reach any
-        already connected DST in reverse. Skip the branch search only when
-        that check proves disconnection. A cutoff leaves the branch eligible.
-        Give a single backward search at most one Moving trace budget and
-        keep at least half the remaining states for a direct Takeoff.
-        When the backward trace runs out of states, try the same DST
-        from the driver as described in section 2.4.4. Exhausting that
-        allowance cannot justify moving the fork. When the backward trace
-        runs out of paths with states left, keep each outgoing branch at the next JUMP.
-        A private approach may advance to its next DST while it feeds no
-        earlier child. A trunk ending at the fork Tile has no further JUMP.
-        Reconnect that sink in the same move, leaving the other branches intact.
-        Prove the retained branches together before publishing the placement.
-        A later trunk may use a fork on an already proved path.
+```text
+distance = max(abs(target.x - start.x), abs(target.y - start.y))
+STEP     = max(1, distance + ceil(distance / 2))
+limit    = min(pass * STEP, maximum depth supplied by the caller)
+```
 
-        Older captures sometimes contain identical leading fragments with
-        no shared flag. Compare contiguous physical steps of the same driver
-        and convert copies to references only when committing the move.
-        Test 8.144 follows all seventy sink paths to the new driver. Test 8.151
-        checks a split at a blocked fork while keeping 68 downstream loads.
+The ordinary schedule starts with pass one and can reach pass ten.
+A resumed search starts at the pass covering the requested initial depth.
+After a failed pass, `iterativeFastSearch()` deepens only if the pass
+reported a cutoff, the caller's maximum has not been reached and the
+search is still allowed to run. An exhausted set of choices ends the
+schedule. Increasing depth grants no extra states or time.
 
-        During an input packing check, the owners of busy nodes stay fixed.
-        Reuse those answers for one input while backtracking, checking each
-        sibling's selected path separately. A failed probe that skipped a
-        possible transit cut must be reconsidered when cuts become available.
-        A dedicated link may depend on a lease in another Tile. Record
-        each blocking remote node and verify its occupancy again alongside
-        the local masks and route revision. Only a completed check can rule
-        out a later placement in 8.131.
+The limit belongs to the entire pass. Each recursive JUMP uses the
+remaining depth. A JUMP costs one level. Each intermediate JOINT or LOCAL
+costs another level. A direct connection between a mapped pin and its
+JUMP node adds no intermediate level. A compact fragment containing two
+JOINTs and a JUMP therefore costs three levels even though it occupies
+one entry in the route.
 
-        When every signal is distinct, each recursive call reports the
-        earlier input nodes that blocked its paths. If none belongs to the
-        last input chosen, changing its path cannot unblock the remaining
-        inputs. Return to the earlier input that holds a needed node.
-        Repeated signals can benefit from sharing, so they still try all
-        alternatives. All these masks belong to the current packing check.
+In `2.2_trace_forward_depth` the source is at `(1,1)` and the sink at
+`(10,1)`. The nine JUMPs and eight intermediate JOINTs require depth 17.
 
-        For a shared fanout, the router checks that the existing branch point belongs
-        to the same driver. It asks `findLocalInputPath()` for the remaining path and commits
-        only the new arcs and input pin. If a lease fails, the sibling keeps its route.
+| Pass | Depth limit | Arrivals reached | States including the start |
+|---|---:|---:|---:|
+| 1 | 14 | 7 | 8 |
+| 2 | 28 | 9 | 10 |
 
-        When several fanout branches compete for search time,
-        `fastSearchCanReachStart()` walks backward from the mapped sink pins to
-        check whether any branch can reach them through free nodes. It shares
-        the predecessor traversal with the occupied Takeoff check. Only an
-        exhaustive result can rule out every free connection. Hitting a limit
-        leaves the branches eligible.
+The test supplies 18 states in total. Restarting STEP at every JOINT
+would repeat work within the first pass. The test checks both the final
+route and the exact expansion count. The first accepted path within a
+pass still depends on departure order.
+
+**Locations.** `FastSearch.cpp` (`fastSearchStep()`, `iterativeFastSearch()`),
+`TraceRouteCommon.h` (`routeSearchDepth()`), `LocalSearch.h`
+(`LocalSearchDepth::allows()`) and `2.2_trace_forward_depth.cpp`
+(`checkBridgedSteps()`).
+
+### 3.11.6. Sharing depth between the two directions
+
+**Problem.** A backward trace has already built part of the route when
+it asks for a Forward Takeoff. How much of the current pass can the
+new search use?
+
+**Solution.** The ingress visitor accounts for the Landing. Backward
+search also accounts for the JUMPs and relays between the ingress and
+the current DST. The Forward join must finish at that exact DST within
+the depth left for the Takeoff.
+
+For example, if a pass permits eight levels and the Landing and backward
+path together use five, the Forward search can use at most three. Two
+JUMPs and one JOINT fit. Two JUMPs and two JOINTs require a deeper pass.
+When the join reaches its depth limit it can report the cutoff to the
+backward caller.
+
+For a nearby fixed driver, `tryForwardJoin()` limits the work by the
+remaining backward expansions, the per-join allowance and any smaller
+shared or approach allowance. It pauses the backward search timer during
+the nested search and deducts the work used on return. Outside the nearby
+window it first checks whether the driver Tile has a JUMP to the arrival.
+The caller can reject the assembled Takeoff, backward path and Landing
+while all three parts are available.
+
+**Locations.** `TraceRouteBackward.cpp` (`IngressVisitor::operator()`),
+`FastBackwardSearch.cpp` (`tryForwardJoin()`, `fastBackwardSearch()`) and
+`RouteAnchorJoins.cpp` (`fastSearchToTakeoffAnchor()`).
+
+### 3.11.7. Short attempts and placement searches
+
+**Problem.** The distance to the old placement can give a large first
+STEP even when a new placement or an exact Takeoff is available nearby.
+
+**Solution.** For an eligible exact Takeoff the Forward trace first
+tries depth two. After a cutoff it can try depths three through six
+that lie below the first ordinary limit. These attempts share a bounded
+part of the remaining work. A placed Takeoff with a separate first-JUMP
+allowance can also check short routes from several arrivals before
+committing more work to one of them.
+
+For a movable endpoint, the old position guides the angle. A possible
+new placement can be on the starting Tile. When the caller requests
+nearby placements, `searchPlacementByStep()` first uses the starting Tile
+as the depth target. This gives an increment of one, up to the smaller
+of ten and the ordinary STEP minus one. If this search still reports a
+cutoff, the ordinary schedule continues towards the original heading.
+
+A first-JUMP work limit can also interrupt a Forward attempt. When the
+caller permits an extension, the trace resumes at the affected depth
+without that per-JUMP limit. It still uses the work left at the root.
+
+**Locations.** `TraceRouteForward.cpp` (`TraceRouteForward::run()`,
+`trace_root`, `trace_steps`), `TraceRouteBackward.cpp`
+(`IngressVisitor::operator()`) and `TraceRouteCommon.h`
+(`searchPlacementByStep()`).
+
+### 3.11.8. Excluding impossible approaches to an exact DST
+
+**Problem.** Several departures point towards the requested Tile, but
+only one incoming JUMP may reach the required DST. Avoid spending the
+last levels of a pass on arrivals that cannot reach that JUMP.
+
+**Solution.** With measured JUMP spans the Forward trace obtains a lower
+bound on the number of remaining JUMPs. It divides the distance on each
+axis by the largest span on that axis and rounds up. It takes the larger
+result because a diagonal JUMP can advance on both axes.
+
+If the target has a single incoming JUMP, the trace measures to the
+Tile containing its SRC and reserves one level for the final JUMP.
+With one level left the current DST must feed that SRC directly.
+When the first JUMP leaves two levels and reaches a different Tile from
+the final SRC, the search can check the Tile neighbor table for a JUMP
+to the SRC Tile. Passing these checks still leaves the actual nodes,
+leases and direction of the Crossbar arcs to be checked.
+
+A failed continuation can be reused for the same arrival under the
+conditions described in [Forward tracing](routing_3_02-forward_trace.md).
+A depth cutoff only covers the depth already searched. A refusal that
+depends on an earlier lease cannot exclude a different approach.
+
+**Locations.** `TraceRouteForward.cpp` (selection of the unique final
+SRC), `JumpDistance.h` (`minDistance()`), `ForwardPruning.h`
+(`canFinish()`) and `FastForwardSearch.cpp` (`follow_target`).
+
+### 3.11.9. Overshoot and Tile visits
+
+**Problem.** A deeper pass can afford more JUMPs. Does it also allow
+a JUMP farther beyond the destination or a fourth entrance to a Tile?
+
+**Solution.** The geometric check uses a separate allowance. On each
+axis, `jumpOvershootsTarget()` takes the interval between the departure
+and target, extends both ends by the allowance and rejects an arrival
+outside it. For example, with departure X of 10, target X of 14 and
+allowance 2, X values 8 through 16 pass this axis check. Y must also pass.
+
+`RouteOvershoot::rejects()` checks the proposed arrival against both
+the root and the current departure. A held sink can impose another
+bound. If a rejected arrival would fit the held-route allowance, the
+search can report this to a caller that permits a wider retry. Both
+allowances default to 22 Tiles. With equal bounds this check cannot
+identify an extra arrival for a wider retry.
+
+A separate counter limits the active net to three counted entrances to
+the same Tile. The counter is restored when the call returns. Several
+LOCAL and JOINT arcs within one Crossbar can use one entrance. Increasing
+STEP changes neither the overshoot allowance nor the visit limit.
+
+**Locations.** `FastSearch.h` (`RouteOvershoot` and the default allowances),
+`FastSearch.cpp` (`jumpOvershootsTarget()`, `RouteOvershoot::rejects()`),
+`RouteTileVisit.h` and `RouteVisitLimit.h`. See `traceFixedConnection()`
+in `RouteDesign.cpp` for a caller that checks for a wider retry.
+
+### 3.11.10. Requests that stop before a complete route
+
+**Problem.** Moving may need to check one driver departure, and preemption
+may need to rule out a disconnected target before searching for a route.
+What does a successful callback establish in each case?
+
+**Solution.** The caller selects a request at the same directional entry
+point. The request determines which decisions the caller supplies.
+
+| Request | What the search offers |
+|---|---|
+| `DirectJumps` | A selected SRC and one resolved target at a time. |
+| `IncomingJumps` | An incoming source for the given DST and the current transit phase. |
+| `TakeoffSources` | A required or angle-selected SRC and its compact Crossbar path. |
+| `Takeoff` | A compact Takeoff wire and its actual target Tile. |
+| `BackwardComponent` | Nodes reached upstream under the caller's admission and stopping rules. |
+| `ClockLayer` | Nodes at the current edge distance from the existing clock tree. |
+
+For example, `routeOutTry()` can accept an SRC for one proposed output
+while it checks the other outputs. The driver placement still needs its
+complete connections. The reverse check in `fastSearchCanReachStart()`
+can rule out a free route only after exhausting a complete component.
+An interrupted check leaves the route eligible.
+
+[Clock routing](routing_3_10-clock_routing.md) starts from several roots
+and expands a whole distance layer before continuing to the next one.
+This request has no single sink heading. A single-JUMP callback and a
+component or clock traversal each have their own completion condition.
+
+**Locations.** `TraceRouteForward.h` (`ForwardRequest`),
+`TraceRouteBackward.h` (`BackwardRequest`), `FastSearchTree.h`,
+`FastSearchDevice.cpp` (`fastSearchCanReachStart()`, `searchClockTree()`),
+`RouteMoving.cpp` (`routeOutTry()`) and the two directional fast engines.
+
+### 3.11.11. Distinguishing a depth cutoff from exhausted work
+
+**Problem.** A trace returns without a route. Should the caller try the
+next departure, increase the depth or stop this search altogether?
+
+**Solution.** A `ForwardPass` or `BackwardPass` carries the depth limit
+and a reference to the root budget. A `ForwardStep` or `BackwardStep`
+describes the current continuation. When a child returns, the parent
+still has its original path and depth. The work spent in the child stays
+charged to the search.
+
+| What happened | What can happen next |
+|---|---|
+| The caller refused a candidate. | The visitor can offer its next choice while work remains. |
+| A continuation needed more depth. | The root can try a deeper pass after the other choices at this depth. |
+| A branch used its own allowance. | The enclosing search can spend its remaining states elsewhere. |
+| The root used its last state. | This search cannot expand another state, even at a deeper STEP. |
+| The search timer expired. | The normal timeout policy raises a routing failure. |
+
+`RouteSearchBudget::enterSearch()` starts the one-second search timer
+on first entry. It checks the active connection deadline before renewing
+it. Entering another STEP with a started budget keeps the same search
+timer and connection deadline. A nested search with its own fresh budget
+can renew a live connection. A caller that pauses its timer around that
+search resumes with the time it had left.
+
+Moving has a specific exception. When the first attempt keeps neighboring
+cells fixed and the retry policy is enabled, `tryFirstMovingAttempt()`
+can catch a search timeout and request the attempt that allows child
+moves. The outermost first attempt can also handle a connection timeout.
+Neither case resumes the expired search at its next departure.
+
+**Locations.** `TraceRouteForward.h`, `TraceRouteBackward.h`,
+`src/common/RouteSearchBudget.h` (`enterSearch()`, `enterExpansion()`,
+`Pause`) and `RouteMoving.cpp` (`tryFirstMovingAttempt()`).
+Regression `2.2_trace_forward_attempt_budget` checks the root deadlines,
+nested searches and lease restoration.
