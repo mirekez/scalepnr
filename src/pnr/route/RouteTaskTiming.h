@@ -22,27 +22,27 @@ class RouteTaskTiming
   public:
     inline static thread_local RouteTaskTiming *current = nullptr;
 
-    RouteTaskTiming(std::string_view phase, std::string_view route = {})
-        : parent(current), phase(phase),
-          route(route.empty() && parent ? parent->route : route)
+    RouteTaskTiming(std::string_view phase, std::string_view name = {})
+        : parent(current), phase(phase)
     {
         static const std::string selected = []
         {
             const char *value = std::getenv("SCALEPNR_PROFILE_TASK_NET");
             return value ? std::string(value) : std::string{};
         }();
-        active = parent || matchesRouteFilter(selected, this->route);
+        active = parent || matchesRouteFilter(selected, name);
         if (!active)
             return;
+        route = name.empty() && parent ? std::string_view(parent->route) : name;
         id = ++sequence;
         started = Clock::now();
         current = this;
         std::cout << "TASK_TIME_BEGIN id=" << id
                   << " parent=" << (parent ? parent->id : 0)
                   << " phase=" << std::quoted(phase)
-                  << " route=" << std::quoted(this->route) << '\n';
+                  << " route=" << std::quoted(route) << '\n';
     }
-    // Start a timing record for a selected route or a nested operation.
+    // Keep the selected name alive through task swaps in Moving.
     // Called by task, placement and search diagnostics and fpga.task_timing.
 
     // Report elapsed task time and restore the enclosing timing record.
@@ -96,7 +96,8 @@ class RouteTaskTiming
     using Clock = scalepnr::ElapsedClock;
     inline static thread_local size_t sequence = 0;
     RouteTaskTiming *parent;
-    std::string_view phase, route;
+    std::string_view phase;
+    std::string route;
     bool active = false;
     size_t id = 0;
     Clock::time_point started{};

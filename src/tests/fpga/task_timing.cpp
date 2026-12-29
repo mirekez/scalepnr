@@ -18,7 +18,9 @@ int main() {
     }
     require(output.str().empty(), "disabled scope printed output");
     {
-        pnr::RouteTaskTiming task("move", "prefix.signal_71");
+        std::string route = "prefix.signal_71";
+        pnr::RouteTaskTiming task("move", route);
+        route.front() = 'X';
         {
             // Nested input aliases inherit selection without enabling node traces.
             pnr::RouteTaskTiming input("input", "input_13");
@@ -34,6 +36,8 @@ int main() {
         require(another.enabled(), "a second selected route lost its timing records");
     }
     const auto text=output.str();
+    require(text.contains("TASK_TIME_END id=1 parent=0 phase=\"move\" route=\"prefix.signal_71\""),
+            "task timing lost the original route name");
     require(text.find("parent=1 phase=\"input\"") != std::string::npos &&
             text.find("target=(4,7)") != std::string::npos &&
             text.find("cached=1 expanded=709467") != std::string::npos &&
@@ -43,6 +47,6 @@ int main() {
     // Even a large search emits only one begin/end pair, never per-node output.
     require(records==6, "unexpected number of task timing records");
 }
-// Verify selection of separate routes and attribution of nested input timings.
+// Verify stable route names, selection and attribution of nested input timings.
 // Called by CTest as fpga.task_timing.
 // Count variable-length text records by their line endings.
