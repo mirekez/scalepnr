@@ -1117,40 +1117,45 @@ static bool followToDst(const BackwardRelays &request)
                 const auto &blocked = local ? blocked_locals : blocked_joints;
                 auto &seen = local ? seen_locals : seen_joints;
                 const auto *prior = local ? prior_locals : prior_joints;
-                for (int node = row.firstSetBit(); node >= 0; node = row.nextSetBit(node + 1))
+                for (int word = 0; word < words; ++word)
                 {
-                    if (blocked.testBit(node))
+                    if (!row.words[word])
                         continue;
-                    // An ancestor or the parent shortcut can reach this node first,
-                    // but a shorter prefix may need the skipped arc to fit in STEP.
-                    if (seen.testBit(node) || (prior && prior->testBit(node)))
+                    auto available = row.words[word] & ~blocked.words[word];
+                    for (; available; available &= available - 1)
                     {
-                        if (depth.remaining != std::numeric_limits<size_t>::max())
-                            incomplete = true;
-                        continue;
-                    }
-                    const int key = node + (local ? 0 : CB_MAX_NODES);
-                    if (!incomplete_at.empty())
-                    {
-                        const auto previous = incomplete_at.find(key);
-                        if (previous != incomplete_at.end() && previous->second <= level)
+                        const int node = word * 128 + NodeMask::ctz128(available);
+                        // An ancestor or the parent shortcut can reach this node first,
+                        // but a shorter prefix may need the skipped arc to fit in STEP.
+                        if (seen.testBit(node) || (prior && prior->testBit(node)))
                         {
-                            incomplete = true;
+                            if (depth.remaining != std::numeric_limits<size_t>::max())
+                                incomplete = true;
                             continue;
                         }
+                        const int key = node + (local ? 0 : CB_MAX_NODES);
+                        if (!incomplete_at.empty())
+                        {
+                            const auto previous = incomplete_at.find(key);
+                            if (previous != incomplete_at.end() && previous->second <= level)
+                            {
+                                incomplete = true;
+                                continue;
+                            }
+                        }
+                        if (!depth.allows(level))
+                        {
+                            incomplete = true;
+                            return false;
+                        }
+                        if (follow(CrossbarBridge{kind, node}, seen, key))
+                            return true;
                     }
-                    if (!depth.allows(level))
-                    {
-                        incomplete = true;
-                        return false;
-                    }
-                    if (follow(CrossbarBridge{kind, node}, seen, key))
-                        return true;
                 }
             }
             return false;
         };
-        // Borrow the current JOINT and LOCAL rows and skip blocked or exhausted relays.
+        // Visit free relays in node order within the Crossbar's LOCAL and JOINT banks.
         // Called by descend() to try adjacent relays before extending their paths.
         // The two node types have independent numbering, occupancy and outgoing arcs.
         const auto finish = [&](const NodeMask &from_locals, const NodeMask &from_joints,
@@ -1215,7 +1220,7 @@ static bool followToDst(const BackwardRelays &request)
             return false;
         });
     };
-    // Keep one relay on the stack until its entire continuation returns.
+    // Keep each relay on the stack while exploring its incoming paths within STEP.
     // Called by localBackwardSearch() and recursively for the next JOINT or LOCAL.
     // Each reverse row has different predecessors and each callback can end the search.
     bool incomplete = false;
@@ -1223,7 +1228,7 @@ static bool followToDst(const BackwardRelays &request)
             nullptr, nullptr, nullptr, incomplete);
     return decision.value_or(false);
 }
-// Walk incoming arcs from the SRC without materializing reachable exits or paths.
+// Find the selected DST from the SRC using the valid range of relay IDs.
 // Called by localBackwardSearch() for a selected DST.
 
 static bool followToSrcs(const ForwardRelays &request)
