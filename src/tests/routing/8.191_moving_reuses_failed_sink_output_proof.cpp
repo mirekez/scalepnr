@@ -8,7 +8,7 @@
 
 namespace routing_engines
 {
-static void checkSinkOutputRestart(bool one_trial)
+static void checkSinkOutputRestart(bool one_trial, bool via_driver = false, bool crossing = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -56,9 +56,18 @@ static void checkSinkOutputRestart(bool one_trial)
                mesh.jump(rejected, downstream, 12)};
     mesh.ground(path, downstream, anchor_node);
     mesh.arc(rejected, CB_NODE_DST, 12, CB_NODE_LOCAL, secondary_local);
+    Route occupied;
+    if (crossing)
+    {
+        occupied = {mesh.pin(upstream_start, output_local, true),
+                    mesh.jump(upstream_start, selected, output_local, 45, 0, true),
+                    mesh.jump(selected, rejected, 45, 12),
+                    mesh.jump(rejected, downstream, 12)};
+        mesh.ground(occupied, downstream, anchor_node);
+    }
     mesh.finalize();
     if (one_trial)
-        mesh.store(transit, path);
+        mesh.store(transit, crossing ? occupied : path);
 
     mesh.store(feed, old_feed);
     mesh.store(first, original);
@@ -81,7 +90,9 @@ static void checkSinkOutputRestart(bool one_trial)
     // Restore the production trial allowance when the fixture exits.
     // Called on return from checkSinkOutputRestart().
     std::string reason;
-    const bool connected = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
+    const bool connected = via_driver
+        ? router.routeWithDriverMoving(trigger, nullptr, &reason)
+        : router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected, reason);
     require(sink.coord == selected && upstream.coord == alternate,
             "the alternate sink placement must allow its input driver to move");
@@ -104,17 +115,23 @@ static void checkSinkOutputRestart(bool one_trial)
             "the accepted sink must retain both branches and finish both inputs");
     expectPath(mesh.route(trigger), expected);
     require(!mesh.tile(rejected).isPinNodeLeased(input_local), "the rejected input stayed leased");
+    // The selected site can use DST 45 only after rerouting the transit net directly to (3,3).
     if (one_trial)
         expectPath(mesh.route(transit), path);
+    for (const auto &[cell, positions] : router.move_tried_placements)
+        require(positions.empty(), "the sink restart leaked a tried slot to its caller");
     mesh.audit();
 }
-// Exercise both a mixed pass and one that spent every trial on unreachable outputs.
+// Check output rejection during a sink restart and during the two passes of a fixed driver.
 // Called by case8191().
 
 void case8191()
 {
     checkSinkOutputRestart(false);
     checkSinkOutputRestart(true);
+    checkSinkOutputRestart(true, true);
+    checkSinkOutputRestart(true, false, true);
+    checkSinkOutputRestart(true, true, true);
 }
 // Check that a failed output never consumes every trial on both passes.
 // Called by runRoutingEngineRegression() for 8.191_moving_reuses_failed_sink_output_proof.
