@@ -1035,7 +1035,7 @@ void appendTransitNodes(TransitNodes &nodes, const ForwardSearchMasks &links,
 void tryJoint(TransitNodes &nodes, size_t first, NodeMask &locals, NodeMask &joints,
               int words, NodeMask &exits, ExitParents *parents,
               absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
-              absl::FunctionRef<bool()> stopped)
+              absl::FunctionRef<bool()> stopped, size_t relay_limit)
 {
     if (!routeSearchHasStackRoom())
         return;
@@ -1051,12 +1051,13 @@ void tryJoint(TransitNodes &nodes, size_t first, NodeMask &locals, NodeMask &joi
             parents->record(row.sources, exits, index);
         else
             exits |= row.sources;
-        appendTransitNodes(nodes, row, locals, joints, words, index, nodes[index].path.depth + 1);
+        if (nodes[index].path.depth < relay_limit)
+            appendTransitNodes(nodes, row, locals, joints, words, index, nodes[index].path.depth + 1);
     }
     if (nodes.size() > end)
-        tryJoint(nodes, end, locals, joints, words, exits, parents, adjacency, stopped);
+        tryJoint(nodes, end, locals, joints, words, exits, parents, adjacency, stopped, relay_limit);
 }
-// Expand one depth at a time so a longer path cannot claim a node before a shorter path.
+// Expand one relay layer per call while deeper exits can affect the current search.
 // Called by reachableTransitExits() and recursively for the next layer.
 // Each newly reached node has its own adjacency row and each exit needs one predecessor.
 
@@ -1064,16 +1065,17 @@ NodeMask reachableTransitExits(const ForwardSearchMasks &links, int words,
                                const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                                absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
                                absl::FunctionRef<bool()> stopped,
-                               TransitNodes &nodes, ExitParents *parents)
+                               TransitNodes &nodes, ExitParents *parents,
+                               size_t relay_limit = std::numeric_limits<size_t>::max())
 {
     NodeMask locals = blocked_locals, joints = blocked_joints, exits = links.sources;
     appendTransitNodes(nodes, links, locals, joints, words, no_parent, 1);
     if (!nodes.empty())
-        tryJoint(nodes, 0, locals, joints, words, exits, parents, adjacency, stopped);
+        tryJoint(nodes, 0, locals, joints, words, exits, parents, adjacency, stopped, relay_limit);
     return exits;
 }
-// Keep one discovery mask per internal node type for this Crossbar scan.
-// Called by localForwardSearch() and freeTransitSources().
+// Collect exits within the relay allowance, or all exits for an unrestricted topology query.
+// Called by followToSrcs() and localForwardSearch() for freeTransitSources().
 
 // Test whether a Crossbar row contains an unblocked internal node.
 // Called by localForwardSearch() and localBackwardSearch() before scanning internal chains.
@@ -1253,8 +1255,12 @@ static bool followToSrcs(const ForwardRelays &request)
 
     TransitNodes nodes;
     ExitParents parents;
+    // Until STEP is known to be too short, only an eligible exit can request
+    // a deeper pass. Occupied and overshooting exits must be filtered first.
+    const size_t relay_limit = depth.cutoff && !*depth.cutoff
+        ? std::numeric_limits<size_t>::max() : depth.remaining;
     const NodeMask endpoints = reachableTransitExits(links, words, locals, joints,
-                                                      adjacency, stopped, nodes, &parents) & ~links.sources;
+        adjacency, stopped, nodes, &parents, relay_limit) & ~links.sources;
     // Only link pointers after the last possible reallocation.
     for (auto &node : nodes)
         if (node.parent != no_parent)

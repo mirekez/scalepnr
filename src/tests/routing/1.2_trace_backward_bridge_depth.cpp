@@ -181,6 +181,14 @@ void case12BridgeDepth()
     // Called by case12BridgeDepth() before the full reverse trace.
     reject_exit(false);
     reject_exit(true);
+    // Another branch already requested a deeper STEP. Only this pass can use our exits.
+    bool cutoff = true;
+    int checks = 0;
+    const bool bridged = pnr::visitForwardTransit(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
+        {}, {}, {}, [](int, const pnr::CrossbarPath *) { return true; },
+        [&] { ++checks; return false; }, pnr::CrossbarTransit::bridged, {}, {1, &cutoff});
+    require(!bridged && cutoff && checks <= lanes + 3,
+            "a one-level STEP expanded later layers of the six-JOINT bridge");
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     std::vector<int> reached;
     const auto before = tile.cb.joint_busy.nodes;

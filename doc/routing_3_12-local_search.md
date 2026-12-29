@@ -92,7 +92,11 @@ and excludes the starting node if it belongs to either group.
 `reachableTransitExits()` adds the available adjacent relays at depth
 one. `tryJoint()` expands all relays at the current depth before it
 recurses to the next depth. The discovery masks keep a cycle or a second
-parent from adding a relay again.
+parent from adding a relay again. Only an eligible SRC may request
+a deeper STEP. Until that cutoff is known, the selector must be able to
+exclude blocked or overshooting exits before the depth check. Once another
+path has already requested a deeper STEP, or no cutoff is requested, the
+current scan stops adding relays at its depth limit.
 
 For each newly reached SRC the search records the relay that first
 reached it. The parent links lead back towards the arrival. Direct SRCs
@@ -324,6 +328,11 @@ Each crossing starts another directional local walk with the parent
 path, remaining depth, timer and state allowance still active. Each
 Tile has its own visit masks. Returning to a Tile reuses those masks.
 A link within the same Tile consumes no additional Tile entrance.
+
+The arrival LOCAL can reach the start of a dedicated link through
+other LOCALs or JOINTs. With a finite STEP, a shorter prefix may
+revisit a relay reached earlier by a detour. Regression
+`3.24_local_search_shares_step_depth` checks this in both directions.
 
 Regression `8.118_moving_checks_dedicated_input_source` uses this path.
 

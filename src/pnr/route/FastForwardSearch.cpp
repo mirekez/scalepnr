@@ -1057,11 +1057,32 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     // Called by fastForwardSearch() with the current heading, leases and departure callback.
     if (searchForwardCrossbar())
         return pass.accept_transit || success;
-    // A shared CBType can describe links for several neighboring Tile types.
-    // Check the actual neighbor before spending any STEP depth or search states.
+    const auto can_reach_link = [&]
+    {
+        if (tile.cb_type->local_by_local.values.empty())
+            return false;
+        const auto linked = [&](int local)
+        {
+            return fpga::Device::current().visitLocalTargets(tile, local,
+                [](const fpga::TileLocalTarget &) { return true; });
+        };
+        // Exclude links for other neighboring Tile types.
+        // Called by can_reach_link() for the current LOCAL and leaf successors.
+        if (linked(arrival))
+            return true;
+        const auto links = forwardSearchMasks(*tile.cb_type, type, arrival);
+        return links.joints != empty_mask || links.locals.for_each_set_bit([&](int local)
+        {
+            const auto next = forwardSearchMasks(*tile.cb_type, fpga::CB_NODE_LOCAL, local);
+            return next.locals != empty_mask || next.joints != empty_mask || linked(local);
+        });
+    };
+    // A dedicated link can start at a relay beyond the arrival LOCAL.
+    // Called by fastForwardSearch() before the fixed-terminal walk.
+    // Each successor has different onward arcs and physical neighbors.
     if (type == fpga::CB_NODE_LOCAL && fixed_target && !join_tile && !trace_leases &&
         !projection && !pass.accept_transit && !step.terminal_only && docking->hasLocalTerminal() && !stopped() &&
-        fpga::Device::current().visitLocalTargets(tile, arrival, [](const fpga::TileLocalTarget &) { return true; }))
+        can_reach_link())
     {
         // Direct departures and ordinary terminals have already had their turn.
         const auto enter = [&](const LocalNodePath &path)
@@ -1095,8 +1116,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         // Called by followDedicatedOutputs() inside the forward trace.
         const auto available = [&](const LocalNodePath &path, const LocalSearchNode &node)
         {
-            if (stopped() || used() >= step.expansion_end ||
-                !LocalSearchDepth{pass.depth_limit - (step.depth - 1), &step.cutoff}.allows(path.size))
+            if (stopped() || used() >= step.expansion_end)
                 return false;
             auto &next = *node.tile;
             if (path.node.tile != node.tile &&
@@ -1107,10 +1127,11 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             return node.type == fpga::CB_NODE_JOINT && !next.cb.joint_busy.nodes.testBit(node.node) &&
                    !inputJointReserved(next, node.node);
         };
-        // Admit free dedicated relays within this trace's STEP and overshoot limits.
+        // Admit free dedicated relays within the trace's overshoot limits.
         // Called by visitLocalPath() before descending to a JOINT or LOCAL.
         const LocalPathSearch links{.enter = enter, .available = available,
-            .exhausted = [](const LocalNodePath &) {}, .count_root = false, .stopped = stopped};
+            .exhausted = [](const LocalNodePath &) {}, .count_root = false, .stopped = stopped,
+            .depth = {pass.depth_limit - (step.depth - 1), &step.cutoff}};
         const auto before = fragments.size();
         if (followDedicatedOutputs(fpga::Device::current(), std::numeric_limits<int>::max(), links,
                               {{&tile, type, arrival}, nullptr}, *net_budget))
