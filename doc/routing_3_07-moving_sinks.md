@@ -207,8 +207,12 @@ physical output before trying another Takeoff at the driver LOCAL.
 A branch may leave a retained DST, an internal JOINT or LOCAL on a
 typed path, or the last JOINT of a compact Landing. Identify the
 fork by Tile, node type and node number. A borrowed relay must be
-leased by the same physical output. Exclude the sibling's input pin
-and fragments that the move will detach.
+leased by the same physical output. For a typed edge, `owns_dst`
+describes the relay itself. For a compact Landing it describes the
+incoming DST. The JUMP can own that DST after a driver move while
+the Landing still owns its JOINT. Check the JOINT's live lease and
+owner in either case. Exclude the sibling's input pin and fragments
+that the move will detach.
 
 The parent retains its path and leases. Store one fork reference and
 the new suffix on the requesting Fanout. A failed departure leaves the

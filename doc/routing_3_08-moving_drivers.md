@@ -497,9 +497,11 @@ upstream driver moves.
 When input Landings require transit replacement, try a free direct
 DST for each pin before choosing a path through JOINTs. A lower
 numbered DST on that longer path may be the only free arrival for
-another pin. Keep the remaining choices available if the direct path
-blocks a sibling. Regression 8.206 checks that only the necessary
-transit owner changes its route.
+another pin. If several direct arrivals are free, prefer one that
+no other signal input can use directly. This breaks ties when inputs
+have the same number of choices. Keep all alternatives available if
+the preferred path blocks a sibling. Regression 8.206 checks that
+only the necessary transit owner changes its route.
 
 The router hands off each reservation as it processes the input. A
 nested move can introduce a new physical source, so the router resolves

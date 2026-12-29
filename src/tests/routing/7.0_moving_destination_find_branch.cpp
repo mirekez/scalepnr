@@ -107,7 +107,9 @@ void checkBranchSelection(BranchSelection selection)
 // Check that each selected branch uses an actual fork and follows the expected path.
 // Called by case70() with indexed, additional and occupied branches.
 
-void checkRelayFork(fpga::CBNodeNameType relay_type, bool compact = false)
+enum class RelayEncoding { typed, compact, compact_after_move };
+
+void checkRelayFork(fpga::CBNodeNameType relay_type, RelayEncoding encoding = RelayEncoding::typed)
 {
     using namespace fpga;
     Mesh mesh;
@@ -122,8 +124,15 @@ void checkRelayFork(fpga::CBNodeNameType relay_type, bool compact = false)
     // The DST and relay deliberately share a number. Only the relay has a free exit.
     Route retained{mesh.pin(source, output_local, true),
                    mesh.jump(source, stable, output_local, anchor_node, 0, true)};
+    const bool compact = encoding != RelayEncoding::typed;
     if (compact)
+    {
         mesh.ground(retained, stable, anchor_node, input_local, anchor_node);
+        // Moving a driver transfers the arrival lease to the replaced JUMP.
+        // Its compact Landing still owns the JOINT that leads to this input.
+        retained[1].owns_anchor = encoding == RelayEncoding::compact_after_move;
+        retained[2].owns_dst = encoding != RelayEncoding::compact_after_move;
+    }
     else
     {
         mesh.arc(stable, CB_NODE_DST, anchor_node, relay_type, anchor_node);
@@ -156,11 +165,13 @@ void checkRelayFork(fpga::CBNodeNameType relay_type, bool compact = false)
     require(parent.size() == retained.size() && parent[2].type == retained[2].type &&
                 (compact ? parent[2].joint == anchor_node : parent[2].to_node == anchor_node && parent[2].owns_dst),
             "the parent lost its Landing relay");
+    require(parent[1].owns_anchor == retained[1].owns_anchor && parent[2].owns_dst == retained[2].owns_dst,
+            "the new branch changed which step owns the parent arrival");
     require(mesh.router.route_stats.preempt_success == 0 && trunk.to->coord == stable,
             "the free relay exit disturbed the existing sink");
     mesh.audit();
 }
-// Move one sink using a sibling's leased relay without cutting or copying the parent path.
+// Fork from a sibling relay whether the Landing or the incoming JUMP holds its DST.
 // Called by case70() for JOINT and LOCAL relays.
 
 // Give each branch a fresh trace budget and keep the explicit caller limit available.
@@ -219,9 +230,10 @@ void case70()
     checkBranchRootBudgets();
     checkRelayFork(fpga::CB_NODE_JOINT);
     checkRelayFork(fpga::CB_NODE_LOCAL);
-    checkRelayFork(fpga::CB_NODE_JOINT, true);
+    checkRelayFork(fpga::CB_NODE_JOINT, RelayEncoding::compact);
+    checkRelayFork(fpga::CB_NODE_JOINT, RelayEncoding::compact_after_move);
 }
-// Exercise Fanout departures from retained arrivals and internal relays.
+// Check Fanout departures across the different encodings of a retained relay.
 // Called by runRoutingEngineRegression() for 7.0_moving_destination_find_branch.
 
 } // namespace routing_engines

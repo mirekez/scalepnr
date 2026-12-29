@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-void case8206()
+static void checkLandingChoice(bool shared_direct)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -13,7 +13,11 @@ void case8206()
     auto &tile = mesh.tile(at);
     tile.tile_type->pin_map.nodes[{"LUT6", "I2", 3}].setBit(third_pin);
     tile.cb_type->local_input_nodes.setBit(third_pin);
-    auto &moved = mesh.cell(at, "moved", {{"I0", false}, {"I1", false}, {"I2", false}}, true);
+    constexpr Coord fourth{5, 7};
+    constexpr int fourth_pin = 61;
+    tile.tile_type->pin_map.nodes[{"LUT6", "I3", 3}].setBit(fourth_pin);
+    tile.cb_type->local_input_nodes.setBit(fourth_pin);
+    auto &moved = mesh.cell(at, "moved", {{"I0", false}, {"I1", false}, {"I2", false}, {"I3", false}}, true);
     auto &a = mesh.cell(first, "first", {{"O", true}}, true);
     auto &b = mesh.cell(second, "second", {{"O", true}}, true);
     auto &c = mesh.cell(third, "third", {{"O", true}}, true);
@@ -31,6 +35,19 @@ void case8206()
     mesh.arc(at, CB_NODE_JOINT, 51, CB_NODE_JOINT, 36);
     mesh.arc(at, CB_NODE_JOINT, 36, CB_NODE_LOCAL, input_local);
     mesh.arc(at, CB_NODE_DST, 33, CB_NODE_LOCAL, secondary_local);
+    Route fourth_route;
+    if (shared_direct)
+    {
+        auto &fourth_driver = mesh.cell(fourth, "fourth", {{"O", true}}, true);
+        auto &fourth_net = mesh.net(fourth_driver, "O", moved, "I3", "fourth_input");
+        inputs.push_back(mesh.task(fourth_net, fourth_driver, moved, "I3"));
+        fourth_route = {mesh.pin(fourth, output_local, true), mesh.jump(fourth, at, output_local, 275, 2, true)};
+        mesh.ground(fourth_route, at, 275, fourth_pin);
+        mesh.arc(at, CB_NODE_DST, 274, CB_NODE_LOCAL, input_local);
+        mesh.arc(at, CB_NODE_DST, 275, CB_NODE_LOCAL, secondary_local);
+        mesh.arc(at, CB_NODE_DST, 274, CB_NODE_LOCAL, fourth_pin);
+        mesh.arc(at, CB_NODE_DST, 33, CB_NODE_LOCAL, fourth_pin);
+    }
 
     constexpr Coord left{1, 6}, before{4, 6}, after{6, 6}, right{8, 6};
     auto replaceable = connection(mesh, left, right);
@@ -72,8 +89,18 @@ void case8206()
     expectPath(mesh.route(inputs[2]), required);
     expectPath(mesh.route(replaceable), bypass);
     expectPath(mesh.route(keep), preserved);
+    if (shared_direct)
+        expectPath(mesh.route(inputs[3]), fourth_route);
     mesh.audit();
 }
-// Keep the direct arrivals of a moved cell's inputs while proving the one unavoidable replacement.
+// Verify direct input choices when a different input requires transit replacement.
+// Called by case8206().
+
+void case8206()
+{
+    checkLandingChoice(false);
+    checkLandingChoice(true);
+}
+// Keep scarce input arrivals available to the siblings that need them.
 // Called by runRoutingEngineRegression() for 8.206.
 }

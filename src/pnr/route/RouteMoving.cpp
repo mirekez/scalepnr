@@ -5875,11 +5875,13 @@ static bool placementInputsCanGround(
     // Use the same ranking in placement checks and the actual Landing allocation.
     // The fixed retrace has already leased the trigger when allocation runs.
     // Repeated signals keep their original grouping so their pins can share a path.
+    NodeMask shared_direct_dsts;
     if (router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
         (trigger || refusal || confirm) && selected_nodes && tile == &selected_crossbar && inputs.size() > 1 &&
         inputs.size() == signal_order.size() && type.backward_masks)
     {
         const auto available = tile->incoming_dst_nodes & ~live[CB_NODE_DST] & ~(*selected_nodes)[CB_NODE_DST];
+        NodeMask seen_direct_dsts;
         for (auto &input : inputs)
         {
             NodeMask direct;
@@ -5889,6 +5891,11 @@ static bool placementInputsCanGround(
                 return false;
             });
             input.landing_order = countSetBits(direct & available);
+            if (allow_transit_cuts && !input.constant)
+            {
+                shared_direct_dsts |= seen_direct_dsts & direct;
+                seen_direct_dsts |= direct;
+            }
         }
     }
     // Keep pins of the same signal consecutive so their tentative paths may share nodes.
@@ -6070,10 +6077,16 @@ static bool placementInputsCanGround(
                 // A lower numbered DST reached through JOINTs may be the only
                 // free direct Landing for a later input. Try this pin's own
                 // direct arrival before asking for a transit replacement.
-                const int direct = can_cut && !occupied && type.backward_masks
-                    ? (type.backward_masks->local_dsts.get(pin).nodes & incoming_dsts &
-                       ~live[CB_NODE_DST] & ~other_signals[CB_NODE_DST]).firstSetBit()
-                    : -1;
+                int direct = -1;
+                if (can_cut && !occupied && type.backward_masks)
+                {
+                    const auto free_dsts = type.backward_masks->local_dsts.get(pin).nodes & incoming_dsts &
+                        ~live[CB_NODE_DST] & ~other_signals[CB_NODE_DST];
+                    // Equally constrained inputs can still compete for the same arrivals.
+                    // Leave those DSTs for siblings when this pin has a private alternative.
+                    const auto exclusive = free_dsts & ~shared_direct_dsts;
+                    direct = (exclusive != NodeMask{} ? exclusive : free_dsts).firstSetBit();
+                }
                 const auto try_entry = [&](const fpga::CBType::TerminalEntry &entry)
                 {
                     if (!work_left)
@@ -6252,7 +6265,7 @@ static bool placementInputsCanGround(
     }
     return success;
 }
-// Check simultaneous input Landing, respecting protected owners in both preview and allocation.
+// Check simultaneous input Landings and prefer unshared direct arrivals before displacing transit.
 // Called by sinkMoving(), driverMoving() and MovingInputLandings::allocate().
 
 class MovingInputLandings
@@ -7946,14 +7959,16 @@ bool RouteDesign::sinkMoving(
             if (dst < 0)
             {
                 // Only borrow a surviving internal relay. The final input belongs to the sibling.
-                if (trigger || !route_task.fanout || !last.owns_dst || last.anchor_unrouted || count >= route.size())
+                if (trigger || !route_task.fanout || last.anchor_unrouted || count >= route.size())
                     return;
+                // On a compact Landing owns_dst describes the incoming DST.
+                // The preceding JUMP can hold it while this Landing owns its JOINT.
                 if (last.type == Wire::WIRE_CROSSBAR && last.joint >= 0)
                 {
                     kind = CB_NODE_JOINT;
                     node = last.joint;
                 }
-                else if (last.type == Wire::WIRE_ROUTE_EDGE && route[count].type == Wire::WIRE_ROUTE_EDGE)
+                else if (last.type == Wire::WIRE_ROUTE_EDGE && last.owns_dst && route[count].type == Wire::WIRE_ROUTE_EDGE)
                 {
                     kind = static_cast<CBNodeNameType>(last.to_node_type);
                     if (kind != CB_NODE_JOINT && kind != CB_NODE_LOCAL)
@@ -7991,7 +8006,7 @@ bool RouteDesign::sinkMoving(
                 branch_prefixes.push_back({fpga::forkAfter(last)});
             anchor_retains_trigger.push_back(trigger);
         };
-        // Retain the trigger path or borrow one typed fork without changing its owner.
+        // Retain the trigger path or borrow an owned relay regardless of which step holds its arrival DST.
         // Called by sinkMoving() while collecting placement starts.
 
         const auto add_trigger_starts = [&]
@@ -10897,7 +10912,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Move a sink from a retained branch or driver output and reconnect its packed endpoints.
+// Move a sink from a retained branch, sibling relay or driver output and reconnect its packed endpoints.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
