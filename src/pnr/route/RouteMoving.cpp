@@ -14077,6 +14077,12 @@ bool RouteDesign::driverMoving(
 
                 const auto position_available = [&](const CandidatePosition &position)
                 {
+                    // When every held trial failed at its output tree, charging the same
+                    // packings again would leave no trial for a new driver placement.
+                    if (!fixed_placement && finish_candidate &&
+                        finish_candidate->rejected_outputs.size() == moving_depth_limit &&
+                        finish_candidate->rejected(position.tile, position.placements))
+                        return false;
                     // A rejected move can retire the original slot after this Tile was cached.
                     // Offering it again would retry the same Takeoff without advancing the trace.
                     return fixed_placement ||

@@ -554,8 +554,12 @@ a different choice from a driver with a distant input.
 The second pass can reuse failures that do not depend on permission
 to move neighbors. For example, if an existing output tree cannot
 reach a particular complete packing before child moves are possible,
-the same packing can be skipped after restoration. A failed connection
-that needed a child move must instead be reconsidered.
+the same packing can be skipped after restoration. If these failures
+used every held trial, the child pass skips those exact packings before
+charging a placement trial. A different Tile, slot or assignment of
+cluster members remains eligible. A failed connection that needed a
+child move must be reconsidered. Regressions 8.182 and 8.205 exercise
+both the ordinary restart and the exhausted pass.
 
 During reconnection the router finishes inputs, protects them while
 rebuilding outputs and revisits unfinished work from nested attempts.
