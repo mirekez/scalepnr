@@ -239,7 +239,7 @@ class MovingRollback
         }
     }
     // Capture previously untouched Tiles with the tentative trace leases suspended.
-    // Called by finish_reached_sink() and finish_reached_position().
+    // Called by both Moving traces, prepared route commits, publishVictimRoutes(), MovedSourceTrunks::install() and movePreemptedEndpoints().
     // A path can introduce distinct transit Tiles outside the original tree.
 
     static void rememberStorage(rtl::Inst *owner)

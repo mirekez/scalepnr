@@ -404,6 +404,7 @@ set(routing_engine_cases
     8.200_moving_replaces_landing_with_eight_siblings
     8.201_moving_prefers_connected_sink_after_blocked_driver
     8.202_moving_prefers_sink_with_all_inputs
+    8.203_moving_releases_rejected_crossing
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

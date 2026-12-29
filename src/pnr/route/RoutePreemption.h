@@ -589,21 +589,10 @@ bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
 // Called by commitPreparedRoute().
 bool leasePreparedJump(fpga::CBState &cb, int dst, int src, int joint,
                        int joint2, bool source, bool fork);
-// Commit an already-proven numeric route atomically, restoring leases on failure.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::tryCompleteMovingSourcePrefix(), commitPreparedRouteWithPreemption(), traceFixedConnection() and
-// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, backwards_resolve.cpp,
-// destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
-// destination_output_island.cpp, destination_triangle.cpp, fanout_diagnostic_work.cpp,
-// fanout_docking_owner.cpp, fanout_shared_terminal_gap.cpp, moving_completed_retirement.cpp,
-// moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp,
-// moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp,
-// moving_test.cpp, partial_preemption.cpp, recursive_moving.cpp, source_boundary_restarts.cpp,
-// source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_input_branch_preemption.cpp,
-// source_input_frontier.cpp, source_input_preemption.cpp, source_local_input.cpp, source_local_output.cpp,
-// source_shared_terminal.cpp and truncated_shared_prefix.cpp.
-bool commitPreparedRoute(std::vector<fpga::Wire> &route,
-                         size_t *failed_fragment = nullptr);
+// A preemption probe sees projected occupancy. Its caller saves the real Tile state after the probe.
+// Called by Moving, fixed traces, shared Fanouts, commitPreparedRouteWithPreemption() and tests.
+bool commitPreparedRoute(std::vector<fpga::Wire> &route, size_t *failed_fragment = nullptr,
+                         bool preemption_probe = false);
 
 // Prove every lease with only the specified cut nodes made available.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),

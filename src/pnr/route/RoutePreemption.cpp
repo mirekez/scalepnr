@@ -3916,21 +3916,12 @@ bool leasePreparedJump(CBState &cb, int dst, int src, int joint, int joint2,
     return true;
 }
 
-// Lease every selected route fragment and release the additions if a lease fails.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::tryCompleteMovingSourcePrefix(), commitPreparedRouteWithPreemption(), traceFixedConnection() and
-// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, backwards_resolve.cpp,
-// destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
-// destination_output_island.cpp, destination_triangle.cpp, fanout_diagnostic_work.cpp,
-// fanout_docking_owner.cpp, fanout_shared_terminal_gap.cpp, moving_completed_retirement.cpp,
-// moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp,
-// moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp,
-// moving_test.cpp, partial_preemption.cpp, recursive_moving.cpp, source_boundary_restarts.cpp,
-// source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_input_branch_preemption.cpp,
-// source_input_frontier.cpp, source_input_preemption.cpp, source_local_input.cpp, source_local_output.cpp,
-// source_shared_terminal.cpp and truncated_shared_prefix.cpp.
-bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
+bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment, bool preemption_probe)
 {
+    // A later edit on a crossing net must never save these new leases as original occupancy.
+    if (!preemption_probe)
+        MovingRollback::trying(route);
+
     struct Snapshot
     {
         Tile *tile = nullptr;
@@ -4144,10 +4135,10 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
     return true;
 }
 
-// Prove every lease with only the specified cut nodes made available.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// installRetainedFork(), traceFixedConnection() and traceMovingConnection(), with calls in
-// fanout_gap_replay.cpp and moving_test.cpp.
+// Lease the selected path, restoring the original occupancy on failure.
+// Called by sinkMoving(), driverMoving(), tryCompleteMovingSourcePrefix(), traceFixedConnection(),
+// traceMovingConnectionImpl(), attachSharedDestinationLocalFanout(), commitPreparedRouteWithPreemption() and tests.
+
 bool commitPreparedRouteWithPreemption(
     std::vector<Wire> &route, const std::vector<fpga::RouteCutNode> &cuts,
     const std::function<bool()> &preempt, size_t *failed_fragment)
@@ -4220,7 +4211,7 @@ bool commitPreparedRouteWithPreemption(
         state.added_pins = state.tile->pin_state.leased_nodes;
     }
 
-    if (!commitPreparedRoute(route, failed_fragment))
+    if (!commitPreparedRoute(route, failed_fragment, true))
     {
         restore();
         return false;
@@ -4244,6 +4235,7 @@ bool commitPreparedRouteWithPreemption(
     restore();
     if (!preempt)
         return true;
+    MovingRollback::trying(route);
     if (!preempt())
         return false;
     // No search, lease checks or other fallible work remains after the cut.
@@ -4258,6 +4250,8 @@ bool commitPreparedRouteWithPreemption(
 
     return true;
 }
+// Check leases with the cuts projected, then save live occupancy only for an actual preemption.
+// Called by sinkMoving(), driverMoving(), installRetainedFork(), traceFixedConnection(), traceMovingConnectionImpl() and tests.
 
 } // namespace pnr
 
@@ -4823,7 +4817,9 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
         }
         old_routes[&net].push_back(std::exchange(live, std::move(proof.route)));
         const size_t replacement_size = live.size() - proof.replacement_start - proof.retained_tail_size;
-        for (const auto &edge : std::span(live).subspan(proof.replacement_start, replacement_size))
+        const auto replacement = std::span(live).subspan(proof.replacement_start, replacement_size);
+        MovingRollback::trying(replacement);
+        for (const auto &edge : replacement)
         {
             if (edge.type == Wire::WIRE_TILE_PIN)
                 Device::current().getTile(edge.from.x, edge.from.y)->leasePinNode(edge.local);
@@ -6108,6 +6104,7 @@ void MovedSourceTrunks::install()
             else if (exit.type == Wire::WIRE_ROUTE_EDGE)
                 exit.owns_from = false;
         }
+        MovingRollback::trying(trunk.prefix);
         RouteMasksByTile leases;
         addRouteNodes(leases, trunk.prefix);
         for (const auto &[coord, nodes] : leases)
