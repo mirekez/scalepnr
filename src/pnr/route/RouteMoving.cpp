@@ -12533,11 +12533,11 @@ bool RouteDesign::routeWithDriverMoving(
                     std::string driver_reason = *fail_reason;
                     const bool driver_blocked = held_neighbors && blocked_by_owner && !needs_child_moves;
                     completed = trace_sink(task);
-                    // Prefer moving the sink only if every allowed trial installed
-                    // the trigger while the driver was blocked by another owner.
-                    // A failed sink still leaves the backward trace available.
-                    prefer_reached_sink = driver_blocked && needs_child_moves &&
-                        sink_landing_order.held_trigger_routes == moving_depth_limit;
+                    // If every sink trial routed the trigger, keep the driver in place
+                    // first when it was blocked or a sink site connected all inputs.
+                    prefer_reached_sink = needs_child_moves &&
+                        sink_landing_order.held_trigger_routes == moving_depth_limit &&
+                        (driver_blocked || sink_landing_order.first_held_site);
                     if (!completed && !input_failure.task && !driver_reason.empty())
                         *fail_reason = std::move(driver_reason);
                 }
@@ -12545,7 +12545,7 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return completed;
     };
-    // Order the two traces by which endpoint reached incident routing with neighbors held.
+    // Order the two traces using the trigger and input routes found with neighbors held.
     // Called by routeWithDriverMoving() with neighbors held and then, if needed, movable.
 
     bool completed = tryFirstMovingAttempt(*this, task, original, !fixed_endpoints,
@@ -12648,7 +12648,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Restore held placements and use their routing results to order the pass with child moves.
+// Restore held placements and prioritize reachable sink sites before moving neighboring drivers.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
