@@ -7448,6 +7448,7 @@ bool RouteDesign::sinkMoving(
         // takeoff.
         bool has_nearby_output = false;
         size_t connected_inputs = 0;
+        size_t connected_loads = 0;
         size_t most_upstream_inputs = 0;
         Coord upstream_site = search_origin.first;
         for (const RouteTask &other : candidate_route_tasks)
@@ -7478,11 +7479,15 @@ bool RouteDesign::sinkMoving(
             {
                 add_external_output(other.from, other.from_port);
                 // Preserve both the original nearby loads and short branches connected during a previous attempt.
-                if (!has_nearby_output && other.to && other.to->tile.peer &&
+                const bool nearby = !has_nearby_output && other.to && other.to->tile.peer &&
                     (withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
                      (old_coord != search_origin.first &&
-                      withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))))
-                    has_nearby_output = routeTaskIsComplete(other);
+                      withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)));
+                if ((nearby || route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX) && routeTaskIsComplete(other))
+                {
+                    ++connected_loads;
+                    has_nearby_output |= nearby;
+                }
             }
         }
 
@@ -8586,7 +8591,8 @@ bool RouteDesign::sinkMoving(
         {
             const bool fixed_sink = placement_start.has_value();
             const auto *placement_starts = fixed_sink ? active_starts : nullptr;
-            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs
+            // An upstream heading must justify displacing the sink's routed loads as well as its inputs.
+            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs + connected_loads
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
             bool prefer_input_group = false;
@@ -10913,7 +10919,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Move a sink from a source-connected prefix, sibling relay or driver output and reconnect its packed endpoints.
+// Trace from a connected start and favor placements that preserve the sink's routed inputs and loads.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

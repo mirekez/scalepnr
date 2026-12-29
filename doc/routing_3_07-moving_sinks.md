@@ -285,8 +285,10 @@ Other preferences depend on the surrounding routes:
   If every held trial failed to reconnect an output branch, the
   child pass uses one direction-switch distance for this preference.
   The ordinary search can still reach sites outside that radius.
-- An upstream driver can supply a better heading when it accounts
-  for more inputs than the directly connected group.
+- In Moving Destinations, a sink with multiple connected inputs can
+  favor an upstream driver when that driver has more routed inputs
+  than the sink has routed inputs and external loads combined.
+  Each connected load counts, including loads sharing an output fork.
 - For nearby feedback, the first search tries to keep the sink within
   `ROUTE_DIRECTION_SWITCH_DISTANCE` of the feedback receiver.
 - If all available held trials connected the inputs but failed on
