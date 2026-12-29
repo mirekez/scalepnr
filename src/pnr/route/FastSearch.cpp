@@ -242,8 +242,8 @@ bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival
 {
     if (arrival_type == CB_NODE_SRC)
         return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
-    const auto links = forwardSearchMasks(type, arrival_type, arrival);
-    if (transit != CrossbarTransit::bridged && visitSourcesByAngle(type, angle, links.sources,
+    if (transit != CrossbarTransit::bridged &&
+        visitSourcesByAngle(type, angle, forwardSearchMasks(type, arrival_type, arrival).sources,
             [&](int src) { return !blocked_sources.testBit(src) && visit(src, nullptr); }, stopped))
         return true;
     if (transit == CrossbarTransit::direct || stopped())
@@ -260,8 +260,8 @@ bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival
     return localForwardSearch(ForwardRelays{type, arrival_type, arrival, blocked_locals,
                                            blocked_joints, select, visit, stopped, depth});
 }
-// Offer each eligible forward SRC directly from the arrival row or through a relay.
-// Called by searchForwardCrossbar() and the forward transit regressions.
+// Read direct SRCs only on a direct pass. The relay search reads its own arrival row.
+// Called by searchForwardCrossbar(), angle_priority, 1.2_trace_backward_bridge_depth and 5.9_replacement_skips_blocked_bridged_exit.
 
 bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, Coord angle, int src,

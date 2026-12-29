@@ -1020,7 +1020,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                     return terminal_accepted;
                 }))
             return terminal_accepted;
-        if (cb_type.dst_by_src.values.empty())
+        if (cb_type.dst_by_src.values.empty() || (masks.locals == empty_mask && masks.joints == empty_mask))
             return false;
         return visitForwardTransit(cb_type, angle, from.type, from.node, blockedTransitLocals(tile, view),
             state.joint_busy.nodes | fpga::packedInputJointReservations(tile), excluded_sources | excluded,
@@ -1053,7 +1053,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             // Called by localForwardSearch() through the bridged departure search.
             // Each relay exclusion can expose a different internal path to the same SRC.
     };
-    // Try the direct departures, terminal LOCALs and relay paths under this STEP.
+    // Try direct departures and terminals before reading reservations for reachable relays.
     // Called by fastForwardSearch() with the current heading, leases and departure callback.
     if (searchForwardCrossbar())
         return pass.accept_transit || success;
