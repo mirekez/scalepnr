@@ -13212,13 +13212,18 @@ bool RouteDesign::driverMoving(
     {
         return std::ranges::any_of(rejected_landing_cuts, [&](const auto &rejected)
         {
-            return std::ranges::is_permutation(rejected, cuts, [](const auto &left, const auto &right)
+            if (rejected.empty() || rejected.size() > cuts.size())
+                return false;
+            return std::ranges::all_of(rejected, [&](const auto &blocked)
             {
-                return left.tile == right.tile && left.type == right.type && left.node == right.node;
+                return std::ranges::any_of(cuts, [&](const auto &cut)
+                {
+                    return blocked.tile == cut.tile && blocked.type == cut.type && blocked.node == cut.node;
+                });
             });
         });
     };
-    // Compare cut resources independently of the requester path and JOINT order.
+    // Skip Landings requiring the whole refused cut, including detours through additional busy JOINTs.
     // Called before trying or remembering an occupied Landing in driverMoving().
     TrunkScanWork placement_scan, own_fixed_scan;
     auto &fixed_scan = reached ? reached->fixed_scan : own_fixed_scan;
@@ -16280,7 +16285,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace driver packings, restore output trees and skip repeated Landing cuts at the held site.
+// Trace driver packings and skip Landing paths that still require every refused resource.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -36,6 +36,10 @@ static void checkLandingRefusal(bool shared_arrival)
     Route expected{mesh.jump(driver, sink, output_local, alternate_dst, 0, true)};
     mesh.ground(expected, sink, alternate_dst, input_local, replaceable_joint);
 
+    // This longer entry still needs the blocked JOINT before it reaches the replaceable one.
+    if (!shared_arrival)
+        mesh.arc(sink, CB_NODE_JOINT, blocked_joint, CB_NODE_JOINT, replaceable_joint);
+
     auto &blocked_driver = mesh.cell(blocked_source, "blocked_driver", {{"O", true}});
     auto &blocked_load = mesh.cell(sink, "blocked_load", {{"I1", false}});
     auto &blocked_net = mesh.net(blocked_driver, "O", blocked_load, "I1", "blocked_landing_owner");
@@ -87,7 +91,7 @@ static void checkLandingRefusal(bool shared_arrival)
     expectPath(mesh.route(replaceable), replacement);
     mesh.audit();
 }
-// Check that one refusal excludes only the occupied resources of that Landing.
+// Reject a detour that needs the failed cut and keep a separate JOINT eligible on either DST.
 // Called by case828() for distinct arrival DSTs and one shared DST.
 
 void case828()
