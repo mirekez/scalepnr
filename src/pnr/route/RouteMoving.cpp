@@ -13500,17 +13500,7 @@ bool RouteDesign::driverMoving(
 
         // Keep failed endpoint choices local to this fixed driver placement. A new STEP
         // may extend an unfinished path, but must not repeat a rejected replacement.
-        absl::flat_hash_map<Tile *, NodeMask> refused_arrivals;
         absl::flat_hash_map<Tile *, NodeMask> refused_departures;
-        const auto refused_arrival = [&](const TrunkLanding *landing)
-        {
-            if (!landing || refused_arrivals.empty())
-                return false;
-            const auto found = refused_arrivals.find(landing->ingress.tile);
-            return found != refused_arrivals.end() && found->second.testBit(landing->ingress.dst);
-        };
-        // A failed occupied Landing ends the scan of that DST for this placement.
-        // Called by run_backward(), trace_occupied_landing() and finish_fixed_occupied().
         std::function<bool(const BackwardTakeoffRoute &, const TrunkLanding *)> finish_fixed_occupied;
         const auto finish_reached_position = [&](const BackwardTakeoffRoute &trunk,
                                                   const TrunkLanding *landing, bool local, bool wider)
@@ -14504,7 +14494,11 @@ bool RouteDesign::driverMoving(
                                               size_t hop_limit = std::numeric_limits<size_t>::max(),
                                               size_t trace_work_limit = std::numeric_limits<size_t>::max())
                 {
-                    if (fixed_placement && refused_arrival(candidate_landing))
+                    // Each scan holds one exact Landing. Reject its cut without excluding
+                    // another route through the same DST and a different occupied JOINT.
+                    const size_t refused_before = rejected_landing_cuts.size();
+                    if (fixed_placement && candidate_landing && refused_before &&
+                        landing_cut_was_rejected(candidate_landing_cuts))
                         return BackwardTakeoffRoute{};
                     // A direct free JUMP can still be checked after packing
                     // without calling the fixed-position search.
@@ -14529,10 +14523,10 @@ bool RouteDesign::driverMoving(
                                                    (!direct_only && !fixed_scan.free);
                         return work_left == 0 || (needs_retrace && occupied_retrace_exhausted()) ||
                             (probing_takeoff && rejected_routes.size() >= refusals_before + 2) ||
-                            (fixed_placement && refused_arrival(candidate_landing)) ||
+                            (fixed_placement && candidate_landing && rejected_landing_cuts.size() != refused_before) ||
                             (wider_held_route ? scan_cancelled() : stop_backward());
                     };
-                    // End a multi-hop scan if a nested attempt consumes its last possible retrace.
+                    // Stop the active scan when its Landing cut fails or its retrace work runs out.
                     // Called by trace_placements() and run_backward() before starting another pass.
                     const bool held_relocation = held_fanout_input && !fixed_driver &&
                         !fixed_placement && !placed_only;
@@ -15031,8 +15025,6 @@ bool RouteDesign::driverMoving(
                                                                    const BackwardBlockedTakeoffProbe &takeoff_probe,
                                                                    size_t wider_placed_work = 0)
                         {
-                            if (fixed_placement && refused_arrival(&landing))
-                                return false;
                             struct LandingLeaseView
                             {
                                 Tile *tile;
@@ -16125,7 +16117,7 @@ bool RouteDesign::driverMoving(
         BackwardTakeoffRoute committed_retrace;
         finish_fixed_occupied = [&](const BackwardTakeoffRoute &trunk, const TrunkLanding *landing)
         {
-            if (refused_arrival(landing))
+            if (landing && !rejected_landing_cuts.empty() && landing_cut_was_rejected(trunkLandingCuts(*landing)))
                 return false;
             // When the Landing is free, the occupied Takeoff is the candidate under test.
             // A different occupied Landing can require a different set of replacements.
@@ -16152,9 +16144,7 @@ bool RouteDesign::driverMoving(
                 committed_retrace = std::move(backward_route);
             else if (replacement_rejected)
             {
-                if (landing)
-                    refused_arrivals[landing->ingress.tile].setBit(landing->ingress.dst);
-                else if (check_src)
+                if (check_src)
                     refused_departures[trunk.source_tile].setBit(takeoff->jump);
                 reached->replacement_refused = true;
                 reject_current_route();
@@ -16163,7 +16153,7 @@ bool RouteDesign::driverMoving(
             occupied_landing = std::move(saved_landing);
             return leased_retraced_path;
         };
-        // Lease each occupied path while the fixed-site retrace still owns its exact Takeoff and Landing.
+        // Lease the occupied path unless its exact Landing cut or sole Takeoff already failed.
         // Called by search_trunk() for a short reached path and run_backward() for a fixed-site arrival.
         if (!leased)
         {
@@ -16290,7 +16280,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace eligible driver packings, restore output trees and check feedback at the held site.
+// Trace driver packings, restore output trees and skip repeated Landing cuts at the held site.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -5689,34 +5689,32 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
         for (size_t i = 0; i < branches.size(); ++i)
         {
             const auto &branch = branches[i];
-            if (!i || (!branch.parent && branch.parent_end == branches.front().keep_from))
+            // A fork may leave a JOINT or LOCAL between the blocked DST and
+            // the next JUMP. Keep it attached only if its parent retains that relay.
+            const auto [tree, parent] = location[branch.parent];
+            if (i && tree < parts.size() && branch.parent_end >= parts[tree].branches[parent].keep_from)
             {
-                // Keep the next JUMP and everything it feeds. Either the owner
-                // or a private follower can end at the blocked fork itself.
-                const auto &path = route_of(branch);
-                size_t end = branch.keep_from;
-                while (end < path.size() && routeAnchorDst(path[end]) < 0)
-                    ++end;
-                if (end == path.size())
-                {
-                    if (++released > 1)
-                        return false;
-                    location[i] = {paths.size(), 0};
-                    continue;
-                }
-                location[i] = {parts.size(), 0};
-                parts.emplace_back().branches.push_back({branch.ref, end + 1});
+                auto &part = parts[tree].branches;
+                location[i] = {tree, part.size()};
+                part.push_back(branch);
+                part.back().parent = parent;
                 continue;
             }
-            auto [tree, parent] = location[branch.parent];
-            if (tree >= parts.size())
-                return false;
-            auto &part = parts[tree].branches;
-            if (branch.parent_end < part[parent].keep_from)
-                return false;
-            location[i] = {tree, part.size()};
-            part.push_back(branch);
-            part.back().parent = parent;
+            // Keep the next JUMP and everything it feeds. Either the owner
+            // or a private follower can end at the blocked fork itself.
+            const auto &path = route_of(branch);
+            size_t end = branch.keep_from;
+            while (end < path.size() && routeAnchorDst(path[end]) < 0)
+                ++end;
+            if (end == path.size())
+            {
+                if (++released > 1)
+                    return false;
+                location[i] = {paths.size(), 0};
+                continue;
+            }
+            location[i] = {parts.size(), 0};
+            parts.emplace_back().branches.push_back({branch.ref, end + 1});
         }
         if (parts.empty() || parts.size() + released < 2)
             return false;
@@ -5731,7 +5729,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
         });
         return true;
     };
-    // Preserve downstream JUMPs and let Moving reconnect one leaf ending at an unreachable fork.
+    // Preserve downstream JUMPs beyond a blocked arrival and its local relays, releasing at most one leaf.
     // Called by planReconnections() before committing any route or changing any existing lease.
     // Each binding has a distinct parent offset and a different first retained JUMP.
     std::unordered_map<std::string, size_t> output_work;
@@ -6067,7 +6065,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     return true;
 }
 // Reconnect retained forks within one search allowance per moved output at this placement.
-// Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork() and checkSplitForkOrder().
+// Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork(), checkSplitForkOrder() and checkRelaySplit().
 
 void MovedSourceTrunks::install()
 {
