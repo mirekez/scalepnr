@@ -492,7 +492,7 @@ foreach(case destination_input_order destination_input_order_control destination
     add_test(NAME fpga.${case} COMMAND landing_preemption ${case})
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 endforeach()
-foreach(case routing_fixed_source_move routing_fixed_destination_move source_local_output_frontier source_local_output source_local_input source_candidate_inputs source_candidate_inputs_output_conflict source_candidate_input_depth source_disconnected_control source_timeout_diagnostics source_fan_input_frontier source_generic_relocation fixed_sink_source_relocation moving_destination_promoted_source)
+foreach(case routing_fixed_source_move routing_fixed_destination_move backward_active_route_overlap source_local_output_frontier source_local_output source_local_input source_candidate_inputs source_candidate_inputs_output_conflict source_candidate_input_depth source_disconnected_control source_timeout_diagnostics source_fan_input_frontier source_generic_relocation fixed_sink_source_relocation moving_destination_promoted_source)
     add_test(NAME fpga.${case} COMMAND landing_preemption ${case})
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 endforeach()

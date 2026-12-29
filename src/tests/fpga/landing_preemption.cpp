@@ -49,6 +49,7 @@ void destination_triangle_family_regression(int family,bool open);
 void source_triangle_regression(int family,bool open);
 void source_input_branch_preemption_regression(int mode);
 void moving_fixed_source_regression();
+void backward_active_route_overlap_regression();
 void moving_fixed_destination_regression();
 void source_input_dependency_invalidation_regression();
 void source_input_preflight_regression(bool connect_second);
@@ -1604,6 +1605,10 @@ int main(int argc, char **argv)
 
         if (argc > 1 && std::string(argv[1]) == "moving_void_retirement") {
             moving_void_retirement_regression();
+            return 0;
+        }
+        if (argc > 1 && std::string(argv[1]) == "backward_active_route_overlap") {
+            backward_active_route_overlap_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "routing_fixed_source_move") {

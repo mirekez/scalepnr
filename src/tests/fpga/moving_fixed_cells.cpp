@@ -90,3 +90,70 @@ void moving_fixed_destination_regression() {
   require(router.route_stats.preempt_success==0,"free fixed-destination move preempted another signal");
   f.audit();
 }
+
+// §3.1.11: the only Q path must retrace a leased interior JUMP. Neither
+// joining a source-connected prefix nor starting at a retained sink can win.
+void backward_active_route_overlap_regression() {
+  SourceInputFixture f(false);
+  auto &router=f.tech.route;
+  router.moving_stage=router.moving_trunks_stage=true;
+  router.complete_routes_only=true;
+  router.route_preemption_enabled=false;
+  router.iteration_limit=router.route_suffix_depth_limit=200;
+
+  // Close all 33 default Landings. The old register has no Q exit; only
+  // (1,0) can drive this corridor and receive the control input.
+  const fpga::Coord candidate{1,0},a{1,2},b{0,2},sink{0,0};
+  auto &landing=*f.tile(sink).cb_type;
+  for(int n=0;n<32;++n) landing.dst_local[500+n].nodes.clearBit(87);
+  landing.dst_local[800].nodes.clearBit(87);
+  f.edge(candidate,a,141,3300,3301,true);
+  const auto middle=f.edge(a,b,3301,3302,3303);
+  f.edge(b,sink,3303,3304,3305);
+  f.terminal(sink,3305,87);
+  for(auto &cb:f.device.cb_types) cb.rebuildOutgoingSrcs();
+  f.device.rebuildIncomingDstMasks();
+
+  pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","backward_active_route_overlap"};
+  task.endpoints_prepared=true;
+  std::vector<fpga::Wire> partial{middle};
+  require(!fpga::isRouteComplete(partial),"overlap fixture unexpectedly has a complete route");
+  require(pnr::commitPreparedRoute(partial),"cannot lease the interior JUMP");
+  // A final compact JUMP has no following fragment to lease its arrival.
+  // Reserve the unfinished route's anchor explicitly, as in moving_test.cpp.
+  auto &arrival=f.tile(b).cb.dst_busy.nodes;
+  require(!arrival.testBit(middle.dst),"overlap fixture's arrival DST is already occupied");
+  partial.back().owns_anchor=true;
+  arrival.setBit(middle.dst);
+  f.sink->wires.push_back(std::move(partial));
+  const auto index=fpga::attachNetRoute(*f.signal,*f.sink,0,f.source,f.sink,"Q","I0",task.net_name);
+  fpga::registerNetRouteTiles(*f.signal,f.sink->wires.front(),index);
+  router.indexSourceRoute(f.signal,f.source,"Q");
+  auto leased=[&] {
+    return f.tile(a).cb.src_busy.nodes.testBit(middle.jump) &&
+           f.tile(b).cb.dst_busy.nodes.testBit(middle.dst);
+  };
+  require(leased(),"the existing JUMP must occupy both SRC and arrival DST before search");
+  f.auditAll();
+
+  bool moved=false;
+  std::string reason;
+  const bool routed=router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved);
+  require(routed,"Backward failed to retrace the active binding's JUMP: "+reason);
+  require(moved && f.source->tile.peer==&f.tile(candidate),
+      "Backward did not reach the only possible driver through the occupied corridor");
+  const auto found=f.signal->findRouteBinding(f.source,f.sink,"Q","I0",task.net_name);
+  require(found.index<f.signal->routes.size(),"missing replacement output binding");
+  const auto &binding=f.signal->routes[found.index];
+  require(binding.owner && binding.route_index<binding.owner->wires.size(),
+      "replacement binding has no route storage");
+  const auto &route=binding.owner->wires[binding.route_index];
+  require(fpga::isRouteComplete(route),"repeated path did not complete the active fanout");
+  require(std::count_if(route.begin(),route.end(),[&](const fpga::Wire &w) {
+    return w.type==middle.type && w.from==middle.from && w.to==middle.to &&
+           w.local==middle.local && w.jump==middle.jump && w.dst==middle.dst;
+  })==1,"completed route must contain the exact original interior JUMP once");
+  require(leased() && router.route_stats.preempt_success==0,
+      "repeated JUMP lost its leases or required preemption");
+  f.auditAll();
+}
