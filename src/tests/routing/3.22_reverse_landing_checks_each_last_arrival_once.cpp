@@ -3,9 +3,41 @@
 namespace routing_engines
 {
 
+static void checkLandingNeedsJump()
+{
+    using namespace fpga;
+    constexpr Coord anchor{4, 4}, sink{5, 4};
+    constexpr int relay = 45;
+    Mesh mesh;
+    const auto jump = mesh.jump(anchor, sink, anchor_node, anchor_node);
+    mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_JOINT, relay);
+    mesh.arc(sink, CB_NODE_JOINT, relay, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto index = mesh.router.backwardResolveIndex(sink, 12);
+    const auto pins = NodeMask{0, 1} << input_local;
+    const auto shallow = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
+        mesh.tile(sink), pins, 1, 12, true, {}, &index);
+    require(!shallow.success && shallow.fragments.empty(), "one STEP cannot pay for a JUMP and a JOINT");
+    require(shallow.backward_attempts.empty(), "started a backward trace with no depth left for the JUMP " +
+            std::to_string(shallow.backward_attempts.size()));
+    const auto complete = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
+        mesh.tile(sink), pins, 2, 12, true, {}, &index);
+    require(complete.success && complete.fragments.size() == 4 && complete.fragments.front().jump == jump.jump &&
+            complete.fragments[1].from_node_type == CB_NODE_DST && complete.fragments[1].from_node == anchor_node &&
+            complete.fragments[1].to_node_type == CB_NODE_JOINT && complete.fragments[1].to_node == relay &&
+            complete.fragments[2].from_node_type == CB_NODE_JOINT && complete.fragments[2].from_node == relay &&
+            complete.fragments[2].to_node_type == CB_NODE_LOCAL && complete.fragments[2].to_node == input_local,
+            "the two-step proof missed the JUMP and Landing JOINT");
+    mesh.audit();
+}
+// Check the minimum remaining depth before a compact Landing starts its reverse JUMP.
+// Called by case322() before the parallel arrival test.
+
 void case322()
 {
     using namespace fpga;
+    checkLandingNeedsJump();
     constexpr Coord driver{8, 5}, anchor{7, 5}, relay{5, 3}, high{3, 3}, sink{2, 3};
     constexpr Coord low{4, 3};
     constexpr int first_low_input = 80, low_inputs = 14;
@@ -65,7 +97,7 @@ void case322()
     mesh.store(task, std::move(joined));
     mesh.audit();
 }
-// Prove both three-JUMP arrivals within one allowance and keep the existing Landing entry order.
+// Check the one-JUMP depth boundary and preserve entry order for the three-JUMP alternatives.
 // Called by runRoutingEngineRegression() for 3.22_reverse_landing_checks_each_last_arrival_once.
 
 } // namespace routing_engines

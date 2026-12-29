@@ -523,7 +523,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         if ((busy_dst || busy_joint) != occupied_pass)
             return false;
         const int landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
-        if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(landing_depth))
+        // Only the anchor DST itself can finish without an incoming JUMP.
+        if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(landing_depth + !same_anchor))
             return false;
         const auto wires = terminalWires(target_tile, pin, entry);
         const BackwardTerminalIngress root{&target_tile, entry.dst, pin, {}, {wires.begin(), wires.end()}};
@@ -546,8 +547,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             trace_entry(root, landing_depth, occupied_pass);
         return result.success || options.stopped();
     };
-    // Offer each compact landing entry to the ordinary reverse trace.
-    // Called first for free entries and then to prove occupied candidates.
+    // Start the reverse trace only if STEP covers the compact Landing and its required JUMP.
+    // Called by visit_compact_entries() for free and occupied arrivals.
 
     const auto visit_compact_entries = [&](bool occupied, const NodeMask *arrivals = nullptr)
     {

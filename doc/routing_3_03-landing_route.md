@@ -204,7 +204,10 @@ join. `reverseFastSearchToAnchor()` tries known arrivals and terminal
 connections before extending the search. It considers compact entries
 and typed paths, including an exact mapped anchor in the destination
 Crossbar. A selected ingress passes to the blocking Backward trace with
-the depth already spent on Landing.
+the depth already spent on Landing. A compact entry must leave room
+for at least one incoming JUMP unless it reaches the anchor DST itself.
+If the JOINTs consume that last level, request a deeper STEP before
+starting the Backward trace. Regression 3.22 checks this boundary.
 
 At the final hop, test the exact anchor before expanding unrelated
 predecessors. A matching coordinate alone cannot substitute for the
