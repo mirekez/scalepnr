@@ -1,4 +1,5 @@
 #include "SourceInputFixture.h"
+#include "RouteEndpoints.h"
 #include <cmath>
 
 using namespace routing_tests;
@@ -93,7 +94,7 @@ void moving_fixed_destination_regression() {
 
 // §3.1.11: the only Q path must retrace a leased interior JUMP. Neither
 // joining a source-connected prefix nor starting at a retained sink can win.
-void backward_active_route_overlap_regression() {
+static void checkActiveRouteOverlap(bool typed) {
   SourceInputFixture f(false);
   auto &router=f.tech.route;
   router.moving_stage=router.moving_trunks_stage=true;
@@ -117,22 +118,33 @@ void backward_active_route_overlap_regression() {
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","backward_active_route_overlap"};
   task.endpoints_prepared=true;
   std::vector<fpga::Wire> partial{middle};
+  if (typed) {
+    partial = {pnr::makeRouteEdge(a,fpga::CB_NODE_DST,middle.local,a,fpga::CB_NODE_SRC,middle.jump),
+               pnr::makeRouteEdge(a,fpga::CB_NODE_SRC,middle.jump,b,fpga::CB_NODE_DST,middle.dst)};
+    partial.front().owns_from=true;
+    partial.back().route_jump=middle.jump;
+  }
   require(!fpga::isRouteComplete(partial),"overlap fixture unexpectedly has a complete route");
   require(pnr::commitPreparedRoute(partial),"cannot lease the interior JUMP");
   // A final compact JUMP has no following fragment to lease its arrival.
   // Reserve the unfinished route's anchor explicitly, as in moving_test.cpp.
   auto &arrival=f.tile(b).cb.dst_busy.nodes;
-  require(!arrival.testBit(middle.dst),"overlap fixture's arrival DST is already occupied");
-  partial.back().owns_anchor=true;
-  arrival.setBit(middle.dst);
+  if (!typed) {
+    require(!arrival.testBit(middle.dst),"overlap fixture's arrival DST is already occupied");
+    partial.back().owns_anchor=true;
+    arrival.setBit(middle.dst);
+  }
   f.sink->wires.push_back(std::move(partial));
   const auto index=fpga::attachNetRoute(*f.signal,*f.sink,0,f.source,f.sink,"Q","I0",task.net_name);
   fpga::registerNetRouteTiles(*f.signal,f.sink->wires.front(),index);
   router.indexSourceRoute(f.signal,f.source,"Q");
   auto leased=[&] {
-    return f.tile(a).cb.src_busy.nodes.testBit(middle.jump) &&
+    return f.tile(a).cb.dst_busy.nodes.testBit(middle.local) &&
+           f.tile(a).cb.src_busy.nodes.testBit(middle.jump) &&
            f.tile(b).cb.dst_busy.nodes.testBit(middle.dst);
   };
+  // Check both arrival nodes and the departure of the retained JUMP.
+  // Called by checkActiveRouteOverlap() before and after the driver moves.
   require(leased(),"the existing JUMP must occupy both SRC and arrival DST before search");
   f.auditAll();
 
@@ -157,3 +169,13 @@ void backward_active_route_overlap_regression() {
       "repeated JUMP lost its leases or required preemption");
   f.auditAll();
 }
+// Force a backward retrace over a leased interior JUMP in either wire encoding.
+// Called by backward_active_route_overlap_regression().
+// Each default Landing has a separate destination mask to disconnect from the test pin.
+
+void backward_active_route_overlap_regression() {
+  checkActiveRouteOverlap(false);
+  checkActiveRouteOverlap(true);
+}
+// Verify that an active route can retrace its own compact or typed island.
+// Called by the landing_preemption test runner for fpga.backward_active_route_overlap.

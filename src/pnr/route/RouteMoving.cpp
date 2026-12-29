@@ -8025,8 +8025,8 @@ bool RouteDesign::sinkMoving(
                 const auto *route = fpga::routeBindingStorage(binding);
                 if (route && !route->empty())
                 {
-                    // Read the remaining source-connected path from the live trigger binding.
-                    const size_t connected = route->size();
+                    // A leased island can be retraced, but cannot drive a new sink.
+                    const size_t connected = movingConnectedPrefixSize(binding);
                     if (RouteCongestionTrace::current)
                         RouteCongestionTrace::current->stream()
                             << "MOVING_TRIGGER_PREFIX fragments="
@@ -8041,8 +8041,9 @@ bool RouteDesign::sinkMoving(
             }
 
         };
-        // Include each eligible anchor retained by the current trigger binding.
+        // Use only the trigger's live source-connected prefix for placement starts.
         // Called before tracing and after a folded move releases its rejected branch.
+        // Each binding has a different endpoint and an ordered sequence of leased fragments.
 
         add_trigger_starts();
         // Try the last retained JUMP first, then rank earlier and sibling starts by distance.
@@ -10912,7 +10913,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Move a sink from a retained branch, sibling relay or driver output and reconnect its packed endpoints.
+// Move a sink from a source-connected prefix, sibling relay or driver output and reconnect its packed endpoints.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.
@@ -13448,6 +13449,12 @@ bool RouteDesign::driverMoving(
                 else if (fragment.type == Wire::WIRE_ROUTE_EDGE &&
                          !fragment.shared)
                 {
+                    // The first typed edge of a retained island can own its
+                    // input without a preceding JUMP to expose that node.
+                    if (fragment.owns_from)
+                        clear_owned_node(fpga->getTile(fragment.from.x, fragment.from.y),
+                                         static_cast<fpga::CBNodeNameType>(fragment.from_node_type),
+                                         fragment.from_node);
                     Tile *to_tile = fpga->getTile(fragment.to.x, fragment.to.y);
                     clear_owned_node(to_tile,
                                      static_cast<fpga::CBNodeNameType>(
@@ -13459,6 +13466,8 @@ bool RouteDesign::driverMoving(
 
         };
 
+        // Expose exclusively owned nodes of the active route in the temporary Backward view.
+        // Called by route_from_sink() in driverMoving() before searching for a driver placement.
         project_existing_route();
         Tile *selected_resource = nullptr;
         int selected_pos = -1;
@@ -16285,7 +16294,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace driver packings and skip Landing paths that still require every refused resource.
+// Retrace the active binding through its own leases and skip Landing paths that require the full refused cut.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
