@@ -1,11 +1,14 @@
 #include "Mesh.h"
 #include "RouteFork.h"
+#include "MovingLimits.h"
+#include "on_return.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace routing_engines
 {
-void case8191()
+static void checkSinkOutputRestart(bool one_trial)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -44,7 +47,18 @@ void case8191()
     tail.back().pos = ROUTE_POS_FORK;
     tail.back().owns_dst = false;
     mesh.ground(tail, right, anchor_node);
+    constexpr Coord upstream_start{3, 1}, downstream{3, 7};
+    auto &other = mesh.cell(upstream_start, "transit_driver", {{"O", true}});
+    auto &load = mesh.cell(downstream, "transit_load", {{"I0", false}});
+    auto transit = mesh.task(mesh.net(other, "O", load, "I0", "transit"), other, load);
+    Route path{mesh.pin(upstream_start, output_local, true),
+               mesh.jump(upstream_start, rejected, output_local, 12, 0, true),
+               mesh.jump(rejected, downstream, 12)};
+    mesh.ground(path, downstream, anchor_node);
+    mesh.arc(rejected, CB_NODE_DST, 12, CB_NODE_LOCAL, secondary_local);
     mesh.finalize();
+    if (one_trial)
+        mesh.store(transit, path);
 
     mesh.store(feed, old_feed);
     mesh.store(first, original);
@@ -58,6 +72,14 @@ void case8191()
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.moving_trunks_stage = router.route_preemption_enabled = one_trial;
+    auto &limit = pnr::route_detail::moving_depth_limit;
+    const auto previous = limit;
+    if (one_trial)
+        limit = 1;
+    const on_return restore([&] { limit = previous; });
+    // Restore the production trial allowance when the fixture exits.
+    // Called on return from checkSinkOutputRestart().
     std::string reason;
     const bool connected = router.moveSinkAndReconnect(trigger, nullptr, &trigger, &reason);
     require(connected, reason);
@@ -72,18 +94,28 @@ void case8191()
         });
     };
     // Distinguish a first output rejection from a repeated check in the child pass.
-    // Called by case8191() after the recursive sink move completes.
+    // Called by checkSinkOutputRestart() after the recursive sink move completes.
     // The decision history stores independent event strings.
     require(count_rejects("new sink position could not reach an existing output branch") == 1 &&
-            count_rejects("existing output branch already failed at this sink placement") == 1,
-            "the child pass must reuse exactly one failed output proof");
+            count_rejects("existing output branch already failed at this sink placement") == !one_trial,
+            "only a mixed first pass should retry the rejected site and reuse its output proof");
     require(router.routeTaskIsComplete(first) && router.routeTaskIsComplete(second) &&
             router.routeTaskIsComplete(feed) && router.routeTaskIsComplete(trigger),
             "the accepted sink must retain both branches and finish both inputs");
     expectPath(mesh.route(trigger), expected);
     require(!mesh.tile(rejected).isPinNodeLeased(input_local), "the rejected input stayed leased");
+    if (one_trial)
+        expectPath(mesh.route(transit), path);
     mesh.audit();
 }
-// Avoid repeating an unreachable fork while retrying a second site that needs a child move.
+// Exercise both a mixed pass and one that spent every trial on unreachable outputs.
+// Called by case8191().
+
+void case8191()
+{
+    checkSinkOutputRestart(false);
+    checkSinkOutputRestart(true);
+}
+// Check that a failed output never consumes every trial on both passes.
 // Called by runRoutingEngineRegression() for 8.191_moving_reuses_failed_sink_output_proof.
 }

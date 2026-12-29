@@ -6789,7 +6789,10 @@ bool RouteDesign::moveSinkAndReconnect(
         {
             original.restore();
             displaced_outputs.clear();
-            tried.resize(earlier_choices);
+            // If every slot failed before the trigger was installed, moving children cannot
+            // help those output proofs. Keep the tried slots so the restart reaches new ones.
+            if (!landing_order.rejected_outputs || landing_order.rejected_outputs->size() != moving_depth_limit)
+                tried.resize(earlier_choices);
             move_failed_scans[cluster_key] = earlier_failed_scans;
             original.restartWithChildMoves();
             held_neighbors = nullptr;

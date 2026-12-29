@@ -572,11 +572,19 @@ There are two different ways to continue:
   the original checkpoint before restarting.
 
 For a restart, the router clears displaced outputs, restores the
-earlier tried-site list and failed-scan count, resets placement depth
-and releases the hold on neighboring cells. Only the outermost move
-starts a new child-move connection deadline. The search may remember
-promising site coordinates from the held pass, but it must establish
-their routes again.
+failed-scan count, resets placement depth and releases the hold on
+neighboring cells. Only the outermost move starts a new child-move
+connection deadline.
+
+The router normally restores the earlier tried-site list so that a
+placement blocked by a held neighbor can succeed with child moves.
+There is one exception. If every trial in the full placement allowance
+failed to reconnect an existing output before installing the trigger,
+the restart keeps those slots marked as tried. Moving a child happens
+after this check, so repeating those slots can consume the entire
+second pass before any child gets a chance to move. Other slots on
+the same Tile remain eligible. The caller's tried-site list is restored
+when the sink move returns.
 
 If the repair ultimately fails, `moveSinkAndReconnect()` restores the
 original checkpoint, clears the published-move and already-complete
