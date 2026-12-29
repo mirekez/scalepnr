@@ -13191,10 +13191,10 @@ bool RouteDesign::driverMoving(
         // A single downstream route can justify a longer proof for the first sibling.
         // After rebuilding a sibling, reserve that work for sinks with large Fanouts.
         const bool preserve_fanouts = displaced_probe && drivesAtLeast(task.to, after_sibling ? large_fanout : 1);
-        if (displaced_probe || (can_move_sink && required_by_enclosing_move))
+        if (displaced_probe || required_by_enclosing_move)
         {
-            // A held driver cannot move closer. Bound both scans at each
-            // sink position before trying another Landing.
+            // A held driver cannot move closer. When the parent is placing
+            // the sink, it also needs time to try the next position.
             placement_scan.free = moving_trace_budget / 2;
             placement_scan.occupied = preserve_fanouts ? moving_trace_budget : 2 * initial_moving_placement_states;
             // A trunk already tried the forward search and mapped Takeoffs.
@@ -13481,10 +13481,10 @@ bool RouteDesign::driverMoving(
             MovingRollback::trying(trunk.fragments);
             bool moved = false;
             std::string installation_reason;
-            // On the second pass a different driver slot can reach another
-            // occupied Landing. Keep the rest of the shared retrace budget
-            // for those slots and charge only the work this one consumes.
-            const bool continue_after_refusal = can_move_sink && landing && trial && finish_candidate->child_pass;
+            // Either an occupied Takeoff or an occupied Landing can fail replacement.
+            // On the second pass leave retrace work for the next driver slot.
+            const bool continue_after_refusal = can_move_sink && trial && finish_candidate->child_pass &&
+                                                (landing || trunk.takeoff_needs_preemption);
             const size_t reserved = continue_after_refusal && fixed_scan.occupied > moving_trace_budget
                 ? fixed_scan.occupied - moving_trace_budget : 0;
             fixed_scan.occupied -= reserved;

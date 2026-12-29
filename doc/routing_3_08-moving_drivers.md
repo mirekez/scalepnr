@@ -596,8 +596,16 @@ limits.
   placement count. Only the outer move renews the connection deadline.
 - `TrunkScanWork` provides separate free and occupied allowances, each
   initially `16 * moving_trace_budget`. The search deducts actual work
-  used. A nested search can impose a smaller allowance shared across
-  Landings at a held sink.
+  used. When a completed enclosing route holds the driver in place,
+  the free scan gets half of `moving_trace_budget` and the occupied
+  scan gets twice `initial_moving_placement_states`. The Landings at
+  that sink share these limits even when the enclosing call chooses
+  the next sink position.
+- When the second pass can also move the sink, a driver slot that
+  needs an occupied Takeoff or Landing can spend at most
+  `moving_trace_budget` states on occupied retracing. Later slots
+  share the remaining states. A free Landing alone does not guarantee
+  that the driver can use its chosen Takeoff.
 - An occupied Landing for a new placement needs work for the occupied
   retrace. Fixed drivers, already selected placements and independent
   probes can use their own allowances. With no retrace work, a direct
