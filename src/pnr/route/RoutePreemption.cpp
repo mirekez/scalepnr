@@ -5965,7 +5965,11 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         if (searchFreeTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
                                                     forward_work, &cancel, {}, &index, {}, hops, {},
                                                     &fork_search_incomplete, true))
+                        {
+                            // The prefix is installed directly. A typed relay borrows its DST from the preceding JUMP.
+                            markGraphArrivals(trunk.prefix);
                             break;
+                        }
                     }
                     work -= forward_share - forward_work;
                     if (debug_trunk)

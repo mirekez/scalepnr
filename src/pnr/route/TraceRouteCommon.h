@@ -265,10 +265,6 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
     return {};
 }
 
-// Mark a Crossbar departure when the following fragment supplies its graph arrival.
-// Called by BackwardArrival::suffix(), TraceRouteBackward::fastBackwardSearch(), TraceRouteBackward::tryBlockedTakeoff(),
-// TraceRouteBackward::tryForwardJoin() and routeBackwardToTakeoff().
-// Graph arrivals are identified by comparing adjacent pairs in the ordered route.
 inline void markGraphArrivals(std::vector<fpga::Wire> &route)
 {
     for (size_t i = 1; i < route.size(); ++i)
@@ -286,5 +282,8 @@ inline void markGraphArrivals(std::vector<fpga::Wire> &route)
     }
 
 }
+// Assign each arrival used by a typed edge to the compact JUMP that supplied it.
+// Called by backward traces, Takeoff joins, Moving and MovedSourceTrunks::planReconnections().
+// Ownership depends on adjacent fragments in route order, which a node mask cannot represent.
 
 } // namespace pnr

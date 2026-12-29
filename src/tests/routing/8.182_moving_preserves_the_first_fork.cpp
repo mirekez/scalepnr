@@ -88,7 +88,7 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
 // The decision history consists of individual events with their own diagnostic strings.
 
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
-                           bool dense_reverse = false)
+                           bool dense_reverse = false, bool typed_relay = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -135,7 +135,13 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     {
         // The old SRC is the only predecessor of the fork, now fed by another DST.
         mesh.jump(placed, old, output_local, 44, 0, true);
-        mesh.arc(old, CB_NODE_DST, 44, CB_NODE_SRC, original[1].jump);
+        if (typed_relay)
+        {
+            mesh.arc(old, CB_NODE_DST, 44, CB_NODE_LOCAL, 45);
+            mesh.arc(old, CB_NODE_LOCAL, 45, CB_NODE_SRC, original[1].jump);
+        }
+        else
+            mesh.arc(old, CB_NODE_DST, 44, CB_NODE_SRC, original[1].jump);
     }
     else if (blocked)
         mesh.jump(placed, {4, 3}, output_local, 45, 0, true);
@@ -217,6 +223,14 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     require(mesh.tile(old).cb.src_busy.nodes.testBit(original[1].jump) == reuse_exit,
             "the old SRC lease must match the new trunk");
     require(!mesh.tile(old).cb.local_busy.nodes.testBit(output_local), "stale output LOCAL");
+    if (typed_relay)
+    {
+        const auto &route = mesh.route(first);
+        require(route.size() > 2 && route[1].type == Wire::WIRE_CROSSBAR &&
+                    route[1].dst == 44 && route[1].owns_anchor &&
+                    route[2].type == Wire::WIRE_ROUTE_EDGE && !route[2].owns_from,
+                "the compact JUMP must own the DST used by the LOCAL relay");
+    }
     require(mesh.route(first).front().from == placed &&
             mesh.route(second).size() == tail.size() + 1 &&
             mesh.route(second).front().type == Wire::WIRE_FORK &&
@@ -232,6 +246,10 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     require(again.planReconnections(mesh.router, {&net}, {&driver}, backward) && again.retained.size() == 2,
             "the next move must find the tree through its fork");
     again.install();
+    if (typed_relay)
+        require(!mesh.tile(old).cb.dst_busy.nodes.testBit(44) &&
+                    !mesh.tile(old).cb.local_busy.nodes.testBit(45),
+                "returning the driver left its intermediate DST or LOCAL busy");
     require(mesh.route(first).front().from == old && mesh.route(second).size() == tail.size() + 1,
             "returning to the old driver must replace only the owner path");
     mesh.audit();
@@ -267,7 +285,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
             "only the moved sink should need routing");
     mesh.audit();
 }
-// Check shared fork ownership and bounded work on a disconnected placement.
+// Check fork ownership through direct and typed departures and bound disconnected searches.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
@@ -365,6 +383,7 @@ void case8182()
     checkSplitForkOrder(false);
     checkSplitForkOrder(true);
     checkSplitForkOrder(true, true);
+    checkMovedFork(true, false, false, true, false, true);
     checkMovedFork(true, false, false, true, true);
     checkMovedFork(true, false, true, false, true);
     for (bool backward : {false, true})
