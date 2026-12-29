@@ -583,8 +583,14 @@ failed to reconnect an existing output before installing the trigger,
 the restart keeps those slots marked as tried. Moving a child happens
 after this check, so repeating those slots can consume the entire
 second pass before any child gets a chance to move. Other slots on
-the same Tile remain eligible. The caller's tried-site list is restored
-when the sink move returns.
+the same Tile remain eligible. Remove those rejected slots from the
+free sites as well, so a transit cut can be considered at the next site.
+
+A fixed driver in Moving Trunks can start the two sink passes in separate
+calls before probing its own placement. If the first pass spent every
+trial on failed output proofs, the second call excludes those slots for
+its own duration. Mixed passes discard the proofs across the driver probe.
+Each sink call restores the caller's tried-site list when it returns.
 
 If the repair ultimately fails, `moveSinkAndReconnect()` restores the
 original checkpoint, clears the published-move and already-complete

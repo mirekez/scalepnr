@@ -6682,10 +6682,21 @@ bool RouteDesign::moveSinkAndReconnect(
         fail_reason = &local_reason;
     std::vector<RouteTask> displaced_outputs;
     SinkLandingOrder local_order;
-    // A parent driver's separate sink calls need not start with the same incident routes.
     if (!parent_landing_order && !allow_child_moves)
         local_order.rejected_outputs.emplace();
     auto &landing_order = parent_landing_order ? *parent_landing_order : local_order;
+    if (parent_landing_order && allow_child_moves && landing_order.rejected_outputs)
+    {
+        // A fixed driver restarts in a separate sink call. Its first call restored
+        // tried, so exclude the failed slots again only for this child pass.
+        if (landing_order.rejected_outputs->size() == moving_depth_limit)
+        {
+            tried.insert(tried.end(), landing_order.free_sites.begin(), landing_order.free_sites.end());
+            landing_order.free_sites.clear();
+        }
+        // Mixed passes can have different incident routes after the driver probe.
+        landing_order.rejected_outputs.reset();
+    }
     const auto finish_placement = [&](MovedRouteConnections &connections,
                                       const std::vector<RouteTask> &affected)
     {
@@ -6793,6 +6804,9 @@ bool RouteDesign::moveSinkAndReconnect(
             // help those output proofs. Keep the tried slots so the restart reaches new ones.
             if (!landing_order.rejected_outputs || landing_order.rejected_outputs->size() != moving_depth_limit)
                 tried.resize(earlier_choices);
+            else
+                // No held site remains eligible. The next site can need a transit cut.
+                landing_order.free_sites.clear();
             move_failed_scans[cluster_key] = earlier_failed_scans;
             original.restartWithChildMoves();
             held_neighbors = nullptr;
@@ -12377,6 +12391,9 @@ bool RouteDesign::routeWithDriverMoving(
             !driver->pnr_completed && !driver->pnr_reopened;
         const bool movable_sink = allow_sink_move && placed_sink &&
             (!task.to->outline.fixed || task.to->pnr_completed || task.to->pnr_reopened);
+        // Only this case starts both passes at the same fixed source before any driver search.
+        if (fixed_driver && movable_sink && held_neighbors && moving_trunks_stage)
+            sink_landing_order.rejected_outputs.emplace();
         if (movable_sink && (fixed_driver || task.fanout || prefer_reached_sink) && trace_sink(task))
             return true;
         bool completed = false;
@@ -14060,6 +14077,12 @@ bool RouteDesign::driverMoving(
 
                 const auto position_available = [&](const CandidatePosition &position)
                 {
+                    // When every held trial failed at its output tree, charging the same
+                    // packings again would leave no trial for a new driver placement.
+                    if (!fixed_placement && finish_candidate &&
+                        finish_candidate->rejected_outputs.size() == moving_depth_limit &&
+                        finish_candidate->rejected(position.tile, position.placements))
+                        return false;
                     // A rejected move can retire the original slot after this Tile was cached.
                     // Offering it again would retry the same Takeoff without advancing the trace.
                     return fixed_placement ||

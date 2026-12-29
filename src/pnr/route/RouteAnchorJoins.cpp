@@ -219,8 +219,6 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
         options.inspect(owner.coord);
         if (node.type == CB_NODE_DST)
             return true;
-        if (!depth.allows(path.size))
-            return false;
         if (RouteEndpoints::terminalMask(owner, node.type).testBit(node.node))
             return false;
         if (node.type == CB_NODE_LOCAL)
@@ -230,8 +228,10 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
                                        : packedInputJointReservations(owner)).testBit(node.node);
         return node.type == CB_NODE_SRC;
     };
+    // Check the live occupancy of relays and leave the DST lease to the ingress callback.
+    // Called by visitLocalPath() for each typed Landing predecessor.
     const auto stopped = [&] { return options.stopped(); };
-    const LocalPathSearch search{
+    LocalPathSearch search{
         .enter = enter,
         .available = available,
         .exhausted = [](const LocalNodePath &) {},
@@ -239,6 +239,15 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
         .stopped = stopped,
         .check_joint_deadends = exact_arrivals == nullptr,
         .interrupted = options.departure_check ? &options.departure_check->interrupted : nullptr};
+    if (depth.remaining != std::numeric_limits<size_t>::max())
+    {
+        // The walk counts the final DST edge. Only intermediate relays consume STEP.
+        search.depth = {depth.remaining + 1, depth.cutoff};
+        search.minimum_remaining.emplace(+[](const LocalSearchNode &node) -> size_t
+        {
+            return node.type != CB_NODE_DST;
+        });
+    }
     const LocalNodePath root{{&tile, CB_NODE_LOCAL, pin}, nullptr};
     if (!options.prebuilt_backward_index)
         return localBackwardSearch(LocalPinWalk{search, root});

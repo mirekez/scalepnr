@@ -180,6 +180,60 @@ static void checkPinShortcut(bool backward)
 // A bounded pin walk must resume at the direct LOCAL arc after a longer path runs out of STEP.
 // Called by case324() in both directions.
 
+static void checkLinkedShortcut()
+{
+    using namespace fpga;
+    using namespace pnr;
+    Mesh mesh;
+    constexpr Coord start{3, 3}, remote{4, 3};
+    constexpr int first = 150, middle = 151, last = 152;
+    auto &tile = mesh.tile(start);
+    auto &sink = mesh.tile(remote);
+    mesh.arc(start, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, first);
+    mesh.arc(start, CB_NODE_LOCAL, first, CB_NODE_LOCAL, middle);
+    mesh.arc(start, CB_NODE_LOCAL, middle, CB_NODE_JOINT, 22);
+    mesh.arc(start, CB_NODE_JOINT, 22, CB_NODE_LOCAL, last);
+    mesh.arc(start, CB_NODE_LOCAL, middle, CB_NODE_LOCAL, last);
+    mesh.arc(start, CB_NODE_LOCAL, last, CB_NODE_LOCAL, input_local);
+    CBType::ResolvedLocal link{};
+    link.delta = remote - start;
+    link.target_cb_type_id = sink.cb_type->type_id;
+    link.target_nodes.setBit(input_local);
+    tile.cb_type->local_by_local[last].push_back(link);
+    mesh.finalize();
+
+    NodeMask pins;
+    pins.setBit(input_local);
+    RouteEndpoints endpoints;
+    Tile *targets[]{&sink};
+    endpoints.terminal_tiles = targets;
+    endpoints.local_terminal = [&](Tile &target, int local, Route &terminal)
+    {
+        if (&target != &sink || local != input_local)
+            return false;
+        terminal.push_back(mesh.pin(remote, local, false));
+        return true;
+    };
+    // Accept only the mapped LOCAL beyond the dedicated link.
+    // Called by the forward trace when it reaches the neighboring Tile.
+    for (int limit : {2, 3})
+    {
+        const auto landing = fastSearchToLandingAnchor(tile, anchor_node, {}, tile, pins, limit);
+        require(landing.success == (limit == 3) && landing.fragments.size() == (limit == 3 ? 5 : 0),
+                "reverse Landing lost the shorter LOCAL path or exceeded STEP");
+        TraceRouteForward trace;
+        trace.docking = &endpoints;
+        trace.max_hops = limit;
+        const bool reached = trace.run(&tile, CB_NODE_LOCAL, first, remote);
+        require(reached == (limit == 3) && trace.fragments.size() == (limit == 3 ? 4 : 0),
+                "forward trace lost the dedicated link after the JOINT detour or exceeded STEP");
+    }
+    mesh.audit();
+}
+// Find the three-LOCAL shortcut when the first path spends an extra JOINT.
+// Called by case324() for the typed reverse Landing and linked forward trace.
+// The failing and succeeding limits require separate traces with their own leases.
+
 void case324()
 {
     checkLandingDepth(false);
@@ -191,6 +245,7 @@ void case324()
     checkLocalTakeoff(6, true);
     checkPinShortcut(false);
     checkPinShortcut(true);
+    checkLinkedShortcut();
 }
 // Verify shared STEP depth and typed leases for forward and reverse local paths.
 // Called by runRoutingEngineRegression() for 3.24_local_search_shares_step_depth.
