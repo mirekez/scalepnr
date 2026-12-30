@@ -419,6 +419,7 @@ void case8205();
 void case8206();
 void case8207();
 void case8208();
+void case8209();
 void case8100();
 void case91();
 void case92();
@@ -856,6 +857,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.206_moving_preserves_free_direct_input_landings", case8206},
         Test{"8.207_moving_splits_fork_at_landing_relay", case8207},
         Test{"8.208_moving_replays_deep_feedback", case8208},
+        Test{"8.209_moving_reconnects_deep_trunk", case8209},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

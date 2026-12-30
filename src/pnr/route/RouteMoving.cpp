@@ -12472,6 +12472,7 @@ bool RouteDesign::routeWithDriverMoving(
     const auto search_placements = [&]
     {
         traced_sink = false;
+        bool preserve_sink_inputs = false;
         const bool fixed_driver = driver && driver->outline.fixed &&
             !driver->pnr_completed && !driver->pnr_reopened;
         const bool movable_sink = allow_sink_move && placed_sink &&
@@ -12541,6 +12542,7 @@ bool RouteDesign::routeWithDriverMoving(
                     size_t complete = 0;
                     size_t other = 0;
                     int farthest = 0;
+                    int farthest_at_sink = 0;
                     bool any_nearby = false;
                     bool all_nearby = true;
                     bool has_feedback = false;
@@ -12570,6 +12572,9 @@ bool RouteDesign::routeWithDriverMoving(
                         const Coord at = placed ? input.from->tile->coord : sink_at;
                         if (placed && cell.tile.peer)
                             cost.farthest = std::max(cost.farthest, routeDistance(at, cell.tile->coord));
+                        if (&cell != task.to)
+                            cost.farthest_at_sink = std::max(cost.farthest_at_sink,
+                                placed ? routeDistance(at, sink_at) : std::numeric_limits<int>::max());
                         const bool close = placed && cell.tile.peer &&
                             withinSearchWindow(at, cell.tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
                         cost.any_nearby |= close;
@@ -12589,6 +12594,10 @@ bool RouteDesign::routeWithDriverMoving(
                 // Each input has its own binding and physical coordinates.
                 const auto driver = input_cost(*movingSourcePlacementOwner(task.from));
                 const auto sink = input_cost(*task.to);
+                // Moving toward the sink should shorten both the longest pending driver
+                // input and the requested connection, even after accounting for that input.
+                preserve_sink_inputs = !driver.complete && sink.complete && sink.complete == sink.other &&
+                    driver.farthest_at_sink < std::min(driver.farthest, routeDistance(driver_at, sink_at));
                 const Coord closest{std::clamp(sink_at.x, sources.minimum.x, sources.maximum.x),
                                     std::clamp(sink_at.y, sources.minimum.y, sources.maximum.y)};
                 constexpr int nearby = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
@@ -12631,11 +12640,14 @@ bool RouteDesign::routeWithDriverMoving(
                     std::string driver_reason = *fail_reason;
                     const bool driver_blocked = held_neighbors && blocked_by_owner && !needs_child_moves;
                     completed = trace_sink(task);
-                    // If every sink trial routed the trigger, keep the driver in place
-                    // first when it was blocked or a sink site connected all inputs.
+                    // A sink that connected all inputs but failed downstream still needs
+                    // output work. Retry a blocked driver first if it risks no input routes
+                    // and leaving the sink in place preserves all its other inputs.
+                    const bool retry_driver = driver_blocked && preserve_sink_inputs &&
+                                              sink_landing_order.first_held_site;
                     prefer_reached_sink = needs_child_moves &&
                         sink_landing_order.held_trigger_routes == moving_depth_limit &&
-                        (driver_blocked || sink_landing_order.first_held_site);
+                        (driver_blocked || sink_landing_order.first_held_site) && !retry_driver;
                     if (!completed && !input_failure.task && !driver_reason.empty())
                         *fail_reason = std::move(driver_reason);
                 }
@@ -12643,7 +12655,7 @@ bool RouteDesign::routeWithDriverMoving(
         }
         return completed;
     };
-    // Order driver and sink traces and retain output failures across passes from the same driver.
+    // Order endpoint traces by the existing input routes and the results of held placements.
     // Called by routeWithDriverMoving() with neighbors held and then, if needed, movable.
 
     bool completed = tryFirstMovingAttempt(*this, task, original, !fixed_endpoints,

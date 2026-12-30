@@ -604,6 +604,18 @@ the router compares the already connected inputs and the positions of
 the remaining sources. A sink isolated from its input sources presents
 a different choice from a driver with a distant input.
 
+If every held sink trial connected the trigger, the second pass can
+start with the sink when an owner blocked the driver or a sink site
+connected every input. Regressions 8.201 and 8.202 cover these cases.
+When both conditions hold, check the original input routes. If the
+driver had no connected ordinary inputs and the sink had all its other
+ordinary inputs connected, with at least one such input, compare distances.
+Try the driver first only if its longest input distance measured from
+the sink is shorter than both its current longest input and the original
+driver-to-sink distance. This preserves the sink's routes while the driver
+tries to displace the blocking owner. The sink remains available on failure.
+Regression 8.209 exercises this order.
+
 The second pass can reuse failures that do not depend on permission
 to move neighbors. For example, if an existing output tree cannot
 reach a particular complete packing before child moves are possible,

@@ -1380,8 +1380,18 @@ for future searches.
         held. Count it only when the sink reaches the callback that
         reconnects its other inputs and outputs. If every allowed trial
         reaches that callback and another connection needs a child move,
-        start the second pass with the sink. Restore the original placement
-        first and check each new route against the live leases.
+        normally start the second pass with the sink. Restore the original
+        placement first and check each new route against the live leases.
+
+        If a held sink site connected every input but failed downstream,
+        compare the ordinary inputs already routed before the move. Retry
+        the blocked driver first when it has none and the sink has one or
+        more other inputs, all connected. Estimate the longest driver
+        input distance at the sink. It must be shorter than both the
+        current longest driver input and the connection being routed.
+        Keeping the sink in place then preserves its routes without
+        trading the original distance for another long input. Regression
+        8.209 covers this case.
 
         If the sink fails, the driver can still move. On the pass allowing
         child moves, continue the backward search after a refusal. If it
