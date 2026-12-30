@@ -162,7 +162,7 @@ bool RouteEndpoints::TerminalSearch::available(
 }
 
 // Compute a lower bound for Landing length using free typed connectivity toward the mapped sink pins.
-// Called by landing_detail::visitFreeLanding() once per fixed-driver search.
+// Called by landing_detail::visitFreeLanding() once per depth-ordered Landing search.
 void RouteEndpoints::TerminalSearch::buildDepthBounds(
     fpga::Tile &target, const NodeMask &pins, BackwardResolveIndex &index,
     const RouteOvershoot *overshoot, fpga::Coord corridor_target, BackwardRouteDepth &depth) const

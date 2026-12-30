@@ -66,6 +66,13 @@ permitted, a failed placed connection can instead require driver
 movement. A feedback connection may route to a cell already held by an
 enclosing move, but it cannot recursively relocate that cell again.
 
+Before displacing a completed output, `sinkMoving()` checks the same
+receiver holds as `rerouteMovedOutputs()`. A receiver can be held by
+an active input move or by a completed enclosing route on its packing
+cluster. Preserve that output in both cases. Direct feedback to the
+trigger driver can still reconnect during this move. Regression 8.120
+checks both forms of protection.
+
 **Locations**
 
 - `src/pnr/route/RouteMoving.cpp:16217` - `moveUnfinishedDestination()`.
@@ -274,10 +281,18 @@ The router compares the distance from the old sink to the nearest
 point in the box with the box's span plus twice the direction-switch
 margin. Only a sufficiently distant group qualifies. The preferred
 box then extends one margin beyond the drivers in each direction.
-The trace tries sites in that box before favoring a routed output
-near the old sink. If no site works there, it can still try the
-ordinary placements. Regression 7.123 checks both outcomes and
+The trace first tries sites in that box before favoring a routed
+output near the old sink. If no site works there, it can still try
+the ordinary placements. Regression 7.123 checks both outcomes and
 verifies that the existing fanout branch stays routed.
+
+In Moving Destinations, the first pass keeps neighboring cells fixed.
+If all 15 fanout placements connect every input but fail on an output,
+the pass allowing child moves skips the input group preference.
+It can try the original sink area and the ordinary branch order
+immediately. Sites in the input group remain eligible. The fifth case in
+[7.123](../src/tests/routing/7.123_moving_prefers_distant_input_group.md)
+checks that the first recursive load move succeeds in this situation.
 
 Other preferences depend on the surrounding routes:
 

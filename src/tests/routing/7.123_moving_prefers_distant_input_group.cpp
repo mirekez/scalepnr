@@ -1,7 +1,11 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
+#include "RouteTaskObserver.h"
+#include "on_return.h"
 
 #include <optional>
+#include <set>
+#include <utility>
 
 namespace routing_engines
 {
@@ -75,7 +79,86 @@ static void checkInputGroup(bool nearby_capacity, bool fanout)
     mesh.audit();
 }
 
-// Exercise input proximity and the fallback search in both Moving stages.
+// Check the child move order after every site near the drivers failed on the output.
+// Called by case7123() for the Moving Destinations restart from Example 1.
+static void checkInputGroupRestart()
+{
+    using pnr::route_detail::RouteTaskObserver;
+    Mesh mesh(16, 9);
+    constexpr Coord branch{0, 4}, original{14, 4}, load{14, 5}, solution{7, 4}, new_load{7, 8};
+    auto &driver = mesh.cell({1, 3}, "driver", {{"O", true}}, true);
+    auto &other = mesh.cell({2, 4}, "other", {{"O", true}}, true);
+    auto &stable = mesh.cell({1, 5}, "stable", {{"I0", false}});
+    auto &sink = mesh.cell(original, "sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    auto &child = mesh.cell(load, "child", {{"I0", false}}, true);
+    driver.outline.fixed = other.outline.fixed = stable.outline.fixed = true;
+    auto &trigger_net = mesh.net(driver, "O", sink, "I0", "trigger");
+    mesh.net(driver, "O", stable, "I0", "trigger");
+    auto &second_net = mesh.net(other, "O", sink, "I1", "second");
+    auto &output_net = mesh.net(sink, "O", child, "I0", "output");
+    auto trigger = mesh.task(trigger_net, driver, sink);
+    trigger.fanout = true;
+    auto sibling = mesh.task(trigger_net, driver, stable);
+    auto input = mesh.task(second_net, other, sink, "I1");
+    auto output = mesh.task(output_net, sink, child);
+    const auto retained = mesh.line({driver.coord, branch, stable.coord});
+
+    // Every site accepts both inputs and offers Takeoff. Only one can reach a new load site.
+    mesh.packable(new_load);
+    mesh.line({solution, new_load}, output_local, input_local, 2);
+    for (int x = 4; x <= 7; ++x)
+        for (int y = 2; y <= 5; ++y)
+        {
+            const Coord site{x, y};
+            if (site == Coord{4, 5})
+                continue;
+            mesh.packable(site);
+            mesh.jump(branch, site, anchor_node);
+            mesh.arc(site, fpga::CB_NODE_DST, anchor_node, fpga::CB_NODE_LOCAL, input_local);
+            mesh.jump(other.coord, site, output_local, 45, 1, true);
+            mesh.arc(site, fpga::CB_NODE_DST, 45, fpga::CB_NODE_LOCAL, secondary_local);
+            if (site != solution)
+                mesh.jump(site, {x, 8}, output_local, 50 + y, 2, true);
+        }
+    mesh.store(output, mesh.line({original, load}));
+    mesh.finalize();
+    mesh.store(sibling, retained);
+
+    std::set<std::pair<int, int>> probed_sites;
+    std::vector<Coord> child_moves;
+    // Distinguish attempts to reach the fixed load from attempts to relocate it.
+    // Called by TaskCongestionDiagnostic when routing the output.
+    const auto observe = [&](const Task &task, std::string_view operation, bool entering)
+    {
+        if (!entering || task.net != &output_net)
+            return;
+        if (operation == "routeNetTask" && child_moves.empty())
+            probed_sites.emplace(sink.coord.x, sink.coord.y);
+        if (operation == "moveSinkAndReconnect")
+            child_moves.push_back(sink.coord);
+    };
+    const RouteTaskObserver::Callback callback(observe);
+    const auto previous = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore([&] { RouteTaskObserver::current = previous; });
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    startMovingStageTimers(router);
+    std::string reason;
+    const bool complete = router.routeWithSinkMoving(trigger, nullptr, &reason, false);
+    require(complete && !router.routeStageSearchCancelled(), reason);
+    require(probed_sites.size() == 15, "all 15 sites must reach the fixed output check before moving the load");
+    require(sink.coord == solution && child.coord == new_load, "unexpected sink or load position");
+    require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input) &&
+                router.routeTaskIsComplete(output), "both inputs and the output must be routed");
+    expectPath(mesh.route(sibling), retained);
+    mesh.audit();
+    require(child_moves == std::vector{solution},
+            "expected one recursive load move at (7,4), observed " + std::to_string(child_moves.size()));
+}
+
+// Exercise input proximity, the fallback search and the order of recursive load moves.
 // Called by runRoutingEngineRegression() for 7.123_moving_prefers_distant_input_group.
 void case7123()
 {
@@ -83,5 +166,6 @@ void case7123()
     checkInputGroup(false, false);
     checkInputGroup(true, true);
     checkInputGroup(false, true);
+    checkInputGroupRestart();
 }
 } // namespace routing_engines

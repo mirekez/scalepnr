@@ -5943,7 +5943,16 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         origins.emplace_back(tile, local, CB_NODE_LOCAL);
                         return false;
                     });
-                const size_t allowance = std::min(work, fixed_trace_budget) / 4;
+                // For the first JUMP, try the new Takeoff promptly even if the
+                // old exit has many incoming lanes. A longer released trunk can
+                // expose an isolated component at every earlier arrival. Prove
+                // those cuts before spending the output's work on Forward.
+                const bool has_upstream_jump = std::ranges::any_of(
+                    std::span(original).first(first.keep_from - 1),
+                    [](const Wire &step) { return routeAnchorDst(step) >= 0; });
+                const size_t allowance = has_upstream_jump
+                    ? std::min(work / 4, full_search_states_per_hop)
+                    : std::min(work, fixed_trace_budget) / 4;
                 size_t left = allowance;
                 const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
                     retained_dst, origins, left, stop);
@@ -5963,14 +5972,22 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         ? std::min(work / 4, full_search_states_per_hop) : work / 4;
                     size_t forward_work = forward_share;
                     const BackwardTakeoffCancel cancel = stop;
+                    // Check the final fork entrance and each retained branch before accepting a prefix.
+                    // Called by searchFreeTakeoffAnchor() at each exact DST reached from the moved driver.
+                    const TakeoffPathAccept fits_retained_branches = [&](std::span<const Wire> path)
+                    {
+                        auto combined = visits;
+                        const Tile *previous = nullptr;
+                        return countReplacementTileVisits(path, previous, combined);
+                    };
                     for (const auto &[tile, pins] : takeoffs)
                     {
                         if (!forward_work || stop())
                             break;
                         const size_t hops = 10 * fastSearchStep(tile->coord, target->coord);
                         if (searchFreeTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
-                                                    forward_work, &cancel, {}, &index, {}, hops, {},
-                                                    &fork_search_incomplete, true))
+                                                    forward_work, &cancel, fits_retained_branches, &index,
+                                                    {}, hops, {}, &fork_search_incomplete, true))
                         {
                             // The prefix is installed directly. A typed relay borrows its DST from the preceding JUMP.
                             markGraphArrivals(trunk.prefix);

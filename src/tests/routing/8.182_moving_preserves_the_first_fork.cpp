@@ -88,14 +88,19 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
     original.restore();
 }
 
+enum class ForkApproach { ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps };
+
 // Check fork ownership through direct and typed departures and bound disconnected searches.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
-                           bool dense_reverse = false, bool typed_relay = false)
+                           ForkApproach approach = ForkApproach::ordinary)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
+    const bool upstream_jump = approach == ForkApproach::dense_two_jumps;
+    const bool dense_reverse = approach == ForkApproach::dense_direct || upstream_jump;
+    const bool typed_relay = approach == ForkApproach::typed_relay;
     Mesh mesh(dense_reverse ? 22 : 10, 10);
     const int x = dense_reverse ? 16 : 2;
     const bool nearby_disconnected = dense_reverse && blocked;
@@ -108,7 +113,8 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     mesh.net(driver, "O", b, "I0", "shared");
     const auto first = mesh.task(net, driver, a);
     const auto second = mesh.task(net, driver, b);
-    Route original = mesh.line({old, fork, left});
+    Route original = upstream_jump ? mesh.line({old, {x, 5}, fork, left})
+                                   : mesh.line({old, fork, left});
     Route tail{mesh.jump(fork, right, anchor_node)};
     tail.front().pos = ROUTE_POS_FORK;
     tail.front().owns_dst = false;
@@ -134,6 +140,25 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         mesh.jump({11, 6}, {16, 6}, 44, 44);
         mesh.jump({16, 6}, old, 44, 44);
         mesh.arc(old, CB_NODE_DST, 44, CB_NODE_SRC, original[1].jump);
+    }
+    else if (approach == ForkApproach::repeated_fork)
+    {
+        // The seven-JUMP prefix enters the fork a fourth time at the exact DST.
+        mesh.jump(placed, fork, output_local, 70, 0, true);
+        mesh.jump(fork, {3, 5}, 70);
+        mesh.jump({3, 5}, fork, anchor_node, 71);
+        mesh.jump(fork, {4, 4}, 71);
+        mesh.jump({4, 4}, fork, anchor_node, 72);
+        mesh.jump(fork, {4, 3}, 72);
+        mesh.jump({4, 3}, fork, anchor_node);
+
+        // Leaving from DST 71 along the longer path keeps the final visit legal.
+        mesh.jump(fork, {2, 3}, 71);
+        mesh.jump({2, 3}, {1, 3}, anchor_node);
+        mesh.jump({1, 3}, {1, 4}, anchor_node);
+        mesh.jump({1, 4}, {1, 5}, anchor_node);
+        mesh.jump({1, 5}, {2, 5}, anchor_node);
+        mesh.jump({2, 5}, fork, anchor_node);
     }
     else if (reuse_exit)
     {
@@ -163,7 +188,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     mesh.finalize();
     mesh.store(first, original);
     const auto &live = mesh.route(first);
-    Route follower(live.begin(), live.begin() + 2);
+    Route follower(live.begin(), live.begin() + (upstream_jump ? 3 : 2));
     for (auto &wire : follower)
     {
         wire.shared = true;
@@ -191,7 +216,14 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         require(work(Engine::backward_join) > backward_before,
                 "Moving did not check the incoming paths to the retained DST");
     }
-    if (nearby_disconnected)
+    if (upstream_jump)
+    {
+        require(work(Engine::forward_join) == forward_before,
+                "Moving traced a disconnected Takeoff instead of exhausting the released trunk");
+        require(outputReconnectionWork() - before < full_search_states_per_hop,
+                "the isolated trunk consumed the allowance for the next fork");
+    }
+    else if (nearby_disconnected)
     {
         const size_t spent = work(Engine::forward_join) - forward_before;
         require(spent > 0 && spent <= full_search_states_per_hop,
@@ -379,17 +411,70 @@ static void checkSplitForkOrder(bool dense_reverse, bool separate_exit = false)
     mesh.audit();
 }
 
+// Reuse the restored output's first JUMP when it is the only Takeoff to the pending load.
+// Called by case8182() for a direct Landing and one with a private downstream JUMP.
+static void checkPlacementThroughRestoredTrunk(bool direct)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(12, 10);
+    constexpr Coord old{1, 4}, fork{4, 4}, left{4, 6}, right{6, 4};
+    constexpr Coord placed{7, 2}, relay{7, 4};
+    const Coord sink = direct ? relay : Coord{9, 4};
+    auto &driver = mesh.cell(old, "driver", {{"O", true}});
+    auto &a = mesh.cell(left, "left", {{"I0", false}}, true);
+    auto &b = mesh.cell(right, "right", {{"I0", false}}, true);
+    auto &load = mesh.cell(sink, "load", {{"I0", false}}, true);
+    auto &net = mesh.net(driver, "O", a, "I0", "tree");
+    mesh.net(driver, "O", b, "I0", "tree");
+    mesh.net(driver, "O", load, "I0", "tree");
+    auto first = mesh.task(net, driver, a);
+    auto second = mesh.task(net, driver, b);
+    auto trigger = mesh.task(net, driver, load);
+    mesh.packable(placed);
+    const auto original = mesh.line({old, fork, left});
+    Route tail{mesh.jump(fork, right, anchor_node)};
+    tail.front().pos = ROUTE_POS_FORK;
+    tail.front().owns_dst = false;
+    mesh.ground(tail, right, anchor_node);
+    const auto shared = mesh.jump(placed, relay, output_local, anchor_node, 0, true);
+    mesh.jump(relay, fork, anchor_node);
+    if (!direct)
+        mesh.jump(relay, sink, anchor_node);
+    mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    mesh.store(first, original);
+    mesh.store(second, tail);
+    b.wires.front().insert(b.wires.front().begin(), forkAfter(original[1]));
+    mesh.audit();
+
+    std::string reason;
+    const bool routed = mesh.router.routeWithDriverMoving(trigger, nullptr, &reason);
+    require(routed, "the restored Takeoff must remain available to its driver: " + reason);
+    const auto &branch = mesh.route(trigger);
+    require(driver.coord == placed && branch.size() >= 3 && branch.front().type == Wire::WIRE_FORK &&
+            forkMatches(branch.front(), shared) && !branch[1].owns_dst,
+            "the new branch must use the arrival owned by the restored trunk");
+    require(mesh.router.routeTaskIsComplete(first) && mesh.router.routeTaskIsComplete(second) &&
+            mesh.router.routeTaskIsComplete(trigger), "the moved tree lost a load");
+    mesh.audit();
+}
+
 // Check reachable and disconnected driver moves and subsequent changes of fork ownership.
 // Called by the routing regression dispatcher.
 // Each case owns a fresh fabric, placement and set of physical leases.
 void case8182()
 {
+    checkMovedFork(true, false, false, false, ForkApproach::repeated_fork);
+    checkPlacementThroughRestoredTrunk(false);
+    checkPlacementThroughRestoredTrunk(true);
     checkSplitForkOrder(false);
     checkSplitForkOrder(true);
     checkSplitForkOrder(true, true);
-    checkMovedFork(true, false, false, true, false, true);
-    checkMovedFork(true, false, false, true, true);
-    checkMovedFork(true, false, true, false, true);
+    checkMovedFork(true, false, false, true, ForkApproach::typed_relay);
+    checkMovedFork(true, false, false, true, ForkApproach::dense_direct);
+    checkMovedFork(true, false, true, false, ForkApproach::dense_direct);
+    checkMovedFork(true, false, true, false, ForkApproach::dense_two_jumps);
     for (bool backward : {false, true})
     {
         checkMovedFork(backward, false, true);
