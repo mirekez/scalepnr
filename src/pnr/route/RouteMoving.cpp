@@ -6932,7 +6932,7 @@ static std::optional<RoutePlacementBounds> distantInputGroup(
     return group;
 }
 
-// Move a sink from a connected branch and reconnect its inputs and loads at the selected placement.
+// Choose a sink placement from a connected branch and reconnect the inputs and routed loads.
 // Called by RouteDesign::moveSinkAndReconnect() through trace_sink().
 bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
@@ -9199,7 +9199,7 @@ bool RouteDesign::sinkMoving(
                     [&](const fpga::NetRouteRef &owner) { return matches_prefix(owner.net->routes[owner.binding_index]); });
             };
 
-            // Order preferred and ordinary Forward searches using the held placement results.
+            // Rank Forward starts using existing output branches and the results of held placements.
             // Called by scan_move_candidate() for indexed branches, additional branches and source exits.
             auto trace_anchors = [&](const RouteStartNodes &starts, size_t first = 0)
             {
@@ -9288,9 +9288,11 @@ bool RouteDesign::sinkMoving(
                 const bool outputs_blocked = allow_child_moves && !external_outputs.empty() &&
                     landing_order.connected_input_sites.size() == moving_depth_limit &&
                     landing_order.first_held_site.has_value();
-                // After every held Fanout placement connected the inputs but lost an
-                // output, let the ordinary branch order try a shorter departure first.
-                if (input_group && (moving_trunks_stage || !outputs_blocked) &&
+                // A shared output fork can rule out every distant placement before
+                // input reconnection. Keep the ordinary order for nearby routed loads
+                // and when all held Fanout trials failed on their outputs.
+                const bool nearby_output_tree = has_nearby_output && connected_loads > 1;
+                if (input_group && (moving_trunks_stage || (!outputs_blocked && !nearby_output_tree)) &&
                     !feedback_receiver && !rejected_placements &&
                     !fixed_sink && !replaying && first < starts.size())
                 {
