@@ -429,6 +429,9 @@ reverse searches share one endpoint relocation attempt for that pin,
 DST and JOINT path. A preview does not consume it. This heuristic can
 miss a relocation that needs a different requester prefix. Other
 Landing entries and new placement attempts get their own opportunity.
+When the final JUMP itself is occupied, keep the same limit separately
+for each incoming SRC paired with that DST. All free predecessors of
+that SRC share the attempt, including retries with a larger overshoot.
 
 For the actual attempt, retain the displaced connection tasks and
 start a rollback scope. Remove the affected branches inside that

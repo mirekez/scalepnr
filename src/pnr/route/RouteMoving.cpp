@@ -3246,7 +3246,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     // Called by claim_landing(), try_anchor() and approach().
                     const auto claim_landing = [&](size_t anchor, std::vector<Wire> &&fragments,
                                                      const fpga::RouteCutNode &incoming_cut,
-                                                     bool incoming_busy)
+                                                     bool incoming_busy, bool *endpoint_move_tried = nullptr)
                     {
                         const bool profile = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
                         const auto started = scalepnr::ElapsedClock::now();
@@ -3257,12 +3257,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         {
                             return router.preemptLandingTerminal(*target, pin, incoming_dsts, reserved, task,
                                 landing, preview, allow_complete_victim, fragments,
-                                incoming_busy ? &incoming_cut : nullptr, nullptr,
-                                approach_kind == LandingApproach::reverse_short ||
-                                approach_kind == LandingApproach::reverse_transit
-                                    ? &entry_work.endpoint_move_tried : nullptr).dst >= 0;
+                                incoming_busy ? &incoming_cut : nullptr, nullptr, endpoint_move_tried).dst >= 0;
                         };
-                        // Share one relocation attempt across reverse suffixes with a free incoming SRC.
+                        // Keep the caller's relocation allowance scoped to the exact Landing cut.
                         // Called by claim_landing() for its preview and verified replacement.
                         std::vector<fpga::RouteCutNode> releases;
                         if (!release_landing(&releases))
@@ -3314,7 +3311,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             target->coord.x, target->coord.y, entry.dst);
                         return true;
                     };
-                    // Preview the final cut once on refusal and prove replacements for each eligible suffix.
+                    // Prove each suffix and share relocation only across approaches to the same cut.
                     // Called for a shared arrival, a short paired proof, or an occupied JOINT trace.
 
                     if (approach_kind == LandingApproach::shared_arrival)
@@ -3462,6 +3459,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             const size_t pair_limit = full_search_states_per_hop / 4;
                             size_t pair_work = std::min({paired_work_left, landing_work, pair_limit});
                             const size_t initial_work = pair_work;
+                            bool endpoint_move_tried = false;
                             const auto trace_predecessor = [&](CBNodeNameType kind, int dst)
                             {
                                 if (kind != CB_NODE_DST || (tile.cb.dst_busy.nodes.testBit(dst) &&
@@ -3498,9 +3496,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                         return false;
                                     auto candidate = path;
                                     candidate.back() = endpoint(*target, pin);
-                                    return claim_landing(anchor, std::move(candidate), cut, true);
+                                    return claim_landing(anchor, std::move(candidate), cut, true, &endpoint_move_tried);
                                 };
-                                // Check the original sink corridor before committing the complete paired route.
+                                // Check the corridor and share one relocation attempt for this final JUMP.
                                 // Called by TraceRouteBackward::fastBackwardSearch() at a retained anchor.
                                 const TraceRouteBackward::RetainedCandidate accept_candidate{accept};
                                 trace.accept_retained_candidate = &accept_candidate;
@@ -3596,13 +3594,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             return false;
                         auto candidate = path;
                         candidate.back() = endpoint(*target, pin);
-                        if (claim_landing(anchor, std::move(candidate), {target->coord, CB_NODE_SRC, -1}, false))
+                        if (claim_landing(anchor, std::move(candidate), {target->coord, CB_NODE_SRC, -1},
+                                          false, &entry_work.endpoint_move_tried))
                             return true;
                         if (!transit_work_exhausted())
                             entry_work.refused.push_back(path);
                         return false;
                     };
-                    // Verify a candidate and leave the reverse search on its current stack after a refusal.
+                    // Verify each free approach using the relocation allowance for this Landing entry.
                     // Called by TraceRouteBackward::fastBackwardSearch() before accepting a retained route.
                     const TraceRouteBackward::RetainedCandidate accept{accept_candidate};
                     trace.accept_retained_candidate = &accept;
