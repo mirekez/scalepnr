@@ -652,7 +652,7 @@ struct SurvivingFork
 };
 
 // Locate the last dependent fork and optionally collect aliases of the owner's input pin.
-// Called by transferSurvivingPrefix(), invalidateMovedSinkRoutes() and preservesBranchPoints().
+// Called by transferSurvivingPrefix(), invalidateMovedSinkRoutes(), preservesBranchPoints() and canTryPreemptingTakeoff().
 // Branches register at their individual forks, which can be on different Tiles.
 SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
@@ -6157,8 +6157,8 @@ void MovedSourceTrunks::install()
     clearRouteLeases(old, true);
 }
 
-// Check for a replacement path or permission to try moving every displaced endpoint.
-// Called by sinkMoving() for Takeoff prefixes and candidate routes and by regressions 5.6 and 7.88.
+// Accept a proved detour or a move that can release the requested Takeoff.
+// Called by sinkMoving() and regressions 5.6, 5.19, 7.88 and 8.98.
 // Each owner has its own route and enclosing placement constraints.
 bool canTryPreemptingTakeoff(RouteDesign &router,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester,
@@ -6174,13 +6174,25 @@ bool canTryPreemptingTakeoff(RouteDesign &router,
         [&] { return router.routeStageSearchCancelled(); }, diagnose, false))
         return true;
 
-    // The placement trace is discarded. Only the fixed retrace knows which
-    // nodes to reserve while moving the owners and reconnecting their nets.
-    return !router.routeStageSearchCancelled() && routeSearchHasStackRoom() &&
-        std::ranges::all_of(victims, [&](const auto &owner)
-        {
-            return preemptedEndpoint(router, owner, cuts) != PreemptedEndpoint::none;
-        });
+    if (router.routeStageSearchCancelled() || !routeSearchHasStackRoom())
+        return false;
+
+    // unrouteNetBranch() transfers the prefix through the last surviving
+    // fork to its child. Moving the endpoint cannot release a cut there.
+    std::unordered_set<const rtl::NetRouteBinding *> displaced;
+    if (victims.size() > 1)
+        for (const auto &owner : victims)
+            displaced.insert(&owner.net->routes[owner.binding_index]);
+    for (const auto &owner : victims)
+    {
+        if (preemptedEndpoint(router, owner, cuts) == PreemptedEndpoint::none)
+            return false;
+        auto &binding = owner.net->routes[owner.binding_index];
+        const auto kept = lastSurvivingFork(*owner.net, binding, &displaced).end;
+        if (kept && routeNodeCut(*routeBindingStorage(binding), cuts) < kept)
+            return false;
+    }
+    return true;
 }
 
 // Prove replacements for a cut and report the requester's reserved nodes when selected.

@@ -715,9 +715,18 @@ same as cancelling the routing stage.
 The checkpoint records changes to placements, Tile occupancy and pins,
 net routes, route storage, source retargeting and the active cut list.
 A nested change must be recoverable both by the child and by the
-enclosing move. Source retargeting matters even if a generated
-passthrough still exists after rollback: the restored bindings must
-resolve to their original source.
+enclosing move. Source retargeting matters because generated
+passthroughs remain connected in the netlist after rollback.
+
+A slot released by the parent may be free only until the parent
+rejects a placement. Before adding a new passthrough, `firstFreeNeighbor()`
+skips any matching Tile, element type and position saved by an active
+Moving checkpoint. MUXF7 and MUXF8 can share a position number.
+Existing endpoints move with their packed chain and can return to
+their own slots. A new endpoint in a previously free slot keeps its
+placement, so a later request can still use its logical connection.
+[Regression 8.199](../src/tests/routing/8.199_moving_tries_original_lut_output.md)
+checks both cases with two LUTs linked to the same MUXF7.
 
 When a candidate fails, the router restores the saved state before
 trying another placement. Restoring route storage can invalidate a

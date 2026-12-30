@@ -348,8 +348,10 @@ bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
     fragments.back().owns_from = owns_arrival;
     if (diagnostic && !tile.cb.local_busy.nodes.testBit(local))
         diagnostic->before_probe(fpga::CB_NODE_LOCAL, true);
-    if (docking->appendTerminal(tile, fpga::CB_NODE_LOCAL, local, false,
-                                terminal_only, fragments, budget, depth) && !RouteSearchBudget::expired(budget))
+    if (visitLanding({*docking, fragments},
+                     LandingArrival{.tile = tile, .type = fpga::CB_NODE_LOCAL, .node = local,
+                                    .terminal_only = terminal_only},
+                     {.budget = budget, .depth = depth}) && !RouteSearchBudget::expired(budget))
     {
         success = true;
         if (diagnostic)

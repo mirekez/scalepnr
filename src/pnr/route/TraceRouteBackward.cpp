@@ -255,7 +255,7 @@ void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const Edg
 }
 
 // Step backward depth toward the driver or retained branch, starting deeper on a Moving retry.
-// Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
+// Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and visitLanding().
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress, size_t *shared_ingress_work) const
 {
@@ -549,7 +549,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         search_by_length ? &depth : nullptr};
     bool ingress_limit_reached = false;
     // Charge each ingress and remember whether any reverse JUMP search had unfinished work.
-    // Called by run() and passed to visitLeasedIngress() and visitBackwardTerminals().
+    // Called by run() and passed to visitLeasedIngress() and visitLanding().
     const auto visit = [&](const BackwardTerminalIngress &ingress)
     {
         charge_landing();
@@ -588,11 +588,11 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             step_ingress_work.clear();
             if (decisions && search_by_length)
                 *decisions << "BACKWARD_ROUTE_STEP depth=" << depth.limit << '\n';
-            docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
-                                           result, stopped, landing_expansions,
-                                           reserved_terminal_joints, visit,
-                                           overshoot.bound_local_landing ? &landing_bounds : nullptr,
-                                           fixed_driver_position, search_by_length ? &depth : nullptr);
+            visitLanding({target, pins, reserved_terminal_joints},
+                         FreeLandingIngress{*docking, source_hint, index, visit},
+                         {.result = result, .stopped = stopped, .remaining_expansions = landing_expansions,
+                          .decisions = decisions, .overshoot = overshoot.bound_local_landing ? &landing_bounds : nullptr,
+                          .fixed_driver_position = fixed_driver_position, .depth = search_by_length ? &depth : nullptr});
             if (!search_by_length)
                 break;
             charge_landing();

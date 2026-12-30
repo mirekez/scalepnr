@@ -21,10 +21,9 @@ void checkSinkWindow(int relay_y, bool reachable)
     auto &target = mesh.tile(sink);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
     size_t work = 128;
-    auto proof = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), expected[1].dst, {},
-        target, NodeMask{0, 1} << input_local, 4, 16, false,
-        packedInputJointReservations(target, task.to, task.to_port), &index,
-        false, false, &work);
+    auto proof = pnr::visitLanding({target, NodeMask{0, 1} << input_local, packedInputJointReservations(target, task.to, task.to_port)},
+        pnr::LandingAnchor{mesh.tile(anchor), expected[1].dst},
+        {.max_depth = 4, .radius = 16, .index = &index, .expansions_left = &work});
     require(proof.success == reachable,
             reachable ? "Landing rejected a relay inside the sink window"
                       : "Landing reached a relay outside both endpoint windows");

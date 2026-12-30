@@ -283,7 +283,7 @@ const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
 }
 
 // Populate the Crossbar's existing lazy table using the shared local search.
-// Called by RouteEndpoints::TerminalSearch::tried_compact_path(), RouteEndpoints::visitBackwardTerminals(),
+// Called by RouteEndpoints::TerminalSearch::tried_compact_path(), landing_detail::visitFreeLanding(),
 // RouteDesign::failRouting(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // reverseFastSearchToAnchor(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
 // groundFromSiblingAnchor(), landingPreemptionPath(), printMovingTerminalAlternatives(),
@@ -357,7 +357,7 @@ bool visitCompactLandingEntries(fpga::CBType &type, int pin, int dst,
 }
 
 // Validate the live leases of an exact input path after local search selects it.
-// Called by RouteEndpoints::visitBackwardTerminals(), RouteDesign::sinkMoving(),
+// Called by landing_detail::visitFreeLanding(), RouteDesign::sinkMoving(),
 // dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
 // logBackwardJoinState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkLanding(), with calls in 7.1_moving_destination_find_place.cpp.

@@ -508,11 +508,12 @@ void endpoint_finds_one_random_free_path(unsigned seed) {
   pnr::BackwardResolveIndex backward_index =
       pnr::buildBackwardResolveIndex(fpga::Device::current(), target, 5);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5,
-                         false, {}, &backward_index);
+      pnr::visitLanding({*target_tile, bit(20)},
+          pnr::LandingAnchor{*source_tile, 0, "D0"},
+          {.max_depth = 5, .radius = 5, .index = &backward_index});
   require(
       result.success,
-      "fastSearchToLandingAnchor did not find the deliberately freed corridor for seed " +
+      "visitLanding (exact anchor) did not find the deliberately freed corridor for seed " +
           std::to_string(seed) + " source=(" + std::to_string(source.x) + "," +
           std::to_string(source.y) + ")" + " target=(" +
           std::to_string(target.x) + "," + std::to_string(target.y) + ")" +
@@ -521,20 +522,20 @@ void endpoint_finds_one_random_free_path(unsigned seed) {
           " bpop=" + std::to_string(result.backward_pop_count) +
           " bpush=" + std::to_string(result.backward_push_count));
   require(result.fragments.size() >= 2,
-          "fastSearchToLandingAnchor returned an incomplete route suffix");
+          "visitLanding (exact anchor) returned an incomplete route suffix");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-          "fastSearchToLandingAnchor did not finish at a tile pin");
+          "visitLanding (exact anchor) did not finish at a tile pin");
   require(result.fragments.back().local == 20,
-          "fastSearchToLandingAnchor finished at the wrong local input");
+          "visitLanding (exact anchor) finished at the wrong local input");
 
   for (const fpga::Wire &fragment : result.fragments) {
     if (fragment.type != fpga::Wire::WIRE_CROSSBAR || fragment.jump < 0) {
       continue;
     }
     require(free_tiles.contains({fragment.from.x, fragment.from.y}),
-            "fastSearchToLandingAnchor used a blocked source-side tile");
+            "visitLanding (exact anchor) used a blocked source-side tile");
     require(free_tiles.contains({fragment.to.x, fragment.to.y}),
-            "fastSearchToLandingAnchor used a blocked destination-side tile");
+            "visitLanding (exact anchor) used a blocked destination-side tile");
   }
 }
 
@@ -565,14 +566,16 @@ void endpoint_extends_from_existing_anchor_dst() {
   // allocate the new outgoing src from that anchor instead of rejecting it.
   source_tile->cb.dst_busy.nodes |= bit(0);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+      pnr::visitLanding({*target_tile, bit(20)},
+          pnr::LandingAnchor{*source_tile, 0, "D0"},
+          {.max_depth = 5, .radius = 5});
   require(result.success,
-          "fastSearchToLandingAnchor rejected an already-leased anchor dst");
+          "visitLanding (exact anchor) rejected an already-leased anchor dst");
   require(!result.fragments.empty(),
-          "fastSearchToLandingAnchor returned no continuation fragments");
+          "visitLanding (exact anchor) returned no continuation fragments");
   require(result.fragments.front().from.x == source.x &&
               result.fragments.front().from.y == source.y,
-          "fastSearchToLandingAnchor did not start from the leased anchor tile");
+          "visitLanding (exact anchor) did not start from the leased anchor tile");
 }
 
 void endpoint_reaches_direct_target_with_other_numeric_exit() {
@@ -604,7 +607,9 @@ void endpoint_reaches_direct_target_with_other_numeric_exit() {
   require(source && target, "priority search tiles are missing");
 
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*source, dst, "ENTRY", *target, bit(pin), 5, 5);
+      pnr::visitLanding({*target, bit(pin)},
+          pnr::LandingAnchor{*source, dst, "ENTRY"},
+          {.max_depth = 5, .radius = 5});
   require(result.success, "search did not reach the adjacent target");
   require(!result.fragments.empty() && result.fragments.front().jump == west,
           "search did not select the direct target connection");
@@ -645,8 +650,9 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
   // Reproduce a continued route: its final destination node is already
   // leased by the same route before backward landing starts.
   source_tile->cb.dst_busy.nodes |= bit(dst);
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
-      *source_tile, dst, "ANCHOR_DST", *target_tile, bit(pin), 5, 5, true);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(pin)},
+      pnr::LandingAnchor{*source_tile, dst, "ANCHOR_DST"},
+      {.max_depth = 5, .radius = 5, .trace_backward_attempts = true});
 
   require(
       result.success,
@@ -769,8 +775,9 @@ void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
   // entry is the only valid path and needs two physical hops.
   source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*source_tile, anchor_dst, "ANCHOR", *target_tile,
-                         bit(pin), 5, 5, false, {}, &backward_index);
+      pnr::visitLanding({*target_tile, bit(pin)},
+          pnr::LandingAnchor{*source_tile, anchor_dst, "ANCHOR"},
+          {.max_depth = 5, .radius = 5, .index = &backward_index});
   require(result.success,
           "a late terminal entry was starved by earlier backward candidates"
           " fpush=" +
@@ -852,9 +859,9 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
   // predecessor was discarded after three dead predecessors consumed its
   // rigid quota. Dead seeds must release their reserved beam capacity.
   source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
-      *source_tile, anchor_dst, "ANCHOR", *target_tile, bit(pin), 5, 5, false,
-      {}, &backward_index);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(pin)},
+      pnr::LandingAnchor{*source_tile, anchor_dst, "ANCHOR"},
+      {.max_depth = 5, .radius = 5, .index = &backward_index});
   require(result.success,
           "dead terminal seeds stranded usable backward beam capacity");
   require(pnr::localSearchEntries(*target_tile->cb_type, pin).size() == terminal_count,
@@ -887,7 +894,9 @@ void endpoint_square_landing_reuses_src_deadends() {
 
   for (int attempt = 0; attempt < 2; ++attempt) {
     pnr::ReverseJoinResult bounded =
-        pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+        pnr::visitLanding({*target_tile, bit(20)},
+            pnr::LandingAnchor{*source_tile, 0, "D0"},
+            {.max_depth = 5, .radius = 5});
     require(bounded.success && bounded.backward_push_count > 0 &&
                 bounded.fragments.back().type == fpga::Wire::WIRE_TILE_PIN &&
                 source_tile->cb.src_deadend.nodes != NodeMask{} &&
@@ -895,14 +904,17 @@ void endpoint_square_landing_reuses_src_deadends() {
                 target_tile->cb.local_busy.nodes == NodeMask{},
             "square Landing failed to reuse a marked free SRC or changed live leases");
   }
-  const auto io = pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20));
+  const auto io = pnr::visitLanding({*target_tile, bit(20)},
+      pnr::LandingAnchor{*source_tile, 0, "D0"});
   require(io.success && io.forward_push_count == 0 &&
               io.backward_push_count > 0,
           "I/O RouteEndpoints must filter marked forward exits and use reverse DST search");
   for (fpga::Tile &tile : fpga::Device::current().tile_grid)
     tile.cb.src_deadend.nodes = {};
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+      pnr::visitLanding({*target_tile, bit(20)},
+          pnr::LandingAnchor{*source_tile, 0, "D0"},
+          {.max_depth = 5, .radius = 5});
   require(result.success, "unmarked free RouteEndpoints control did not route");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
           "unmarked RouteEndpoints control did not finish at a tile pin");
@@ -912,20 +924,23 @@ void endpoint_square_landing_reuses_src_deadends() {
   const int east = encodedJump(1, 0);
   corridor.front()->cb.dst_busy.nodes.setBit(0);
   corridor[1]->cb.src_deadend.nodes.setBit(east);
-  const auto too_shallow = pnr::fastSearchToLandingAnchor(
-      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), 2, 5);
+  const auto too_shallow = pnr::visitLanding({*corridor.back(), bit(20)},
+      pnr::LandingAnchor{*corridor.front(), 0, "ENTRY"},
+      {.max_depth = 2, .radius = 5});
   require(!too_shallow.success, "Landing exceeded its two-JUMP limit on a four-JUMP corridor");
   constexpr int corridor_depth = 4;
-  const auto reverse = pnr::fastSearchToLandingAnchor(
-      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), corridor_depth, 5);
+  const auto reverse = pnr::visitLanding({*corridor.back(), bit(20)},
+      pnr::LandingAnchor{*corridor.front(), 0, "ENTRY"},
+      {.max_depth = corridor_depth, .radius = 5});
   require(reverse.success && reverse.backward_push_count >= 3 &&
               reverse.forward_push_count == 0 &&
               corridor[1]->cb.src_deadend.nodes.testBit(east),
           "reverse Landing rejected a free SRC carrying a forward deadend mark");
 
   corridor[2]->cb.dst_deadend.nodes.setBit(0);
-  const auto blocked = pnr::fastSearchToLandingAnchor(
-      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), corridor_depth, 5);
+  const auto blocked = pnr::visitLanding({*corridor.back(), bit(20)},
+      pnr::LandingAnchor{*corridor.front(), 0, "ENTRY"},
+      {.max_depth = corridor_depth, .radius = 5});
   require(!blocked.success && corridor[2]->cb.dst_deadend.nodes.testBit(0),
           "reverse Landing ignored or changed the marked transit DST");
 }
@@ -940,12 +955,13 @@ void endpoint_steps_out_from_non_enterable_target_dst() {
   // The forward route has already reached the destination tile, but on a dst
   // rail that cannot reach the required local pin. RouteEndpoints must step out.
   target_tile->cb.dst_busy.nodes |= bit(1);
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*target_tile, 1, "BLOCKED_DST",
-                                                 *target_tile, bit(20), 5, 5);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(20)},
+      pnr::LandingAnchor{*target_tile, 1, "BLOCKED_DST"},
+      {.max_depth = 5, .radius = 5});
   require(result.success,
-          "fastSearchToLandingAnchor could not step out from a non-enterable target dst");
+          "visitLanding (exact anchor) could not step out from a non-enterable target dst");
   require(result.fragments.size() >= 4,
-          "fastSearchToLandingAnchor returned too few fragments for step-out search");
+          "visitLanding (exact anchor) returned too few fragments for step-out search");
   require(result.fragments.front().type == fpga::Wire::WIRE_CROSSBAR,
           "step-out search did not start with a crossbar step");
   require(result.fragments.front().from.x == target.x &&
@@ -991,9 +1007,10 @@ void endpoint_backward_uses_resolved_target_dst_namespace() {
        bit(7)) == NodeMask{},
       "namespace search setup accidentally made previous-tile dst 7 valid");
 
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*source_tile, 0, "ANCHOR_DST",
-                                                 *target_tile, bit(20), 5, 5);
-  require(result.success, "fastSearchToLandingAnchor failed when previous dst and target "
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(20)},
+      pnr::LandingAnchor{*source_tile, 0, "ANCHOR_DST"},
+      {.max_depth = 5, .radius = 5});
+  require(result.success, "visitLanding (exact anchor) failed when previous dst and target "
                           "dst used different numeric namespaces");
   require(result.backward_push_count == 0,
           "namespace search queued a node after target dst 7 met previous "
@@ -1033,8 +1050,9 @@ void endpoint_reports_only_the_reachable_blocked_terminal() {
   // Both terminal rails are occupied, but dst_by_src physically reaches only
   // dst 7. RouteEndpoints must report dst 7 rather than an arbitrary busy entry.
   target_tile->cb.dst_busy.nodes |= bit(reachable_dst) | bit(unreachable_dst);
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*source_tile, 0, "ANCHOR_DST",
-                                                 *target_tile, bit(pin), 5, 5);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(pin)},
+      pnr::LandingAnchor{*source_tile, 0, "ANCHOR_DST"},
+      {.max_depth = 5, .radius = 5});
   require(!result.success,
           "blocked-terminal search unexpectedly leased an occupied entry");
   require(result.blocked_terminal_reachable,
@@ -1097,8 +1115,9 @@ void endpoint_builds_random_multi_hop_backward_routes(unsigned seed) {
           "random backward source or target tile missing");
   int source_dst = source_tile->cb_type->type_id == 0 ? first_dst : second_dst;
 
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(*source_tile, source_dst, "",
-                                                 *target_tile, bit(20), 5, 5);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(20)},
+      pnr::LandingAnchor{*source_tile, source_dst},
+      {.max_depth = 5, .radius = 5});
   require(result.success,
           "random multi-hop backward search failed for seed " +
               std::to_string(seed) +
@@ -1162,8 +1181,9 @@ void endpoint_exhausts_backward_positions_without_negative_cache() {
   // can depart, but the backward search exhausts the in-window cyclic grid.
   source_tile->cb.src_busy.nodes = source_tile->cb_type->dst_src[0].nodes &
                                   ~bit(encodedJump(-1, 0));
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
-      *source_tile, 0, "D0", *target_tile, bit(20), max_depth, radius);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target_tile, bit(20)},
+      pnr::LandingAnchor{*source_tile, 0, "D0"},
+      {.max_depth = max_depth, .radius = radius});
   require(!result.success,
           "memoized search unexpectedly reached the anchor in the search window");
   require(result.backward_pop_count > 4,
@@ -1174,8 +1194,9 @@ void endpoint_exhausts_backward_positions_without_negative_cache() {
           "search retained a duplicate negative cache instead of only cycle checks");
   // Traced search materializes rejected edges for diagnostics. The numeric
   // fast path must preserve its search and rejection accounting exactly.
-  auto traced = pnr::fastSearchToLandingAnchor(*source_tile, 0, "D0", *target_tile,
-                                  bit(20), max_depth, radius, true);
+  auto traced = pnr::visitLanding({*target_tile, bit(20)},
+      pnr::LandingAnchor{*source_tile, 0, "D0"},
+      {.max_depth = max_depth, .radius = radius, .trace_backward_attempts = true});
   require(traced.success == result.success &&
               traced.backward_pop_count == result.backward_pop_count &&
               traced.backward_push_count == result.backward_push_count &&
@@ -1215,7 +1236,9 @@ void endpoint_reports_busy_bridge_at_committed_forward_anchor() {
   source->cb.dst_busy.nodes |= bit(0);
   source->cb.src_busy.nodes |= bit(east);
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
+      pnr::visitLanding({*target, bit(20)},
+          pnr::LandingAnchor{*source, 0, "ENTRY"},
+          {.max_depth = 5, .radius = 5, .allow_takeoff_preemption = true});
   require(!result.success,
           "search crossed an occupied source at its committed anchor");
   auto blocker = std::find_if(
@@ -1289,9 +1312,10 @@ void endpoint_finds_blocked_bridge_after_full_backward_beam() {
   // additional backward queue slot remains.
   source->cb.dst_busy.nodes |= bit(0);
   source->cb.src_busy.nodes |= bit(east);
-  pnr::ReverseJoinResult result = pnr::fastSearchToLandingAnchor(
-      *source, 0, "ANCHOR", *target, bit(20), 5, 5, true, {},
-      &backward_index, false, true);
+  pnr::ReverseJoinResult result = pnr::visitLanding({*target, bit(20)},
+      pnr::LandingAnchor{*source, 0, "ANCHOR"},
+      {.max_depth = 5, .radius = 5, .index = &backward_index, .trace_backward_attempts = true,
+          .allow_takeoff_preemption = true});
   require(!result.success,
           "search crossed the occupied late bridge source");
   auto blocker = std::find_if(
@@ -1332,7 +1356,9 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
   // A successful terminal route must retain both intermediate nodes so the
   // committed route leases and exports the complete physical connection.
   pnr::ReverseJoinResult result =
-      pnr::fastSearchToLandingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
+      pnr::visitLanding({*tile, bit(pin)},
+          pnr::LandingAnchor{*tile, dst, "ENTRY"},
+          {.max_depth = 5, .radius = 5});
   require(result.success, "two-joint terminal route was not found");
   require(result.fragments.size() >= 2,
           "two-joint terminal route omitted its endpoint fragments");
@@ -1350,7 +1376,9 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
     tile = fpga::Device::current().getTile(0, 0);
     require(tile, "occupied two-joint search tile missing");
     tile->cb.joint_busy.nodes |= bit(occupied_joint);
-    result = pnr::fastSearchToLandingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
+    result = pnr::visitLanding({*tile, bit(pin)},
+        pnr::LandingAnchor{*tile, dst, "ENTRY"},
+        {.max_depth = 5, .radius = 5});
     require(!result.success,
             "two-joint terminal route ignored an occupied intermediate node");
     require(result.blocked_terminal_reachable && result.blocked_pin == pin &&
@@ -1379,9 +1407,9 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
       resetGrid(1, 1, cb);
       tile = fpga::Device::current().getTile(0, 0);
       require(tile, "reserved two-joint search tile missing");
-      result = pnr::fastSearchToLandingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5,
-          false, reserved_joint < 0 ? NodeMask{} : bit(reserved_joint),
-          nullptr, false, allow_preemption);
+      result = pnr::visitLanding({*tile, bit(pin), reserved_joint < 0 ? NodeMask{} : bit(reserved_joint)},
+          pnr::LandingAnchor{*tile, dst, "ENTRY"},
+          {.max_depth = 5, .radius = 5, .allow_takeoff_preemption = allow_preemption});
       const bool blocked = reserved_joint == first_joint || reserved_joint == second_joint;
       require(result.success == !blocked,
               "two-joint search reservation check changed terminal admission");
@@ -1816,8 +1844,9 @@ void moving_source_reverse_search_depth_is_ten_hops() {
         *target, bit(pin), source->coord, depth, 12,
         pnr::movingSourcePlacementRadius(), source_probe, nullptr, {}, 0, 0,
         pnr::movingSourceProbeLimit());
-    auto prefix = pnr::routeBackwardToAnchors(
-        *target, bit(pin), anchors, depth, 12, nullptr, {}, 0);
+    auto prefix = pnr::visitLanding({*target, bit(pin)},
+        anchors,
+        {.max_depth = depth, .radius = 12, .max_expansions = 0});
     auto input = pnr::routeBackwardToInput(
         *target, bit(pin), source->coord, 12, source_probe, nullptr, {},
         nullptr, nullptr, depth);
@@ -2246,8 +2275,9 @@ void backward_route_stops_at_first_legal_takeoff() {
   target = fpga::Device::current().getTile(3, 0);
   require(anchor_tile && target, "partial-anchor test grid is incomplete");
   anchor_tile->cb.dst_busy.nodes |= bit(0);
-  pnr::BackwardTakeoffRoute anchored = pnr::routeBackwardToAnchor(
-      *target, bit(pin), *anchor_tile, 0, 8, 4);
+  pnr::BackwardTakeoffRoute anchored = pnr::visitLanding({*target, bit(pin)},
+      pnr::RouteAnchorOffsets{{{anchor_tile, 0}, 0}},
+      {.max_depth = 8, .radius = 4});
   require(anchored.success && anchored.completed_from_anchor &&
               anchored.source_tile == anchor_tile &&
               anchored.fragments.size() == 4 &&
@@ -2269,7 +2299,9 @@ void backward_route_stops_at_first_legal_takeoff() {
   require(dead_tail, "multi-anchor dead-tail tile is missing");
   pnr::RouteAnchorOffsets anchors{
       {{dead_tail, 99}, 7}, {{anchor_tile, 0}, 5}};
-  anchored = pnr::routeBackwardToAnchors(*target, bit(pin), anchors, 8, 4);
+  anchored = pnr::visitLanding({*target, bit(pin)},
+      anchors,
+      {.max_depth = 8, .radius = 4});
   require(anchored.success && anchored.completed_from_anchor &&
               anchored.anchor_id == 5 && anchored.source_tile == anchor_tile &&
               anchored.anchor_candidates == 1,
@@ -2340,14 +2372,15 @@ void backward_anchor_masks_bound_local_bridge_cycles() {
       anchor.cb.dst_busy.nodes.setBit(anchor_dst);
       int cancellation_checks = 0;
       bool saw_bridge = false;
-      const auto result = pnr::routeBackwardToAnchor(
-          target, bit(pin), anchor, anchor_dst, 5, 3, nullptr,
-          [&] {
+      const auto result = pnr::visitLanding({target, bit(pin)},
+          pnr::RouteAnchorOffsets{{{&anchor, anchor_dst}, 0}},
+          {.max_depth = 5, .radius = 3,
+              .cancel = [&] {
             saw_bridge |= relay.cb.joint_busy.nodes.testBit(relay_joint) &&
                           relay.cb.local_busy.nodes.testBit(relay_local) &&
                           relay.cb.src_busy.nodes.testBit(relay_src);
             return ++cancellation_checks >= 64;
-          });
+          }});
       require(saw_bridge, "reverse search did not hold LOCAL and JOINT leases together");
       require(cancellation_checks < 64 && result.success == open,
               "backward RouteEndpoints did not exhaust the cycle or lost its legal exit");
@@ -2390,8 +2423,9 @@ void backward_anchor_search_does_not_starve_free_terminal_entries() {
   // Both target entries are free. Entry 1 leads down a long lane that cannot
   // join the anchor; entry 0 joins it in one hop. DFS used to exhaust lane 1
   // first, starving the usable entry even though it was already discovered.
-  auto route = pnr::routeBackwardToAnchors(*target, bit(pin), anchors,
-                                          0, 12, nullptr, {}, 2);
+  auto route = pnr::visitLanding({*target, bit(pin)},
+      anchors,
+      {.max_depth = 0, .radius = 12, .max_expansions = 2});
   require(route.success && route.anchor_id == 7 && route.expanded <= 2,
           "a long reverse branch starved a free one-hop terminal entry");
   // The accepted suffix is short, forward-ordered, and speculative: the
@@ -2469,8 +2503,9 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
   pnr::RouteAnchorOffsets anchors{{{anchor, 0}, 1}};
   // Reproduce the previous cutoff: the only path is valid, but its retained
   // anchor is beyond expansion 4096. A bounded miss is not exhausted topology.
-  auto bounded = pnr::routeBackwardToAnchors(*target, bit(pin), anchors,
-                                             0, width, nullptr, {}, 4096);
+  auto bounded = pnr::visitLanding({*target, bit(pin)},
+      anchors,
+      {.max_depth = 0, .radius = width, .max_expansions = 4096});
   require(!bounded.success && bounded.expansion_limit_reached &&
               bounded.remaining_frontier > 0,
           "input budget regression did not reproduce the unfinished search");
@@ -2590,8 +2625,9 @@ void moving_source_backward_endpoint_preserves_partial_prefix() {
   anchor_tile->cb.dst_busy.nodes |= bit(dst);
   pnr::RouteAnchorOffsets anchors{
       {{anchor_tile, dst}, 3}};
-  pnr::BackwardTakeoffRoute suffix = pnr::routeBackwardToAnchors(
-      *target_tile, bit(pin), anchors, 8, 5);
+  pnr::BackwardTakeoffRoute suffix = pnr::visitLanding({*target_tile, bit(pin)},
+      anchors,
+      {.max_depth = 8, .radius = 5});
 
   // Check: the reverse route joins the retained prefix and emits only the
   // forward-ordered suffix from that anchor to the destination pin.
@@ -2706,12 +2742,15 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
   for (auto &cb : device.cb_types) cb.rebuildOutgoingSrcs();
   anchor->cb.dst_busy.nodes |= bit(dst);
   if (block_short_route) tile_at({3,1})->cb.dst_busy.nodes |= bit(dst);
-  auto limited = pnr::routeBackwardToAnchor(*target, bit(pin), *anchor, dst, 0, 6,
-                                           nullptr, {}, 1);
+  auto limited = pnr::visitLanding({*target, bit(pin)},
+      pnr::RouteAnchorOffsets{{{anchor, dst}, 0}},
+      {.max_depth = 0, .radius = 6, .max_expansions = 1});
   require(!limited.success && limited.expansion_limit_reached &&
               limited.expanded == 1 && limited.remaining_frontier == 1,
           "breadth-first anchor search lost its expansion limit or frontier count");
-  auto result = pnr::routeBackwardToAnchor(*target, bit(pin), *anchor, dst, 0, 6);
+  auto result = pnr::visitLanding({*target, bit(pin)},
+      pnr::RouteAnchorOffsets{{{anchor, dst}, 0}},
+      {.max_depth = 0, .radius = 6});
   require(result.success && result.completed_from_anchor,
           "reverse anchor search failed with a known free corridor");
   require(result.fragments.size() == (block_short_route ? 10u : 5u),
@@ -2787,10 +2826,14 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
   require(incoming && incoming->size() == 1 && incoming->front().tile == &middle &&
               incoming->front().src == 16,
           "reverse index lost the inter-Tile relay");
-  auto forward = pnr::fastSearchToLandingAnchor(start, 0, "arrival_0", target, bit(20), 12, 5);
+  auto forward = pnr::visitLanding({target, bit(20)},
+      pnr::LandingAnchor{start, 0, "arrival_0"},
+      {.max_depth = 12, .radius = 5});
   require(forward.success && forward.fragments.size() == size_t(relay_hops + 4),
           "forward RouteEndpoints lost the inter-Tile relay");
-  auto reverse = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
+  auto reverse = pnr::visitLanding({target, bit(20)},
+      pnr::RouteAnchorOffsets{{{&start, 0}, 0}},
+      {.max_depth = 12, .radius = 5});
   require(reverse.success && reverse.fragments.size() == forward.fragments.size(),
           "reverse RouteEndpoints lost the inter-Tile relay");
   require(reverse.fragments[reverse.fragments.size() - 2].joint == 12 &&
@@ -2802,7 +2845,9 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
     next.cb = {};
     if (role == 0) middle.cb.src_busy.nodes = bit(16);
     else next.cb.dst_busy.nodes = bit(2);
-    auto blocked = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
+    auto blocked = pnr::visitLanding({target, bit(20)},
+        pnr::RouteAnchorOffsets{{{&start, 0}, 0}},
+        {.max_depth = 12, .radius = 5});
     require(!blocked.success, "continuity search ignored an occupied wire role");
     require(middle.cb.src_busy.nodes == (role == 0 ? bit(16) : NodeMask{}) &&
                 next.cb.dst_busy.nodes == (role == 1 ? bit(2) : NodeMask{}),
@@ -2856,14 +2901,16 @@ void landing_dense_source_local(int rotation, int width) {
   source.cb.dst_busy.nodes = bit(output); // LOCAL and DST namespaces must not alias.
   source.cb.local_busy.nodes = bit(output); // A sibling already uses this output.
   source.cb.src_deadend.nodes = bit(0);
-  const auto marked = pnr::fastSearchToLandingAnchor(source, output, "launch", target, bit(input),
-      -1, 5, false, {}, nullptr, true);
+  const auto marked = pnr::visitLanding({target, bit(input)},
+      pnr::LandingAnchor{.tile = source, .node = output, .wire = "launch", .source_local = true},
+      {.radius = 5});
   require(marked.success && marked.forward_push_count == 0 &&
               source.cb.src_deadend.nodes.testBit(0),
           "Landing failed reverse completion or forward-filtered SRC handling");
   source.cb.src_deadend.nodes = {};
-  auto result = pnr::fastSearchToLandingAnchor(source, output, "launch", target, bit(input),
-      -1, 5, false, {}, nullptr, true);
+  auto result = pnr::visitLanding({target, bit(input)},
+      pnr::LandingAnchor{.tile = source, .node = output, .wire = "launch", .source_local = true},
+      {.radius = 5});
   require(result.success && result.fragments.size() == 4 &&
               result.fragments.front().pos == 0 &&
               result.fragments.front().local == output &&
@@ -2985,8 +3032,9 @@ void endpoint_checks_late_join_after_all_predecessors()
                   !target->isPinNodeLeased(pin),
               "late-join probing mutated live leases");
     };
-    const auto result = pnr::fastSearchToLandingAnchor(*source, reached_dst, "REACHED_937",
-        *target, bit(pin), 4, 5, true);
+    const auto result = pnr::visitLanding({*target, bit(pin)},
+        pnr::LandingAnchor{*source, reached_dst, "REACHED_937"},
+        {.max_depth = 4, .radius = 5, .trace_backward_attempts = true});
     require(result.success && result.fragments.size() == 4 &&
                 result.fragments[0].local == reached_dst &&
                 result.fragments[0].jump == incoming_src &&
@@ -3020,8 +3068,9 @@ void endpoint_preserves_interned_edge_names() {
   cb.rebuildOutgoingSrcs();
   auto tiles = resetGrid(3, 1, cb);
   for (bool traced : {false, true}) {
-    auto result = pnr::fastSearchToLandingAnchor(*tiles.front(), 0, incoming,
-                                    *tiles.back(), bit(20), 5, 5, traced);
+    auto result = pnr::visitLanding({*tiles.back(), bit(20)},
+        pnr::LandingAnchor{*tiles.front(), 0, incoming},
+        {.max_depth = 5, .radius = 5, .trace_backward_attempts = traced});
     require(result.success, "named corridor search failed");
     size_t hops = 0;
     for (const auto& edge : result.fragments) {
@@ -3060,8 +3109,9 @@ void backward_landing_revisits_tile() {
     cb.rebuildOutgoingSrcs();
     const auto tiles = resetGrid(2, 1, cb);
     auto &tile = *tiles[0];
-    const auto result = pnr::fastSearchToLandingAnchor(tile, local, {}, tile, bit(pin),
-                                                        6, 3, false, {}, nullptr, true, true);
+    const auto result = pnr::visitLanding({tile, bit(pin)},
+        pnr::LandingAnchor{.tile = tile, .node = local, .source_local = true},
+        {.max_depth = 6, .radius = 3, .allow_takeoff_preemption = true});
     require(result.success == alternative, "Landing reused a JOINT or missed the free alternative");
     require(result.blocked_bridges.empty(), "Landing proposed preempting its own temporary JOINT");
     if (alternative)
@@ -3103,7 +3153,9 @@ void backward_endpoint_leases() {
             sink.cb.dst_busy.nodes == NodeMask{} && sink.cb.joint_busy.nodes == NodeMask{},
             "backtracking leaked a temporary lease or released a pre-existing lease");
   };
-  const auto joined = pnr::fastSearchToLandingAnchor(driver, root_dst, {}, sink, bit(pin), 8, 3);
+  const auto joined = pnr::visitLanding({sink, bit(pin)},
+      pnr::LandingAnchor{driver, root_dst},
+      {.max_depth = 8, .radius = 3});
   require(joined.success, "Landing could not use the compact two-JOINT path");
   restored();
   for (bool projected : {false, true}) {

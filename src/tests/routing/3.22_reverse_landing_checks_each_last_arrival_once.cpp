@@ -18,14 +18,16 @@ static void checkLandingNeedsJump()
 
     auto index = mesh.router.backwardResolveIndex(sink, 12);
     const auto pins = NodeMask{0, 1} << input_local;
-    const auto shallow = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-        mesh.tile(sink), pins, 1, 12, true, {}, &index);
+    const auto shallow = pnr::visitLanding({mesh.tile(sink), pins},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+        {.max_depth = 1, .radius = 12, .index = &index, .trace_backward_attempts = true});
     require(!shallow.success && shallow.fragments.empty(), "one STEP cannot pay for a JUMP and a JOINT");
     require(shallow.backward_pop_count > 0, "reaching a compact DST at the STEP boundary consumed no work");
     require(shallow.backward_attempts.empty(), "started a backward trace with no depth left for the JUMP " +
             std::to_string(shallow.backward_attempts.size()));
-    const auto complete = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-        mesh.tile(sink), pins, 2, 12, true, {}, &index);
+    const auto complete = pnr::visitLanding({mesh.tile(sink), pins},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+        {.max_depth = 2, .radius = 12, .index = &index, .trace_backward_attempts = true});
     require(complete.success && complete.fragments.size() == 4 && complete.fragments.front().jump == jump.jump &&
             complete.fragments[1].from_node_type == CB_NODE_DST && complete.fragments[1].from_node == anchor_node &&
             complete.fragments[1].to_node_type == CB_NODE_JOINT && complete.fragments[1].to_node == relay &&
@@ -88,9 +90,10 @@ void case322()
     auto index = mesh.router.backwardResolveIndex(sink, 12);
     constexpr size_t supplied_work = pnr::route_detail::full_search_states_per_hop;
     size_t remaining = supplied_work;
-    const auto proof = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-        target, NodeMask{0, 1} << input_local, 3, 12, false, {}, &index, false,
-        false, &remaining, false, &driver);
+    const auto proof = pnr::visitLanding({target, NodeMask{0, 1} << input_local},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+        {.max_depth = 3, .radius = 12, .index = &index, .expansions_left = &remaining,
+            .forward_origin = &driver});
     require(proof.success, "repeated third-JUMP arrivals exhausted the Landing budget");
     require(supplied_work - remaining < 200, "the same last-JUMP arrival was checked repeatedly");
 

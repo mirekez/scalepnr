@@ -2474,9 +2474,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 approach_limit = std::min(approach_limit, *branch_work);
             size_t approach_remaining = approach_limit;
             const int max_hops = held_driver ? 1 : short_work ? 2 : -1;
-            auto docked = fastSearchToLandingAnchor(tile, node, {}, *target, pins, max_hops, radius,
-                false, joints, &index, driver_local, false, &approach_remaining,
-                compact_pass || held_driver, forward_origin);
+            auto docked = visitLanding({*target, pins, joints},
+                LandingAnchor{.tile = tile, .node = node, .source_local = driver_local},
+                {.max_depth = max_hops, .radius = radius, .index = &index,
+                    .expansions_left = &approach_remaining,
+                    .compact_pass = compact_pass || held_driver,
+                    .forward_origin = forward_origin});
             const size_t used = approach_limit - approach_remaining;
             docking_expansions -= used;
             if (branch_work)
@@ -2570,7 +2573,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     };
 
     // Finish a placed Moving input from a reached LOCAL on its Crossbar.
-    // Called by RouteEndpoints::tryTerminal() during the forward trace.
+    // Called by landing_detail::appendReachedLanding() during the forward trace.
     auto local_probe = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
         const auto pins = pins_for(tile);
@@ -2819,8 +2822,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     traced.cancelled = true;
                     break;
                 }
-                if (nearby.appendTerminal(*tile, type, node, tile->cb.dst_busy.nodes.testBit(node),
-                                          false, traced.fragments))
+                if (visitLanding({nearby, traced.fragments},
+                                 LandingArrival{.tile = *tile, .type = type, .node = node,
+                                                .root_dst = tile->cb.dst_busy.nodes.testBit(node)}))
                 {
                     traced.anchor = i;
                     traced.success = true;
@@ -3922,8 +3926,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             }
             else
             {
-                suffix = routeBackwardToAnchors(*tile, pins, retained, movingSourceSearchDepth(),
-                    retained_landing_radius, &index, stop_trace, docking_expansions, reserved);
+                suffix = visitLanding({*tile, pins, reserved},
+                    retained,
+                    {.max_depth = movingSourceSearchDepth(), .radius = retained_landing_radius,
+                        .index = &index, .cancel = stop_trace,
+                        .max_expansions = docking_expansions});
                 docking_expansions -= std::min(docking_expansions, suffix.expanded);
             }
             if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty() ||
@@ -9112,7 +9119,7 @@ bool RouteDesign::sinkMoving(
             RouteEndpoints docking{probe};
             docking.sink_depth = &landing_depth;
             // Try packing at a reachable LOCAL without requiring a JUMP out of the driver's Tile.
-            // Called from fastForwardSearch() through RouteEndpoints::appendTerminal().
+            // Called from fastForwardSearch() through visitLanding().
             docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
             {
                 if (!tile.cb_type || !docking.canPlaceIn(tile) ||
@@ -11490,10 +11497,11 @@ RouteDesign::tryCompleteMovingSourcePrefix(RouteTask &task, rtl::Inst &source,
             routeTileInputNodes(*target_tile, *task.to, task.to_port);
         auto backward_index =
             backwardResolveIndex(task.to->tile->coord, anchor_radius);
-        BackwardTakeoffRoute suffix = routeBackwardToAnchors(
-            *target_tile, pin_nodes, prefix_anchors,
-            pnr::movingSourceSearchDepth(), anchor_radius, &backward_index,
-            [&]() { return routeStageSearchCancelled(); }, max_expansions);
+        BackwardTakeoffRoute suffix = visitLanding({*target_tile, pin_nodes},
+            prefix_anchors,
+            {.max_depth = pnr::movingSourceSearchDepth(), .radius = anchor_radius, .index = &backward_index,
+                .cancel = [&]() { return routeStageSearchCancelled(); },
+                .max_expansions = max_expansions});
         if (expanded)
         {
             *expanded += suffix.expanded;

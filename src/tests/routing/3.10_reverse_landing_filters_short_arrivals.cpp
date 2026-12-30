@@ -51,9 +51,9 @@ void checkShortLandingArrivals(bool crossbar_relative)
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     size_t allowance = 12;
-    const auto proof = pnr::fastSearchToLandingAnchor(
-        mesh.tile(source), output_local, {}, target, pins, -1, ROUTE_DIAGNOSTIC_RADIUS,
-        false, reservations, &index, true, false, &allowance);
+    const auto proof = pnr::visitLanding({target, pins, reservations},
+        pnr::LandingAnchor{.tile = mesh.tile(source), .node = output_local, .source_local = true},
+        {.index = &index, .expansions_left = &allowance});
     require(proof.success && proof.fragments.size() == 7 &&
                 proof.fragments.front().from == source &&
                 proof.fragments.front().jump == departure.jump &&
@@ -87,9 +87,9 @@ void checkDeeperLandingAfterShortScreen()
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     size_t allowance = 38;
-    const auto proof = pnr::fastSearchToLandingAnchor(
-        mesh.tile(source), output_local, {}, target, pins, -1, ROUTE_DIAGNOSTIC_RADIUS,
-        false, reservations, &index, true, false, &allowance);
+    const auto proof = pnr::visitLanding({target, pins, reservations},
+        pnr::LandingAnchor{.tile = mesh.tile(source), .node = output_local, .source_local = true},
+        {.index = &index, .expansions_left = &allowance});
     require(proof.success, "reverse Landing spent the deeper allowance on repeated short compact probes");
     Route joined{expected.front()};
     joined.insert(joined.end(), proof.fragments.begin(), proof.fragments.end());
@@ -129,9 +129,9 @@ void checkFinalHopFromExactAnchor()
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     size_t allowance = 32;
-    const auto proof = pnr::fastSearchToLandingAnchor(
-        mesh.tile(source), output_local, {}, target, pins, -1, ROUTE_DIAGNOSTIC_RADIUS,
-        false, reservations, &index, true, false, &allowance);
+    const auto proof = pnr::visitLanding({target, pins, reservations},
+        pnr::LandingAnchor{.tile = mesh.tile(source), .node = output_local, .source_local = true},
+        {.index = &index, .expansions_left = &allowance});
     require(proof.success, "unrelated final-depth DSTs used the Landing allowance");
     Route joined{expected.front()};
     joined.insert(joined.end(), proof.fragments.begin(), proof.fragments.end());
@@ -161,8 +161,9 @@ void checkNoDeeperLandingWithoutTransit()
     const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
     const NodeMask pins = NodeMask{0, 1} << input_local;
     size_t allowance = 50;
-    const auto proof = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-        target, pins, -1, 16, false, reserved, &index, false, false, &allowance);
+    const auto proof = pnr::visitLanding({target, pins, reserved},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+        {.radius = 16, .index = &index, .expansions_left = &allowance});
     require(!proof.success && proof.backward_pop_count <= arrivals,
             "Landing retried arrivals whose incoming SRCs have no transit DST");
     mesh.audit();

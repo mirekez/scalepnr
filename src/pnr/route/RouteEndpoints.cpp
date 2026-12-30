@@ -95,7 +95,7 @@ bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budg
 // access to occupied routing resources, override deadend handling,
 // or authorize an endpoint placement.
 // Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
-// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::fastForwardSearch().
+// Called by landing_detail::appendReachedLanding() and TraceRouteForward::fastForwardSearch().
 bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     return sink && (inspect_ineligible_arrivals ||
@@ -131,32 +131,33 @@ bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root
 // Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
 //
-// A marked arrival may finish here but cannot leave this routing CB again.
-// Append a proved terminal after checking eligibility and assign ownership of its arrival.
-// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
-// The terminal-only check needs each fragment's coordinates and resource type.
-bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
-                             int node, bool root_dst, bool terminal_only,
-                             std::vector<fpga::Wire> &path,
-                             RouteSearchBudget *parent_budget, LocalSearchDepth depth) const
+// Validate a direct suffix and assign ownership of the arrival only after accepting it.
+// Called by visitLanding() for Forward probes and nearby retained arrivals in Moving.
+bool landing_detail::appendReachedLanding(const LandingDestination &destination,
+                                          const LandingArrival &arrival,
+                                          const DirectLandingLimits &limits)
 {
+    const auto &[endpoints, path] = destination;
+    const auto &[tile, type, node, root_dst, terminal_only] = arrival;
+    const auto &[parent_budget, depth] = limits;
+    auto *sink_depth = endpoints.sink_depth;
     using namespace fpga;
     std::vector<fpga::Wire> terminal;
     const auto saved = sink_depth ? std::exchange(*sink_depth, depth) : LocalSearchDepth{};
     // Restore the enclosing placement depth after the callback finishes its own recursive work.
-    // Called by appendTerminal() on every return.
+    // Called by appendReachedLanding() on every return.
     const on_return restore([&] { if (sink_depth) *sink_depth = saved; });
     if (type == CB_NODE_DST)
     {
-        if (!canProbeSink(tile, parent_budget))
+        if (!endpoints.canProbeSink(tile, parent_budget))
             return false;
-        const RouteSearchBudget::Pause pause{sink_probe_mode == SinkProbeMode::simple ? nullptr : parent_budget};
-        if (!sink(tile, node, root_dst, terminal))
+        const RouteSearchBudget::Pause pause{endpoints.sink_probe_mode == RouteEndpoints::SinkProbeMode::simple ? nullptr : parent_budget};
+        if (!endpoints.sink(tile, node, root_dst, terminal))
             return false;
     }
-    else if (type != CB_NODE_LOCAL || !local_terminal ||
+    else if (type != CB_NODE_LOCAL || !endpoints.local_terminal ||
              tile.cb.local_busy.nodes.testBit(node) || tile.isPinNodeLeased(node) ||
-             !local_terminal(tile, node, terminal))
+             !endpoints.local_terminal(tile, node, terminal))
         return false;
     if (!depth.allows(route_detail::routeSearchDepth(terminal)))
         return false;
@@ -243,7 +244,7 @@ const fpga::CBState *RouteEndpoints::driverStateOverride(fpga::Tile &tile) const
 }
 
 // Read the driver's saved Crossbar state when present, otherwise the live Tile state.
-// Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and RouteEndpoints::visitBackwardTerminals().
+// Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and landing_detail::visitFreeLanding().
 const fpga::CBState &RouteEndpoints::driverState(fpga::Tile &tile) const
 {
     if (const auto *state = driverStateOverride(tile))

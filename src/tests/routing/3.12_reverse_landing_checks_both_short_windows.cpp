@@ -33,9 +33,9 @@ void case312()
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     const NodeMask pins = NodeMask{0, 1} << input_local;
     size_t allowance = 12;
-    const auto proof = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-        target, pins, 3, radius, false, reservations, &index, false, false,
-        &allowance);
+    const auto proof = pnr::visitLanding({target, pins, reservations},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+        {.max_depth = 3, .radius = radius, .index = &index, .expansions_left = &allowance});
     require(proof.success && allowance != 0,
             "short Landing exhausted its allowance before reaching the sink LOCAL");
     require(proof.fragments.size() >= 3 && proof.fragments.front().from == anchor &&

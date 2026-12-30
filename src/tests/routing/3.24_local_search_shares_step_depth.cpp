@@ -28,7 +28,7 @@ static void checkLandingDepth(bool blocked)
     RouteEndpoints endpoints;
     endpoints.sink_depth = &remaining;
     // Use the same depth passed to Moving when the Forward trace reaches the sink.
-    // Called by RouteEndpoints::appendTerminal() for each eligible DST.
+    // Called by landing_detail::appendReachedLanding() for each eligible DST.
     endpoints.sink = [&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -221,7 +221,9 @@ static void checkLinkedShortcut()
     };
     for (int limit : {2, 3})
     {
-        const auto landing = fastSearchToLandingAnchor(tile, anchor_node, {}, tile, pins, limit);
+        const auto landing = visitLanding({tile, pins},
+            LandingAnchor{tile, anchor_node},
+            {.max_depth = limit});
         require(landing.success == (limit == 3) && landing.fragments.size() == (limit == 3 ? 5 : 0),
                 "reverse Landing lost the shorter LOCAL path or exceeded STEP");
         TraceRouteForward trace;

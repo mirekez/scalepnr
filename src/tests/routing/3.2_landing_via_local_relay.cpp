@@ -87,8 +87,8 @@ void checkResolvedLocalLanding()
 
     NodeMask pins;
     pins.setBit(input_local);
-    const auto proof = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
-                                         mesh.tile(sink), pins);
+    const auto proof = pnr::visitLanding({mesh.tile(sink), pins},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node});
     require(proof.success && proof.fragments.size() == 3,
             "a DST without a free SRC lost its resolved LOCAL Landing");
     const auto &arc = proof.fragments[1];
@@ -188,8 +188,9 @@ void checkJointDstDeadend(bool reserved_predecessor)
     pins.setBit(input_local);
     auto probe = [&](size_t allowance)
     {
-        return pnr::fastSearchToLandingAnchor(mesh.tile(source), output_local, {}, tile, pins,
-            -1, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, nullptr, true, false, &allowance);
+        return pnr::visitLanding({tile, pins, reserved},
+            pnr::LandingAnchor{.tile = mesh.tile(source), .node = output_local, .source_local = true},
+            {.expansions_left = &allowance});
     };
     require(!probe(1).success && !tile.cb.joint_dst_deadend.nodes.testBit(joint),
             "exhausted Landing marked a JOINT without completing its visit");
@@ -235,9 +236,8 @@ void checkReservedLandingJoint()
     const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
     NodeMask pins;
     pins.setBit(input_local);
-    require(pnr::fastSearchToLandingAnchor(mesh.tile(source), output_local, {}, target, pins,
-                               -1, ROUTE_DIAGNOSTIC_RADIUS, false, reserved,
-                               nullptr, true).success,
+    require(pnr::visitLanding({target, pins, reserved},
+        pnr::LandingAnchor{.tile = mesh.tile(source), .node = output_local, .source_local = true}).success,
             "the input owning the reservation could not Ground through the JOINT");
     mesh.audit();
 }
@@ -264,8 +264,8 @@ void checkLongEndpointPath(bool extra_joint)
     NodeMask pins;
     pins.setBit(input_local);
     Route route;
-    const auto fast = pnr::fastSearchToLandingAnchor(driver, output_local, {}, target, pins, -1,
-        ROUTE_DIAGNOSTIC_RADIUS, false, {}, nullptr, true, false);
+    const auto fast = pnr::visitLanding({target, pins},
+        pnr::LandingAnchor{.tile = driver, .node = output_local, .source_local = true});
     require(fast.success, "Landing could not use the free mixed LOCAL and JOINT chain");
     require(!target.cb.joint_dst_deadend.nodes.testBit(joint),
             "Landing learned a deadend for a reachable JOINT");

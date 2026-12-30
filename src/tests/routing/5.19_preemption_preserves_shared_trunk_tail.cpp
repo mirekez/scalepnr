@@ -1,5 +1,6 @@
 #include "RouteFork.h"
 #include "Mesh.h"
+#include "MovingRollback.h"
 #include "RouteReplacementBudget.h"
 
 namespace routing_engines
@@ -150,10 +151,68 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     mesh.audit();
 }
 
-// Exercise a timed trunk replacement from a common retained DST back to its two intact branches.
+// Check that moving the owner can release a private Takeoff but cannot release a surviving child's prefix.
+// Called by case519() with and without a child beyond the contested JUMP.
+static void checkTakeoffReleasePreview(bool shared)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord site{1, 4}, arrival{3, 4}, branch{5, 4}, sink{7, 4}, other{5, 6};
+    constexpr int owner_output = 11;
+    auto &driver = mesh.cell(site, "owner", {{"O", true}}, false, "LUT6", 7);
+    auto &tile = mesh.tile(site);
+    tile.tile_type->pin_map.output_nodes[tile.getNodeNum("LUT6", "O", 7)].setBit(owner_output);
+    tile.cb_type->local_output_nodes.setBit(owner_output);
+    auto &load = mesh.cell(sink, "load", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", load, "I0", "owner_net");
+    const auto owner = mesh.task(net, driver, load);
+    auto request = connection(mesh, site, arrival);
+    const auto trunk = mesh.line({site, arrival, branch, sink}, owner_output);
+    const auto requested = mesh.line({site, arrival});
+    Task child;
+    Route tail;
+    if (shared)
+    {
+        auto &neighbor = mesh.cell(other, "neighbor", {{"I0", false}});
+        mesh.net(driver, "O", neighbor, "I0", "owner_net");
+        child = mesh.task(net, driver, neighbor);
+        tail = {mesh.jump(branch, other, anchor_node)};
+        tail.back().pos = pnr::route_detail::ROUTE_POS_FORK;
+        tail.back().owns_dst = false;
+        mesh.ground(tail, other, anchor_node);
+    }
+    mesh.finalize();
+    mesh.store(owner, trunk);
+    if (shared)
+    {
+        require(pnr::commitPreparedRoute(tail), "cannot lease the surviving branch");
+        pnr::route_detail::fillTilePinEndpoint(tail.back(), *child.to, "I0", TILE_PIN_INPUT);
+        tail.insert(tail.begin(), forkAfter(trunk[2]));
+        child.to->wires.push_back(tail);
+        const auto index = attachNetRoute(net, *child.to, 0, &driver, child.to, "O", "I0", child.net_name);
+        registerNetRouteTiles(net, child.to->wires.front(), index);
+    }
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    pnr::MovingRollback move;
+    const std::vector<RouteCutNode> cuts{{site, CB_NODE_SRC, trunk[1].jump},
+                                         {arrival, CB_NODE_DST, anchor_node}};
+    require(pnr::canTryPreemptingTakeoff(router, cuts, requested, false) == !shared,
+            shared ? "a surviving branch keeps the contested Takeoff" : "a private Takeoff can be released");
+    expectPath(mesh.route(owner), trunk);
+    if (shared)
+        require(mesh.route(child).front().type == Wire::WIRE_FORK, "preview detached the surviving child");
+    mesh.audit();
+}
+
+// Check shared trunk replacements and preview whether endpoint movement can release a Takeoff.
 // Called by runRoutingEngineRegression() for 5.19_preemption_preserves_shared_trunk_tail.
 void case519()
 {
+    checkTakeoffReleasePreview(false);
+    checkTakeoffReleasePreview(true);
     checkSharedTrunkReturn(true, false);
     checkSharedTrunkReturn(false, false);
     checkSharedTrunkReturn(true, true);

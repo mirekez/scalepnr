@@ -4596,7 +4596,9 @@ void moving_proven_input_prefix_survives_invalidation_and_commit(
     require(pnr::movingInputMayReuseRoute(true, complete, false, true),
             "owned input prefix was not eligible for relocation proof");
     pnr::RouteAnchorOffsets anchors{{{anchor, anchor_dst}, keep}};
-    auto proof = pnr::routeBackwardToAnchors(*target, bit(321), anchors, 5, 5);
+    auto proof = pnr::visitLanding({*target, bit(321)},
+        anchors,
+        {.max_depth = 5, .radius = 5});
     require(proof.success && proof.completed_from_anchor && proof.anchor_id == keep,
             "backward input proof failed to select its owned prefix");
     // Check: proof construction alone must not lease its proposed suffix.
@@ -4638,7 +4640,9 @@ void moving_proven_input_prefix_survives_invalidation_and_commit(
 
     // Recheck the same physical suffix against the live CB. Its first
     // fragment now needs to own the released anchor rather than borrow it.
-    proof = pnr::routeBackwardToAnchors(*target, bit(321), anchors, 5, 5);
+    proof = pnr::visitLanding({*target, bit(321)},
+        anchors,
+        {.max_depth = 5, .radius = 5});
     require(proof.success && proof.completed_from_anchor && proof.anchor_id == keep,
             "backward input proof could not use the newly released anchor");
 

@@ -34,23 +34,72 @@ When the JUMP returns to the retained branch DST of the requesting tree,
 the arrival belongs to that tree. It is not a foreign transit resource
 to acquire by preemption.
 
-For a Landing, examine the DST and the internal JOINTs of the selected
-path to the input LOCAL. The arrival can be free or retained while an
-internal JOINT still requires preemption.
-
-An alternative free DST on the same Tile does not invalidate this
-candidate. The caller has established an approach to the selected DST,
-not necessarily to the alternative one.
-
 A physical JUMP can involve occupied resources on both Tiles. Resolve
 the affected resources together rather than accepting the departure
 independently of its arrival.
 
-The candidate describes what the requester needs. It does not yet
-authorize a change to any existing route.
-
 **Locations.** `RoutePreemption.cpp`: `RouteDesign::preemptTakeoff()`,
 `landingPreemptionPath()` and `RouteDesign::preemptLandingTerminal()`.
+
+#### 3.5.1.1. Identifying the exact conflict
+
+For a [Landing](routing_3_03-landing_route.md), start with the reached
+arrival and the requested input. A free DST elsewhere on the same Tile
+is not an alternative unless the requester can reach it.
+
+Recheck the pin, the terminal path and the occupied nodes against the
+current state. A typed request must describe the actual contiguous
+Crossbar arcs. It cannot substitute a different path merely because the
+endpoints agree. A compact request must use an entry for the reached DST.
+
+An occupied DST normally belongs to the conflict. To exclude it from
+the cuts, the requester must start with a non-owning Crossbar fork at
+that exact arrival, with no JUMP and no separate incoming cut. Every
+owner of the busy DST must match the requester's route source. This
+allows the requester to leave the retained arrival; it does not make
+the following JOINTs available.
+
+For example, on `DST -> JOINT -> LOCAL`, a busy JOINT after a retained
+arrival can require a cut at the JOINT alone. If the incoming JUMP itself
+must be displaced, the proposed SRC must have a physical edge to the
+busy DST. The SRC must have at least one owner, and every SRC owner
+must also own the arrival. The reverse need not hold. A reserved
+transit node or a leased destination pin is not made free by finding
+a different owner at the arrival.
+
+When Moving searches for a blocked held Landing,
+`occupiedHeldLandingJoints()` follows predecessor chains to the first
+busy, nonreserved JOINT on each chain. These are possible conflicts,
+not permission to remove their owners.
+
+**Locations.** `RoutePreemption.cpp:6894–6915, 6919–7006`
+(`validLandingEdges()`, arrival, fork and incoming-JUMP checks),
+`RoutePreemption.cpp:7171–7204` (release checks and exact terminal
+selection); `RouteMoving.cpp:2016–2054` (`occupiedHeldLandingJoints()`).
+
+#### 3.5.1.2. Proving and applying a replacement
+
+`preemptLandingTerminal()` rejects a contested node with no owner.
+It applies the ownership and eligibility checks in §§3.5.2–3, including
+the restrictions of the current Moving stage. A cut in the victim's
+final Crossbar can require replacing its terminal suffix through the
+input pin rather than preserving that suffix as transit.
+
+The cut preview (§3.5.4) must account for every requested node. A
+preview-only call returns the proposed releases and, if requested,
+the planned cuts.
+
+For an actual replacement, `preemptLandingTerminal()` passes the
+requester path to `replacePreemptionVictims()` so that the detours
+leave its resources available (§§3.5.5–8). If that proof fails and
+the caller permits endpoint movement, the router can try the fallback
+in §3.5.9. The requester can use the contested resources only after
+the final release checks pass. See §3.5.10 for lease transfer.
+
+**Locations.** `RoutePreemption.cpp:7007–7074` (victim resolution and
+eligibility), `RoutePreemption.cpp:7076–7095` (release preview),
+`RoutePreemption.cpp:7097–7159, 7171–7204` (replacement, endpoint
+fallback and release checks).
 
 ### 3.5.2. Identifying the owners of occupied nodes
 
@@ -84,9 +133,6 @@ an exact range can require inspection of its stored route instead.
 Collect the affected bindings without treating repeated occurrences of
 the same binding as separate victims. Conversely, do not merge distinct
 branches merely because they belong to the same signal.
-
-The router must account for the actual users of a contested resource.
-A reported blocker name alone is insufficient evidence of ownership.
 
 **Locations.** `RoutePreemption.cpp`: `indexedCutVictims()`,
 `findNetRouteCutVictims()`, `routeUsesNode()` and `routeNodeCut()`.
@@ -222,10 +268,14 @@ Before accepting the plan, check the surviving branch points of all
 affected bindings. Reject a replacement that would remove an attachment
 still required by a surviving child.
 
+Regression 3.17 checks that a replacement preserves sibling branches
+without duplicating claims and rejects an unreachable retained path.
+
 **Locations.** `RoutePreemption.cpp`: `replacementStart()`,
 `retainedPrefixSize()`, `firstDownstreamFork()`,
 `preservesBranchPoints()`, `proveTransitReturn()` and
-`replacePreemptionVictims()`.
+`replacePreemptionVictims()`. Regression:
+`src/tests/routing/3.17_replacement_preserves_siblings.cpp:267–309`.
 
 ### 3.5.6. Projecting released and reserved resources
 
@@ -418,9 +468,14 @@ sink placement. Exclude cells already being moved, cells whose moves
 are finished and the endpoint cells of enclosing routing requests.
 The enclosing Moving operation must also permit a child move.
 
-A placement probe can establish that a detour exists or that every
-victim qualifies for a movement attempt. Permission to try Moving is
-not proof that the placement and reconnection will succeed.
+A placement probe first tries the detour. If that fails, each victim
+must qualify for Moving and removing the affected branches must free
+the contested Takeoff. `unrouteNetBranch()` transfers the prefix through
+the last surviving fork to its child. When that prefix includes a cut,
+`canTryPreemptingTakeoff()` rejects the candidate before it consumes
+a placement attempt. A branch displaced by the same request does not
+count as a surviving child. [Regression 5.19](../src/tests/routing/5.19_preemption_preserves_shared_trunk_tail.md)
+checks this distinction between shared and private Takeoffs.
 
 When tracing backwards to a retained branch through a free incoming
 SRC, several suffixes can reach the same occupied Landing. Try the

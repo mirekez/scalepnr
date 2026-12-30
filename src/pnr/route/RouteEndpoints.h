@@ -152,7 +152,7 @@ struct BackwardResolveIndex
 };
 
 // Resolve every numeric SRC mapping in a bounded grid region and index it by the destination tile and DST node reached by that source.
-// Called by RouteDesign::backwardResolveIndex(), fastSearchToLandingAnchor() and routeBackwardToTakeoff(), with calls in
+// Called by RouteDesign::backwardResolveIndex(), visitLanding() and routeBackwardToTakeoff(), with calls in
 // 1.1_start_from_local_also_preemption.cpp, 1.2_trace_backward.cpp, 4.1_fixed_driver_takeoff.cpp,
 // backwards_resolve.cpp, endpoint_search.cpp, fanout_gap_replay.cpp, source_candidate_inputs.cpp and
 // subtype_test.cpp.
@@ -474,7 +474,7 @@ struct RouteEndpoints
         bool available(const LocalSearchNode &node, fpga::Tile &target,
                        int pin) const;
         // Find the minimum typed Landing length from each reachable node to a DST.
-        // Called by visitBackwardTerminals() before the first fixed-driver typed pass.
+        // Called by landing_detail::visitFreeLanding() before the first fixed-driver typed pass.
         void buildDepthBounds(fpga::Tile &target, const NodeMask &pins,
                               BackwardResolveIndex &index, const RouteOvershoot *overshoot,
                               fpga::Coord corridor_target, BackwardRouteDepth &depth) const;
@@ -485,7 +485,7 @@ struct RouteEndpoints
                          BackwardTakeoffRoute &result, bool &stopped, int pin,
                          BackwardRouteDepth *depth) const;
         // Hand the mapped input to bounded combinational Landing search.
-        // Called by RouteEndpoints::visitBackwardTerminals().
+        // Called by landing_detail::visitFreeLanding().
         bool run(fpga::Tile &target, BackwardResolveIndex &index,
                  std::ostream *decisions, BackwardTakeoffRoute &result,
                  bool &stopped, int pin, fpga::Coord corridor_target,
@@ -505,27 +505,14 @@ struct RouteEndpoints
                           const std::vector<fpga::RouteCutNode> &cuts);
 
     // Own terminal-search vectors and lease only this selected ingress.
-    // Called by RouteEndpoints::TerminalSearch::enter(), RouteEndpoints::visitBackwardTerminals() and TraceRouteBackward::run().
+    // Called by RouteEndpoints::TerminalSearch::enter(), landing_detail::visitFreeLanding() and TraceRouteBackward::run().
     // Each ingress node has its own lease mask and must be checked before the branch is claimed.
     bool visitLeasedIngress(
         const BackwardTerminalIngress &ingress, fpga::Tile &target,
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
-    // Enumerate bounded terminal ingress paths that preserve other packed inputs.
-    // Called by TraceRouteBackward::run(), RouteDesign::routeFanoutConnection().
-    void visitBackwardTerminals(
-        fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
-        BackwardResolveIndex &index, std::ostream *decisions,
-        BackwardTakeoffRoute &result, bool &stopped,
-        size_t &remaining_expansions, const NodeMask &reserved_terminal_joints,
-        const std::function<bool(const BackwardTerminalIngress &)> &visitor,
-        const RouteOvershoot *overshoot = nullptr,
-        std::optional<fpga::Coord> fixed_driver_position = std::nullopt,
-        BackwardRouteDepth *depth = nullptr)
-        const;
-
     // Describe one compact DST-to-LOCAL connection and the nodes it must lease.
-    // Called by RouteEndpoints::visitBackwardTerminals() and visitTrunkLanding().
+    // Called by landing_detail::visitFreeLanding() and visitTrunkLanding().
     static BackwardTerminalIngress compactIngress(
         fpga::Tile &tile, int pin, const fpga::CBType::TerminalEntry &entry);
 
@@ -571,7 +558,7 @@ struct RouteEndpoints
     static NodeMask &terminalMask(fpga::CBState &state, fpga::CBNodeNameType type);
 
     // Build inverse connectivity and angle-order indexes before tracing.
-    // Called by TraceRouteBackward::run(), routeFanoutConnection(), fastSearchCanReachStart(), fastSearchToLandingAnchor(), routeBackwardToInput() and Landing tests.
+    // Called by TraceRouteBackward::run(), routeFanoutConnection(), fastSearchCanReachStart(), visitLanding(), routeBackwardToInput() and Landing tests.
     // Each indexed arrival has its own source Tile and node to register.
     static void prepareBackwardTrace(BackwardResolveIndex &index);
 
@@ -674,7 +661,7 @@ struct RouteEndpoints
     bool canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
 
     // Decide whether a sink probe may inspect this arrival Tile.
-    // Called by RouteEndpoints::tryTerminal() and TraceRouteForward::fastForwardSearch().
+    // Called by landing_detail::appendReachedLanding() and TraceRouteForward::fastForwardSearch().
     bool canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
     // Check whether the forward trace has a mapped terminal or a physical exit.
     // Called by TraceRouteForward::fastForwardSearch().
@@ -685,14 +672,6 @@ struct RouteEndpoints
     // Protect an input LOCAL from use as an intermediate transit node.
     // Called by TraceRouteForward::fastForwardSearch().
     bool blocksReservedTransit(fpga::Tile &tile, int node, bool root) const;
-    // Append a completed terminal to the caller-owned path, without a trace-local vector.
-    // Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
-    // The terminal wires must be appended individually in their existing order.
-    bool appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-                        bool root_dst, bool terminal_only,
-                        std::vector<fpga::Wire> &path,
-                        RouteSearchBudget *parent_budget = nullptr, LocalSearchDepth depth = {}) const;
-
     // Preserve a blocked anchor for the caller's later targeted cut attempt.
     // Called by TraceRouteForward::fastForwardSearch().
     void recordBlockedArrival(fpga::Tile &tile, int dst) const;
@@ -710,7 +689,7 @@ struct RouteEndpoints
     // Called by RouteEndpoints::driverState().
     const fpga::CBState *driverStateOverride(fpga::Tile &tile) const;
     // Read the driver's saved Crossbar state when present, otherwise the live Tile state.
-    // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and RouteEndpoints::visitBackwardTerminals().
+    // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and landing_detail::visitFreeLanding().
     const fpga::CBState &driverState(fpga::Tile &tile) const;
     // Borrow the current pass only while the sink placement callback runs.
     LocalSearchDepth *sink_depth = nullptr;
@@ -718,7 +697,7 @@ struct RouteEndpoints
 };
 
 // Moving Trunks probes eligible anchors as it reaches them.
-// Called by routeBackwardToAnchors() and routeBackwardToInput(), with calls in endpoint_search.cpp, fanout_gap_replay.cpp and moving_test.cpp.
+// Called by visitLanding() and routeBackwardToInput(), with calls in endpoint_search.cpp, fanout_gap_replay.cpp and moving_test.cpp.
 //
 // It requests a transit cut only after exhausting free continuations and placement probes. Budgets and
 // cancellation never permit a cut. Search destination-to-source through the numeric reverse jump index. Zero
@@ -746,40 +725,20 @@ BackwardTakeoffRoute routeBackwardToInput(
     BackwardTakeoffStateView *state_view,
     const RouteAnchorOffsets *anchors, int max_depth = 0);
 
-// Search destination-to-source until a free suffix reaches an existing partial-route anchor; no placement or source-local probe is performed.
-// Used in endpoint_search.cpp.
-BackwardTakeoffRoute routeBackwardToAnchor(
-    fpga::Tile &target_tile, NodeMask pin_nodes,
-    fpga::Tile &anchor_tile, int dst, int max_depth, int radius,
-    BackwardResolveIndex *backward_index = nullptr,
-    const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
-
-// Trace backward to the shortest reachable retained prefix anchor.
-// Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
-// with calls in endpoint_search.cpp and moving_test.cpp.
-//
-// For duplicate numeric anchors, keep the first (newest) prefix entry.
-BackwardTakeoffRoute routeBackwardToAnchors(
-    fpga::Tile &target_tile, NodeMask pin_nodes,
-    const RouteAnchorOffsets &anchors, int max_depth, int radius,
-    BackwardResolveIndex *backward_index = nullptr,
-    const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768,
-    const NodeMask &reserved_terminal_joints = {});
-
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
 // Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
 bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
                               ReverseJoinResult &result);
 
 // Convert a search radius to the corresponding hop allowance.
-// Called by visitBackwardTerminals(), routeFanoutConnection() and traceMovingConnectionImpl().
+// Called by landing_detail::visitFreeLanding(), routeFanoutConnection() and traceMovingConnectionImpl().
 constexpr int searchHopLimit(int radius)
 {
     return 2 * radius;
 }
 
 // Report whether a complete Landing examined the previous Forward Crossbar.
-// Passed by the fixed Forward approach to fastSearchToLandingAnchor().
+// Passed by the fixed Forward approach to visitLanding().
 struct LandingDepartureCheck
 {
     fpga::Coord coord;
@@ -787,23 +746,158 @@ struct LandingDepartureCheck
     bool interrupted = false;
 };
 
-// Find a free approach or a complete path with an occupied final entry.
-// Called by RouteDesign::routeDesign(), fastSearchToLandingAnchor(), traceFixedConnection() and traceMovingConnection(), with
-// calls in 3.1_start_landing_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
-//
-// An explicit Takeoff start may also report its occupied first hop. The compact pass restricts typed
-// Landing to screened short arrivals. A forward origin preserves its bounds through the direction switch.
-ReverseJoinResult fastSearchToLandingAnchor(
-    fpga::Tile &forward_tile, int forward_dst,
-    const std::string &forward_dst_wire, fpga::Tile &target_tile,
-    NodeMask pin_nodes, int max_depth = -1, int radius = fpga::ROUTE_DIAGNOSTIC_RADIUS,
-    bool trace_backward_attempts = false,
-    NodeMask reserved_terminal_joints = {},
-    BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
-    bool allow_takeoff_preemption = false,
-    size_t *expansions_left = nullptr, bool compact_pass = false,
-    const fpga::Coord *forward_origin = nullptr,
-    LandingDepartureCheck *departure_check = nullptr);
+// A mapped input and any JOINTs reserved for the other packed inputs.
+struct LandingTarget
+{
+    fpga::Tile &tile;
+    NodeMask pins;
+    NodeMask reserved_terminal_joints{};
+};
+
+// An exact Forward arrival. The wire name is borrowed for this call only.
+struct LandingAnchor
+{
+    fpga::Tile &tile;
+    int node;
+    const std::string &wire = {};
+    bool source_local = false;
+};
+
+// Direct probes borrow the resolver and the speculative path; rejection leaves the path untouched.
+struct LandingDestination
+{
+    const RouteEndpoints &endpoints;
+    std::vector<fpga::Wire> &path;
+};
+
+struct LandingArrival
+{
+    fpga::Tile &tile;
+    fpga::CBNodeNameType type;
+    int node;
+    bool root_dst = false;
+    bool terminal_only = false;
+};
+
+struct DirectLandingLimits
+{
+    RouteSearchBudget *budget = nullptr;
+    LocalSearchDepth depth{};
+};
+
+// The visitor runs synchronously with the ingress leased, before the next candidate is examined.
+struct FreeLandingIngress
+{
+    const RouteEndpoints &endpoints;
+    fpga::Coord source_hint;
+    BackwardResolveIndex &index;
+    const std::function<bool(const BackwardTerminalIngress &)> &visit;
+};
+
+struct IngressLandingLimits
+{
+    BackwardTakeoffRoute &result;
+    bool &stopped;
+    size_t &remaining_expansions;
+    std::ostream *decisions = nullptr;
+    const RouteOvershoot *overshoot = nullptr;
+    std::optional<fpga::Coord> fixed_driver_position{};
+    BackwardRouteDepth *depth = nullptr;
+};
+
+struct LandingJoinLimits
+{
+    int max_depth = -1; // Derive the allowance from the distance to the input.
+    int radius = fpga::ROUTE_DIAGNOSTIC_RADIUS;
+    BackwardResolveIndex *index = nullptr;
+    size_t *expansions_left = nullptr;
+    bool compact_pass = false;
+    bool trace_backward_attempts = false;
+    bool allow_takeoff_preemption = false;
+    const fpga::Coord *forward_origin = nullptr;
+    LandingDepartureCheck *departure_check = nullptr;
+};
+
+struct RetainedLandingLimits
+{
+    int max_depth;
+    int radius;
+    BackwardResolveIndex *index = nullptr;
+    const BackwardTakeoffCancel &cancel = {};
+    size_t max_expansions = 32768;
+};
+
+namespace landing_detail
+{
+// Validate a reached LOCAL or DST and append its suffix only after all checks pass.
+// Called by visitLanding() for a LandingArrival.
+bool appendReachedLanding(const LandingDestination &destination, const LandingArrival &arrival,
+                          const DirectLandingLimits &limits);
+
+// Lend each available ingress to its continuation while the suffix is leased.
+// Called by visitLanding() for a FreeLandingIngress.
+void visitFreeLanding(const LandingTarget &destination, const FreeLandingIngress &start,
+                      const IngressLandingLimits &limits);
+
+// Prove the suffix from one exact Forward arrival, keeping occupied evidence separate.
+// Called by visitLanding() for a LandingAnchor.
+ReverseJoinResult proveExactLanding(const LandingTarget &target, const LandingAnchor &start,
+                                    const LandingJoinLimits &limits);
+
+// Match a retained Tile/DST and return its prefix identity without attaching it.
+// Called by visitLanding() for RouteAnchorOffsets.
+BackwardTakeoffRoute matchRetainedLanding(const LandingTarget &target, const RouteAnchorOffsets &starts,
+                                          const RetainedLandingLimits &limits);
+
+// Only the start is deduced. This lets callers use braced targets and named
+// limits without constructing a runtime variant or copying an anchor map.
+template <typename Start>
+struct Contract;
+
+template <>
+struct Contract<LandingArrival>
+{
+    using Target = LandingDestination;
+    using Limits = DirectLandingLimits;
+    static constexpr Limits defaults{};
+    static constexpr auto resolve = appendReachedLanding;
+};
+
+template <>
+struct Contract<FreeLandingIngress>
+{
+    using Target = LandingTarget;
+    using Limits = IngressLandingLimits;
+    static constexpr auto resolve = visitFreeLanding;
+};
+
+template <>
+struct Contract<LandingAnchor>
+{
+    using Target = LandingTarget;
+    using Limits = LandingJoinLimits;
+    static constexpr Limits defaults{};
+    static constexpr auto resolve = proveExactLanding;
+};
+
+template <>
+struct Contract<RouteAnchorOffsets>
+{
+    using Target = LandingTarget;
+    using Limits = RetainedLandingLimits;
+    static constexpr auto resolve = matchRetainedLanding;
+};
+} // namespace landing_detail
+
+// Resolve a suffix toward the input under the supplied starting constraint.
+// Called by TraceRouteForward, TraceRouteBackward::run(), traceFixedConnection(), traceMovingConnection(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and Landing tests.
+template <typename Start>
+auto visitLanding(const typename landing_detail::Contract<Start>::Target &target, const Start &start,
+                  const typename landing_detail::Contract<Start>::Limits &limits = landing_detail::Contract<Start>::defaults)
+{
+    return landing_detail::Contract<Start>::resolve(target, start, limits);
+}
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp.

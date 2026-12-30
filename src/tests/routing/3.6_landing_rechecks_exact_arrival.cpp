@@ -33,9 +33,9 @@ void case36()
     const auto ground = [&](const NodeMask &reserved)
     {
         size_t allowance = 2000;
-        return pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {}, target, pins,
-                                  4, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, &index,
-                                  false, false, &allowance);
+        return pnr::visitLanding({target, pins, reserved},
+            pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+            {.max_depth = 4, .index = &index, .expansions_left = &allowance});
     };
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     // Start Backward at the same sink LOCAL and prove the mapped driver Takeoff.
