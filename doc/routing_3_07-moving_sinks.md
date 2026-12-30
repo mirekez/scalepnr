@@ -66,6 +66,13 @@ permitted, a failed placed connection can instead require driver
 movement. A feedback connection may route to a cell already held by an
 enclosing move, but it cannot recursively relocate that cell again.
 
+Before displacing a completed output, `sinkMoving()` checks the same
+receiver holds as `rerouteMovedOutputs()`. A receiver can be held by
+an active input move or by a completed enclosing route on its packing
+cluster. Preserve that output in both cases. Direct feedback to the
+trigger driver can still reconnect during this move. Regression 8.120
+checks both forms of protection.
+
 **Locations**
 
 - `src/pnr/route/RouteMoving.cpp:16217` - `moveUnfinishedDestination()`.

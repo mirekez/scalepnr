@@ -771,6 +771,16 @@ static std::vector<rtl::Inst *> destinationMoveCluster(rtl::Inst &sink)
     return cluster;
 }
 
+// Identify a displaced output whose sink must stay at its current placement during this move.
+// Called by RouteDesign::sinkMoving(), moveInputSources() and rerouteMovedOutputs().
+static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
+                                 rtl::Inst *sink)
+{
+    return (sink && router.moving_input_cells.contains(sink)) ||
+           (router.active_route_request && output.to && output.to->tile.peer &&
+            enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*output.to), true));
+}
+
 // Resolve the current canonical owner because passthrough insertion can change strict packing-cluster membership while Moving routing is active.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingCooldownEpochs(), RouteDesign::routeMovingConnections(), RouteDesign::routeDesign() and
@@ -6922,8 +6932,6 @@ static std::optional<RoutePlacementBounds> distantInputGroup(
     return group;
 }
 
-// Trace from a surviving branch or the driver to a legal sink placement and commit its input.
-// Called by RouteDesign::moveSinkAndReconnect() through trace_sink().
 // Move a sink from a connected branch and reconnect its inputs and loads at the selected placement.
 // Called by RouteDesign::moveSinkAndReconnect().
 bool RouteDesign::sinkMoving(
@@ -7426,7 +7434,8 @@ bool RouteDesign::sinkMoving(
         }
 
         add_candidate_route_task(route_task);
-        // Moving this sink would remove a completed input to a cell that cannot move.
+        // Preserve an input to a receiver held by a completed outer route, even when
+        // that receiver has no entry in moving_input_cells. Reconnection holds it too.
         // Direct feedback can still reconnect both directions inside the triggering move.
         auto *trigger_driver = movingSourcePlacementOwner(route_task.from);
         for (const auto &other : candidate_route_tasks)
@@ -7434,8 +7443,8 @@ bool RouteDesign::sinkMoving(
             if (!moved_endpoint(other.from) || moved_endpoint(other.to) || !other.to)
                 continue;
             auto *held = movingPlacementTarget(other.to);
-            if (held && held != trigger_driver && moving_input_cells.contains(held) &&
-                routeTaskIsComplete(other))
+            if (held && held != trigger_driver && routeTaskIsComplete(other) &&
+                movingOutputSinkHeld(*this, other, held))
             {
                 PNR_LOG1("ROUT", "Moving preserved output to held input: net='{}' trigger='{}'",
                          other.net_name, route_task.net_name);
@@ -11756,16 +11765,6 @@ static bool drivesAtLeast(rtl::Inst *cell, size_t minimum)
                !port.port_ref->is_global && !port.peer &&
                rtl::Conn::getSinks(port).size() >= minimum;
     });
-}
-
-// Identify a displaced output whose sink must stay at its current placement during this move.
-// Called by RouteDesign::moveInputSources() and RouteDesign::rerouteMovedOutputs().
-static bool movingOutputSinkHeld(const RouteDesign &router, const RouteDesign::RouteTask &output,
-                                 rtl::Inst *sink)
-{
-    return (sink && router.moving_input_cells.contains(sink)) ||
-           (router.active_route_request && output.to && output.to->tile.peer &&
-            enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*output.to), true));
 }
 
 // Reconnect inputs at the placed endpoints, allowing upstream relocation only in the second placement pass.
