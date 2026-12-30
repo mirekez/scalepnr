@@ -955,7 +955,8 @@ struct RouteDesign
         bool allow_complete_victim = true,
         std::span<const fpga::Wire> requester = {},
         const fpga::RouteCutNode *incoming_cut = nullptr,
-        std::vector<fpga::RouteCutNode> *planned_cuts = nullptr);
+        std::vector<fpga::RouteCutNode> *planned_cuts = nullptr,
+        bool *endpoint_move_tried = nullptr);
     bool replacePreemptedRoutes(const RouteTask &task,
         const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> requester);
     // Release a privately owned local Const branch for a proven endpoint path.

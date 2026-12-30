@@ -72,21 +72,22 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     const RouteCutNode incoming{jump.from, CB_NODE_SRC, jump.jump};
     NodeMask arrivals;
     arrivals.setBit(jump.dst);
+    bool endpoint_move_tried = false;
     const auto preempt = [&](std::vector<RouteCutNode> *released)
     {
         if (output)
             return pnr::RouteDesign::preemptTakeoff(&router, jump, request, true, released, false, false, path);
         return router.preemptLandingTerminal(mesh.tile(end), secondary_local, arrivals, {}, request,
-            {jump.dst}, released, true, path, &incoming).dst == jump.dst;
+            {jump.dst}, released, true, path, &incoming, nullptr, &endpoint_move_tried).dst == jump.dst;
     };
-    // Run exactly the same contested JUMP through preview and publication.
+    // Share one opportunity for relocation across attempts on this contested JUMP.
     // Called by relocatePreemptedEndpoint() in both Moving passes.
     std::vector<RouteCutNode> releases;
     bool needs_children = false;
     enclosing.holdNeighbors(&needs_children);
     require(!preempt(&releases) && needs_children, "held search must request a child pass");
     enclosing.restartWithChildMoves();
-    require(preempt(&releases), "occupied endpoint was hidden during preview");
+    require(preempt(&releases) && !endpoint_move_tried, "preview hid or tried to move the occupied endpoint");
     require(pnr::commitPreparedRouteWithPreemption(path, releases), "the preview did not free the whole path");
     expectPath(mesh.route(owner), original);
     require(source.coord == start && load.coord == end, "preview moved an owner");
@@ -127,6 +128,13 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     size_t unused = 2;
     require(observed_child && RouteReplacementBudget::workLeft(unused) <= 1,
             "the endpoint move did not restore its caller's remaining work");
+    if (!output && !reachable)
+    {
+        require(endpoint_move_tried, "failed sink relocation was forgotten");
+        observed_child = false;
+        RouteReplacementBudget::workLeft(unused) = 1;
+        require(!preempt(nullptr) && !observed_child, "same Landing repeated a failed relocation");
+    }
     if (reachable)
     {
         require(source.coord == (output ? alternate : start) && load.coord == (output ? end : alternate),
@@ -148,7 +156,7 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     require(router.routeTaskIsComplete(owner), "lost the displaced connection");
     mesh.audit();
 }
-// Exercise child relocation, failed relocation and a later rejection by the parent.
+// Check rollback and prevent another child relocation for a refused Landing.
 // Called by case8185() for both ends of the occupied route.
 
 static void relocateWhileJoiningRetainedBranch()

@@ -422,6 +422,14 @@ A placement probe can establish that a detour exists or that every
 victim qualifies for a movement attempt. Permission to try Moving is
 not proof that the placement and reconnection will succeed.
 
+When tracing backwards to a retained branch through a free incoming
+SRC, several suffixes can reach the same occupied Landing. Try the
+ordinary replacement for every distinct suffix. The short and deeper
+reverse searches share one endpoint relocation attempt for that pin,
+DST and JOINT path. A preview does not consume it. This heuristic can
+miss a relocation that needs a different requester prefix. Other
+Landing entries and new placement attempts get their own opportunity.
+
 For the actual attempt, retain the displaced connection tasks and
 start a rollback scope. Remove the affected branches inside that
 scope and verify that no requested node remains occupied.

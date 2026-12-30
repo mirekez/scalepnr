@@ -119,12 +119,14 @@ static void checkTransitReturn(bool has_return, bool typed_landing,
                                                cuts_joint ? joint : -1, -1};
     NodeMask arrivals;
     arrivals.setBit(landing.dst);
+    bool endpoint_move_tried = true;
     const auto ground = [&](std::vector<RouteCutNode> *preview)
     {
         return router.preemptLandingTerminal(target, input_local, arrivals, {}, request,
-            landing, preview, true, requested, cuts_joint ? nullptr : &cuts.front()).dst == landing.dst;
+            landing, preview, true, requested, cuts_joint ? nullptr : &cuts.front(), nullptr,
+            cuts_joint ? &endpoint_move_tried : nullptr).dst == landing.dst;
     };
-    // Validate the requested Landing and any paired incoming SRC.
+    // Require the JOINT detour to remain available after an earlier relocation attempt.
     // Called for the read-only cut preview and the synchronous replacement.
     auto released = previewNetRouteCut(*incumbent.net, 0, cuts);
     if (typed_landing)

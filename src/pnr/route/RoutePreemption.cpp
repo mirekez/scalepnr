@@ -6915,7 +6915,8 @@ LandingTerminalPath RouteDesign::preemptLandingTerminal(
     const RouteTask &task, const LandingTerminalPath &required_path,
     std::vector<fpga::RouteCutNode> *preview_releases,
     bool allow_complete_victim, std::span<const Wire> requester,
-    const fpga::RouteCutNode *incoming_cut, std::vector<fpga::RouteCutNode> *planned_cuts)
+    const fpga::RouteCutNode *incoming_cut, std::vector<fpga::RouteCutNode> *planned_cuts,
+    bool *endpoint_move_tried)
 {
     if (!route_preemption_enabled || routeStageSearchCancelled() ||
         (!preview_releases && !canCutRoutes()) ||
@@ -7120,6 +7121,10 @@ LandingTerminalPath RouteDesign::preemptLandingTerminal(
                     [&] { return routeStageSearchCancelled(); }, debug_landing,
                     /*publish_replacements=*/true, preserve_transit_tail))
             {
+                // Different suffixes can admit different detours. Limit only the
+                // recursive fallback for a fixed Landing with the same owners.
+                if (endpoint_move_tried && std::exchange(*endpoint_move_tried, true))
+                    return false;
                 if (!movePreemptedEndpoints(*this, victims, cuts, requester))
                     return false;
                 route_stats.preempt_attempts += victims.size();
@@ -7181,7 +7186,7 @@ LandingTerminalPath RouteDesign::preemptLandingTerminal(
                     tile.coord.x, tile.coord.y, path.dst);
             return true;
         };
-    // Apply the same owner checks and replacement proof to either wire representation.
+    // Prove each detour and honor the caller's per-entry limit on endpoint relocation.
     // Called by preemptLandingTerminal() directly and through landingPreemptionPath().
     if (!required_path.edges.empty())
     {

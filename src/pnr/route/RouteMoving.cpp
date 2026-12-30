@@ -3202,6 +3202,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     bool needs_deeper_search = true;
                     bool owners_checked = false;
                     bool needs_const_proof = false;
+                    bool endpoint_move_tried = false;
                     std::vector<std::vector<Wire>> refused;
                 };
                 absl::flat_hash_set<std::tuple<int, int, int, int, int, int>> rejected_incoming_cuts;
@@ -3256,9 +3257,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         {
                             return router.preemptLandingTerminal(*target, pin, incoming_dsts, reserved, task,
                                 landing, preview, allow_complete_victim, fragments,
-                                incoming_busy ? &incoming_cut : nullptr).dst >= 0;
+                                incoming_busy ? &incoming_cut : nullptr, nullptr,
+                                approach_kind == LandingApproach::reverse_short ||
+                                approach_kind == LandingApproach::reverse_transit
+                                    ? &entry_work.endpoint_move_tried : nullptr).dst >= 0;
                         };
-                        // Validate the occupied Landing and include its last SRC when occupied.
+                        // Share one relocation attempt across reverse suffixes with a free incoming SRC.
                         // Called by claim_landing() for its preview and verified replacement.
                         std::vector<fpga::RouteCutNode> releases;
                         if (!release_landing(&releases))
