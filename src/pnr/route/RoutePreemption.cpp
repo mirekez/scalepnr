@@ -5972,14 +5972,22 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         ? std::min(work / 4, full_search_states_per_hop) : work / 4;
                     size_t forward_work = forward_share;
                     const BackwardTakeoffCancel cancel = stop;
+                    // Check the final fork entrance and each retained branch before accepting a prefix.
+                    // Called by searchFreeTakeoffAnchor() at each exact DST reached from the moved driver.
+                    const TakeoffPathAccept fits_retained_branches = [&](std::span<const Wire> path)
+                    {
+                        auto combined = visits;
+                        const Tile *previous = nullptr;
+                        return countReplacementTileVisits(path, previous, combined);
+                    };
                     for (const auto &[tile, pins] : takeoffs)
                     {
                         if (!forward_work || stop())
                             break;
                         const size_t hops = 10 * fastSearchStep(tile->coord, target->coord);
                         if (searchFreeTakeoffAnchor(*tile, pins, *target, last.node, trunk.prefix,
-                                                    forward_work, &cancel, {}, &index, {}, hops, {},
-                                                    &fork_search_incomplete, true))
+                                                    forward_work, &cancel, fits_retained_branches, &index,
+                                                    {}, hops, {}, &fork_search_incomplete, true))
                         {
                             // The prefix is installed directly. A typed relay borrows its DST from the preceding JUMP.
                             markGraphArrivals(trunk.prefix);

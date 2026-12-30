@@ -88,7 +88,7 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
     original.restore();
 }
 
-enum class ForkApproach { ordinary, typed_relay, dense_direct, dense_two_jumps };
+enum class ForkApproach { ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps };
 
 // Check fork ownership through direct and typed departures and bound disconnected searches.
 // Called by case8182().
@@ -140,6 +140,25 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         mesh.jump({11, 6}, {16, 6}, 44, 44);
         mesh.jump({16, 6}, old, 44, 44);
         mesh.arc(old, CB_NODE_DST, 44, CB_NODE_SRC, original[1].jump);
+    }
+    else if (approach == ForkApproach::repeated_fork)
+    {
+        // The seven-JUMP prefix enters the fork a fourth time at the exact DST.
+        mesh.jump(placed, fork, output_local, 70, 0, true);
+        mesh.jump(fork, {3, 5}, 70);
+        mesh.jump({3, 5}, fork, anchor_node, 71);
+        mesh.jump(fork, {4, 4}, 71);
+        mesh.jump({4, 4}, fork, anchor_node, 72);
+        mesh.jump(fork, {4, 3}, 72);
+        mesh.jump({4, 3}, fork, anchor_node);
+
+        // Leaving from DST 71 along the longer path keeps the final visit legal.
+        mesh.jump(fork, {2, 3}, 71);
+        mesh.jump({2, 3}, {1, 3}, anchor_node);
+        mesh.jump({1, 3}, {1, 4}, anchor_node);
+        mesh.jump({1, 4}, {1, 5}, anchor_node);
+        mesh.jump({1, 5}, {2, 5}, anchor_node);
+        mesh.jump({2, 5}, fork, anchor_node);
     }
     else if (reuse_exit)
     {
@@ -446,6 +465,7 @@ static void checkPlacementThroughRestoredTrunk(bool direct)
 // Each case owns a fresh fabric, placement and set of physical leases.
 void case8182()
 {
+    checkMovedFork(true, false, false, false, ForkApproach::repeated_fork);
     checkPlacementThroughRestoredTrunk(false);
     checkPlacementThroughRestoredTrunk(true);
     checkSplitForkOrder(false);

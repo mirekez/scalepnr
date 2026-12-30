@@ -417,6 +417,13 @@ the existing tree can otherwise spend most of its time trying to
 reconnect the same output at successive placements. Section 2.4.4 of
 `routing.md` describes how the branches share this limit.
 
+Forward search from the new output must count the entrance at the
+exact fork DST, even if it already crossed that Tile in transit. At
+the join, combine prefix visits with the maximum retained visits per
+Tile on any one branch. Reject an excessive prefix inside the search
+so another path can reach the same fork under the remaining allowance.
+Regression 8.182 checks a fourth entrance and a legal three-visit path.
+
 When installing a replacement Trunk, the output binding identifies
 the driver of the first LOCAL, as it does for a prepared Takeoff.
 Setting a busy bit there would block a local Fanout from that same
