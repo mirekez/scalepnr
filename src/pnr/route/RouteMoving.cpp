@@ -6747,7 +6747,7 @@ bool RouteDesign::moveSinkAndReconnect(
             landing_order.rejected_outputs.reset();
         }
     }
-    // Count installed trigger routes before reconnecting the sink's other inputs and outputs.
+    // Reconnect the sink and remember which held placements reached every input.
     // Called by sinkMoving() before advancing from the reached placement.
     const auto finish_placement = [&](MovedRouteConnections &connections,
                                       const std::vector<RouteTask> &affected)
@@ -6782,7 +6782,7 @@ bool RouteDesign::moveSinkAndReconnect(
         {
             // A later output failure rolls back the routes. Keep only the site
             // for the preferred search when Moving is allowed to move neighbors.
-            if (held_neighbors && moving_trunks_stage && sink && sink->tile.peer)
+            if (held_neighbors && (moving_trunks_stage || task.fanout) && sink && sink->tile.peer)
             {
                 if (!landing_order.first_held_site)
                     landing_order.first_held_site = sink->coord;
@@ -6922,10 +6922,8 @@ static std::optional<RoutePlacementBounds> distantInputGroup(
     return group;
 }
 
-// Trace from a surviving branch or the driver to a legal sink placement and commit its input.
-// Called by RouteDesign::moveSinkAndReconnect() through trace_sink().
 // Move a sink from a connected branch and reconnect its inputs and loads at the selected placement.
-// Called by RouteDesign::moveSinkAndReconnect().
+// Called by RouteDesign::moveSinkAndReconnect() through trace_sink().
 bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
@@ -9190,8 +9188,8 @@ bool RouteDesign::sinkMoving(
                     [&](const fpga::NetRouteRef &owner) { return matches_prefix(owner.net->routes[owner.binding_index]); });
             };
 
-            // Prefer short output reconnections before falling back to all reachable sink placements.
-            // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
+            // Order preferred and ordinary Forward searches using the held placement results.
+            // Called by scan_move_candidate() for indexed branches, additional branches and source exits.
             auto trace_anchors = [&](const RouteStartNodes &starts, size_t first = 0)
             {
                 const on_return clear_commit([&] { docking.commit_reached_sink = {}; });
@@ -9276,9 +9274,13 @@ bool RouteDesign::sinkMoving(
 
                 TraceRouteForward nearby;
                 size_t immediate_work = 0;
-                // Keep the triggering input and the other grouped drivers close before
-                // shortening the route to an output near the original sink.
-                if (input_group && !feedback_receiver && !rejected_placements &&
+                const bool outputs_blocked = allow_child_moves && !external_outputs.empty() &&
+                    landing_order.connected_input_sites.size() == moving_depth_limit &&
+                    landing_order.first_held_site.has_value();
+                // After every held Fanout placement connected the inputs but lost an
+                // output, let the ordinary branch order try a shorter departure first.
+                if (input_group && (moving_trunks_stage || !outputs_blocked) &&
+                    !feedback_receiver && !rejected_placements &&
                     !fixed_sink && !replaying && first < starts.size())
                 {
                     const auto &[lo, hi] = *input_group;
@@ -9301,9 +9303,6 @@ bool RouteDesign::sinkMoving(
                 // an occupied Takeoff. Give that new start the same nearby feedback check.
                 // If every held placement connected its inputs but lost an output, try
                 // the original sink area before moving the same distant neighbors.
-                const bool outputs_blocked = allow_child_moves && !external_outputs.empty() &&
-                    landing_order.connected_input_sites.size() == moving_depth_limit &&
-                    landing_order.first_held_site.has_value();
                 if ((nearby_feedback || (!rejected_placements &&
                      (has_nearby_output || connected_inputs > 1 || outputs_blocked))) &&
                     !fixed_sink && !replaying && first < starts.size())
