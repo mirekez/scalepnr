@@ -82,12 +82,13 @@ void case59()
     const auto before = tile.cb;
     const auto before_sink = sink.cb;
     Route route;
+    pnr::ReplacementProofWork diagnostic;
     const auto replace = [&](size_t depth)
     {
         size_t work = 64;
         const bool joined = pnr::fastSearchReplacement({origin, CB_NODE_DST, anchor_node},
             {free.to, CB_NODE_LOCAL, input_local}, binding, released, claimed, {}, route,
-            work, [] { return false; }, depth, nullptr, {});
+            work, [] { return false; }, depth, &diagnostic, {});
         require(work < 64 && work > 0, "replacement skipped or exhausted its state allowance");
         require(before.src_busy == tile.cb.src_busy && before.dst_busy == tile.cb.dst_busy &&
                 before.joint_busy == tile.cb.joint_busy && before_sink.dst_busy == sink.cb.dst_busy &&
@@ -100,6 +101,14 @@ void case59()
     require(!replace(1) && route.empty(), "a JOINT and JUMP fit into one STEP level");
     claimed[origin][CB_NODE_JOINT].setBit(free_joint);
     require(!replace(2) && route.empty(), "a requester claim lost priority over the release");
+    claimed[origin][CB_NODE_SRC].setBit(direct.jump);
+    diagnostic = {};
+    require(!replace(12) && route.empty(), "a blocked origin reached the remote input");
+    require(diagnostic.reverse_nodes == 0, "a blocked origin scanned the remote component");
+    claimed[origin][CB_NODE_SRC].clearBit(direct.jump);
+    diagnostic = {};
+    require(!replace(12) && route.empty() && diagnostic.disconnected_target,
+            "an available JUMP skipped the isolated input check");
     claimed[origin][CB_NODE_JOINT].clearBit(free_joint);
     require(replace(2) && route.size() == 4 &&
             route[0].from_node == anchor_node && route[0].to_node == free_joint &&
@@ -107,7 +116,7 @@ void case59()
             route[2].to_node == free.dst && route[3].to_node == input_local,
             "the projected forward trace lost the JOINT, JUMP or exact Landing");
 }
-// Check bridged exit selection and projected replacement through the shared forward trace.
+// Check blocked exits, reverse work and successful replacement through the shared Forward trace.
 // Called by runRoutingEngineRegression() for 5.9_replacement_skips_blocked_bridged_exit.
 
 } // namespace routing_engines

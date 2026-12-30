@@ -151,13 +151,14 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
     // Check a single typed node under the requester and victim leases.
     // Called by find_arrivals(), check_incoming() and can_follow_jump().
 
+    bool disconnected = false;
     const auto stop_transit = [&]
     {
         if (diagnostic_work)
             ++diagnostic_work->transit_checks;
-        return stopped();
+        return disconnected || stopped();
     };
-    // Poll deadlines inside long Crossbar walks without rereading the clock on every arc.
+    // Stop the trace on a proved disconnection or an expired deadline.
     // Called by the reverse checks and the shared Forward trace.
 
     // This projection is fixed for one suffix. Active path leases can remove
@@ -299,17 +300,8 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         return interrupted;
     };
     // Prove disconnection or compute short JUMP bounds, always under the active forward root.
-    // Called by searchReplacementPath() at entry and by can_follow_jump() on expensive STEP passes.
-    if (inverse_available && first.tile != last.tile && max_depth >= short_replacement_depth &&
-        !check_incoming(false))
-    {
-        if (diagnostic_work)
-            diagnostic_work->disconnected_target = true;
-        if (budget.consumeState())
-            countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
-        return false;
-    }
-
+    // Called by can_follow_jump() at the first available arrival and on expensive STEP passes.
+    bool check_component = inverse_available && first.tile != last.tile && max_depth >= short_replacement_depth;
     bool measured = false;
     const auto can_finish = [&](const Tile &from, const fpga::RoutingTileNeighbors &neighbors, size_t remaining)
     {
@@ -331,6 +323,16 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         const ReplacementEndpoint arrived{destination.coord, CB_NODE_DST, dst};
         if (arrived != last && node_occupied(destination, CB_NODE_DST, dst))
             return false;
+        // A retained start with no available JUMP needs no remote component walk.
+        if (check_component)
+        {
+            check_component = false;
+            disconnected = !check_incoming(false);
+            if (diagnostic_work)
+                diagnostic_work->disconnected_target = disconnected;
+            if (disconnected)
+                return false;
+        }
         const size_t min_remaining_jumps = distances.minDistance(arrived.tile);
         if (min_remaining_jumps >= available_depth || landing_depth >= available_depth - min_remaining_jumps)
         {
@@ -380,7 +382,7 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
         }
         return true;
     };
-    // Apply the projected arrival leases and reverse distance bounds within the current STEP.
+    // Check incoming connectivity once an arrival is available, then apply the STEP bounds.
     // Called by fastForwardSearch() before entering a JUMP or building a bridge.
 
     const auto finish_local = [&](const LocalSearchNode &at, LocalSearchDepth depth)
@@ -458,7 +460,7 @@ static bool searchReplacementPath(ReplacementEndpoint first, ReplacementEndpoint
     accepted = forward.run(first_tile, first.type, first.node, last.tile, prefix);
     return accepted;
 }
-// Supply the shared forward tracer with projected masks, retained visits and the exact endpoint.
+// Trace under projected leases, checking remote connectivity only for a possible JUMP.
 // Called by fastSearchReplacement().
 
 bool fastSearchReplacement(ReplacementEndpoint first, ReplacementEndpoint last,

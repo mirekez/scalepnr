@@ -311,6 +311,10 @@ Where the device supplies the required topology, it can also check
 whether the remaining physical JUMPs and the final Landing fit within
 the available search depth.
 
+Start the reverse connectivity check when the Forward trace first finds
+a candidate JUMP with an available arrival under the proposed leases.
+If every exit is blocked at the retained start, stop there. The root
+has already charged the Forward state for that Tile.
 A completed reverse connectivity check can rule out an unreachable
 destination. An interrupted check cannot establish disconnection.
 The Forward search must then decide whether it can reach the target
