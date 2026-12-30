@@ -26,4 +26,5 @@ Verify all private leases clear when the binding is removed.
 
 ## History
 
+The fixture now resolves the register output through SRC 5 to DST 7.
 Document alongside the physical anchor checks in the open control.

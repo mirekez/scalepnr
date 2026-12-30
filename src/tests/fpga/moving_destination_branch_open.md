@@ -26,4 +26,5 @@ Exercise the blocked packing control separately.
 
 ## History
 
+The fixture now resolves the register output through SRC 5 to DST 7.
 Check the physical arrival rather than one fragment's ownership flag.

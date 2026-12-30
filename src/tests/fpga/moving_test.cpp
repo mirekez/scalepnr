@@ -929,6 +929,20 @@ struct ForwardMovingMesh {
         types[to].rebuildOutgoingSrcs();
         tile(to).incoming_dst_nodes |= bit(arrival);
     }
+
+    fpga::Wire retainedTakeoff(fpga::TileType &resource, int pos)
+    {
+        tile(0).tile_type = &resource;
+        const int output = tile(0).getOutputPinNodes("FDRE", "Q", pos).firstSetBit();
+        require(output >= 0, "retained route needs a mapped Q output");
+        types[0].local_src[output].nodes.setBit(5);
+        types[0].dst_by_src[5].push_back({tile(1).coord - tile(0).coord, 1, 7, {}, true});
+        types[0].rebuildOutgoingSrcs();
+        tile(1).incoming_dst_nodes.setBit(7);
+        return crossbar(tile(0).coord, tile(1).coord, output, 5, 7, 0);
+    }
+    // Connect the actual register output through SRC 5 to the first retained DST.
+    // Called by moving_destination_commits_forward_landing() and moving_destination_branches_before_dead_tail().
 };
 
 
@@ -2624,9 +2638,6 @@ void moving_destination_commits_forward_landing(
     for (int x : {1, 2, 3, 4})
         if (x != 1 || at_root)
             mesh.tile(x).tile_type = &resource;
-    // Keep the nonpacking arrival at x1 inside the replay's packing extent.
-    if (replay)
-        mesh.tile(0).tile_type = &resource;
     Referable<rtl::Module> parent;
     Referable<rtl::Module> primitive;
     primitive.is_blackbox = true;
@@ -2653,7 +2664,7 @@ void moving_destination_commits_forward_landing(
     parent.nets.resize(support_blocked ? 2 : 1);
     auto &net = parent.nets.front();
     net.name = "forward_move_signal";
-    sibling.wires.push_back({crossbar({0, 0}, {1, 0}, 4, 5, 7, 0),
+    sibling.wires.push_back({mesh.retainedTakeoff(resource, source->pos),
                              crossbar({1, 0}, {1, 0}, 7, -1, -1, 1),
                              tilePin({1, 0}, 9)});
     mesh.tile(0).cb.src_busy.nodes = bit(5);
@@ -2947,7 +2958,7 @@ void moving_destination_commits_forward_landing(
             if (replay_bound)
             {
                 // The live search visits both candidates even when the replay limits its frames.
-                // The one-hop pass skips the unpackable root. The full trace probes both Tiles.
+                // Both passes visit the mapped output as well as the two branch Tiles.
                 require(index.find("normal_candidates=2\n") != std::string::npos &&
                             index.find("replayed_candidates=" +
                                        std::to_string(replay_bound)) !=
@@ -2976,7 +2987,7 @@ void moving_destination_commits_forward_landing(
                 // The one-hop pass skips the unpackable root. The full trace probes both Tiles.
                 require(index.find("normal_candidates=2\n") != std::string::npos &&
                             index.find("replayed_candidates=2\n") != std::string::npos &&
-                            (!support_blocked || (index.contains("normal_reached=4\n") &&
+                            (!support_blocked || (index.contains("normal_reached=6\n") &&
                                                   index.contains("normal_candidate_probes=3\n"))) &&
                             index.find("completed=1\n") != std::string::npos &&
                             index.find("truncated=0\n") != std::string::npos,
@@ -3087,11 +3098,10 @@ void moving_destination_commits_forward_landing(
                     ++calls;
                 }
 
-                // Both candidates occupy two Tile frames. The blocked
-                // anchor is reported in its parent without another frame.
-                const size_t expected_frames = 2;
+                // The branch visits two Tiles and the mapped Q output has its own root.
+                const size_t expected_frames = 3;
                 require(
-                    pictures == 3 && calls > 0 &&
+                    pictures == 3 && calls == 2 &&
                         queued == expected_frames && reached == expected_frames,
                     "replay images or complete forwarding decisions missing: " +
                         decisions);
@@ -3490,7 +3500,7 @@ void moving_destination_branches_before_dead_tail(bool packing_blocked)
     net.name = "branch_signal_71";
     // The retained route ends at 3, which cannot ground or continue. Only its
     // earlier anchor at 1 can reach the legal packing/landing tile at 2.
-    sink.wires.push_back({crossbar({0,0}, {1,0}, 4, 5, 7, 0),
+    sink.wires.push_back({mesh.retainedTakeoff(resource, driver.pos),
                           crossbar({1,0}, {3,0}, 7, 20, 12, 1)});
     sink.wires[0].back().owns_anchor = true;
     leaseRoute(sink.wires[0]);
@@ -3564,6 +3574,8 @@ void moving_destination_branches_before_dead_tail(bool packing_blocked)
                     mesh.tile(x).pin_state.leased_nodes == NodeMask{},
                 "earlier-branch unroute leaked routing resources");
 }
+// Check that a mapped Takeoff survives branching and that the abandoned suffix is released.
+// Called by the destination branch regressions and the combined Moving test.
 
 // A saturated initial branch must not hide another routed sibling. The index
 // may be incomplete; existing routes are authoritative and must stay untouched.

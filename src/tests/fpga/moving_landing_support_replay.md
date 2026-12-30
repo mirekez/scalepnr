@@ -15,7 +15,7 @@ Check that a failed Reset can be replayed without changing live ownership.
 - Generate valid PNGs for the recorded candidate positions.
 - Each anchor has a separate forward trace invocation.
 - Sum expanded and visited counters across those invocations.
-- Four forward states produce three live probes. The one-hop search skips the unpackable root.
+- Six forward states produce three live probes across the two passes.
 - The second candidate contributes two of the three PNG frames.
 - Replay uses its recorded-state limit even if drawing a PNG outlasts the live attempt.
 - Compare live ownership after replay and find the first successful Landing SCAN.
@@ -27,4 +27,4 @@ History
 - Updated the replay to inspect leases after the failed suffix is released.
 - Separated the Reset driver to preserve the failure after sibling Landing reuse.
 - Separated repeated live probes from the two distinct replay candidates.
-- Count live probes separately from expanded states after the one-hop filter.
+- Mapping the register output added one source state per pass.
