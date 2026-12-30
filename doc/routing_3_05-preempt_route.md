@@ -468,9 +468,14 @@ sink placement. Exclude cells already being moved, cells whose moves
 are finished and the endpoint cells of enclosing routing requests.
 The enclosing Moving operation must also permit a child move.
 
-A placement probe can establish that a detour exists or that every
-victim qualifies for a movement attempt. Permission to try Moving is
-not proof that the placement and reconnection will succeed.
+A placement probe first tries the detour. If that fails, each victim
+must qualify for Moving and removing the affected branches must free
+the contested Takeoff. `unrouteNetBranch()` transfers the prefix through
+the last surviving fork to its child. When that prefix includes a cut,
+`canTryPreemptingTakeoff()` rejects the candidate before it consumes
+a placement attempt. A branch displaced by the same request does not
+count as a surviving child. [Regression 5.19](../src/tests/routing/5.19_preemption_preserves_shared_trunk_tail.md)
+checks this distinction between shared and private Takeoffs.
 
 When tracing backwards to a retained branch through a free incoming
 SRC, several suffixes can reach the same occupied Landing. Try the
