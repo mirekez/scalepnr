@@ -8598,8 +8598,12 @@ bool RouteDesign::sinkMoving(
         {
             const bool fixed_sink = placement_start.has_value();
             const auto *placement_starts = fixed_sink ? active_starts : nullptr;
-            // An upstream heading must justify displacing the sink's routed loads as well as its inputs.
-            const Coord preferred_site = connected_inputs > 1 && most_upstream_inputs > connected_inputs + connected_loads
+            // On a tie, keep a nearby branch eligible for a direct Landing beside the upstream driver.
+            const size_t sink_connections = connected_inputs + connected_loads;
+            const bool nearby_branch = connected_loads && most_upstream_inputs == sink_connections &&
+                !anchors.empty() && withinSearchWindow(std::get<0>(anchors.front())->coord, upstream_site,
+                                                       fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            const Coord preferred_site = connected_inputs > 1 && (most_upstream_inputs > sink_connections || nearby_branch)
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
             bool prefer_input_group = false;
@@ -9736,7 +9740,7 @@ bool RouteDesign::sinkMoving(
                 forward.success);
             return forward.success;
         };
-        // Find sink packing and Landing, then improve the selected route within its proved hop count.
+        // Choose a heading for sink packing and Landing, then retrace within the proved hop count.
         // Called by the open and fixed sinkMoving() passes and the failed-candidate replay.
 
         const auto report_failed_placement = [&]
@@ -10926,7 +10930,7 @@ bool RouteDesign::sinkMoving(
         return report_failed_placement();
     }
 }
-// Trace from a connected start and favor placements that preserve the sink's routed inputs and loads.
+// Move a sink from a connected branch and reconnect its inputs and loads at the selected placement.
 // Called by RouteDesign::moveSinkAndReconnect().
 
 // Try a physical Takeoff from the input driver's placed output.

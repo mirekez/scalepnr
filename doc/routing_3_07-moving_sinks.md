@@ -289,6 +289,10 @@ Other preferences depend on the surrounding routes:
   favor an upstream driver when that driver has more routed inputs
   than the sink has routed inputs and external loads combined.
   Each connected load counts, including loads sharing an output fork.
+  When the counts tie and there is a connected load, favor the
+  upstream driver if the first retained branch is within five Tiles
+  of it on each axis. This keeps a direct Landing at that branch
+  eligible before tracing toward the old sink.
 - For nearby feedback, the first search tries to keep the sink within
   `ROUTE_DIRECTION_SWITCH_DISTANCE` of the feedback receiver.
 - If all available held trials connected the inputs but failed on
