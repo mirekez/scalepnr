@@ -5938,6 +5938,7 @@ static bool placementInputsCanGround(
     std::vector<InputLandingAllocation> selected;
     if (confirm)
         selected.reserve(inputs.size());
+    size_t refused_replacements = 0;
     PlacementLandingNodes conflicts;
     const auto ground_next = [&](const auto &self, size_t next, size_t end,
                                  const PlacementLandingNodes &other_signals,
@@ -5947,10 +5948,10 @@ static bool placementInputsCanGround(
         {
             if (!confirm || confirm(selected))
                 return true;
-            // A refused replacement depends on the selected transit DSTs.
-            // Backtrack to their inputs, skipping unrelated choices of free pins.
-            for (const auto &path : selected)
-                blocked[CB_NODE_DST] |= path.transit_cuts;
+            // The replacement sees every selected Landing lease. A free input
+            // may have claimed the only bypass for an occupied sibling's DST.
+            ++refused_replacements;
+            blocked = other_signals;
             return false;
         }
         if (stopped())
@@ -6223,9 +6224,12 @@ static bool placementInputsCanGround(
         };
         // Try this input's free paths before paths that need a transit replacement.
         // Called by ground_next() under the same allowance for both passes.
+        const auto before = refused_replacements;
         if (input.pins.for_each_set_bit([&](int pin) { return try_paths(pin, false); }))
             return true;
-        return can_cut && !stopped() && input.pins.for_each_set_bit(
+        // Once this input fits a complete assignment for free, vary its free
+        // paths without adding another cut to the failed replacement.
+        return can_cut && refused_replacements == before && !stopped() && input.pins.for_each_set_bit(
             [&](int pin) { return try_paths(pin, true); });
     };
     // Assign one compatible Landing per input, backtracking across alternatives.
@@ -6265,7 +6269,7 @@ static bool placementInputsCanGround(
     }
     return success;
 }
-// Check simultaneous input Landings and prefer unshared direct arrivals before displacing transit.
+// Find compatible input Landings that leave room for the required transit replacements.
 // Called by sinkMoving(), driverMoving() and MovingInputLandings::allocate().
 
 class MovingInputLandings
