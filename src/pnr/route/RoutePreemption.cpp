@@ -5943,7 +5943,16 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         origins.emplace_back(tile, local, CB_NODE_LOCAL);
                         return false;
                     });
-                const size_t allowance = std::min(work, fixed_trace_budget) / 4;
+                // For the first JUMP, try the new Takeoff promptly even if the
+                // old exit has many incoming lanes. A longer released trunk can
+                // expose an isolated component at every earlier arrival. Prove
+                // those cuts before spending the output's work on Forward.
+                const bool has_upstream_jump = std::ranges::any_of(
+                    std::span(original).first(first.keep_from - 1),
+                    [](const Wire &step) { return routeAnchorDst(step) >= 0; });
+                const size_t allowance = has_upstream_jump
+                    ? std::min(work / 4, full_search_states_per_hop)
+                    : std::min(work, fixed_trace_budget) / 4;
                 size_t left = allowance;
                 const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
                     retained_dst, origins, left, stop);
