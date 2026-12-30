@@ -54,12 +54,22 @@ any other supplied ingress to `visitLeasedIngress()`. With no supplied ingress,
 visitor deducts the Landing depth before starting `fastBackwardSearch()`. If the
 Takeoff is still open, at least one hop must remain.
 
-For a fixed driver with a feasible external Landing, no supplied ingress and no
-retained anchors, `run()` tries the eligible Landings at the current route depth
-before increasing it. The Takeoff, backward path and Landing must all fit that
-depth. After a depth cutoff, the search initially increases the depth by STEP.
-Once Landing lower bounds are available, it advances one hop at a time, skipping
-depths below the applicable lower bound.
+With an external Landing and no supplied ingress or retained anchors,
+`run()` tries eligible Landings at the current route depth before increasing
+it for two kinds of searches.
+
+- A fixed driver starts at STEP and initially advances by STEP.
+- In a shallow Moving Trunk placement, the preliminary probe keeps the
+  heading order at each ingress (regression 8.165). When the root allowance
+  exceeds one hop of search work, the placement scan tries all Landings
+  at one hop and advances by one (regression 8.78).
+  A reachable placement may be next to the sink even when the heading
+  points toward a distant driver or its inputs. Each ingress keeps the
+  smaller of ten times its STEP and the caller's hop limit.
+
+The Takeoff, backward path and Landing must all fit the current depth.
+Once Landing lower bounds are available, both searches advance one hop
+at a time and skip depths below the applicable lower bound.
 
 These depth attempts share one root work allowance. Within each attempt,
 external Landings that use the same `(Tile, DST)` share a separate ingress

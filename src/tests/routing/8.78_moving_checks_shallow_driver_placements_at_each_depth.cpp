@@ -80,6 +80,60 @@ static void checkHeldTrunkPlacement(fpga::Coord original, bool nearby_available,
     mesh.audit();
 }
 
+// Offer an external Landing before accepting a longer path through the sink Crossbar.
+// Called by case878() with the short ingress free and occupied.
+static void checkExternalPlacementDepth(bool blocked)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord origin{1, 8}, source{3, 4}, relay{6, 4}, sink{7, 4};
+    constexpr int arrival = 81, exit_local = 131;
+    const auto task = connection(mesh, source, sink);
+    const auto longer = mesh.jump(source, sink, output_local, arrival, 0, true);
+    mesh.arc(sink, CB_NODE_DST, arrival, CB_NODE_JOINT, 70);
+    mesh.arc(sink, CB_NODE_JOINT, 70, CB_NODE_JOINT, 71);
+    mesh.arc(sink, CB_NODE_JOINT, 71, CB_NODE_JOINT, 72);
+    mesh.arc(sink, CB_NODE_JOINT, 72, CB_NODE_LOCAL, input_local);
+    const auto shorter = mesh.jump(source, relay, output_local, arrival, 1, true);
+    mesh.arc(relay, CB_NODE_DST, arrival, CB_NODE_LOCAL, exit_local);
+    CBType::ResolvedLocal link;
+    link.delta = sink - relay;
+    link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+    link.target_node_type = CB_NODE_LOCAL;
+    link.target_nodes.setBit(input_local);
+    mesh.tile(relay).cb_type->local_by_local[exit_local].push_back(link);
+    mesh.finalize();
+    if (blocked)
+        mesh.tile(relay).cb.dst_busy.nodes.setBit(arrival);
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    size_t remaining = moving_trace_budget;
+    const auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
+    {
+        return pnr::traceBackwardToTakeoff(
+            mesh.tile(sink), NodeMask{0, 1} << input_local, origin, index,
+            [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+            {
+                choice.local = output_local;
+                return tile.coord == source && (src == longer.jump || src == shorter.jump);
+            }, {}, nullptr, nullptr, moving_trace_budget,
+            [&](Tile &tile) { return tile.coord == source; },
+            Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &remaining, {}, {},
+            moving_trace_budget, std::numeric_limits<size_t>::max(), true);
+    });
+    require(result.success, "Moving exhausted the placement search before reaching a free Landing");
+    require(result.source_src == (blocked ? longer.jump : shorter.jump),
+            "Moving selected a longer Landing before testing a short dedicated link");
+    require(remaining + result.expansions_used == moving_trace_budget,
+            "Landing and driver placement did not share the root work allowance");
+    if (blocked)
+        mesh.tile(relay).cb.dst_busy.nodes.clearBit(arrival);
+    Route route{mesh.pin(source, output_local, true)};
+    route.insert(route.end(), result.fragments.begin(), result.fragments.end());
+    mesh.store(task, std::move(route));
+    mesh.audit();
+}
+
 // Check shallow driver placements and the placement preferences for short and long held inputs.
 // Called by runRoutingEngineRegression() for 8.78_moving_checks_shallow_driver_placements_at_each_depth.
 // Each decoy arrival leads to multiple distinct physical SRCs and needs directed Crossbar arcs.
@@ -133,6 +187,8 @@ void case878()
     mesh.store(request, route.fragments);
     mesh.audit();
 
+    checkExternalPlacementDepth(false);
+    checkExternalPlacementDepth(true);
     checkHeldTrunkPlacement({1, 5}, true, {1, 2});
     checkHeldTrunkPlacement({1, 5}, false, {7, 8});
     checkHeldTrunkPlacement({1, 9}, true, {7, 8});
