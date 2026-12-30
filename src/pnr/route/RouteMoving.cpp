@@ -14183,10 +14183,11 @@ bool RouteDesign::driverMoving(
                 bool skipped_remote_site = false;
                 const bool held_trunk_input = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
-                // Keep the feedback preference. For a held Trunk, first try sites
-                // between the original driver and the sink before moving its inputs away.
+                // Preserve the feedback heading. On long traces the first useful
+                // Takeoff can lie outside the rectangle, just as for input_bounds.
                 auto preferred_sites = input_bounds;
-                if (held_trunk_input && !fixed_placement && !fixed_driver && !preferred_sites)
+                if (held_trunk_input && !fixed_placement && !fixed_driver && !preferred_sites &&
+                    withinSearchWindow(trace_origin, task.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                     preferred_sites.emplace(trace_origin, trace_origin);
                 if (preferred_sites)
                 {
@@ -16312,7 +16313,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Trace driver placements, preferring the original corridor for an input of a held Trunk.
+// Trace driver placements, preferring the original corridor for a nearby held Trunk input.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
