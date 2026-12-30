@@ -508,9 +508,16 @@ DST for each pin before choosing a path through JOINTs. A lower
 numbered DST on that longer path may be the only free arrival for
 another pin. If several direct arrivals are free, prefer one that
 no other signal input can use directly. This breaks ties when inputs
-have the same number of choices. Keep all alternatives available if
-the preferred path blocks a sibling. Regression 8.206 checks that
-only the necessary transit owner changes its route.
+have the same number of choices. Keep alternatives available if the
+preferred path blocks a sibling or a transit replacement. For example,
+a free DST chosen by one input can be the only bypass for a route
+that must give up another input's DST. If the replacement fails,
+the input search can change the selected Landings under the same
+placement budget. Once a free Landing fits all the sibling inputs,
+try its other free paths without requesting an extra cut for that
+input. Regression 8.206 checks the bypass and verifies that only the
+necessary transit owner changes its route. Regression 8.89 checks
+that a sibling retains its Landing during reconnection.
 
 The router hands off each reservation as it processes the input. A
 nested move can introduce a new physical source, so the router resolves

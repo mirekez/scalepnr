@@ -3,7 +3,7 @@
 
 namespace routing_engines
 {
-static void checkLandingChoice(bool shared_direct)
+static void checkLandingChoice(bool shared_direct, bool shared_bypass = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -56,7 +56,17 @@ static void checkLandingChoice(bool shared_direct)
     Route transit{mesh.pin(left, output_local, true), enter, mesh.jump(before, at, anchor_node, 19, 4),
                   mesh.jump(at, after, 19, anchor_node, 4), leave};
     mesh.ground(transit, right, anchor_node);
-    Route bypass{transit.front(), enter, mesh.jump(before, after, anchor_node, anchor_node, 5), leave};
+    Route bypass{transit.front(), enter};
+    if (shared_bypass)
+    {
+        // DST99 is the first free direct Landing for I0 and the only way around occupied DST19.
+        mesh.arc(at, CB_NODE_DST, 99, CB_NODE_LOCAL, input_local);
+        bypass.push_back(mesh.jump(before, at, anchor_node, 99, 5));
+        bypass.push_back(mesh.jump(at, after, 99, anchor_node, 5));
+    }
+    else
+        bypass.push_back(mesh.jump(before, after, anchor_node, anchor_node, 5));
+    bypass.push_back(leave);
     mesh.ground(bypass, right, anchor_node);
 
     constexpr Coord top{4, 1}, bottom{4, 8};
@@ -93,14 +103,15 @@ static void checkLandingChoice(bool shared_direct)
         expectPath(mesh.route(inputs[3]), fourth_route);
     mesh.audit();
 }
-// Verify direct input choices when a different input requires transit replacement.
+// Verify direct input choices and the exact bypass that frees a sibling's Landing.
 // Called by case8206().
 
 void case8206()
 {
     checkLandingChoice(false);
     checkLandingChoice(true);
+    checkLandingChoice(false, true);
 }
-// Keep scarce input arrivals available to the siblings that need them.
+// Keep scarce input arrivals available to sibling inputs and transit replacements.
 // Called by runRoutingEngineRegression() for 8.206.
 }
