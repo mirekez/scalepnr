@@ -522,10 +522,18 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             entry.joint, entry.joint2, target_tile.cb.joint_busy.nodes);
         if ((busy_dst || busy_joint) != occupied_pass)
             return false;
-        const int landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
-        // Only the anchor DST itself can finish without an incoming JUMP.
-        if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(landing_depth + !same_anchor))
+        const size_t landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
+        if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(landing_depth))
             return false;
+        // The local path reached this DST. If STEP ends here, count it
+        // without launching a trace. Otherwise fastBackwardSearch counts it.
+        if (!same_anchor && landing_depth == hop_limit)
+        {
+            depth_cutoff = true;
+            if (options.expand())
+                countRouteSearchExpansion(RouteSearchEngine::backward_join);
+            return options.stopped();
+        }
         const auto wires = terminalWires(target_tile, pin, entry);
         const BackwardTerminalIngress root{&target_tile, entry.dst, pin, {}, {wires.begin(), wires.end()}};
         const EndpointNodeLease input{target_tile.cb.local_busy.nodes, pin};
@@ -547,7 +555,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             trace_entry(root, landing_depth, occupied_pass);
         return result.success || options.stopped();
     };
-    // Start the reverse trace only if STEP covers the compact Landing and its required JUMP.
+    // Count a reached DST once and start the reverse trace only if its required JUMP fits.
     // Called by visit_compact_entries() for free and occupied arrivals.
 
     const auto visit_compact_entries = [&](bool occupied, const NodeMask *arrivals = nullptr)

@@ -19,6 +19,7 @@ static void checkLandingNeedsJump()
     const auto shallow = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
         mesh.tile(sink), pins, 1, 12, true, {}, &index);
     require(!shallow.success && shallow.fragments.empty(), "one STEP cannot pay for a JUMP and a JOINT");
+    require(shallow.backward_pop_count > 0, "reaching a compact DST at the STEP boundary consumed no work");
     require(shallow.backward_attempts.empty(), "started a backward trace with no depth left for the JUMP " +
             std::to_string(shallow.backward_attempts.size()));
     const auto complete = pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_node, {},
@@ -31,7 +32,7 @@ static void checkLandingNeedsJump()
             "the two-step proof missed the JUMP and Landing JOINT");
     mesh.audit();
 }
-// Check the minimum remaining depth before a compact Landing starts its reverse JUMP.
+// Check that a reached DST consumes work even when STEP prevents a reverse JUMP.
 // Called by case322() before the parallel arrival test.
 
 void case322()
