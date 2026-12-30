@@ -414,6 +414,7 @@ set(routing_engine_cases
     8.207_moving_splits_fork_at_landing_relay
     8.208_moving_replays_deep_feedback
     8.209_moving_reconnects_deep_trunk
+    8.210_moving_reuses_a_released_sibling_jump
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

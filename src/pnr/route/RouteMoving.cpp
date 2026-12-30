@@ -6919,7 +6919,7 @@ static std::optional<RoutePlacementBounds> distantInputGroup(
     return group;
 }
 // Find a compact group of signal drivers separated from the old sink by more than its padded span.
-// Called by RouteDesign::sinkMoving() during Moving Trunks.
+// Called by RouteDesign::sinkMoving() for Moving Trunks and Moving Destinations.
 // Each input has a distinct physical owner and placement that a Crossbar mask cannot describe.
 
 // Trace from a surviving branch or the driver to a legal sink placement and commit its input.
@@ -7140,7 +7140,8 @@ bool RouteDesign::sinkMoving(
             set_fail(invalid);
             return false;
         }
-        if (moving_trunks_stage && member == inst)
+        if (member == inst && (moving_trunks_stage ||
+                               (route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && route_task.fanout)))
             input_group = distantInputGroup(inputs, search_origin.first);
     }
 

@@ -5821,6 +5821,10 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             const auto &root = owner.net->routes[owner.binding_index];
             if (!samePhysicalSource(source, port, root.from, root.from_port))
                 continue;
+            // install() removes this earlier trunk's old approach in the same move.
+            // The reserved masks below still protect every proved replacement.
+            const auto &head = tree.branches.front();
+            addRouteNodes(released, std::span(route_of(head)).first(head.keep_from));
             const auto collect = [&](const std::vector<Wire> &route, const Branch *branch, size_t begin)
             {
                 for (size_t i = begin; i < route.size(); ++i)
@@ -6064,8 +6068,8 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     }
     return true;
 }
-// Reconnect retained forks within one search allowance per moved output at this placement.
-// Called by sinkMoving(), driverMoving(), unrouteSourceTree(), checkMovedFork(), checkSplitForkOrder() and checkRelaySplit().
+// Reconnect each output's forks using the releases and reservations of its already proved trunks.
+// Called by sinkMoving(), driverMoving(), unrouteSourceTree() and the moved output regressions.
 
 void MovedSourceTrunks::install()
 {
