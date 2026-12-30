@@ -449,8 +449,9 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
              (type == fpga::CB_NODE_LOCAL && docking->hasLocalTerminal() &&
               !tile.cb.local_busy.nodes.testBit(arrival))))
             diagnostic->before_probe(type, docking->hasLocalTerminal());
-        if (!docking->appendTerminal(tile, type, arrival, fork, step.terminal_only, fragments, net_budget,
-                                     {pass.depth_limit - (step.depth - 1), &step.cutoff}) ||
+        if (!visitLanding({*docking, fragments},
+                          LandingArrival{.tile = tile, .type = type, .node = arrival, .root_dst = fork, .terminal_only = step.terminal_only},
+                          {.budget = net_budget, .depth = {pass.depth_limit - (step.depth - 1), &step.cutoff}}) ||
             RouteSearchBudget::expired(net_budget))
             return false;
 
@@ -1112,8 +1113,8 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                 // Called by withEndpointPathLeases() while all earlier nodes are held.
                 const auto finish = [&]
                 {
-                    return docking->appendTerminal(*node.tile, node.type, node.node, false, false,
-                        fragments, net_budget, {pass.depth_limit - (step.depth - 1) - (path.size - 1), &step.cutoff});
+                    return visitLanding({*docking, fragments}, LandingArrival{*node.tile, node.type, node.node},
+                        {.budget = net_budget, .depth = {pass.depth_limit - (step.depth - 1) - (path.size - 1), &step.cutoff}});
                 };
                 if (withEndpointPathLeases(*path.parent, finish))
                     return SearchStep::done;

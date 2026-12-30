@@ -128,7 +128,7 @@ bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,
 
 // Enter the backward engine with the proof's exact starting node and bounds.
 // Called by traceMovingConnectionImpl(), fastSearchCanReachStart(), fastSearchToTakeoffAnchor(),
-// searchReplacementPath() and RouteEndpoints::visitBackwardTerminals().
+// searchReplacementPath() and landing_detail::visitFreeLanding().
 bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode &from,
                              LandingLinks links, VisitComponentNode enter, CheckComponentLink follow,
                              size_t jumps, size_t max_jumps)

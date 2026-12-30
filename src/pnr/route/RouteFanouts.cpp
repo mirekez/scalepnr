@@ -1510,13 +1510,16 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 BackwardTakeoffRoute proof;
                 bool stopped = false;
                 size_t remaining = full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
-                landing.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
-                    nullptr, proof, stopped, remaining, unavailable,
-                    [&](const BackwardTerminalIngress &)
-                    {
-                        proof.success = true;
-                        return true;
-                    });
+                // Record only that a free suffix exists, without committing the candidate.
+                // Called by visitLanding() while the ingress leases are held.
+                const auto found_ingress = [&](const BackwardTerminalIngress &)
+                {
+                    proof.success = true;
+                    return true;
+                };
+                visitLanding({tile, pins, unavailable},
+                             FreeLandingIngress{landing, exact->tile->coord, index, found_ingress},
+                             {.result = proof, .stopped = stopped, .remaining_expansions = remaining});
                 if (!proof.success && !stopped && remaining && !routeStageSearchCancelled())
                 {
                     if (debug_fanout_net ||

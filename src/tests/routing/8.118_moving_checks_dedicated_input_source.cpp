@@ -79,7 +79,7 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     std::array<Tile *, 1> targets{&sink};
     endpoints.terminal_tiles = targets;
     // Finish only at the input pin beyond the second Crossbar's LOCAL chain.
-    // Called by TraceRouteForward through RouteEndpoints::appendTerminal().
+    // Called by TraceRouteForward through landing_detail::appendReachedLanding().
     endpoints.local_terminal = [&](Tile &tile, int local, Route &)
     {
         return &tile == &sink && local == secondary_local;

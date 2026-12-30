@@ -51,9 +51,10 @@ void checkLandingLocalTransit(bool farther_anchor)
     const auto ground = [&]
     {
         size_t allowance = 128;
-        return pnr::fastSearchToLandingAnchor(mesh.tile(anchor), anchor_dst, {}, target, pins,
-            farther_anchor ? 7 : 5, ROUTE_DIAGNOSTIC_RADIUS, false, reservations, &index,
-            false, false, &allowance, false, farther_anchor ? &source : nullptr);
+        return pnr::visitLanding({target, pins, reservations},
+            pnr::LandingAnchor{mesh.tile(anchor), anchor_dst},
+            {.max_depth = farther_anchor ? 7 : 5, .index = &index, .expansions_left = &allowance,
+                .forward_origin = farther_anchor ? &source : nullptr});
     };
 
     auto &anchor_tile = mesh.tile(anchor);

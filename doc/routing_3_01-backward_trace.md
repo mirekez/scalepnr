@@ -50,7 +50,7 @@ can use.
 
 **Solution.** `run()` starts directly at a supplied retained ingress. It passes
 any other supplied ingress to `visitLeasedIngress()`. With no supplied ingress,
-`visitBackwardTerminals()` offers eligible Landings to the ingress visitor. The
+`visitLanding()` lends each eligible `FreeLandingIngress` candidate to the visitor. The
 visitor deducts the Landing depth before starting `fastBackwardSearch()`. If the
 Takeoff is still open, at least one hop must remain.
 
@@ -75,10 +75,10 @@ source hint. This check does not establish a connection to the branch.
 
 **Locations.** `TraceRouteBackward.cpp:428–627` schedules attempts in
 `TraceRouteBackward::run()`; `IngressVisitor::operator()` handles each ingress
-at `TraceRouteBackward.cpp:259–422`. `RouteLanding.cpp:529–582, 824–914`
-implements `visitLeasedIngress()` and `visitBackwardTerminals()`, respectively.
-See `traceFixedConnection()` in `RouteDesign.cpp:2662–2687` for the moved-input
-limit and `routeFanoutConnection()` in `RouteFanouts.cpp:1513–1530` for the
+at `TraceRouteBackward.cpp:259–422`. `RouteLanding.cpp:527–580, 822–910`
+implements `visitLeasedIngress()` and the `visitFreeLanding()` resolver.
+See `traceFixedConnection()` in `RouteDesign.cpp:2663–2688` for the moved-input
+limit and `routeFanoutConnection()` in `RouteFanouts.cpp:1513–1533` for the
 ingress check and branch ordering.
 
 ### 3.1.3. Checks at the current DST
@@ -197,10 +197,10 @@ projected occupancy before returning, so other branches can still be tried
 with the updated occupancy.
 
 **Locations.** `traceMovingConnectionImpl()` collects anchors in
-`RouteMoving.cpp:2160–2207`. See `claim_landing()` in `RouteMoving.cpp:3255–3321`
-and the retained-candidate callbacks in `RouteMoving.cpp:3493–3513, 3586–3613`.
+`RouteMoving.cpp:2160–2207`. See `claim_landing()` in `RouteMoving.cpp:3259–3325`
+and the retained-candidate callbacks in `RouteMoving.cpp:3497–3517, 3590–3617`.
 `traceFixedConnection()` supplies the single-anchor example in
-`RouteDesign.cpp:2645–2661`. `planReconnections()` in
+`RouteDesign.cpp:2646–2662`. `planReconnections()` in
 `RoutePreemption.cpp:5907–5931` passes all eligible arrivals, using the nearest
 connected DST only as a guide. `fastBackwardSearch()` in
 `FastBackwardSearch.cpp:630–676` checks `retained_anchors`, calls
@@ -339,11 +339,11 @@ reverse component with complete topology. A true result can be inconclusive and
 does not supply a route.
 
 **Locations.** In `RouteAnchorJoins.cpp`, `routeBackwardToInput()` (1056–1067)
-and `routeBackwardToAnchors()` (1541–1552) call `routeBackwardToTakeoff()`
+and `matchRetainedLanding()` (1538–1546) call `routeBackwardToTakeoff()`
 (1072–1520). `traceFromLanding()` starts the traversal at
-`RouteAnchorJoins.cpp:87–105`. `fastSearchToLandingAnchor()` calls
-`reverseFastSearchToAnchor()` at `RouteAnchorJoins.cpp:769–770`. See
-`RouteAnchorJoins.cpp:618–715` for Forward screening and reverse attempts.
+`RouteAnchorJoins.cpp:109–127`. `proveExactLanding()` calls
+`reverseFastSearchToAnchor()` at `RouteAnchorJoins.cpp:787–788`. See
+`RouteAnchorJoins.cpp:611–723` for Forward screening and reverse attempts.
 `FastBackwardSearch.cpp:625, 759, 1104, 1229` invokes the endpoint callbacks.
 `FastSearchDevice.cpp:142–212` implements `fastSearchCanReachStart()`.
 
@@ -364,7 +364,7 @@ node, it stays busy. Ordinary Backward transit cannot cross a busy SRC or
 continue through a busy non-anchor DST. Joining a retained anchor (§3.1.5)
 and probing a blocked Takeoff are separate cases.
 
-**Locations.** `RouteMoving.cpp:13393–13515, 14676–14696` builds and passes
+**Locations.** `RouteMoving.cpp:13401–13523, 14684–14704` builds and passes
 the temporary view. `FastBackwardSearch.cpp:768–769, 847–877, 1030–1044, 1122–1127`
 reads it and checks SRC and DST occupancy.
 

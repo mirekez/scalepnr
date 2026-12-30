@@ -53,9 +53,9 @@ trace does not automatically discover and preserve arbitrary disconnected
 fragments of the net.
 
 **Locations.** `TraceRouteForward.h:119–133` defines the endpoint and join
-fields. `RouteEndpoints.h:611–667` defines the sink callbacks and placement
-restrictions. See `RouteEndpoints.cpp:63–103, 138–203` for `canPlaceIn()`,
-`canProbeSink()` and `appendTerminal()`, and `RouteAnchorJoins.cpp:790–840`
+fields. `RouteEndpoints.h:598–654` defines the sink callbacks and placement
+restrictions. See `RouteEndpoints.cpp:63–103, 136–204` for `canPlaceIn()`,
+`canProbeSink()` and `appendReachedLanding()`, and `RouteAnchorJoins.cpp:808–858`
 for `searchFreeTakeoffAnchor()`.
 
 ### 3.2.2. Starting and scheduling forward searches
@@ -147,10 +147,10 @@ For a borrowed prefix, `forkAfter()` attaches the new branch to the
 existing route without acquiring independent ownership of its wiring.
 
 **Locations.** `sinkMoving()` collects and ranks starts in
-`RouteMoving.cpp:7967–8140, 8159–8242`. It rechecks them at
-`RouteMoving.cpp:9150–9191`, calls `routeForwardToPlacement()` at
-`RouteMoving.cpp:9246–9261` and tries fallback starts at
-`RouteMoving.cpp:9697–9757`. See `RouteMoving.cpp:5282–5337, 10262–10330`
+`RouteMoving.cpp:7974–8147, 8166–8249`. It rechecks them at
+`RouteMoving.cpp:9157–9198`, calls `routeForwardToPlacement()` at
+`RouteMoving.cpp:9253–9268` and tries fallback starts at
+`RouteMoving.cpp:9704–9764`. See `RouteMoving.cpp:5289–5344, 10269–10337`
 for prefix validation and installation in the mapped and moving cases.
 
 #### 3.2.2.3. Scheduling retained anchors and driver Takeoffs
@@ -170,9 +170,9 @@ that are no longer valid. The first accepted start in a pass wins; the
 trace does not compare every successful route to find the shortest one.
 
 **Locations.** `routeForwardToPlacement()` iterates over starts in
-`TraceRouteForward.cpp:362–450`. In `RouteMoving.cpp:2643–2698, 2800–2891`,
+`TraceRouteForward.cpp:364–452`. In `RouteMoving.cpp:2646–2701, 2803–2895`,
 the mapped-sink caller prepares the work allowance and runs the short and
-deeper passes. `RouteMoving.cpp:4289–4302, 4641–4667` covers the driver
+deeper passes. `RouteMoving.cpp:4296–4309, 4648–4674` covers the driver
 reserve, Takeoff ordering and retained-only stop.
 
 ### 3.2.3. Checks at the current Crossbar
@@ -202,7 +202,7 @@ but cannot be used as an intermediate node by a non-root continuation.
 The trace also checks the remaining STEP depth before requesting exits.
 
 **Locations.** `fastForwardSearch()` checks visits, occupancy, completion
-and depth in `FastForwardSearch.cpp:333–419, 431–581`. See
+and depth in `FastForwardSearch.cpp:333–419, 431–582`. See
 `RouteEndpoints.cpp:107–114, 125–128` for `canContinueIn()` and
 `blocksReservedTransit()`.
 
@@ -239,10 +239,10 @@ For an eligible fixed sink, a trace starting at a LOCAL can also try a
 dedicated LOCAL-to-LOCAL connection after the ordinary departures fail.
 This connection need not pass through a SRC.
 
-**Locations.** `FastForwardSearch.cpp:942–965, 991–1066, 1070–1147`
+**Locations.** `FastForwardSearch.cpp:943–966, 992–1067, 1071–1148`
 contains `depart`, the terminal callback, `searchForwardCrossbar` and
 the call to `followDedicatedOutputs()`. `tryLocalTerminal()` is defined
-in `TraceRouteForward.cpp:312–341`. See `LocalSearch.cpp:1239–1279, 1773–1797`
+in `TraceRouteForward.cpp:312–343`. See `LocalSearch.cpp:1239–1279, 1773–1797`
 for the relay search and `localForwardSearch()` dispatch.
 
 ### 3.2.5. Following outgoing JUMPs
@@ -271,7 +271,7 @@ reached DST, where the endpoint checks precede another departure search.
 For an exact join, a different DST at the last permitted depth cannot
 finish the route and can request a deeper attempt.
 
-**Locations.** `FastForwardSearch.cpp:630–938` defines `follow_jump` and
+**Locations.** `FastForwardSearch.cpp:631–939` defines `follow_jump` and
 `follow_target`. `visitForwardJumpTargets()` in `FastSearchDevice.cpp:28–53`
 enumerates the physical targets.
 
@@ -298,7 +298,7 @@ against the live resource state. The join succeeds only if the required
 callbacks accept it.
 
 **Locations.** `searchFreeTakeoffAnchor()` starts the prefix search in
-`RouteAnchorJoins.cpp:790–840`. `FastForwardSearch.cpp:349–359, 389–419`
+`RouteAnchorJoins.cpp:808–858`. `FastForwardSearch.cpp:349–359, 389–419`
 checks the exact arrival and invokes `accept_join` and `finish_join`.
 
 #### 3.2.6.1. What if routing already exists on both sides?
@@ -355,9 +355,9 @@ The caller appends the terminal as shared wiring without transferring
 its resource ownership. This is local terminal reuse, not preservation
 of an arbitrary multi-Tile downstream tail.
 
-**Locations.** `RouteFanouts.cpp:2222–2375` defines `borrowCompleteTerminal()`.
-`sinkMoving()` checks for a borrowed terminal in `RouteMoving.cpp:8382–8401`
-and installs the route in `RouteMoving.cpp:10262–10330`.
+**Locations.** `RouteFanouts.cpp:2225–2378` defines `borrowCompleteTerminal()`.
+`sinkMoving()` checks for a borrowed terminal in `RouteMoving.cpp:8389–8408`
+and installs the route in `RouteMoving.cpp:10269–10337`.
 
 ### 3.2.7. Forward routing between anchors
 
@@ -391,7 +391,7 @@ JUMP search can then offer another target of the same SRC. If none
 succeeds, the Crossbar search can offer another departure. On success
 the accepted fragments remain in the route as the callbacks return.
 
-**Locations.** `FastForwardSearch.cpp:676–931` contains `follow_target`,
+**Locations.** `FastForwardSearch.cpp:677–932` contains `follow_target`,
 including the recursive `advance` callback and path cleanup.
 `TraceRouteForward.h:38–114, 252–265` defines `LeaseScope` and `ForwardStep`.
 
@@ -400,7 +400,7 @@ including the recursive `advance` callback and path cleanup.
 **Problem.** Complete the route at a suitable arrival and determine
 whether the caller can accept the resulting connection.
 
-**Solution.** At an eligible Tile, `RouteEndpoints::appendTerminal()`
+**Solution.** At an eligible Tile, `visitLanding()` with a `LandingArrival`
 offers a reached DST to the sink callback or a free, unleased LOCAL to
 the local terminal callback. It checks that the returned wires fit the
 remaining depth before appending them in order. A terminal-only arrival
@@ -410,11 +410,11 @@ For a mapped sink the trace can also request a reverse Landing to
 complete the missing connection. For a moving sink the caller must
 accept the reached placement as well as its connection.
 
-**Locations.** `FastForwardSearch.cpp:431–547, 958–965` handles `try_terminal`,
-the approach and the local terminal callback. `TraceRouteForward.cpp:282–341`
+**Locations.** `FastForwardSearch.cpp:431–548, 959–966` handles `try_terminal`,
+the approach and the local terminal callback. `TraceRouteForward.cpp:282–343`
 defines `finishApproach()` and `tryLocalTerminal()`. See
-`RouteEndpoints.cpp:138–203` for `appendTerminal()` and
-`RouteMoving.cpp:9195–9209` for the moving-sink acceptance callback.
+`RouteEndpoints.cpp:136–204` for `appendReachedLanding()` and
+`RouteMoving.cpp:9202–9216` for the moving-sink acceptance callback.
 
 #### 3.2.8.1. Switching from Forward to Backward
 
@@ -429,7 +429,7 @@ Driver ═══ A ────────── B ─────────�
                    meeting DST
 ```
 
-The Forward prefix remains in place. `fastSearchToLandingAnchor()` starts
+The Forward prefix remains in place. `visitLanding()` with a `LandingAnchor` starts
 the reverse Landing at the mapped input LOCAL and searches for `B`.
 The initial driver LOCAL can also be the meeting node, before the first
 Forward JUMP.
@@ -466,12 +466,12 @@ Landing construction is described in
 
 **Locations.** `Wire.h:24` sets `ROUTE_DIRECTION_SWITCH_DISTANCE`;
 `FastSearch.cpp:370–374` checks the window in `withinSearchWindow()`.
-`FastForwardSearch.cpp:402–419, 489–559` orders the completion checks before
+`FastForwardSearch.cpp:402–419, 490–560` orders the completion checks before
 the depth cutoff. `finishApproach()` in `TraceRouteForward.cpp:282–308`
 invokes the approach callback. The fixed-sink callback in
-`RouteDesign.cpp:2496–2576` calls `fastSearchToLandingAnchor()` in
-`RouteAnchorJoins.cpp:734–785`. For a moving connection, `ground_from`
-calls the same helper in `RouteMoving.cpp:2422–2469`.
+`RouteDesign.cpp:2496–2577` calls `visitLanding()`; the exact resolver is
+`proveExactLanding()` in `RouteAnchorJoins.cpp:757–803`. For a moving connection, `ground_from`
+calls the same helper in `RouteMoving.cpp:2422–2472`.
 
 #### 3.2.8.2. What happens if the reverse Landing fails?
 
@@ -499,9 +499,9 @@ The continuation is terminal-only and cannot resume ordinary inter-Tile
 transit. Neither `failed_without_departure` nor work exhaustion enables
 this exception.
 
-**Locations.** `RouteDesign.cpp:2496–2576` and `RouteMoving.cpp:2523–2560`
+**Locations.** `RouteDesign.cpp:2496–2577` and `RouteMoving.cpp:2526–2563`
 return the fixed and moving approach results. See
-`FastForwardSearch.cpp:527–547, 676–736, 863–877, 991–1020` for the failed
+`FastForwardSearch.cpp:528–548, 677–737, 864–878, 992–1021` for the failed
 approach, target and continuation restrictions and direct-only stop.
 
 #### 3.2.8.3. Separate Landing searches from retained routing
@@ -515,7 +515,7 @@ Its nearby classification uses a radius of **12 Tiles**, independently
 of the ordinary five-Tile approach window. A wider retry can also search
 Forward from eligible nearby retained anchors with a six-hop bound.
 
-**Locations.** `RouteMoving.cpp:3713–3902` defines the radius, selects
+**Locations.** `RouteMoving.cpp:3717–3906` defines the radius, selects
 anchors in `join_retained_landing()` and runs the Backward probes and
 wider Forward retry.
 
@@ -539,10 +539,10 @@ SRC, the trace can try another placement slot before leaving the arrival.
 It does so only if the preceding probe consumed a placement attempt and
 another attempt remains. Otherwise ordinary departure ordering applies.
 
-**Locations.** `FastForwardSearch.cpp:443–516` handles acceptance, restoration
+**Locations.** `FastForwardSearch.cpp:443–517` handles acceptance, restoration
 and repeated probes in `try_terminal` and its caller. `sinkMoving()` sets
-`commit_reached_sink` in `RouteMoving.cpp:9195–9209`; see
-`RouteMoving.cpp:10153, 10262–10330, 10905–10920` for publication and
+`commit_reached_sink` in `RouteMoving.cpp:9202–9216`; see
+`RouteMoving.cpp:10160, 10269–10337, 10912–10927` for publication and
 preparation to resume after rejection.
 
 ### 3.2.9. Avoiding redundant forward searches
@@ -575,7 +575,7 @@ Even a marked SRC may still lead to an acceptable terminal anchor.
 
 **Locations.** `FastForwardSearch.cpp:60–163` implements the dead-end checks,
 including `canFinishJump()` and `markDeadend()`. See
-`FastForwardSearch.cpp:608–640, 916–955, 1034–1064` for failure reuse,
+`FastForwardSearch.cpp:609–641, 917–956, 1035–1065` for failure reuse,
 `depart` and relay retries in `searchForwardCrossbar`. See
 `LocalSearch.cpp:1239–1279, 1773–1797` for the Forward relay search.
 
@@ -620,9 +620,9 @@ using `timed_out` and `budget_exhausted`. The work counters include
 the states expanded and the budget consumed across the STEP attempts.
 
 **Locations.** `TraceRouteForward.h:140–167` defines the partial result,
-status and counters. `FastForwardSearch.cpp:372–386, 402–419, 443–488, 559–581`
+status and counters. `FastForwardSearch.cpp:372–386, 402–419, 443–489, 560–582`
 handles work limits, joins, terminal rejection and depth cutoff.
-`RouteEndpoints.cpp:138–203` appends terminal wires. `TraceRouteForward::run()`
+`RouteEndpoints.cpp:136–204` appends terminal wires. `TraceRouteForward::run()`
 finalizes the result in `TraceRouteForward.cpp:251–276`.
 
 ### 3.2.11. What if the net already has routed fragments on the path Forward search tries?
@@ -678,11 +678,11 @@ a failed move. Test 7.125 separately checks which fragments can serve
 as retained starts.
 
 **Locations.** `sinkMoving()` prepares and rebuilds the trigger starts in
-`RouteMoving.cpp:8030–8073, 10905–10911`. `unrouteNetRoute()` is defined
+`RouteMoving.cpp:8037–8080, 10912–10918`. `unrouteNetRoute()` is defined
 in `RoutePreemption.cpp:2543–2569`. See
-`FastForwardSearch.cpp:349–398, 604–627, 630–766` for occupancy checks,
+`FastForwardSearch.cpp:349–398, 605–628, 631–767` for occupancy checks,
 `FastSearchReplacement.cpp:107–154` for projected occupancy and
-`RouteFanouts.cpp:2222–2375` for terminal reuse.
+`RouteFanouts.cpp:2225–2378` for terminal reuse.
 The regression helpers and entry points are in
 `7.128_moving_forward_active_route_overlap.cpp:12–80, 85–91` and
 `7.125_moving_skips_disconnected_trigger_jump.cpp:8–48, 52–56`.

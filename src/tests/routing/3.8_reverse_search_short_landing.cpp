@@ -29,9 +29,9 @@ void checkLandingDetour(int detour, bool expected)
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     size_t allowance = 2000;
-    auto proof = pnr::fastSearchToLandingAnchor(
-        mesh.tile(anchor), anchor_node, {}, target, pins, 2, ROUTE_DIAGNOSTIC_RADIUS,
-        false, reservations, &index, false, false, &allowance);
+    auto proof = pnr::visitLanding({target, pins, reservations},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_node},
+        {.max_depth = 2, .index = &index, .expansions_left = &allowance});
     require(proof.success == expected, expected
         ? "reverse Landing rejected a five-Tile detour"
         : "reverse Landing joined through a six-Tile overshoot");
@@ -94,9 +94,9 @@ void checkShortTypedSuffix()
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     size_t allowance = 40;
-    const auto proof = pnr::fastSearchToLandingAnchor(
-        mesh.tile(anchor), anchor_dst, {}, target, pins, -1, ROUTE_DIAGNOSTIC_RADIUS,
-        false, reservations, &index, false, false, &allowance);
+    const auto proof = pnr::visitLanding({target, pins, reservations},
+        pnr::LandingAnchor{mesh.tile(anchor), anchor_dst},
+        {.index = &index, .expansions_left = &allowance});
     require(proof.success && proof.fragments.size() == 8 &&
                 proof.fragments.front().jump == departure.jump &&
                 proof.fragments[2].dst == sink_dst,

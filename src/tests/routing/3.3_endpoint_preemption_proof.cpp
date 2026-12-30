@@ -19,9 +19,9 @@ void checkBoundedEndpointProof()
     const auto victim = occupyJump(m, proposed[1]);
     m.finalize();
     auto index = m.router.backwardResolveIndex(sink, 5);
-    const auto proof = pnr::fastSearchToLandingAnchor(
-        m.tile(source), output_local, {}, m.tile(sink), NodeMask{0, 1} << input_local,
-        -1, 5, false, {}, &index, true, true);
+    const auto proof = pnr::visitLanding({m.tile(sink), NodeMask{0, 1} << input_local},
+        pnr::LandingAnchor{.tile = m.tile(source), .node = output_local, .source_local = true},
+        {.radius = 5, .index = &index, .allow_takeoff_preemption = true});
     require(!proof.success && !proof.blocked_bridges.empty(),
             "RouteEndpoints did not prove the occupied first jump");
     pnr::ReverseJoinResult exact;

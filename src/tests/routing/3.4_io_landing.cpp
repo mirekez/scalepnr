@@ -23,7 +23,8 @@ void case34()
             "ordinary transit could not cross the outside-window two-JOINT bridge");
     expectPath(ordinary, Route(proposed.begin() + 2, proposed.end()));
     fpga::releaseRouteLeases(ordinary);
-    const auto result = pnr::fastSearchToLandingAnchor(m.tile(anchor), anchor_node, {}, m.tile(sink), pins);
+    const auto result = pnr::visitLanding({m.tile(sink), pins},
+        pnr::LandingAnchor{m.tile(anchor), anchor_node});
     require(result.success, "explicit I/O Landing could not search eight Tiles from the sink");
     expectPath(result.fragments, Route(proposed.begin() + 2, proposed.end()));
 

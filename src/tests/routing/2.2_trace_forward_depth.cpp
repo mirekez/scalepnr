@@ -70,7 +70,7 @@ void case22Depth()
 
     pnr::RouteEndpoints docking;
     // Ground only the exact mapped input at the end of either branch.
-    // Called by RouteEndpoints::appendTerminal() during the forward trace.
+    // Called by landing_detail::appendReachedLanding() during the forward trace.
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord != sink || dst != anchor_node)

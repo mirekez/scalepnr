@@ -103,7 +103,7 @@ bool visitIncomingJumpsByAngle(const BackwardIncoming &incoming, fpga::Coord ang
                                absl::FunctionRef<bool()> stopped, CrossbarTransit transit = CrossbarTransit::direct);
 
 // Visit the eligible DSTs of a terminal or compact reverse path in heading order.
-// Called by reverseFastSearchToAnchor() and RouteEndpoints::visitBackwardTerminals().
+// Called by reverseFastSearchToAnchor() and landing_detail::visitFreeLanding().
 bool visitDestinationsByAngle(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                               const NodeMask &allowed, absl::FunctionRef<bool(int)> visit,
                               absl::FunctionRef<bool()> stopped);

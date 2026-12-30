@@ -35,7 +35,7 @@ bool withEndpointPathLeases(const LocalNodePath &path,
 using route_detail::ROUTE_POS_TRANSIT;
 
 // Pass directly from each angle-ranked sink DST to its compact Landing paths.
-// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff() and RouteEndpoints::visitBackwardTerminals().
+// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff() and landing_detail::visitFreeLanding().
 bool visitLandingEntriesByAngle(fpga::Tile &tile, int pin, fpga::Coord aim, const DirectionMasks *directions,
                                        absl::FunctionRef<bool(int)> allow,
                                        absl::FunctionRef<bool(const fpga::CBType::TerminalEntry &)> visit,
@@ -162,7 +162,7 @@ bool RouteEndpoints::TerminalSearch::available(
 }
 
 // Compute a lower bound for Landing length using free typed connectivity toward the mapped sink pins.
-// Called by visitBackwardTerminals() once per fixed-driver search.
+// Called by landing_detail::visitFreeLanding() once per fixed-driver search.
 void RouteEndpoints::TerminalSearch::buildDepthBounds(
     fpga::Tile &target, const NodeMask &pins, BackwardResolveIndex &index,
     const RouteOvershoot *overshoot, fpga::Coord corridor_target, BackwardRouteDepth &depth) const
@@ -350,10 +350,8 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
                ? SearchStep::stop : SearchStep::expand;
 }
 
-// Search typed Landing with live reservations and the free physical entry mask.
-// Called by RouteEndpoints::visitBackwardTerminals().
-// Trace typed Landing and use external LOCAL links if a physical arrival may be reachable.
-// Called by RouteEndpoints::visitBackwardTerminals() after the compact entries.
+// Search typed Landing with live reservations and the physical entry mask, including reachable external LOCAL links.
+// Called by landing_detail::visitFreeLanding() after the compact entries.
 bool RouteEndpoints::TerminalSearch::run(
     fpga::Tile &target, BackwardResolveIndex &index, std::ostream *decisions,
     BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord corridor_target,
@@ -524,7 +522,7 @@ void RouteEndpoints::TerminalLeaseScope::release()
 }
 
 // Lease only the selected ingress nodes; the recursive trace leases each hop.
-// Called by RouteEndpoints::TerminalSearch::enter(), RouteEndpoints::visitBackwardTerminals() and TraceRouteBackward::run().
+// Called by RouteEndpoints::TerminalSearch::enter(), landing_detail::visitFreeLanding() and TraceRouteBackward::run().
 // Each ingress node has its own lease mask and must be checked before the branch is claimed.
 bool RouteEndpoints::visitLeasedIngress(
     const BackwardTerminalIngress &ingress, fpga::Tile &target,
@@ -582,7 +580,7 @@ bool RouteEndpoints::visitLeasedIngress(
 }
 
 // Describe one compact DST-to-LOCAL connection and the nodes it must lease.
-// Called by RouteEndpoints::visitBackwardTerminals() and visitTrunkLanding().
+// Called by landing_detail::visitFreeLanding() and visitTrunkLanding().
 BackwardTerminalIngress RouteEndpoints::compactIngress(
     fpga::Tile &tile, int pin, const fpga::CBType::TerminalEntry &entry)
 {
@@ -600,7 +598,7 @@ BackwardTerminalIngress RouteEndpoints::compactIngress(
 }
 
 // Find free typed nodes and blockers, retaining the pin and JOINT masks from physical DSTs.
-// Called by RouteEndpoints::visitBackwardTerminals() for noncompact ingress.
+// Called by landing_detail::visitFreeLanding() for noncompact ingress.
 static std::array<NodeMask, fpga::CB_NODE_DST + 1>
 terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
                                   BackwardResolveIndex &index, const RouteEndpoints &endpoints,
@@ -698,7 +696,7 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
 }
 
 // Reconstruct a diagnostic suffix to a blocker already reached by physical ingress.
-// Called by RouteEndpoints::visitBackwardTerminals() after free entries fail.
+// Called by landing_detail::visitFreeLanding() after free entries fail.
 static void retainBlockedPhysicalIngress(
     const RouteEndpoints::TerminalSearch &search, fpga::Tile &target, NodeMask pins,
     const std::array<NodeMask, fpga::CB_NODE_DST + 1> &physical_blockers,
@@ -759,7 +757,7 @@ static void retainBlockedPhysicalIngress(
 }
 
 // Check typed predecessors for a physical arrival, optionally requiring an external LOCAL link.
-// Called by RouteEndpoints::visitBackwardTerminals() before enumerating dedicated LOCAL Landing paths.
+// Called by landing_detail::visitFreeLanding() before enumerating dedicated LOCAL Landing paths.
 static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &search,
     fpga::Tile &target, int pin, BackwardResolveIndex &index, fpga::Coord corridor_target,
     const RouteOvershoot *overshoot, bool &excluded_local_predecessor,
@@ -819,22 +817,20 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
     return searchBackwardComponent(index, {&target, CB_NODE_LOCAL, pin}, LandingLinks::jumps, enter, follow);
 }
 
-// Try live compact and typed entries and report a disconnection when the corridor omitted no LOCAL predecessor.
-// Called by TraceRouteBackward::run(), RouteDesign::routeFanoutConnection().
-void RouteEndpoints::visitBackwardTerminals(
-    fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
-    BackwardResolveIndex &index, std::ostream *decisions,
-    BackwardTakeoffRoute &result, bool &stopped, size_t &remaining_expansions,
-    const NodeMask &reserved_terminal_joints,
-    const std::function<bool(const BackwardTerminalIngress &)> &visitor,
-    const RouteOvershoot *overshoot,
-    std::optional<fpga::Coord> fixed_driver_position, BackwardRouteDepth *depth) const
+// Try compact and typed ingresses, reporting disconnection only after an untruncated search.
+// Called by visitLanding() for Backward tracing and the Fanouts existence probe.
+void landing_detail::visitFreeLanding(const LandingTarget &destination,
+                                      const FreeLandingIngress &start,
+                                      const IngressLandingLimits &limits)
 {
+    const auto &[target, pins, reserved_terminal_joints] = destination;
+    const auto &[endpoints, source_hint, index, visitor] = start;
+    const auto &[result, stopped, remaining_expansions, decisions, overshoot, fixed_driver_position, depth] = limits;
     const auto *direction_masks = index.incomingDirections(target);
     bool may_have_ingress = false;
     bool excluded_local_predecessor = false;
     // Remember that a compact ingress reached the physical trace.
-    // Passed to visitLeasedIngress() for each usable compact entry.
+    // Passed to endpoints.visitLeasedIngress() for each usable compact entry.
     const auto visit_compact = [&](const BackwardTerminalIngress &ingress)
     {
         may_have_ingress = true;
@@ -853,10 +849,10 @@ void RouteEndpoints::visitBackwardTerminals(
         }, [&](const fpga::CBType::TerminalEntry &entry)
         {
             if (!terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved_terminal_joints) ||
-                !canUseLocalInput(driverState(target), entry.dst, pin, {entry.joint, entry.joint2}))
+                !canUseLocalInput(endpoints.driverState(target), entry.dst, pin, {entry.joint, entry.joint2}))
                 return false;
-            auto ingress = compactIngress(target, pin, entry);
-            return visitLeasedIngress(ingress, target, visit_compact);
+            auto ingress = RouteEndpoints::compactIngress(target, pin, entry);
+            return endpoints.visitLeasedIngress(ingress, target, visit_compact);
         }, [&] { return stopped || result.success; });
     });
 
@@ -865,9 +861,9 @@ void RouteEndpoints::visitBackwardTerminals(
 
     NodeMask physical_pins, physical_joints;
     std::array<NodeMask, fpga::CB_NODE_DST + 1> physical_blockers;
-    const auto reachable = terminalNodesReachableFromIngress(target, pins, index, *this,
+    const auto reachable = terminalNodesReachableFromIngress(target, pins, index, endpoints,
         reserved_terminal_joints, physical_pins, physical_joints, physical_blockers);
-    TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
+    RouteEndpoints::TerminalSearch typed_walk{&endpoints, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     if (depth && !depth->first_pass && !depth->landing_bounds_ready)
         typed_walk.buildDepthBounds(target, pins, index, overshoot, corridor_target, *depth);
@@ -907,7 +903,7 @@ void RouteEndpoints::visitBackwardTerminals(
                               overshoot, physical_joints, external_ingress_possible, depth);
     });
     result.free_terminal_ingress_disconnected =
-        !excluded_local_predecessor && !may_have_ingress && !(depth && depth->cutoff) && !searchStopped();
+        !excluded_local_predecessor && !may_have_ingress && !(depth && depth->cutoff) && !endpoints.searchStopped();
     if (!result.success && !stopped && result.diagnostic_fragments.empty())
         retainBlockedPhysicalIngress(typed_walk, target, pins & ~reachable[fpga::CB_NODE_LOCAL],
                                      physical_blockers, result);

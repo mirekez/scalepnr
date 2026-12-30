@@ -64,7 +64,7 @@ struct ReverseJoinOptions
     }
 
     // Check the root state limit on every probe and sample the clock between expansions.
-    // Called by expand(), reverseFastSearchToAnchor(), visitTypedLandingEntries() and fastSearchToLandingAnchor().
+    // Called by expand(), reverseFastSearchToAnchor(), visitTypedLandingEntries() and visitLanding().
     bool stopped() const
     {
         return !net_budget->states_left ||
@@ -81,6 +81,28 @@ struct ReverseJoinOptions
         return true;
     }
 };
+
+// Count the intermediate relays of a compact Landing, excluding the DST and mapped input.
+// Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
+size_t compactLandingDepth(const fpga::CBType::TerminalEntry &entry)
+{
+    return (entry.joint >= 0) + (entry.joint2 >= 0);
+}
+
+// Keep the compact suffix and its four possible claims alive throughout the recursive join.
+// Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff() after their admission checks.
+bool visitCompactJoin(fpga::Tile &tile, fpga::CBState &state, int pin,
+                      const fpga::CBType::TerminalEntry &entry,
+                      const std::array<fpga::Wire, 2> &wires,
+                      absl::FunctionRef<bool(const BackwardTerminalIngress &)> visit)
+{
+    const BackwardTerminalIngress ingress{&tile, entry.dst, pin, {}, {wires.begin(), wires.end()}};
+    const EndpointNodeLease input{state.local_busy.nodes, pin};
+    const EndpointNodeLease arrival{state.dst_busy.nodes, entry.dst};
+    const EndpointNodeLease relay{state.joint_busy.nodes, entry.joint};
+    const EndpointNodeLease first_relay{state.joint_busy.nodes, entry.joint2};
+    return visit(ingress);
+}
 
 // Continue a selected Landing with the caller's remaining depth, timer and states.
 // Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
@@ -258,7 +280,7 @@ bool visitTypedLandingEntries(fpga::Tile &tile, int pin,
 }
 
 // Prove Landing to a forward anchor through compact and typed entries under stepped depth limits.
-// Called by fastSearchToLandingAnchor().
+// Called by visitLanding().
 ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
                                 fpga::Tile &target_tile, NodeMask pin_nodes,
@@ -526,7 +548,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             entry.joint, entry.joint2, target_tile.cb.joint_busy.nodes);
         if ((busy_dst || busy_joint) != occupied_pass)
             return false;
-        const size_t landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
+        const size_t landing_depth = compactLandingDepth(entry);
         if (!LocalSearchDepth{hop_limit, &depth_cutoff}.allows(landing_depth))
             return false;
         // The local path reached this DST. If STEP ends here, count it
@@ -539,25 +561,26 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             return options.stopped();
         }
         const auto wires = terminalWires(target_tile, pin, entry);
-        const BackwardTerminalIngress root{&target_tile, entry.dst, pin, {}, {wires.begin(), wires.end()}};
-        const EndpointNodeLease input{target_tile.cb.local_busy.nodes, pin};
-        const EndpointNodeLease arrival{target_tile.cb.dst_busy.nodes, entry.dst};
-        const EndpointNodeLease relay{target_tile.cb.joint_busy.nodes, entry.joint};
-        const EndpointNodeLease first_relay{target_tile.cb.joint_busy.nodes, entry.joint2};
-        if (busy_dst && !busy_joint && options.allow_takeoff_preemption)
+        // Preserve occupied-entry evidence separately from a successful free join.
+        // Called by visitCompactJoin() with all temporary terminal claims installed.
+        const auto join = [&](const BackwardTerminalIngress &root)
         {
-            const std::vector<fpga::Wire> empty;
-            const BackwardArrival arrival_node{&target_tile, entry.dst, size_t(landing_depth), empty, root};
-            const auto check = [&](const BackwardSource &source, CrossbarTransit)
+            if (busy_dst && !busy_joint && options.allow_takeoff_preemption)
             {
-                return admit_from(arrival_node, source) && try_anchor(arrival_node, source, false, true);
-            };
-            TraceRouteBackward{}.fastBackwardSearch(TraceRouteBackward::IncomingJumps{
-                index, target_tile, entry.dst, anchor_tile.coord - target_tile.coord, check, [&] { return options.stopped(); }});
-        }
-        if (!occupied_pass || !result.blocked_terminal_reachable)
-            trace_entry(root, landing_depth, occupied_pass);
-        return result.success || options.stopped();
+                const std::vector<fpga::Wire> empty;
+                const BackwardArrival arrival_node{&target_tile, entry.dst, size_t(landing_depth), empty, root};
+                const auto check = [&](const BackwardSource &source, CrossbarTransit)
+                {
+                    return admit_from(arrival_node, source) && try_anchor(arrival_node, source, false, true);
+                };
+                TraceRouteBackward{}.fastBackwardSearch(TraceRouteBackward::IncomingJumps{
+                    index, target_tile, entry.dst, anchor_tile.coord - target_tile.coord, check, [&] { return options.stopped(); }});
+            }
+            if (!occupied_pass || !result.blocked_terminal_reachable)
+                trace_entry(root, landing_depth, occupied_pass);
+            return result.success || options.stopped();
+        };
+        return visitCompactJoin(target_tile, target_tile.cb, pin, entry, wires, join);
     };
 
     // Enumerate mapped inputs with different compact ingress arcs.
@@ -729,19 +752,14 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
 
 } // namespace
 
-// Ground the reached forward node through a reverse search from the mapped input LOCAL.
-// Called by RouteDesign::routeDesign(), traceFixedConnection(), traceMovingConnection() and the Landing regression fixtures.
-ReverseJoinResult fastSearchToLandingAnchor(fpga::Tile &anchor_tile, int anchor_node,
-                            const std::string &anchor_wire, fpga::Tile &target_tile,
-                            NodeMask pin_nodes, int max_depth, int radius,
-                            bool trace_backward_attempts, NodeMask reserved_terminal_joints,
-                            BackwardResolveIndex *backward_index, bool source_local,
-                            bool allow_takeoff_preemption, size_t *expansions_left,
-                            bool compact_pass, const fpga::Coord *forward_origin,
-                            LandingDepartureCheck *departure_check)
+// Ground the reached Forward node through a reverse search from the mapped input LOCAL.
+// Called by visitLanding() for a LandingAnchor.
+ReverseJoinResult landing_detail::proveExactLanding(const LandingTarget &target, const LandingAnchor &start,
+                                                     const LandingJoinLimits &limits)
 {
-    if (max_depth < 0)
-        max_depth = 10 * fastSearchStep(anchor_tile.coord, target_tile.coord);
+    const int max_depth = limits.max_depth < 0
+        ? 10 * fastSearchStep(start.tile.coord, target.tile.coord) : limits.max_depth;
+    auto *backward_index = limits.index;
     BackwardResolveIndex standalone_index;
     if (!backward_index)
     {
@@ -760,19 +778,19 @@ ReverseJoinResult fastSearchToLandingAnchor(fpga::Tile &anchor_tile, int anchor_
     }
 
     RouteEndpoints::prepareBackwardTrace(*backward_index);
-    const size_t limit = expansions_left ? *expansions_left : RouteSearchBudget::default_state_limit;
+    const size_t limit = limits.expansions_left ? *limits.expansions_left : RouteSearchBudget::default_state_limit;
     RouteSearchBudget budget{"fastSearchLanding", limit};
     RouteSearchBudget::enterSearch(&budget);
-    const ReverseJoinOptions options{max_depth, radius, trace_backward_attempts,
-        reserved_terminal_joints, backward_index, source_local, allow_takeoff_preemption,
-        &budget, compact_pass, forward_origin, departure_check};
+    const ReverseJoinOptions options{max_depth, limits.radius, limits.trace_backward_attempts,
+        target.reserved_terminal_joints, backward_index, start.source_local, limits.allow_takeoff_preemption,
+        &budget, limits.compact_pass, limits.forward_origin, limits.departure_check};
     auto result = reverseFastSearchToAnchor(
-        anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes, options);
+        start.tile, start.node, start.wire, target.tile, target.pins, options);
     result.backward_pop_count = static_cast<int>(limit - budget.states_left) - result.forward_pop_count;
-    if (expansions_left)
-        *expansions_left = budget.states_left;
-    if (departure_check)
-        departure_check->interrupted |= options.stopped();
+    if (limits.expansions_left)
+        *limits.expansions_left = budget.states_left;
+    if (limits.departure_check)
+        limits.departure_check->interrupted |= options.stopped();
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;
@@ -1068,7 +1086,7 @@ BackwardTakeoffRoute routeBackwardToInput(
 
 
 // Step backward from the input to a mapped Takeoff or a retained arrival.
-// Called by routeBackwardToInput(), routeBackwardToAnchors(), endpoint_search.cpp, fanout_gap_replay.cpp and moving_test.cpp.
+// Called by routeBackwardToInput(), visitLanding(), endpoint_search.cpp, fanout_gap_replay.cpp and moving_test.cpp.
 BackwardTakeoffRoute
 routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                            fpga::Coord source_hint, int max_depth, int radius,
@@ -1454,15 +1472,11 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 !canUseLocalInput(terminal_state, entry.dst, pin,
                                   {entry.joint, entry.joint2}))
                 return false;
-            const int landing_depth = (entry.joint >= 0) + (entry.joint2 >= 0);
+            const size_t landing_depth = compactLandingDepth(entry);
             if (!LocalSearchDepth{depth_limit, &depth_cutoff}.allows(landing_depth))
                 return false;
-            const BackwardTerminalIngress root{&target_tile, entry.dst, pin, {}, {terminal.begin(), terminal.end()}};
-            const EndpointNodeLease input{terminal_state.local_busy.nodes, pin};
-            const EndpointNodeLease arrival{terminal_state.dst_busy.nodes, entry.dst};
-            const EndpointNodeLease relay{terminal_state.joint_busy.nodes, entry.joint};
-            const EndpointNodeLease first_relay{terminal_state.joint_busy.nodes, entry.joint2};
-            return trace_entry(root, landing_depth);
+            return visitCompactJoin(target_tile, terminal_state, pin, entry, terminal,
+                [&](const BackwardTerminalIngress &root) { return trace_entry(root, landing_depth); });
         }, stopped_by_caller);
         if (compact_finished || result.success || !anchors_only || state_view || stopped_by_caller() ||
             target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.nodes.testBit(pin))
@@ -1519,36 +1533,16 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
     return result;
 }
 
-// Search destination-to-source until a free suffix reaches an existing partial-route anchor; no placement or source-local probe is performed.
-// Used in endpoint_search.cpp.
-BackwardTakeoffRoute routeBackwardToAnchor(fpga::Tile &target_tile,
-                                           NodeMask pin_nodes,
-                                           fpga::Tile &anchor_tile, int dst,
-                                           int max_depth, int radius,
-                                           BackwardResolveIndex *backward_index,
-                                           const BackwardTakeoffCancel &cancel,
-                                           size_t max_expansions)
-{
-    RouteAnchorOffsets anchors{{{&anchor_tile, dst}, 0}};
-    return routeBackwardToAnchors(target_tile, pin_nodes, anchors, max_depth,
-                                  radius, backward_index, cancel,
-                                  max_expansions);
-}
-
 // Trace backward through compact or typed Landing to a reachable retained prefix anchor.
-// Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
-// with calls in endpoint_search.cpp and moving_test.cpp.
-BackwardTakeoffRoute routeBackwardToAnchors(
-    fpga::Tile &target_tile, NodeMask pin_nodes,
-    const RouteAnchorOffsets &anchors, int max_depth, int radius,
-    BackwardResolveIndex *backward_index, const BackwardTakeoffCancel &cancel,
-    size_t max_expansions, const NodeMask &reserved_terminal_joints)
+// Called by visitLanding() for RouteAnchorOffsets.
+BackwardTakeoffRoute landing_detail::matchRetainedLanding(const LandingTarget &target,
+                                                           const RouteAnchorOffsets &starts,
+                                                           const RetainedLandingLimits &limits)
 {
     return routeBackwardToTakeoff(
-        target_tile, pin_nodes,
-        target_tile.coord,
-        max_depth, radius, -1, {}, backward_index, cancel, max_expansions, 0, 0,
-        nullptr, &anchors, {}, {}, reserved_terminal_joints);
+        target.tile, target.pins, target.tile.coord,
+        limits.max_depth, limits.radius, -1, {}, limits.index, limits.cancel, limits.max_expansions,
+        0, 0, nullptr, &starts, {}, {}, target.reserved_terminal_joints);
 }
 
 } // namespace pnr

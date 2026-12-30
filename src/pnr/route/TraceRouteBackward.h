@@ -317,7 +317,7 @@ struct TraceRouteBackward
         bool prefer_shallow_placement;
         BackwardRouteDepth *route_depth = nullptr;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
-        // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
+        // Passed by TraceRouteBackward::run() to visitLanding().
         bool operator()(const BackwardTerminalIngress &ingress, size_t *shared_ingress_work = nullptr) const;
     };
 

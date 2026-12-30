@@ -2440,7 +2440,7 @@ bool traceFixedConnection(
     docking.search_cancel = router ? &stop_trace : nullptr;
     docking.terminal_tiles = target_tiles;
     // Check same-Crossbar Landing directly and through one available LOCAL.
-    // Called by RouteEndpoints::tryTerminal() before the fixed-window search.
+    // Called by landing_detail::appendReachedLanding() before the fixed-window search.
     // Each pin and LOCAL relay can have different leases and a different physical path.
     docking.sink = [&](Tile &arrival, int dst, bool owns_dst,
                        std::vector<Wire> &terminal)
@@ -2531,11 +2531,12 @@ bool traceFixedConnection(
         const bool bridged_departure = !prefix.empty() &&
             (prefix.back().type == Wire::WIRE_ROUTE_EDGE || prefix.back().joint >= 0);
         LandingDepartureCheck departure{bridged_departure ? prefix.back().from : arrival.coord};
-        ReverseJoinResult path = fastSearchToLandingAnchor(arrival, node, arrival_wire, to, pins,
-            -1, radius,
-            debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &approach_remaining, false, &from.coord,
-            bridged_departure ? &departure : nullptr);
+        ReverseJoinResult path = visitLanding({to, pins, reserved_joints},
+            LandingAnchor{.tile = arrival, .node = node, .wire = arrival_wire, .source_local = source_local},
+            {.radius = radius, .index = router ? &index : nullptr, .expansions_left = &approach_remaining,
+                .trace_backward_attempts = debug_attempt,
+                .allow_takeoff_preemption = check_takeoff, .forward_origin = &from.coord,
+                .departure_check = bridged_departure ? &departure : nullptr});
         docking_expansions -= approach_limit - approach_remaining;
         landing_limit_reached |= approach_remaining == 0;
         if (congestion)
@@ -2576,7 +2577,7 @@ bool traceFixedConnection(
     };
 
     // Finish a reached LOCAL through the sink Crossbar before trying more JUMPs.
-    // Called by RouteEndpoints::tryTerminal() during fixed forward tracing.
+    // Called by landing_detail::appendReachedLanding() during fixed forward tracing.
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
         if (&tile != &to)
