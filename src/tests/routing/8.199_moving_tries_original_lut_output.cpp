@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MovingRollback.h"
 #include "RouteTaskObserver.h"
 #include "on_return.h"
 
@@ -144,6 +145,57 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
     mesh.audit();
 }
 
+// Distinguish a slot released during Moving from one free before the outer move.
+// Called by case8199() for two LUT outputs linked to the same MUXF7.
+void checkPassthroughSlotRollback(bool occupied_at_entry)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10, false);
+    constexpr Coord source{1, 4};
+    auto &tile = mesh.tile(source);
+    Element first{.name = "first", .type = ELEMENT_LUT5};
+    Element second{.name = "second", .type = ELEMENT_LUT5, .bitmap_pos = 1};
+    Element mux{.name = "mux", .type = ELEMENT_MUXF7, .elements_to_left = ELEMENT_MUXF7};
+    first.right_blockers[0] = 1;
+    second.right_blockers[0] = 2;
+    mux.left_blockers[0] = mux.left_blockers[1] = 1;
+    tile.tile_type->elements = {first, second, mux};
+    auto &a = mesh.cell(source, "first", {{"O", true}}, true);
+    auto &b = mesh.cell(source, "second", {{"O", true}}, true, "LUT6", 7);
+    auto &sink_a = mesh.cell({7, 4}, "receiver_a", {{"I0", false}});
+    auto &sink_b = mesh.cell({7, 6}, "receiver_b", {{"I0", false}});
+    auto &net_a = mesh.net(a, "O", sink_a, "I0", "signal_a");
+    auto &net_b = mesh.net(b, "O", sink_b, "I0", "signal_b");
+    auto original = mesh.task(net_a, a, sink_a);
+    auto trial = mesh.task(net_b, b, sink_b);
+    if (occupied_at_entry)
+        require(preparePassthroughRouteEndpoints(original.from, original.from_port, original.to,
+                                                 original.to_port, original.net) && original.from != &a,
+                "expected a generated output on the first LUT");
+    auto *owner = original.from;
+    const int slot = owner->pos;
+    pnr::MovingRollback outer;
+    if (occupied_at_entry)
+    {
+        pnr::MovingRollback::moving(*owner);
+        require(tile.unassign(owner), "the outer move must release its original slot");
+    }
+    {
+        pnr::MovingRollback child;
+        preparePassthroughRouteEndpoints(trial.from, trial.from_port, trial.to, trial.to_port, trial.net);
+    }
+    outer.restore();
+    require(owner->tile.peer == &tile && owner->pos == slot, "rollback lost the original output");
+    if (occupied_at_entry)
+        require(trial.from == &b, "a new passthrough claimed the slot needed by the original output");
+    else
+        require(trial.from != &b && trial.from->tile.peer == &tile,
+                "a new passthrough in a previously free slot must remain placed");
+    const auto inputs = mesh.router.movingInputTasks(sink_b);
+    require(inputs.size() == 1 && inputs.front().from == trial.from && inputs.front().from_port == "O",
+            "the next move must see the placed output of the second LUT");
+}
+
 } // namespace
 
 // Check that Moving Trunks can select one working fabric output for its source tree.
@@ -156,5 +208,7 @@ void case8199()
     checkOriginalOutput(true, AdapterPath::prefix);
     checkOriginalOutput(false, AdapterPath::prefix);
     checkOriginalOutput(true, AdapterPath::sibling);
+    checkPassthroughSlotRollback(true);
+    checkPassthroughSlotRollback(false);
 }
 } // namespace routing_engines
