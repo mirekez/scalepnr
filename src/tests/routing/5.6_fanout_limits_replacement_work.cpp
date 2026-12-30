@@ -31,6 +31,14 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
     Route replacement;
     if (moving_trunk)
     {
+        // The short Landing pass saves work on the dense corridor. A fourth
+        // arrival at (10,5) keeps the bypass beyond the fixed Takeoff budget.
+        constexpr int first_lane = 80, lanes = 3, extra_arrival = first_lane + lanes;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            mesh.jump({11, 5}, {10, 5}, first_lane + lane, extra_arrival, lanes);
+            mesh.jump({10, 5}, {9, 5}, extra_arrival, first_lane + lane, lane);
+        }
         // The detour starts at the retained arrival and needs a deeper STEP than the decoy lanes.
         replacement = {original[0], original[1], original[2],
                        mesh.jump(cut, {7, 2}, entry),

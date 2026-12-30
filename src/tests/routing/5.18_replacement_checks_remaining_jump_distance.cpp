@@ -97,11 +97,44 @@ static void checkBlockedArrival()
     mesh.audit();
 }
 
+// Prefer the short replacement just beyond the first STEP over a long straight departure.
+// Called by case518() after verifying the lower bound on remaining JUMPs.
+static void checkShortReplacementBeyondFirstStep()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{6, 7}, branch{6, 6}, cut{6, 4}, sink{6, 2};
+    constexpr Coord requester{7, 4};
+    auto victim = connection(mesh, driver, sink);
+    auto request = connection(mesh, requester, cut);
+    const auto original = mesh.line({driver, branch, cut, sink});
+    const auto requested = mesh.line({requester, cut});
+
+    // The first departure points toward the sink but requires ten JUMPs.
+    mesh.line({driver, branch, {6, 5}, {7, 5}, {8, 5}, {9, 5}, {9, 4},
+               {9, 3}, {9, 2}, {8, 2}, {7, 2}, sink}, output_local, input_local, 1);
+    auto shorter = mesh.line({driver, branch, {5, 6}, {4, 6}, {4, 5}, {4, 4},
+                              {4, 3}, {4, 2}, {5, 2}, sink}, output_local, input_local, 2);
+    shorter[1] = original[1];
+    mesh.finalize();
+    mesh.store(victim, original);
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    const std::vector<RouteCutNode> cuts{{cut, CB_NODE_DST, anchor_node}};
+    const pnr::route_detail::RouteReplacementBudget budget(128);
+    require(router.replacePreemptedRoutes(request, cuts, requested), "no replacement beyond the first STEP");
+    mesh.store(request, requested);
+    expectPath(mesh.route(victim), shorter);
+    mesh.audit();
+}
+
 // Test distance pruning with a viable final JUMP and with no available final JUMP.
 // Called by runRoutingEngineRegression() for 5.18_replacement_checks_remaining_jump_distance.
 void case518()
 {
     checkRemainingDistance();
+    checkShortReplacementBeyondFirstStep();
     checkBlockedArrival();
 }
 }

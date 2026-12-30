@@ -204,7 +204,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     }
     if (!success && !cancelled && deepen)
     {
-        // Reuse the completed two-JUMP check and run each broader depth once.
+        // Check short replacement Landings before doubling the first STEP and run each depth once.
         // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
         const auto trace_deeper = [&](size_t hops, bool &reached_limit)
         {
@@ -212,6 +212,17 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             {
                 reached_limit = true;
                 return false;
+            }
+            // A short detour past the first STEP can reach a replacement Landing
+            // before the doubled depth spends all remaining work on one departure.
+            if (projection && !join_tile && hops <= 2 * hop_step &&
+                hop_step + projection->first_depth < hops && states_entered < budget.states_left)
+            {
+                bool short_cutoff = false;
+                if (trace_root(hop_step + projection->first_depth, short_cutoff))
+                    return true;
+                if (!short_cutoff || cancelled || projection->stopped())
+                    return false;
             }
             const bool found = trace_root(hops, reached_limit);
             if (hop_cutoff && hops == max_hops)
@@ -245,7 +256,17 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                 *diagnostic->decisions << "FORWARD_TAKEOFF_EXTEND depth=" << first_jumps.limited_depth
                     << " consumed=" << max_expansions - budget.states_left << " limit=" << max_expansions << '\n';
             first_jumps.limit = 0;
-            trace_steps(first_jumps.limited_depth);
+            const size_t resume = first_jumps.limited_depth;
+            const size_t previous = (resume - 1) / hop_step * hop_step;
+            // A Landing one JOINT beyond the previous STEP can disappear behind
+            // a much deeper branch when the first JUMP loses its work limit.
+            // Use the short placement depths still missing from this root.
+            if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
+                previous && previous < 10 && previous + 1 < resume)
+                iterativeFastSearch(tile->coord, tile->coord, resume - 1, trace_deeper,
+                                    stop_depths, previous + 1);
+            if (!success && !stop_depths())
+                trace_steps(resume);
         }
     }
     if (!success && !cancelled && !budget.states_left)
