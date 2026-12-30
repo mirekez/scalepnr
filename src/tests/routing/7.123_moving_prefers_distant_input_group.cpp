@@ -1,14 +1,17 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
 
+#include <optional>
+
 namespace routing_engines
 {
-static void checkInputGroup(bool nearby_capacity)
+static void checkInputGroup(bool nearby_capacity, bool fanout)
 {
     Mesh mesh(24, 10);
     constexpr Coord first{1, 4}, second{2, 6}, original{21, 4}, load{21, 5};
     constexpr Coord nearby{3, 4}, halfway{12, 4};
-    auto &driver = mesh.cell(first, "driver", {{"O", true}}, true);
+    const Coord source = fanout ? Coord{1, 3} : first;
+    auto &driver = mesh.cell(source, "driver", {{"O", true}}, true);
     auto &other = mesh.cell(second, "other", {{"O", true}}, true);
     auto &sink = mesh.cell(original, "sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
     auto &child = mesh.cell(load, "child", {{"I0", false}}, true);
@@ -23,8 +26,21 @@ static void checkInputGroup(bool nearby_capacity)
     auto trigger = mesh.task(trigger_net, driver, sink);
     auto input = mesh.task(second_net, other, sink, "I1");
     auto output = mesh.task(output_net, sink, child);
-    const auto short_path = mesh.line({first, nearby});
-    const auto long_path = mesh.line({first, {7, 4}, halfway});
+    std::optional<Task> sibling;
+    Route retained;
+    if (fanout)
+    {
+        trigger.fanout = true;
+        auto &stable = mesh.cell({1, 5}, "stable", {{"I0", false}});
+        stable.outline.fixed = true;
+        mesh.net(driver, "O", stable, "I0", "trigger");
+        sibling = mesh.task(trigger_net, driver, stable);
+        retained = mesh.line({source, first, stable.coord});
+    }
+
+    const auto short_path = fanout ? mesh.line({source, first, nearby}) : mesh.line({first, nearby});
+    const auto long_path = fanout ? mesh.line({source, first, {7, 4}, halfway})
+                                  : mesh.line({first, {7, 4}, halfway});
     mesh.jump(second, nearby, output_local, 45, 1, true);
     mesh.arc(nearby, fpga::CB_NODE_DST, 45, fpga::CB_NODE_LOCAL, secondary_local);
     mesh.jump(second, {7, 6}, output_local, 45, 1, true);
@@ -36,11 +52,19 @@ static void checkInputGroup(bool nearby_capacity)
     mesh.finalize();
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    if (sibling)
+        mesh.store(*sibling, retained);
+    router.moving_stage = true;
+    router.moving_trunks_stage = !fanout;
+    router.route_progress_stage = fanout ? pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX
+                                         : pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     startMovingStageTimers(router);
     std::string reason;
-    require(router.routeWithDriverMoving(trigger, nullptr, &reason), reason);
+    const bool complete = fanout ? router.routeWithSinkMoving(trigger, nullptr, &reason, false)
+                                 : router.routeWithDriverMoving(trigger, nullptr, &reason);
+    require(complete, reason);
+    if (sibling)
+        expectPath(mesh.route(*sibling), retained);
     require(sink.coord == (nearby_capacity ? nearby : halfway),
             "Moving must prefer the distant input group and keep the old-site fallback");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input) &&
@@ -53,9 +77,11 @@ static void checkInputGroup(bool nearby_capacity)
 
 void case7123()
 {
-    checkInputGroup(true);
-    checkInputGroup(false);
+    checkInputGroup(true, false);
+    checkInputGroup(false, false);
+    checkInputGroup(true, true);
+    checkInputGroup(false, true);
 }
-// Exercise input proximity and the original placement search in Moving Trunks.
+// Exercise input proximity and the fallback search in both Moving stages.
 // Called by runRoutingEngineRegression() for 7.123_moving_prefers_distant_input_group.
 } // namespace routing_engines

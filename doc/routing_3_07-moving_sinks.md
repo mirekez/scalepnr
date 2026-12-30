@@ -264,15 +264,20 @@ The router uses short, directed searches to try promising regions
 before spending the ordinary Forward allowance. A preference narrows
 an early search. It does not make sites outside that region illegal.
 
-During Moving Trunks, `distantInputGroup()` builds a bounding box
-around the placed, non-distributed signal drivers. It requires at
-least two distinct drivers. An unplaced signal driver prevents the
-router from using this geometric preference.
+During Moving Trunks and for fanouts in Moving Destinations,
+`distantInputGroup()` builds a bounding box around the placed,
+non-distributed signal drivers. It requires at least two distinct
+drivers. If a signal driver has no placement, the router skips
+this preference.
 
 The router compares the distance from the old sink to the nearest
 point in the box with the box's span plus twice the direction-switch
 margin. Only a sufficiently distant group qualifies. The preferred
 box then extends one margin beyond the drivers in each direction.
+The trace tries sites in that box before favoring a routed output
+near the old sink. If no site works there, it can still try the
+ordinary placements. Regression 7.123 checks both outcomes and
+verifies that the existing fanout branch stays routed.
 
 Other preferences depend on the surrounding routes:
 
