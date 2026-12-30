@@ -4,6 +4,8 @@
 
 namespace routing_engines
 {
+// Preserve a shared output tree when the upstream driver has fewer routed connections than the sink.
+// Called by runRoutingEngineRegression() for 7.126_moving_counts_connected_loads_before_following_a_driver.
 void case7126()
 {
     using namespace fpga;
@@ -105,6 +107,4 @@ void case7126()
         require(router.routeTaskIsComplete(task), "lost an upstream input");
     mesh.audit();
 }
-// Preserve a shared output tree when the upstream driver has fewer routed connections than the sink.
-// Called by runRoutingEngineRegression() for 7.126_moving_counts_connected_loads_before_following_a_driver.
 } // namespace routing_engines

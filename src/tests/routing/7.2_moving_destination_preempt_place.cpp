@@ -12,6 +12,8 @@ enum class Landing
     alternate_joint,
 };
 
+// Prove Landing from the occupied Takeoff and check the displaced route.
+// Called by case72() for each available anchor topology.
 void checkTakeoffLanding(Landing landing)
 {
     using namespace fpga;
@@ -82,18 +84,16 @@ void checkTakeoffLanding(Landing landing)
     require(m.router.pending_route_todo.empty(), "Destination Moving deferred a Takeoff victim");
     m.audit();
 }
-// Prove Landing from the occupied Takeoff and check the displaced route.
-// Called by case72() for each available anchor topology.
 
 } // namespace
 
+// Prove Landing at a first physical anchor before cutting its transit owner.
+// Called by runRoutingEngineRegression() for 7.2_moving_destination_preempt_place.
 void case72()
 {
     checkTakeoffLanding(Landing::free);
     checkTakeoffLanding(Landing::released_joint);
     checkTakeoffLanding(Landing::alternate_joint);
 }
-// Prove Landing at a first physical anchor before cutting its transit owner.
-// Called by runRoutingEngineRegression() for 7.2_moving_destination_preempt_place.
 
 } // namespace routing_engines

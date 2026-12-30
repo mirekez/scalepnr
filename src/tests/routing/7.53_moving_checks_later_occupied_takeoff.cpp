@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Install the occupied physical Takeoff and, when available, a bypass from its owner's retained DST.
+// Called by case753() and its placement, bounds and replacement fixtures.
 Transit occupyTakeoff(Mesh &mesh, const Wire &takeoff, Coord upstream, Coord load,
                       int owner_entry, std::string_view name, bool can_replace = true)
 {
@@ -29,9 +31,10 @@ Transit occupyTakeoff(Mesh &mesh, const Wire &takeoff, Coord upstream, Coord loa
     const size_t binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
-// Install the occupied physical Takeoff and, when available, a bypass from its owner's retained DST.
-// Called by case753() and its placement, bounds and replacement fixtures.
 
+// Move the sink past a later occupied Takeoff after one anchor's bounded proof fails.
+// Called by case753() before the fixed-endpoint proof.
+// Six physical lanes per Tile create more suffix states than one anchor can spend.
 void checkPlacementAfterOccupiedTakeoff()
 {
     using namespace fpga;
@@ -76,10 +79,9 @@ void checkPlacementAfterOccupiedTakeoff()
     expectPath(mesh.route(useful_owner.task), useful_owner.bypass);
     mesh.audit();
 }
-// Move the sink past a later occupied Takeoff after one anchor's bounded proof fails.
-// Called by case753() before the fixed-endpoint proof.
-// Six physical lanes per Tile create more suffix states than one anchor can spend.
 
+// Keep the occupied Takeoff and change the next JUMP when the first path blocks its owner.
+// Called by case753() for a fixed retrace with two paths to the same sink.
 void checkFixedSinkAfterRefusedPath()
 {
     using namespace fpga;
@@ -117,9 +119,9 @@ void checkFixedSinkAfterRefusedPath()
     expectPath(mesh.route(owner.task), owner.bypass);
     mesh.audit();
 }
-// Keep the occupied Takeoff and change the next JUMP when the first path blocks its owner.
-// Called by case753() for a fixed retrace with two paths to the same sink.
 
+// Try another sink placement when a complete transit owner cannot be replaced at the first Takeoff.
+// Called by case753() after checking the occupied Takeoff suffix search.
 void checkUnreplaceableTakeoff()
 {
     using namespace fpga;
@@ -153,9 +155,10 @@ void checkUnreplaceableTakeoff()
     expectPath(mesh.route(movable_owner.task), movable_owner.bypass);
     mesh.audit();
 }
-// Try another sink placement when a complete transit owner cannot be replaced at the first Takeoff.
-// Called by case753() after checking the occupied Takeoff suffix search.
 
+// Bound replacement work across proposed sink positions that use the same occupied Takeoff.
+// Called by case753() alongside the occupied Takeoff placement and preservation cases.
+// The mesh needs distinct JUMP lanes and candidate sites to repeat the failed replacement proof.
 void checkRepeatedReplacementProofs()
 {
     using namespace fpga;
@@ -215,10 +218,10 @@ void checkRepeatedReplacementProofs()
     mesh.audit();
 }
 
-// Bound replacement work across proposed sink positions that use the same occupied Takeoff.
-// Called by case753() alongside the occupied Takeoff placement and preservation cases.
-// The mesh needs distinct JUMP lanes and candidate sites to repeat the failed replacement proof.
 
+// Bound speculative replacement work before any complete sink path exists.
+// Called by case753() for an occupied Takeoff with fourteen possible onward JUMPs.
+// Distinct physical JUMPs and owner alternatives require individual mesh connections.
 void checkOccupiedTakeoffPreviews()
 {
     Mesh mesh;
@@ -253,12 +256,11 @@ void checkOccupiedTakeoffPreviews()
     expectPath(mesh.route(owner.task), owner.original);
     mesh.audit();
 }
-// Bound speculative replacement work before any complete sink path exists.
-// Called by case753() for an occupied Takeoff with fourteen possible onward JUMPs.
-// Distinct physical JUMPs and owner alternatives require individual mesh connections.
 
 } // namespace
 
+// Choose a legal sink whose full route includes the occupied first JUMP.
+// Called by case756() for 7.56_moving_keeps_bounds_after_occupied_takeoff.
 void checkOccupiedPlacementBounds()
 {
     using namespace fpga;
@@ -295,9 +297,9 @@ void checkOccupiedPlacementBounds()
     expectPath(mesh.route(near_owner.task), near_owner.bypass);
     mesh.audit();
 }
-// Choose a legal sink whose full route includes the occupied first JUMP.
-// Called by case756() for 7.56_moving_keeps_bounds_after_occupied_takeoff.
 
+// Prove a path from a later occupied Takeoff before publishing its owner's bypass.
+// Called by runRoutingEngineRegression() for 7.53_moving_checks_later_occupied_takeoff.
 void case753()
 {
     checkFixedSinkAfterRefusedPath();
@@ -360,7 +362,5 @@ void case753()
     expectPath(mesh.route(useful_owner.task), useful_owner.bypass);
     mesh.audit();
 }
-// Prove a path from a later occupied Takeoff before publishing its owner's bypass.
-// Called by runRoutingEngineRegression() for 7.53_moving_checks_later_occupied_takeoff.
 
 } // namespace routing_engines

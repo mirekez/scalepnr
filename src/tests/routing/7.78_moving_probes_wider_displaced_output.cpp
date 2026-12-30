@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check that a displaced Fanout runs its full wider Takeoff only once.
+// Called by case778() with a retained sink-Crossbar DST and a disconnected driver exit.
 static void checkDisplacedTakeoffIsTriedOnce()
 {
     using namespace fpga;
@@ -89,9 +91,9 @@ static void checkDisplacedTakeoffIsTriedOnce()
     expectPath(mesh.route(parent), trigger_route);
     mesh.audit();
 }
-// Check that a displaced Fanout runs its full wider Takeoff only once.
-// Called by case778() with a retained sink-Crossbar DST and a disconnected driver exit.
 
+// Verify a working wider Takeoff and a failed wider probe that returns after one attempt.
+// Called by runRoutingEngineRegression() for 7.78_moving_probes_wider_displaced_output.
 void case778()
 {
     checkDisplacedTakeoffIsTriedOnce();
@@ -140,7 +142,5 @@ void case778()
     expectPath(mesh.route(parent), trigger);
     mesh.audit();
 }
-// Verify a working wider Takeoff and a failed wider probe that returns after one attempt.
-// Called by runRoutingEngineRegression() for 7.78_moving_probes_wider_displaced_output.
 
 } // namespace routing_engines

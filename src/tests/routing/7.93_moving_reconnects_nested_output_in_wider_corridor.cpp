@@ -12,6 +12,8 @@ enum class RemoteTakeoff { free, replaceable, blocked };
 
 enum class RemoteSink { held, movable };
 
+// Reconnect a held input or displaced output through a remote wider detour.
+// Called by case793() with a held sink or an independent completed parent.
 void checkRemoteOutput(RemoteTakeoff takeoff, RemoteSink mode)
 {
     using namespace fpga;
@@ -105,9 +107,9 @@ void checkRemoteOutput(RemoteTakeoff takeoff, RemoteSink mode)
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Reconnect a held input or displaced output through a remote wider detour.
-// Called by case793() with a held sink or an independent completed parent.
 
+// Reconnect a moved driver's output at the existing sink through a free JUMP in the wider corridor.
+// Called by case793() alongside the remote held output fixture.
 void checkNearbyNestedOutput()
 {
     using namespace fpga;
@@ -142,9 +144,9 @@ void checkNearbyNestedOutput()
     require(router.route_stats.preempt_success == 0, "the free reconnection tried to take another route");
     mesh.audit();
 }
-// Reconnect a moved driver's output at the existing sink through a free JUMP in the wider corridor.
-// Called by case793() alongside the remote held output fixture.
 
+// Reconnect a displaced trunk when its only Takeoff must leave the ordinary bounds.
+// Called by case793() for a placed sink six Tiles from the moved driver.
 void checkDisplacedOutputWithWiderFirstJump()
 {
     using namespace fpga;
@@ -176,11 +178,11 @@ void checkDisplacedOutputWithWiderFirstJump()
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Reconnect a displaced trunk when its only Takeoff must leave the ordinary bounds.
-// Called by case793() for a placed sink six Tiles from the moved driver.
 
 } // namespace
 
+// Check the occupied Takeoff with and without a bypass for held and movable sinks.
+// Called by runRoutingEngineRegression() for 7.93_moving_reconnects_nested_output_in_wider_corridor.
 void case793()
 {
     checkNearbyNestedOutput();
@@ -191,7 +193,5 @@ void case793()
     checkRemoteOutput(RemoteTakeoff::blocked, RemoteSink::movable);
     checkRemoteOutput(RemoteTakeoff::replaceable, RemoteSink::movable);
 }
-// Check the occupied Takeoff with and without a bypass for held and movable sinks.
-// Called by runRoutingEngineRegression() for 7.93_moving_reconnects_nested_output_in_wider_corridor.
 
 } // namespace routing_engines

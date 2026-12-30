@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Connect a distant input while keeping the trunk from the original driver to a held sink.
+// Called by runRoutingEngineRegression() for 8.142_moving_keeps_reached_driver_for_distant_input.
 void case8142()
 {
     using namespace fpga;
@@ -43,6 +45,4 @@ void case8142()
     expectPath(mesh.route(trunk), expected_trunk);
     mesh.audit();
 }
-// Connect a distant input while keeping the trunk from the original driver to a held sink.
-// Called by runRoutingEngineRegression() for 8.142_moving_keeps_reached_driver_for_distant_input.
 } // namespace routing_engines

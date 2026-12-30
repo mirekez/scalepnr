@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Keep adjacent endpoints at their existing positions when a free two-JUMP route needs six Tiles of overshoot.
+// Called by runRoutingEngineRegression() for 7.97_moving_checks_wider_placed_takeoff_before_destination_move.
 void case797()
 {
     using namespace fpga;
@@ -38,7 +40,5 @@ void case797()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Keep adjacent endpoints at their existing positions when a free two-JUMP route needs six Tiles of overshoot.
-// Called by runRoutingEngineRegression() for 7.97_moving_checks_wider_placed_takeoff_before_destination_move.
 
 } // namespace routing_engines

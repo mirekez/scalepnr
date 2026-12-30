@@ -190,6 +190,8 @@ struct FanoutBudget {
 
 // Verify fixed connections finish in place or stop with their real blocked binding.
 // Used by fixed_endpoint_routing, fixed_endpoint_control, and fixed_endpoint_blocked.
+// Check fixed Landing with either a proved transit replacement or an unreplaceable owner.
+// Called by the fixed_endpoint_routing, fixed_endpoint_control and fixed_endpoint_blocked regressions.
 void fixed_endpoint_routing_regression(int mode) {
   debug_level=1;
   const bool blocked=mode==2;
@@ -253,5 +255,3 @@ void fixed_endpoint_routing_regression(int mode) {
   f.audit();
   std::puts(blocked?"BLOCKED FIXED-ENDPOINT CONTROL PASSED":"FIXED-ENDPOINT ROUTING PASSED");
 }
-// Check fixed Landing with either a proved transit replacement or an unreplaceable owner.
-// Called by the fixed_endpoint_routing, fixed_endpoint_control and fixed_endpoint_blocked regressions.

@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Finish a shallow driver route before a deep search of the dead first anchor.
+// Called by case747() with competing routes that leave the driver or its first arrival.
+// Different physical lanes create distinct paths at the same angle.
 static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
 {
     using namespace fpga;
@@ -62,10 +65,10 @@ static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Finish a shallow driver route before a deep search of the dead first anchor.
-// Called by case747() with competing routes that leave the driver or its first arrival.
-// Different physical lanes create distinct paths at the same angle.
 
+// Give a later first anchor enough Landing work to complete a held Fanout.
+// Called by case747() with disconnected early anchors and a free four-JUMP detour.
+// Each decoy lane and JOINT contributes different arcs that the search must inspect.
 static void checkLandingWorkForLaterTakeoff()
 {
     using namespace fpga;
@@ -114,10 +117,10 @@ static void checkLandingWorkForLaterTakeoff()
             "routing the held Fanout changed its placements");
     mesh.audit();
 }
-// Give a later first anchor enough Landing work to complete a held Fanout.
-// Called by case747() with disconnected early anchors and a free four-JUMP detour.
-// Each decoy lane and JOINT contributes different arcs that the search must inspect.
 
+// Check a short turn through the same first anchor that leads to a deeper disconnected corridor.
+// Called by case747() for a free four-JUMP route from a held endpoint.
+// Each lane adds a different Crossbar path to the shared departure.
 static void checkShortRouteThroughSharedTakeoff()
 {
     using namespace fpga;
@@ -161,10 +164,10 @@ static void checkShortRouteThroughSharedTakeoff()
             "the shared Takeoff changed an endpoint placement");
     mesh.audit();
 }
-// Check a short turn through the same first anchor that leads to a deeper disconnected corridor.
-// Called by case747() for a free four-JUMP route from a held endpoint.
-// Each lane adds a different Crossbar path to the shared departure.
 
+// Reject a fanout whose only path needs four visits to the same Tile and avoid a duplicate proof.
+// Called by case747() for an exhausted fixed-driver Takeoff.
+// The turns give each visit its own numeric DST and physical JUMP.
 static void checkExhaustedTakeoffIsNotRepeated()
 {
     using namespace fpga;
@@ -209,10 +212,9 @@ static void checkExhaustedTakeoffIsNotRepeated()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Reject a fanout whose only path needs four visits to the same Tile and avoid a duplicate proof.
-// Called by case747() for an exhausted fixed-driver Takeoff.
-// The turns give each visit its own numeric DST and physical JUMP.
 
+// Bound the Forward and Landing work spent on early Takeoffs for a held Fanout.
+// Called by runRoutingEngineRegression() for 7.47_moving_held_fanout_tries_later_driver_takeoff.
 void case747()
 {
     checkForwardWorkForLaterTakeoff(false);
@@ -221,7 +223,5 @@ void case747()
     checkShortRouteThroughSharedTakeoff();
     checkExhaustedTakeoffIsNotRepeated();
 }
-// Bound the Forward and Landing work spent on early Takeoffs for a held Fanout.
-// Called by runRoutingEngineRegression() for 7.47_moving_held_fanout_tries_later_driver_takeoff.
 
 } // namespace routing_engines

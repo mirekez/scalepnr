@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that an occupied Takeoff can be replaced past a dense dead JOINT corridor.
+// Called by runRoutingEngineRegression() for 3.14_replacement_skips_equivalent_joint_chains.
 void case314()
 {
     using namespace fpga;
@@ -53,7 +55,5 @@ void case314()
     require(mesh.router.route_stats.preempt_success == 1, "the requester did not use the proved cut");
     mesh.audit();
 }
-// Check that an occupied Takeoff can be replaced past a dense dead JOINT corridor.
-// Called by runRoutingEngineRegression() for 3.14_replacement_skips_equivalent_joint_chains.
 
 } // namespace routing_engines

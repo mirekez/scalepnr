@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Close a feedback pair and preserve the existing routes from the shared input driver.
+// Called by runRoutingEngineRegression() for 8.174_moving_preserves_branches_when_closing_feedback.
+// The shared driver has seven independent route bindings that must all survive.
 void case8174()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -46,7 +49,4 @@ void case8174()
         require(router.routeTaskIsComplete(branch), "lost a branch of 12663");
     }
 }
-// Close a feedback pair and preserve the existing routes from the shared input driver.
-// Called by runRoutingEngineRegression() for 8.174_moving_preserves_branches_when_closing_feedback.
-// The shared driver has seven independent route bindings that must all survive.
 } // namespace routing_engines

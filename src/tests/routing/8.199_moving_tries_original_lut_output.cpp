@@ -13,6 +13,8 @@ enum class AdapterPath
     sibling,
 };
 
+// Exercise one direct LUT output, a failed retry, and a routed sibling on the generated output.
+// Called by case8199() with different ownership and reachability.
 void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state, bool move_sink = false)
 {
     using namespace fpga;
@@ -82,13 +84,13 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
     router.source_endpoint_retargets.emplace(source_key, std::pair{&adapter, std::string("O")});
     using pnr::route_detail::RouteTaskObserver;
     bool attempted_original = false;
+    // Identify the real routing attempt from the selected physical output.
+    // Called by RouteTaskObserver when Moving routes the requesting sink.
     const auto observe = [&](const Task &current, std::string_view operation, bool entering)
     {
         attempted_original |= entering && operation == "routeNetTask" &&
             current.net == &signal && current.to == &sink && current.from == &lut;
     };
-    // Identify the real routing attempt from the selected physical output.
-    // Called by RouteTaskObserver when Moving routes the requesting sink.
     const RouteTaskObserver::Callback callback = observe;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
@@ -141,11 +143,11 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
 
     mesh.audit();
 }
-// Exercise one direct LUT output, a failed retry, and a routed sibling on the generated output.
-// Called by case8199() with different ownership and reachability.
 
 } // namespace
 
+// Check that Moving Trunks can select one working fabric output for its source tree.
+// Called by runRoutingEngineRegression() for 8.199_moving_tries_original_lut_output.
 void case8199()
 {
     checkOriginalOutput(true, AdapterPath::empty);
@@ -155,6 +157,4 @@ void case8199()
     checkOriginalOutput(false, AdapterPath::prefix);
     checkOriginalOutput(true, AdapterPath::sibling);
 }
-// Check that Moving Trunks can select one working fabric output for its source tree.
-// Called by runRoutingEngineRegression() for 8.199_moving_tries_original_lut_output.
 } // namespace routing_engines

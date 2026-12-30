@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Keep the placement Takeoff when a shorter fixed retrace would block an input Landing.
+// Called by runRoutingEngineRegression() for 8.145_moving_preserves_input_landing_on_retrace.
 void case8145()
 {
     using namespace fpga;
@@ -72,7 +74,5 @@ void case8145()
     expectPath(mesh.route(owner), busy);
     mesh.audit();
 }
-// Keep the placement Takeoff when a shorter fixed retrace would block an input Landing.
-// Called by runRoutingEngineRegression() for 8.145_moving_preserves_input_landing_on_retrace.
 
 } // namespace routing_engines

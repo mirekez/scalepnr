@@ -8,6 +8,8 @@
 
 namespace routing_engines
 {
+// Check rollback and prevent another child relocation for a refused Landing.
+// Called by case8185() for both ends of the occupied route.
 static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_request,
                                       bool trace_request = false)
 {
@@ -73,6 +75,8 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     NodeMask arrivals;
     arrivals.setBit(jump.dst);
     bool endpoint_move_tried = false;
+    // Share one opportunity for relocation across attempts on this contested JUMP.
+    // Called by relocatePreemptedEndpoint() in both Moving passes.
     const auto preempt = [&](std::vector<RouteCutNode> *released)
     {
         if (output)
@@ -80,8 +84,6 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
         return router.preemptLandingTerminal(mesh.tile(end), secondary_local, arrivals, {}, request,
             {jump.dst}, released, true, path, &incoming, nullptr, &endpoint_move_tried).dst == jump.dst;
     };
-    // Share one opportunity for relocation across attempts on this contested JUMP.
-    // Called by relocatePreemptedEndpoint() in both Moving passes.
     std::vector<RouteCutNode> releases;
     bool needs_children = false;
     enclosing.holdNeighbors(&needs_children);
@@ -104,6 +106,8 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     }
     using namespace pnr::route_detail;
     bool observed_child = false;
+    // Check the placed search budget separately from the fresh allowance on entry to Moving.
+    // Called by RouteTaskObserver during preemption of the owner.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering || task.net != &net || observed_child)
@@ -118,8 +122,6 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
         require(RouteReplacementBudget::workLeft(unused) == 17,
                 "child relocation inherited the requester's replacement allowance");
     };
-    // Check the placed search budget separately from the fresh allowance on entry to Moving.
-    // Called by RouteTaskObserver during preemption of the owner.
     const RouteTaskObserver::Callback callback = observe;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
@@ -156,9 +158,9 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     require(router.routeTaskIsComplete(owner), "lost the displaced connection");
     mesh.audit();
 }
-// Check rollback and prevent another child relocation for a refused Landing.
-// Called by case8185() for both ends of the occupied route.
 
+// Check that a successful child move cannot invalidate a retained branch point.
+// Called by case8185() for a Landing that needs an occupied final JUMP.
 static void relocateWhileJoiningRetainedBranch()
 {
     using namespace fpga;
@@ -200,6 +202,8 @@ static void relocateWhileJoiningRetainedBranch()
     pnr::RouteDesign::ActiveRouteRequest active(router, branch, true);
     pnr::MovingRollback enclosing(&active.cuts);
     std::vector<Route> old_storage;
+    // Transfer the retained binding to another slot while its child is moving.
+    // Called by RouteTaskObserver when Moving enters the displaced owner.
     const auto move_storage = [&](const Task &task, std::string_view, bool entering)
     {
         if (!entering || task.net != &owner_net || !old_storage.empty())
@@ -212,8 +216,6 @@ static void relocateWhileJoiningRetainedBranch()
         sibling.wires.push_back(old_storage.front());
         old_storage.front()[1].dst = retained_dst + 1;
     };
-    // Transfer the retained binding to another slot while its child is moving.
-    // Called by RouteTaskObserver when Moving enters the displaced owner.
     const RouteTaskObserver::Callback callback = move_storage;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -230,9 +232,9 @@ static void relocateWhileJoiningRetainedBranch()
     expectPath(mesh.route(owner), replacement);
     mesh.audit();
 }
-// Check that a successful child move cannot invalidate a retained branch point.
-// Called by case8185() for a Landing that needs an occupied final JUMP.
 
+// Exercise an occupied Takeoff during the placement search and fixed retrace.
+// Called by case8185() with and without a route for the displaced driver.
 static void placeSinkWithOccupiedTakeoff(bool reachable)
 {
     using namespace fpga;
@@ -265,13 +267,13 @@ static void placeSinkWithOccupiedTakeoff(bool reachable)
     mesh.finalize();
     mesh.store(victim, original);
     size_t moves = 0;
+    // Count every child driver move, including any discarded during placement.
+    // Called by RouteTaskObserver inside moveSinkAndReconnect().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && task.net == &net && operation == "routeWithDriverMoving")
             ++moves;
     };
-    // Count every child driver move, including any discarded during placement.
-    // Called by RouteTaskObserver inside moveSinkAndReconnect().
     const RouteTaskObserver::Callback callback = observe;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -294,9 +296,10 @@ static void placeSinkWithOccupiedTakeoff(bool reachable)
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Exercise an occupied Takeoff during the placement search and fixed retrace.
-// Called by case8185() with and without a route for the displaced driver.
 
+// Check recursive endpoint replacement, the fixed retrace and the resulting fork.
+// Called by runRoutingEngineRegression() for 8.185_moving_relocates_preempted_endpoint.
+// The two orientations have different placement and routing callbacks.
 void case8185()
 {
     placeSinkWithOccupiedTakeoff(true);
@@ -310,7 +313,4 @@ void case8185()
         relocatePreemptedEndpoint(output, true, true);
     }
 }
-// Check recursive endpoint replacement, the fixed retrace and the resulting fork.
-// Called by runRoutingEngineRegression() for 8.185_moving_relocates_preempted_endpoint.
-// The two orientations have different placement and routing callbacks.
 } // namespace routing_engines

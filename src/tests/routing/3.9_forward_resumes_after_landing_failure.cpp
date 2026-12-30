@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Backtrack from a disconnected Landing anchor and prove the next departure.
+// Called by runRoutingEngineRegression() for 3.9_forward_resumes_after_landing_failure.
 void case39()
 {
     using namespace fpga;
@@ -27,6 +29,8 @@ void case39()
     const NodeMask pins = NodeMask{0, 1} << input_local;
     Route route;
     bool complete = false;
+    // Trace the same placed connection with the caller's Landing allowance.
+    // Called by case39() with a spent allowance and with the default allowance.
     const auto connect = [&](size_t *landing_budget)
     {
         return pnr::route_detail::traceFixedConnection(
@@ -35,8 +39,6 @@ void case39()
             task.net, false, task.from, task.from_port, task.net_name, pins,
             false, nullptr, false, false, nullptr, {}, landing_budget);
     };
-    // Trace the same placed connection with the caller's Landing allowance.
-    // Called by case39() with a spent allowance and with the default allowance.
     size_t remaining = 1;
     const auto before_exhaustion = work(Engine::trace_forward);
     require(!connect(&remaining) && !complete && remaining == 0,
@@ -54,7 +56,5 @@ void case39()
     expectPath(route, expected);
     mesh.audit();
 }
-// Backtrack from a disconnected Landing anchor and prove the next departure.
-// Called by runRoutingEngineRegression() for 3.9_forward_resumes_after_landing_failure.
 
 } // namespace routing_engines

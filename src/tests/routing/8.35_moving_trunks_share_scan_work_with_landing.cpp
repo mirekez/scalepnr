@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Verify the scan cap at both a compact ingress and a typed Landing entry.
+// Called by case835() for the two Landing fixtures.
 static void checkSharedMovingScanAllowance(bool typed_landing)
 {
     using namespace fpga;
@@ -29,16 +31,18 @@ static void checkSharedMovingScanAllowance(bool typed_landing)
 
     auto index = buildBackwardResolveIndex(mesh.device, sink, 20);
     const NodeMask pins = NodeMask{0, 1} << input_local;
+    // Accept the exact Takeoff from the placed driver at the end of the route.
+    // Passed to traceBackwardToTakeoff() for both scan allowances.
     const auto probe = [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == source && src == expected[1].jump;
     };
-    // Accept the exact Takeoff from the placed driver at the end of the route.
-    // Passed to traceBackwardToTakeoff() for both scan allowances.
-    const auto place = [&](Tile &tile) { return tile.coord == source; };
     // Expose one legal driver Tile through the Moving placement interface.
     // Passed to traceBackwardToTakeoff() for both scan allowances.
+    const auto place = [&](Tile &tile) { return tile.coord == source; };
+    // Keep the per-root allowance unchanged while varying the remaining scan work.
+    // Called by checkSharedMovingScanAllowance() with and without sufficient scan work.
     const auto trace = [&](size_t &scan_work)
     {
         return runIsolatedMovingTrace(mesh.router, task.net_name, [&]
@@ -49,8 +53,6 @@ static void checkSharedMovingScanAllowance(bool typed_landing)
                 Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &scan_work);
         });
     };
-    // Keep the per-root allowance unchanged while varying the remaining scan work.
-    // Called by checkSharedMovingScanAllowance() with and without sufficient scan work.
 
     constexpr size_t small_allowance = 6;
     size_t scan_work = small_allowance;
@@ -74,15 +76,13 @@ static void checkSharedMovingScanAllowance(bool typed_landing)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify the scan cap at both a compact ingress and a typed Landing entry.
-// Called by case835() for the two Landing fixtures.
 
+// Exercise shared Moving scan work across Landing and physical backward expansions.
+// Called by runRoutingEngineRegression() for 8.35_moving_trunks_share_scan_work_with_landing.
 void case835()
 {
     checkSharedMovingScanAllowance(false);
     checkSharedMovingScanAllowance(true);
 }
-// Exercise shared Moving scan work across Landing and physical backward expansions.
-// Called by runRoutingEngineRegression() for 8.35_moving_trunks_share_scan_work_with_landing.
 
 } // namespace routing_engines

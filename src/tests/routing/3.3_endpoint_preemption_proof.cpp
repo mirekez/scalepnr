@@ -38,6 +38,8 @@ void checkBoundedEndpointProof()
     m.audit();
 }
 
+// Reject a candidate before cutting when its requester is routable and the victim has no replacement.
+// Called by case33().
 static void checkUnprovedVictimPreservesBothRoutes()
 {
     Mesh mesh;
@@ -59,9 +61,10 @@ static void checkUnprovedVictimPreservesBothRoutes()
             "failed proof damaged the victim or parked its routing work");
     mesh.audit();
 }
-// Reject a candidate before cutting when its requester is routable and the victim has no replacement.
-// Called by case33().
 
+// Prove the incumbent's short bypass before exploring the angle-ranked dead corridor.
+// Called by case33() with a short bypass, a nine-JUMP bypass and distant sink predecessors.
+// Each lane must have an actual physical JUMP reachable from every previous lane.
 static void checkShortReplacementBeforeDeepDetour(bool extended_bypass, bool remote_predecessors = false)
 {
     using namespace fpga;
@@ -133,10 +136,10 @@ static void checkShortReplacementBeforeDeepDetour(bool extended_bypass, bool rem
     expectPath(mesh.route(victim), bypass);
     mesh.audit();
 }
-// Prove the incumbent's short bypass before exploring the angle-ranked dead corridor.
-// Called by case33() with a short bypass, a nine-JUMP bypass and distant sink predecessors.
-// Each lane must have an actual physical JUMP reachable from every previous lane.
 
+// Prefer the short replacement despite an angle-ranked exit into a valid long detour.
+// Called by case33() to exercise the replacement proof's first depth pass.
+// The long path needs a separate physical JUMP for every Tile it visits.
 void checkReplacementTriesShortRouteBeforeDeepening()
 {
     using namespace fpga;
@@ -162,10 +165,9 @@ void checkReplacementTriesShortRouteBeforeDeepening()
     expectPath(mesh.route(victim.task), victim.bypass);
     mesh.audit();
 }
-// Prefer the short replacement despite an angle-ranked exit into a valid long detour.
-// Called by case33() to exercise the replacement proof's first depth pass.
-// The long path needs a separate physical JUMP for every Tile it visits.
 
+// Share a Crossbar between unrelated input pins only after proving the owner's alternate Landing.
+// Called by case33() with and without a path to the owner's existing pin.
 void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
 {
     using namespace fpga;
@@ -212,9 +214,9 @@ void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
     require(router.pending_route_todo.empty(), "the other input was queued for routing");
     mesh.audit();
 }
-// Share a Crossbar between unrelated input pins only after proving the owner's alternate Landing.
-// Called by case33() with and without a path to the owner's existing pin.
 
+// Reconnect two logical inputs through their one physical pin after a detour.
+// Called by case33() to exercise an alternate departure at the last retained arrival.
 static void checkReplacementPreservesArrivalForSharedPin()
 {
     using namespace fpga;
@@ -272,8 +274,6 @@ static void checkReplacementPreservesArrivalForSharedPin()
     expectPath(mesh.route(request), requested);
     mesh.audit();
 }
-// Reconnect two logical inputs through their one physical pin after a detour.
-// Called by case33() to exercise an alternate departure at the last retained arrival.
 
 // Check that an occupied Takeoff outside Landing range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.

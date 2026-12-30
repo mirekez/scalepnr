@@ -10,6 +10,9 @@
 
 namespace routing_engines
 {
+// Reconnect a sink whose input drivers have many other outputs to route in the same move.
+// Called by runRoutingEngineRegression() for 8.104_moving_prioritizes_nearby_fanout_inputs.
+// Each input needs a live binding check after the last nested move has returned.
 void case8104()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -30,6 +33,8 @@ void case8104()
     const auto *original_tile = (*driver)->tile.peer;
     const auto original_slot = (*driver)->pos;
     std::array<std::optional<Task>, 6> sink_inputs;
+    // Record which inputs actually finished while moving this sink.
+    // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (entering || !task.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||
@@ -39,8 +44,6 @@ void case8104()
         if (task.to == trigger.to)
             sink_inputs[pin] = task;
     };
-    // Record which inputs actually finished while moving this sink.
-    // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -54,7 +57,4 @@ void case8104()
         require(sink_inputs[pin] && router.routeTaskIsComplete(*sink_inputs[pin]),
                 "28616 lost a routed input after Moving");
 }
-// Reconnect a sink whose input drivers have many other outputs to route in the same move.
-// Called by runRoutingEngineRegression() for 8.104_moving_prioritizes_nearby_fanout_inputs.
-// Each input needs a live binding check after the last nested move has returned.
 } // namespace routing_engines

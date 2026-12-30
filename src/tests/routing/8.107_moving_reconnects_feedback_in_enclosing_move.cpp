@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Check that only explicitly displaced feedback remains with the enclosing move.
+// Called by case8107() with and without an enclosing output.
 static void checkFeedbackOwner(bool displaced)
 {
     using namespace fpga;
@@ -66,14 +68,12 @@ static void checkFeedbackOwner(bool displaced)
     expectPath(mesh.route(task), forward);
     mesh.audit();
 }
-// Check that only explicitly displaced feedback remains with the enclosing move.
-// Called by case8107() with and without an enclosing output.
 
+// Reconnect feedback at the call that owns it and check both paths.
+// Called by runRoutingEngineRegression() for 8.107_moving_reconnects_feedback_in_enclosing_move.
 void case8107()
 {
     checkFeedbackOwner(true);
     checkFeedbackOwner(false);
 }
-// Reconnect feedback at the call that owns it and check both paths.
-// Called by runRoutingEngineRegression() for 8.107_moving_reconnects_feedback_in_enclosing_move.
 } // namespace routing_engines

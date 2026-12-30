@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Keep enough occupied retrace work for a different driver slot after a refused replacement.
+// Called by runRoutingEngineRegression() for 8.189_moving_reserves_retrace_states_for_other_driver_slots.
+// The three input bindings need independent checks against live route storage.
 void case8189()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -20,6 +23,8 @@ void case8189()
             sink->makeName(FULL_NAME_LIMIT).ends_with("$12307") && trigger.to_port == "D" &&
             driver->coord == Coord{55, 83} && driver->pos == 8 && sink->coord == Coord{33, 74} && sink->pos == 8 &&
             !router.routeTaskIsComplete(trigger), "expected pending Moving Trunks connection 12674/Q to 12307/D");
+    // Resolve the current owner from the live leases before and after preemption.
+    // Called by case8189().
     const auto landing_owner = [&]
     {
         const auto owners = fpga::findNetOwnersByNode(*checkpoint.device.getTile(32, 74), fpga::CB_NODE_DST, 2305);
@@ -28,8 +33,6 @@ void case8189()
         const auto &binding = net->routes.at(owners.front().binding_index);
         return Task{binding.from, binding.to, net, binding.from_port, binding.to_port, binding.route_name};
     };
-    // Resolve the current owner from the live leases before and after preemption.
-    // Called by case8189().
     const auto displaced = landing_owner();
     require(displaced.to && displaced.to->makeName(FULL_NAME_LIMIT).ends_with("$30469") &&
             displaced.to_port == "I2" && router.routeTaskIsComplete(displaced),
@@ -53,7 +56,4 @@ void case8189()
                 "unfinished input 12674/" + std::string(port));
     }
 }
-// Keep enough occupied retrace work for a different driver slot after a refused replacement.
-// Called by runRoutingEngineRegression() for 8.189_moving_reserves_retrace_states_for_other_driver_slots.
-// The three input bindings need independent checks against live route storage.
 } // namespace routing_engines

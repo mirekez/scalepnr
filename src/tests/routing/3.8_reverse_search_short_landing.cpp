@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Check the Landing approach boundary and the audit of a named compact arrival.
+// Called by case38().
 void checkLandingDetour(int detour, bool expected)
 {
     using namespace fpga;
@@ -55,9 +57,10 @@ void checkLandingDetour(int detour, bool expected)
 
     mesh.audit();
 }
-// Check the Landing approach boundary and the audit of a named compact arrival.
-// Called by case38().
 
+// Recover the FIFO Stream suffix despite a wide compact branch at the same sink.
+// Called by case38().
+// Install the separate physical lanes individually to give the decoy its real fan-in.
 void checkShortTypedSuffix()
 {
     using namespace fpga;
@@ -100,19 +103,16 @@ void checkShortTypedSuffix()
             "compact detours exhausted Landing before its short typed suffix");
     mesh.audit();
 }
-// Recover the FIFO Stream suffix despite a wide compact branch at the same sink.
-// Called by case38().
-// Install the separate physical lanes individually to give the decoy its real fan-in.
 
 } // namespace
 
+// Exercise short typed Landing and the five-Tile overshoot limit.
+// Called by runRoutingEngineRegression() for 3.8_reverse_search_short_landing.
 void case38()
 {
     checkLandingDetour(fpga::ROUTE_DIRECTION_SWITCH_DISTANCE, true);
     checkLandingDetour(fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + 1, false);
     checkShortTypedSuffix();
 }
-// Exercise short typed Landing and the five-Tile overshoot limit.
-// Called by runRoutingEngineRegression() for 3.8_reverse_search_short_landing.
 
 } // namespace routing_engines

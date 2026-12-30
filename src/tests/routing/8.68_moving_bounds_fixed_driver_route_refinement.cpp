@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Move a driver to the only usable Takeoff and count the route-search work at that placement.
+// Called by case868() to compare compact Landing with a typed LOCAL relay.
 static std::uint64_t routeDirectMovedInput(bool typed_landing)
 {
     using namespace fpga;
@@ -39,9 +41,9 @@ static std::uint64_t routeDirectMovedInput(bool typed_landing)
     mesh.audit();
     return states;
 }
-// Move a driver to the only usable Takeoff and count the route-search work at that placement.
-// Called by case868() to compare compact Landing with a typed LOCAL relay.
 
+// Exercise direct placement proofs and bound refinement of a longer fixed route.
+// Called by runRoutingEngineRegression() for 8.68_moving_bounds_fixed_driver_route_refinement.
 void case868()
 {
     using namespace fpga;
@@ -89,16 +91,14 @@ void case868()
     const auto states = work(Engine::moving_trunk) - before;
     require(routed, reason);
     require(states < 8000, "fixed driver route refinement spent " + std::to_string(states) + " states");
+    // Count the physical JUMPs in the published route.
+    // Called for each fragment when checking the final driver route.
     const size_t jumps = std::ranges::count_if(mesh.route(task), [](const Wire &wire)
     {
         return wire.from != wire.to;
     });
-    // Count the physical JUMPs in the published route.
-    // Called for each fragment when checking the final driver route.
     require(jumps <= 5, "Moving published a route longer than its fixed-placement proof");
     require(task.from->coord == selected && task.to->coord == sink, "the driver chose a different placement");
     mesh.audit();
 }
-// Exercise direct placement proofs and bound refinement of a longer fixed route.
-// Called by runRoutingEngineRegression() for 8.68_moving_bounds_fixed_driver_route_refinement.
 }

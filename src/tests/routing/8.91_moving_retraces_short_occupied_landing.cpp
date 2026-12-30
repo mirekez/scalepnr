@@ -14,6 +14,8 @@ namespace
 struct EndRetraceObservation {};
 }
 
+// Force a shared output and check the selected Landing under the normal Moving limits.
+// Called by runRoutingEngineRegression() for 8.91_moving_retraces_short_occupied_landing.
 void case891()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -69,6 +71,8 @@ void case891()
     bool valid_retrace = false;
     NodeMask occupied_arrivals;
     NodeMask occupied_joints;
+    // Observe the committed driver retrace and stop before its enclosing move starts another connection.
+    // Called by TaskCongestionDiagnostic when a routing call enters or exits.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         // Exit callbacks run in a destructor. Stop on entry to the next task instead.
@@ -99,13 +103,13 @@ void case891()
                                  path.size(), trunk_work);
         const bool placed = std::pair{driver.coord, driver.pos} == original;
         const bool relocated = driver.coord == Coord{59, 84} && driver.pos == 3;
+        // Identify the chosen arrival on the complete path, including any retained branch.
+        // Called by the retrace observer after the driver is committed.
         const auto uses_arrival = [&](int dst)
         {
             return fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_DST, dst,
                                        /*transit_only=*/false, /*owned_only=*/false);
         };
-        // Identify the chosen arrival on the complete path, including any retained branch.
-        // Called by the retrace observer after the driver is committed.
         const bool original_landing = uses_arrival(21) &&
             (occupied_arrivals.testBit(21) || (occupied_joints.testBit(35) &&
              fpga::routeUsesNode(path, crossbar, fpga::CB_NODE_JOINT, 35, false, false)));
@@ -127,8 +131,6 @@ void case891()
         }
         observed = true;
     };
-    // Observe the committed driver retrace and stop before its enclosing move starts another connection.
-    // Called by TaskCongestionDiagnostic when a routing call enters or exits.
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
@@ -161,6 +163,4 @@ void case891()
     std::cout << "29375/O reached 29372/I1 without abandoning a retained arrival. "
               << "Moving used " << trunk_work << " trunk search states.\n";
 }
-// Force a shared output and check the selected Landing under the normal Moving limits.
-// Called by runRoutingEngineRegression() for 8.91_moving_retraces_short_occupied_landing.
 } // namespace routing_engines

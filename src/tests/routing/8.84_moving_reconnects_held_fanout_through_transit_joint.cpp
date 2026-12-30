@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Prove a held Fanout through a single Landing JOINT while preserving the incumbent's tail.
+// Called by case884() with connected and disconnected incumbent detours.
 static void checkHeldFanoutTransitJoint(bool has_detour)
 {
     using namespace fpga;
@@ -77,15 +79,13 @@ static void checkHeldFanoutTransitJoint(bool has_detour)
         expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Prove a held Fanout through a single Landing JOINT while preserving the incumbent's tail.
-// Called by case884() with connected and disconnected incumbent detours.
 
+// Confirm Moving Destinations tries the placed driver for an occupied transit JOINT.
+// Called by runRoutingEngineRegression() for 8.84_moving_reconnects_held_fanout_through_transit_joint.
 void case884()
 {
     checkHeldFanoutTransitJoint(true);
     checkHeldFanoutTransitJoint(false);
 }
-// Confirm Moving Destinations tries the placed driver for an occupied transit JOINT.
-// Called by runRoutingEngineRegression() for 8.84_moving_reconnects_held_fanout_through_transit_joint.
 
 } // namespace routing_engines

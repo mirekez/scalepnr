@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Preserve a two-branch sink while reconnecting the three outputs of a moved cell.
+// Called by runRoutingEngineRegression() for 8.156_moving_keeps_first_branching_sink_in_place.
+// The route bindings distinguish separate sinks on the same Tile and require individual checks.
 void case8156()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -60,7 +63,4 @@ void case8156()
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost a branch of 28070");
 }
-// Preserve a two-branch sink while reconnecting the three outputs of a moved cell.
-// Called by runRoutingEngineRegression() for 8.156_moving_keeps_first_branching_sink_in_place.
-// The route bindings distinguish separate sinks on the same Tile and require individual checks.
 } // namespace routing_engines

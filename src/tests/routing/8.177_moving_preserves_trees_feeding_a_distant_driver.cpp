@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Connect a distant sink without relocating the driver fed by two existing route trees.
+// Called by runRoutingEngineRegression() for 8.177_moving_preserves_trees_feeding_a_distant_driver.
+// The existing tree bindings and new sink inputs each have independent routing state.
 void case8177()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -49,7 +52,4 @@ void case8177()
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost an upstream branch");
 }
-// Connect a distant sink without relocating the driver fed by two existing route trees.
-// Called by runRoutingEngineRegression() for 8.177_moving_preserves_trees_feeding_a_distant_driver.
-// The existing tree bindings and new sink inputs each have independent routing state.
 } // namespace routing_engines

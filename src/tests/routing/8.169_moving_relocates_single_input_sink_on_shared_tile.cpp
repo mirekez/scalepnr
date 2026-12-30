@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Connect a single ordinary input without moving its multi-input driver on the same Tile.
+// Called by runRoutingEngineRegression() for 8.169_moving_relocates_single_input_sink_on_shared_tile.
+// The data and two distributed controls each require their own connection check.
 void case8169()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -47,7 +50,4 @@ void case8169()
                 "unfinished input of 9326 on " + std::string(port));
     }
 }
-// Connect a single ordinary input without moving its multi-input driver on the same Tile.
-// Called by runRoutingEngineRegression() for 8.169_moving_relocates_single_input_sink_on_shared_tile.
-// The data and two distributed controls each require their own connection check.
 } // namespace routing_engines

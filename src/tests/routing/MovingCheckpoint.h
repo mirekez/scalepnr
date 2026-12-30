@@ -353,6 +353,9 @@ struct MovingCheckpoint
                 .push_back({e[3].asString(), coord(e[4])});
     }
 
+    // Restore one Tile, its packed state, Crossbar occupancy and active visits.
+    // Called by load().
+    // Each reservation must resolve its own driver and binding.
     void readTile(const Json::Value &row)
     {
         auto at = coord(row[0]);
@@ -393,9 +396,6 @@ struct MovingCheckpoint
         t.cb.last_route_net = net(row[29]);
         t.cb.route_visits = row[30].asUInt();
     }
-    // Restore one Tile, its packed state, Crossbar occupancy and active visits.
-    // Called by load().
-    // Each reservation must resolve its own driver and binding.
 
     // Decode a pending route task and its retained search stack.
     // Called by load() for the trigger and pending tasks.
@@ -437,6 +437,9 @@ struct MovingCheckpoint
                      : std::string{};
     }
 
+    // Preserve the captured drivers whose displacement would bypass the placement under test.
+    // Called by case889(), case894() and case8167() before starting the Moving timers.
+    // Each arrival needs its own route binding to identify the protected driver and output port.
     void protectArrivalDrivers(Coord at, std::initializer_list<int> arrivals)
     {
         auto &crossbar = *device.getTile(at.x, at.y);
@@ -448,9 +451,6 @@ struct MovingCheckpoint
             tech.route.preemption_protected_source_keys.insert(pnr::sourceRouteKey(binding.from, binding.from_port));
         }
     }
-    // Preserve the captured drivers whose displacement would bypass the placement under test.
-    // Called by case889(), case894() and case8167() before starting the Moving timers.
-    // Each arrival needs its own route binding to identify the protected driver and output port.
 
     // Restore the device and design from streamed records in dependency order.
     // Called by case888() and case889() before starting the captured Moving call.

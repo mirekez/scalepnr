@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Complete the sink relocation and retain the upstream routes affected by its connected input.
+// Called by runRoutingEngineRegression() for 8.175_moving_preserves_connected_input_of_displaced_sink.
+// Each input and each upstream branch has a separate binding to validate.
 void case8175()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -48,7 +51,4 @@ void case8175()
         require(router.routeTaskIsComplete(branch), "lost a branch of 12624");
     }
 }
-// Complete the sink relocation and retain the upstream routes affected by its connected input.
-// Called by runRoutingEngineRegression() for 8.175_moving_preserves_connected_input_of_displaced_sink.
-// Each input and each upstream branch has a separate binding to validate.
 } // namespace routing_engines

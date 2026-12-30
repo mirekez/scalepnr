@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check the placed Fanout's wider return from a same-Crossbar arrival with no direct Landing.
+// Called by runRoutingEngineRegression() for 5.7_fanout_returns_without_direct_landing.
 void case57()
 {
     Mesh mesh(20, 20);
@@ -39,7 +41,5 @@ void case57()
             "the free return changed leases on the retained sibling");
     mesh.audit();
 }
-// Check the placed Fanout's wider return from a same-Crossbar arrival with no direct Landing.
-// Called by runRoutingEngineRegression() for 5.7_fanout_returns_without_direct_landing.
 
 } // namespace routing_engines

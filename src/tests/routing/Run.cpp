@@ -214,6 +214,7 @@ void case7124();
 void case7125();
 void case7126();
 void case7127();
+void case7128();
 void case81();
 void case82();
 void case83();
@@ -432,6 +433,8 @@ void case121();
 } // namespace routing_engines
 
 // Dispatch the named fixture for the routing engines.
+// Called by the landing_preemption executable's routing_engine mode.
+// Run a named regression with production limits and any explicitly requested capture geometry.
 // Called by the landing_preemption executable's routing_engine mode.
 void runRoutingEngineRegression(std::string_view name)
 {
@@ -653,6 +656,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.125_moving_skips_disconnected_trigger_jump", case7125},
         Test{"7.126_moving_counts_connected_loads_before_following_a_driver", case7126},
         Test{"7.127_moving_reconnects_a_fanout_with_three_routed_inputs", case7127},
+        Test{"7.128_moving_forward_active_route_overlap", case7128},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_landing_preemption", case83},
@@ -872,13 +876,13 @@ void runRoutingEngineRegression(std::string_view name)
     require(entry != cases.end(), "unknown routing engine regression");
     const int ordinary = pnr::route_overshoot_tiles;
     const int held = pnr::held_route_overshoot_tiles;
+    // Restore the calling thread's search settings even if the test throws.
+    // Called at scope exit by runRoutingEngineRegression().
     const on_return restore([&]
     {
         pnr::route_overshoot_tiles = ordinary;
         pnr::held_route_overshoot_tiles = held;
     });
-    // Restore the calling thread's search settings even if the test throws.
-    // Called at scope exit by runRoutingEngineRegression().
     if (entry->bounds == Bounds::five_and_seven)
     {
         pnr::route_overshoot_tiles = 5;
@@ -894,5 +898,3 @@ void runRoutingEngineRegression(std::string_view name)
     else
         entry->run();
 }
-// Run a named regression with production limits and any explicitly requested capture geometry.
-// Called by the landing_preemption executable's routing_engine mode.

@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Reject a move after a new input and an old route have crossed the same Tile.
+// Called by runRoutingEngineRegression() for 8.203_moving_releases_rejected_crossing.
 void case8203()
 {
     Mesh mesh;
@@ -36,12 +38,12 @@ void case8203()
     require(fpga::unrouteNetBranch(neighbor, 0), "could not detach the neighboring route");
     require(fpga::unrouteNetBranch(*input.net, 0), "could not detach the trial input");
     const auto &cb = mesh.tile(crossing).cb;
+    // Check both ends of the trial transit without inspecting the other route.
+    // Called before and after rejecting the placement.
     const auto free_crossing = [&]
     {
         return !cb.src_busy.nodes.testBit(horizontal[2].jump) && !cb.dst_busy.nodes.testBit(anchor_node);
     };
-    // Check both ends of the trial transit without inspecting the other route.
-    // Called before and after rejecting the placement.
     require(free_crossing(), "the detached input still leased its transit");
     move.restore();
     require(!mesh.router.routeTaskIsComplete(input), "rejection left the input connected");
@@ -49,6 +51,4 @@ void case8203()
     require(free_crossing(), "rejecting the move restored a detached input's SRC or DST");
     mesh.audit();
 }
-// Reject a move after a new input and an old route have crossed the same Tile.
-// Called by runRoutingEngineRegression() for 8.203_moving_releases_rejected_crossing.
 }

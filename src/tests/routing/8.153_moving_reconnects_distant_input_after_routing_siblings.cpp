@@ -5,6 +5,9 @@
 
 namespace routing_engines
 {
+// Keep the completed inputs when a distant driver needs to move to reconnect another pin.
+// Called by runRoutingEngineRegression() for 8.153_moving_reconnects_distant_input_after_routing_siblings.
+// Each input has independent route storage and a distinct logical source.
 void case8153()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -27,7 +30,4 @@ void case8153()
     for (const auto &input : inputs)
         require(router.routeTaskIsComplete(input), "unfinished input of 31341 on " + input.to_port);
 }
-// Keep the completed inputs when a distant driver needs to move to reconnect another pin.
-// Called by runRoutingEngineRegression() for 8.153_moving_reconnects_distant_input_after_routing_siblings.
-// Each input has independent route storage and a distinct logical source.
 } // namespace routing_engines

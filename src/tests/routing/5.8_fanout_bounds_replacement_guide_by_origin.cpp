@@ -4,6 +4,9 @@
 namespace routing_engines
 {
 
+// Prove a short replacement with an irrelevant component outside the corridor or inside the partial guide.
+// Called by case58() for Fanouts and Moving destinations with both placements of the component.
+// Each unrelated JOINT needs its own directed arc to the remote SRC.
 static void checkReplacementGuideBounds(bool nested_moving, bool expensive_nearby_component = false)
 {
     using namespace fpga;
@@ -53,10 +56,9 @@ static void checkReplacementGuideBounds(bool nested_moving, bool expensive_nearb
     expectPath(mesh.route(owner), bypass);
     mesh.audit();
 }
-// Prove a short replacement with an irrelevant component outside the corridor or inside the partial guide.
-// Called by case58() for Fanouts and Moving destinations with both placements of the component.
-// Each unrelated JOINT needs its own directed arc to the remote SRC.
 
+// Verify that a route from an earlier origin cannot change a disconnected cut.
+// Called by case58() with and without a path from an earlier retained prefix.
 static void checkDisconnectedReplacementGuide(bool farther_origin_connected)
 {
     using namespace fpga;
@@ -118,9 +120,9 @@ static void checkDisconnectedReplacementGuide(bool farther_origin_connected)
         mesh.store(requester, requested);
     mesh.audit();
 }
-// Verify that a route from an earlier origin cannot change a disconnected cut.
-// Called by case58() with and without a path from an earlier retained prefix.
 
+// Check replacement guide bounds and reuse for ordinary and nested Fanouts.
+// Called by runRoutingEngineRegression() for 5.8_fanout_bounds_replacement_guide_by_origin.
 void case58()
 {
     checkReplacementGuideBounds(false);
@@ -129,7 +131,5 @@ void case58()
     checkDisconnectedReplacementGuide(false);
     checkDisconnectedReplacementGuide(true);
 }
-// Check replacement guide bounds and reuse for ordinary and nested Fanouts.
-// Called by runRoutingEngineRegression() for 5.8_fanout_bounds_replacement_guide_by_origin.
 
 } // namespace routing_engines

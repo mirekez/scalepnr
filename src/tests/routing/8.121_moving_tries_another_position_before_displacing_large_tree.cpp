@@ -5,6 +5,9 @@ namespace routing_engines
 {
 enum class DriverInputs { none, single, independent, shared };
 
+// Compare the displaced input and output routes for each candidate placement.
+// Called by case8121().
+// Each load has separate route storage, ownership and completion checks.
 static void checkRoutedTree(int count, bool second_position, bool nested,
                             DriverInputs inputs = DriverInputs::none,
                             bool moving_trunks = false, int downstream_loads = 0)
@@ -146,10 +149,9 @@ static void checkRoutedTree(int count, bool second_position, bool nested,
         require(router.routeTaskIsComplete(task), "disconnected tree driver input");
     mesh.audit();
 }
-// Compare the displaced input and output routes for each candidate placement.
-// Called by case8121().
-// Each load has separate route storage, ownership and completion checks.
 
+// Test when to preserve one or more branches and when the only viable placement must move the driver.
+// Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 void case8121()
 {
     checkRoutedTree(1, true, false, DriverInputs::single, true);
@@ -176,6 +178,4 @@ void case8121()
     checkRoutedTree(16, true, false, DriverInputs::none, true);
     checkRoutedTree(16, false, false, DriverInputs::none, true);
 }
-// Test when to preserve one or more branches and when the only viable placement must move the driver.
-// Called by runRoutingEngineRegression() for 8.121_moving_tries_another_position_before_displacing_large_tree.
 } // namespace routing_engines

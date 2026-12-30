@@ -8,6 +8,9 @@
 
 namespace routing_engines
 {
+// Fill the reverse search with parallel paths disconnected from the new driver.
+// Called by checkMovedFork() and checkSplitForkOrder().
+// Each lane needs its own JUMPs and Crossbar edges to the preceding lanes.
 static void addReverseLanes(Mesh &mesh, fpga::Coord old, int exit_src)
 {
     using namespace fpga;
@@ -22,17 +25,16 @@ static void addReverseLanes(Mesh &mesh, fpga::Coord old, int exit_src)
                 mesh.arc(old, CB_NODE_DST, 70 + lane, CB_NODE_SRC, exit_src);
         }
 }
-// Fill the reverse search with parallel paths disconnected from the new driver.
-// Called by checkMovedFork() and checkSplitForkOrder().
-// Each lane needs its own JUMPs and Crossbar edges to the preceding lanes.
 
+// Count the backward accessibility check and both directions of trunk routing.
+// Called by checkRepeatedOutputFailure(), checkMovedFork() and checkSplitForkOrder().
 static std::uint64_t outputReconnectionWork()
 {
     return work(Engine::moving_trunk) + work(Engine::forward_join) + work(Engine::backward_join);
 }
-// Count the backward accessibility check and both directions of trunk routing.
-// Called by checkRepeatedOutputFailure(), checkMovedFork() and checkSplitForkOrder().
 
+// Exclude a failed driver packing from the second pass even when the first had trials to spare.
+// Called by checkMovedFork() with a blocked fork and a third unreachable load.
 static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
 {
     using Router = pnr::RouteDesign;
@@ -41,13 +43,15 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
     pnr::MovingRollback original(&request.cuts);
     pnr::MovingRollback::changing(task.net);
     pnr::MovingRollback::rememberStorage(task.to);
+    // Reject any attempt to commit the disconnected driver.
+    // Called by driverMoving() only if it incorrectly accepts this placement.
     const auto reconnect = [](Router::MovedRouteConnections &) -> bool
     {
         throw std::runtime_error("an unreachable output tree allowed incident routing");
     };
-    // Reject any attempt to commit the disconnected driver.
-    // Called by driverMoving() only if it incorrectly accepts this placement.
     Router::FinishDriverPlacement finish{reconnect, {}};
+    // Trace toward the disconnected slot with the current placement policy.
+    // Called by checkRepeatedOutputFailure() before and after enabling child moves.
     const auto trace = [&]
     {
         Router::MovedRouteConnections connections;
@@ -57,8 +61,6 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
                     Router::DriverPlacementSearch::relocation_allowed, path, nullptr, &finish),
                 "the new placement disconnected both sinks");
     };
-    // Trace toward the disconnected slot with the current placement policy.
-    // Called by checkRepeatedOutputFailure() before and after enabling child moves.
     const auto before = outputReconnectionWork();
     trace();
     const auto first_work = outputReconnectionWork() - before;
@@ -85,9 +87,10 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
             " new placement trials after restoring the same fork");
     original.restore();
 }
-// Exclude a failed driver packing from the second pass even when the first had trials to spare.
-// Called by checkMovedFork() with a blocked fork and a third unreachable load.
 
+// Check fork ownership through direct and typed departures and bound disconnected searches.
+// Called by case8182().
+// The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
                            bool dense_reverse = false, bool typed_relay = false)
 {
@@ -286,10 +289,10 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
             "only the moved sink should need routing");
     mesh.audit();
 }
-// Check fork ownership through direct and typed departures and bound disconnected searches.
-// Called by case8182().
-// The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 
+// Reach the isolated leaf through the larger tree or a separate Takeoff without exhausting reverse lanes.
+// Called by case8182().
+// Each branch owns a different JUMP and terminates at a distinct input pin.
 static void checkSplitForkOrder(bool dense_reverse, bool separate_exit = false)
 {
     using namespace fpga;
@@ -375,10 +378,10 @@ static void checkSplitForkOrder(bool dense_reverse, bool separate_exit = false)
         require(mesh.router.routeTaskIsComplete(task), "disconnected sink after joining the retained tree");
     mesh.audit();
 }
-// Reach the isolated leaf through the larger tree or a separate Takeoff without exhausting reverse lanes.
-// Called by case8182().
-// Each branch owns a different JUMP and terminates at a distinct input pin.
 
+// Check reachable and disconnected driver moves and subsequent changes of fork ownership.
+// Called by the routing regression dispatcher.
+// Each case owns a fresh fabric, placement and set of physical leases.
 void case8182()
 {
     checkSplitForkOrder(false);
@@ -395,7 +398,4 @@ void case8182()
         checkMovedFork(backward, true, false, true);
     }
 }
-// Check reachable and disconnected driver moves and subsequent changes of fork ownership.
-// Called by the routing regression dispatcher.
-// Each case owns a fresh fabric, placement and set of physical leases.
 }

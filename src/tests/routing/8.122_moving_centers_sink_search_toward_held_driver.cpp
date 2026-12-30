@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Choose a reachable sink position toward the driver held by a completed sibling.
+// Called by runRoutingEngineRegression() for 8.122_moving_centers_sink_search_toward_held_driver.
 void case8122()
 {
     Mesh mesh(16, 10);
@@ -40,6 +42,4 @@ void case8122()
     expectPath(mesh.route(completed), existing);
     mesh.audit();
 }
-// Choose a reachable sink position toward the driver held by a completed sibling.
-// Called by runRoutingEngineRegression() for 8.122_moving_centers_sink_search_toward_held_driver.
 } // namespace routing_engines

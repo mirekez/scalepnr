@@ -41,14 +41,16 @@ struct RouteTileVisit
         return !tile || visits(*tile) < limit;
     }
 
+    // Count only the active net's entrances to this Tile.
+    // Called by available(), forward and backward traces, endpoint joins and preemption.
     static uint8_t visits(const fpga::Tile &tile)
     {
         const auto &cb = tile.cb;
         return cb.last_route_net == active_net ? cb.route_visits : 0;
     }
-    // Count only the active net's entrances to this Tile.
-    // Called by available(), forward and backward traces, endpoint joins and preemption.
 
+    // Count one entrance in the live or projected state for this recursive call.
+    // Called by routing traces, endpoint searches, Moving and preemption at Tile boundaries.
     explicit RouteTileVisit(fpga::Tile *entered, fpga::CBState *view = nullptr)
         : state(entered ? (view ? view : &entered->cb) : nullptr),
           accepted(!state || state->last_route_net != active_net || state->route_visits < limit)
@@ -65,9 +67,9 @@ struct RouteTileVisit
         }
         ++cb.route_visits;
     }
-    // Count one entrance in the live or projected state for this recursive call.
-    // Called by routing traces, endpoint searches, Moving and preemption at Tile boundaries.
 
+    // Remove this entrance and recover any enclosing net's count.
+    // Called when a trace, endpoint search, Moving or preemption returns from a Tile.
     ~RouteTileVisit()
     {
         if (!state || !accepted)
@@ -80,8 +82,6 @@ struct RouteTileVisit
             cb.route_visits = previous_visits;
         }
     }
-    // Remove this entrance and recover any enclosing net's count.
-    // Called when a trace, endpoint search, Moving or preemption returns from a Tile.
 
     RouteTileVisit(const RouteTileVisit &) = delete;
     RouteTileVisit &operator=(const RouteTileVisit &) = delete;

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that a placed driver grounds a packed input directly before Moving searches for JUMPs.
+// Called by runRoutingEngineRegression() for 8.42_moving_grounds_from_placed_driver_without_jump.
 void case842()
 {
     using namespace fpga;
@@ -34,7 +36,5 @@ void case842()
     require(work(Engine::moving_trunk) == before, "the local route entered the reverse JUMP scan");
     mesh.audit();
 }
-// Check that a placed driver grounds a packed input directly before Moving searches for JUMPs.
-// Called by runRoutingEngineRegression() for 8.42_moving_grounds_from_placed_driver_without_jump.
 
 } // namespace routing_engines

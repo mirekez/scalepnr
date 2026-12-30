@@ -786,6 +786,8 @@ void preemption_history_records_distinct_blockers()
 
 // Check busy preemption candidates and routing scheduler helpers.
 // Used by the main fpga.routing test.
+// Check candidate admission, stage policies, and diagnostic retention for routing preemption and Moving.
+// Called by the fpga.routing test executable's default test suite.
 void preemption_candidate_iteration_includes_busy_transit_exits()
 {
     fpga::CBType type{"candidate_iteration"};
@@ -1586,8 +1588,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(pnr::routeSquareDistance({122, 117}, {125, 114}) == 3,
         "docking gate incorrectly used Manhattan distance for a diagonal arrival");
 }
-// Check candidate admission, stage policies, and diagnostic retention for routing preemption and Moving.
-// Called by the fpga.routing test executable's default test suite.
 
 void preempted_fanout_siblings_remain_deferred_during_basic_routing()
 {

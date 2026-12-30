@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Bound Landing at the remote placed sink and finish the connection using a nearby placement.
+// Called by runRoutingEngineRegression() for 7.67_moving_bounds_landing_before_remote_sink_move.
 void case767()
 {
     using namespace fpga;
@@ -58,7 +60,5 @@ void case767()
     expectPath(mesh.route(task), replacement);
     mesh.audit();
 }
-// Bound Landing at the remote placed sink and finish the connection using a nearby placement.
-// Called by runRoutingEngineRegression() for 7.67_moving_bounds_landing_before_remote_sink_move.
 
 } // namespace routing_engines

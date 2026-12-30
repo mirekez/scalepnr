@@ -33,6 +33,8 @@ int pnr_design_cmd(ClientData, Tcl_Interp* interp, int objc, Tcl_Obj* const objv
     return TCL_OK;
 }
 
+// Run the routing command and return a fatal search timeout to Tcl.
+// Registered by Tcl_AppInit() as route_design.
 int
 route_design_cmd(
     ClientData unused,
@@ -59,8 +61,6 @@ route_design_cmd(
     return TCL_OK;
 
 }
-// Run the routing command and return a fatal search timeout to Tcl.
-// Registered by Tcl_AppInit() as route_design.
 
 int
 route_clocks_cmd(

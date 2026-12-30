@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Check a forward sink move that preserves a local trunk driver's completed inputs.
+// Called by runRoutingEngineRegression() for 8.137_moving_preserves_inputs_of_local_trunk_driver.
+// Each input must have an independently complete binding after the recursive move.
 void case8137()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -20,6 +23,9 @@ void case8137()
             router.moving_trunks_stage && !router.routeTaskIsComplete(trigger),
             "expected the blocked local trunk from 31437/O to 31440/I0");
     const auto original_slot = trigger.from->pos;
+    // Find a routed input and retain its physical binding for the final check.
+    // Called by case8137() for the original driver and the final sink.
+    // The logical port name identifies one of several independent route bindings.
     const auto input = [&](rtl::Inst &cell, std::string_view port)
     {
         auto tasks = router.movingInputTasks(cell);
@@ -28,9 +34,6 @@ void case8137()
                 "missing complete input " + cell.makeName(FULL_NAME_LIMIT) + "/" + std::string(port));
         return *it;
     };
-    // Find a routed input and retain its physical binding for the final check.
-    // Called by case8137() for the original driver and the final sink.
-    // The logical port name identifies one of several independent route bindings.
     const std::array original{input(*trigger.from, "I4"), input(*trigger.from, "I5")};
 
     startMovingStageTimers(router);
@@ -46,7 +49,4 @@ void case8137()
     for (const auto *pin : {"I0", "I1", "I2", "I3", "I4"})
         input(*trigger.to, pin);
 }
-// Check a forward sink move that preserves a local trunk driver's completed inputs.
-// Called by runRoutingEngineRegression() for 8.137_moving_preserves_inputs_of_local_trunk_driver.
-// Each input must have an independently complete binding after the recursive move.
 } // namespace routing_engines

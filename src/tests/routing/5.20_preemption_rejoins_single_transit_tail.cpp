@@ -6,6 +6,8 @@ namespace routing_engines
 
 enum class TransitReturnContext { moving_trunks, nested_trunk, held_destination_joint };
 
+// Validate paired JUMP and Landing JOINT cuts while preserving the incumbent's origin and downstream DSTs.
+// Called by case520() for trunk and destination moves and a blocked departure.
 static void checkTransitReturn(bool has_return, bool typed_landing,
                                TransitReturnContext context = TransitReturnContext::moving_trunks,
                                bool no_departure = false)
@@ -120,14 +122,14 @@ static void checkTransitReturn(bool has_return, bool typed_landing,
     NodeMask arrivals;
     arrivals.setBit(landing.dst);
     bool endpoint_move_tried = true;
+    // Require the JOINT detour to remain available after an earlier relocation attempt.
+    // Called for the read-only cut preview and the synchronous replacement.
     const auto ground = [&](std::vector<RouteCutNode> *preview)
     {
         return router.preemptLandingTerminal(target, input_local, arrivals, {}, request,
             landing, preview, true, requested, cuts_joint ? nullptr : &cuts.front(), nullptr,
             cuts_joint ? &endpoint_move_tried : nullptr).dst == landing.dst;
     };
-    // Require the JOINT detour to remain available after an earlier relocation attempt.
-    // Called for the read-only cut preview and the synchronous replacement.
     auto released = previewNetRouteCut(*incumbent.net, 0, cuts);
     if (typed_landing)
         require(ground(&released), "Landing did not preview the requested cut");
@@ -161,9 +163,9 @@ static void checkTransitReturn(bool has_return, bool typed_landing,
     mesh.audit();
     active.finish(replaced);
 }
-// Validate paired JUMP and Landing JOINT cuts while preserving the incumbent's origin and downstream DSTs.
-// Called by case520() for trunk and destination moves and a blocked departure.
 
+// Exercise bounded transit replacements in trunk and destination moves and preserve unproved incumbents.
+// Called by runRoutingEngineRegression() for 5.20_preemption_rejoins_single_transit_tail.
 void case520()
 {
     checkTransitReturn(true, false);
@@ -176,7 +178,5 @@ void case520()
     checkTransitReturn(true, true, TransitReturnContext::held_destination_joint);
     checkTransitReturn(false, true, TransitReturnContext::held_destination_joint);
 }
-// Exercise bounded transit replacements in trunk and destination moves and preserve unproved incumbents.
-// Called by runRoutingEngineRegression() for 5.20_preemption_rejoins_single_transit_tail.
 
 } // namespace routing_engines

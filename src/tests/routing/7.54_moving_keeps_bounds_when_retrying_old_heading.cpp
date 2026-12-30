@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Exercise an old-heading retry against the corridor of the placed sink.
+// Called by runRoutingEngineRegression() for 7.54_moving_keeps_bounds_when_retrying_old_heading.
 void case754()
 {
     using namespace fpga;
@@ -41,7 +43,5 @@ void case754()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Exercise an old-heading retry against the corridor of the placed sink.
-// Called by runRoutingEngineRegression() for 7.54_moving_keeps_bounds_when_retrying_old_heading.
 
 } // namespace routing_engines

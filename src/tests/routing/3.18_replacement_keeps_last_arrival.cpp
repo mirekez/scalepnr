@@ -8,6 +8,9 @@ namespace routing_engines
 namespace
 {
 
+// Prove either a short bypass or a twelve-JUMP suffix from the last retained arrival.
+// Called by case318().
+// Each lane needs its own physical arc through the decoy corridor.
 void checkRetainedReplacement(bool short_bypass)
 {
     using namespace fpga;
@@ -79,18 +82,15 @@ void checkRetainedReplacement(bool short_bypass)
     require(mesh.router.route_stats.preempt_success == 1, "the requester did not use the proved cut");
     mesh.audit();
 }
-// Prove either a short bypass or a twelve-JUMP suffix from the last retained arrival.
-// Called by case318().
-// Each lane needs its own physical arc through the decoy corridor.
 
 } // namespace
 
+// Ignore the earlier shortcut and deepen the search from the last retained arrival.
+// Called by runRoutingEngineRegression() for 3.18_replacement_keeps_last_arrival.
 void case318()
 {
     checkRetainedReplacement(true);
     checkRetainedReplacement(false);
 }
-// Ignore the earlier shortcut and deepen the search from the last retained arrival.
-// Called by runRoutingEngineRegression() for 3.18_replacement_keeps_last_arrival.
 
 } // namespace routing_engines

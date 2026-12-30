@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Finish the last driver placement when routing its feedback input moves the original sink.
+// Called by runRoutingEngineRegression() for 8.136_moving_accepts_reconnected_feedback_sink.
 void case8136()
 {
     using namespace fpga;
@@ -43,7 +45,5 @@ void case8136()
     expectPath(mesh.route(feedback), new_feedback);
     mesh.audit();
 }
-// Finish the last driver placement when routing its feedback input moves the original sink.
-// Called by runRoutingEngineRegression() for 8.136_moving_accepts_reconnected_feedback_sink.
 
 }

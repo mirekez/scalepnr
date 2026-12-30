@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Exercise both the distinct register Takeoffs and the D5LUT/D5FF output conflict.
+// Called by runRoutingEngineRegression for 4.4_secondary_register_takeoff.
 void case44()
 {
     using namespace fpga;
@@ -38,7 +40,5 @@ void case44()
     require(site.tryAddAt(&secondary, 76, false) < 0,
             "placing the secondary register second accepted the same DMUX conflict");
 }
-// Exercise both the distinct register Takeoffs and the D5LUT/D5FF output conflict.
-// Called by runRoutingEngineRegression for 4.4_secondary_register_takeoff.
 
 } // namespace routing_engines

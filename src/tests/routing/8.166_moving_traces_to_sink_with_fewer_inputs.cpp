@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Keep the packed driver in place while reconnecting a sink with fewer other inputs.
+// Called by runRoutingEngineRegression() for 8.166_moving_traces_to_sink_with_fewer_inputs.
 void case8166()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -18,6 +20,9 @@ void case8166()
             trigger.from_port == "O" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$31400") &&
             trigger.to_port == "I5" && trigger.to->coord == Coord{33, 101} && !router.routeTaskIsComplete(trigger),
             "expected the unfinished Moving Trunk to 31400/I5");
+    // Locate a physical cell in the restored design by its logical name.
+    // Called by case8166() for the packed driver and the two loads of the sink.
+    // The checkpoint preserves instance order and stores the names on separate cells.
     const auto cell = [&](std::string_view name)
     {
         const auto found = std::ranges::find_if(checkpoint.insts, [&](auto *inst)
@@ -27,9 +32,6 @@ void case8166()
         require(found != checkpoint.insts.end() && (*found)->tile.peer, "missing placed cell " + std::string(name));
         return *found;
     };
-    // Locate a physical cell in the restored design by its logical name.
-    // Called by case8166() for the packed driver and the two loads of the sink.
-    // The checkpoint preserves instance order and stores the names on separate cells.
     auto *driver = cell("$31396");
     const auto site = std::pair{driver->coord, driver->pos};
     require(driver->tile.peer == trigger.from->tile.peer && driver->pos != trigger.from->pos,
@@ -56,6 +58,4 @@ void case8166()
         require(load != tasks.end() && router.routeTaskIsComplete(*load), "lost output to " + std::string(name));
     }
 }
-// Keep the packed driver in place while reconnecting a sink with fewer other inputs.
-// Called by runRoutingEngineRegression() for 8.166_moving_traces_to_sink_with_fewer_inputs.
 } // namespace routing_engines

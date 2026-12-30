@@ -159,6 +159,8 @@ int countBits(const NodeMask& mask)
     return count;
 }
 
+// Match the configured startup diagnostic Tile without reading the environment for each JUMP.
+// Called by Device::resolveJump(), Device::nextJumpTarget() and Device::resolveJumpToward().
 bool debugResolveJumpCoord(const Coord& coord)
 {
     static const auto configured_tile = []() -> std::optional<Coord> {
@@ -171,8 +173,6 @@ bool debugResolveJumpCoord(const Coord& coord)
     }();
     return configured_tile && coord == *configured_tile;
 }
-// Match the configured startup diagnostic Tile without reading the environment for each JUMP.
-// Called by Device::resolveJump(), Device::nextJumpTarget() and Device::resolveJumpToward().
 
 bool debugTileConnCoord(const Coord& coord)
 {
@@ -395,6 +395,9 @@ std::size_t nodeMaskHash(const NodeMask& mask)
     return hash;
 }
 
+// Hash the resolved destinations and wire annotations of one SRC.
+// Called by routingSubtypeHash() to distinguish outgoing Crossbar layouts.
+// Each endpoint contributes its ordered mapping and wire annotation.
 std::size_t resolveJumpTopologyHash(const CBType& cb_type, int src_node)
 {
     std::size_t hash = cb_type.dst_by_src.get(src_node).size();
@@ -408,9 +411,6 @@ std::size_t resolveJumpTopologyHash(const CBType& cb_type, int src_node)
     }
     return hash;
 }
-// Hash the resolved destinations and wire annotations of one SRC.
-// Called by routingSubtypeHash() to distinguish outgoing Crossbar layouts.
-// Each endpoint contributes its ordered mapping and wire annotation.
 
 // Hash a sparse node-mask table independently of unordered-map iteration order.
 // Called by routingSubtypeHash() for the priority and DST adjacency tables.
@@ -542,6 +542,9 @@ uint16_t cbBaseTypeId(const CBType* cb_type)
     return cb_type->base_type_id != CB_INVALID_TYPE_ID ? cb_type->base_type_id : cb_type->type_id;
 }
 
+// Remove all zero-displacement jump entries and refresh derived routing tables.
+// Called by Device::rebuildIncomingDstMasks() and Device::loadCBFromSpec().
+// Displacement belongs to each jump entry, so a node mask alone cannot select entries.
 bool removeIntraCrossbarJumpAnchors(CBType& type)
 {
     const auto is_local_anchor = [](const CBType::ResolvedJump& entry) {
@@ -557,9 +560,6 @@ bool removeIntraCrossbarJumpAnchors(CBType& type)
     type.rebuildOutgoingSrcs();
     return true;
 }
-// Remove all zero-displacement jump entries and refresh derived routing tables.
-// Called by Device::rebuildIncomingDstMasks() and Device::loadCBFromSpec().
-// Displacement belongs to each jump entry, so a node mask alone cannot select entries.
 
 std::vector<std::string> physicalWireEndpointAliases(const std::string& name, CBNodeNameType node_type)
 {
@@ -1177,13 +1177,15 @@ Tile* attachedRouteTileForCbCoord(std::vector<Referable<Tile>>& tile_grid, const
     return nullptr;
 }
 
+// Return the owning Crossbar coordinate for a routing or attached resource Tile.
+// Called by resolvedJumpTarget().
 Coord crossbarCoord(const Tile& tile)
 {
     return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
 }
-// Return the owning Crossbar coordinate for a routing or attached resource Tile.
-// Called by resolvedJumpTarget().
 
+// Resolve one inter-Tile jump anchor using the destination CB's validity mask.
+// Called by Device's scalar, directional and exact target lookups and its anchor cursor.
 TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int src_node,
                                   const CBType::ResolvedJump& jump, bool debug)
 {
@@ -1217,9 +1219,10 @@ TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int sr
             src_node, jump.node, next_tile->coord.x, next_tile->coord.y);
     return TileJumpTarget{next_tile, jump.node, src_node, std::move(dst_wire)};
 }
-// Resolve one inter-Tile jump anchor using the destination CB's validity mask.
-// Called by Device's scalar, directional and exact target lookups and its anchor cursor.
 
+// Resolve one mapping, preferring the SRC's numeric ID among its DST candidates.
+// Called by Device::resolveJump() and Device::resolveJumpToward().
+// The actual Tile subtype determines which sorted candidate nodes are valid.
 TileJumpTarget mappedJumpTarget(const Device& device, const Tile& from, int src_node,
                                 const std::vector<CBType::ResolvedJump>& entries,
                                 size_t& next, bool debug)
@@ -1240,9 +1243,6 @@ TileJumpTarget mappedJumpTarget(const Device& device, const Tile& from, int src_
     }
     return {};
 }
-// Resolve one mapping, preferring the SRC's numeric ID among its DST candidates.
-// Called by Device::resolveJump() and Device::resolveJumpToward().
-// The actual Tile subtype determines which sorted candidate nodes are valid.
 
 
 int scaledDirectionAxis(int value, int max_abs)
@@ -1450,6 +1450,8 @@ void Device::loadFromSpec(const std::string& spec_name, const std::string& pins_
 
 }
 
+// Resolve physical jump links and group Tiles by their final numeric Crossbar topology.
+// Called by Device::loadFromSpec().
 void Device::applyTileConnSubtypes()
 {
     const auto subtype_start = scalepnr::ElapsedClock::now();
@@ -2794,8 +2796,6 @@ void Device::applyTileConnSubtypes()
         scalepnr::ElapsedClock::now() - subtype_start).count();
 
 }
-// Resolve physical jump links and group Tiles by their final numeric Crossbar topology.
-// Called by Device::loadFromSpec().
 
 void Device::rebuildSparseRoutingMap()
 {
@@ -2879,16 +2879,18 @@ struct TileNeighborCollector
     std::span<const Tile* const> earlier;
     NodeMask256 nearby;
 
+    // Start an ordered set of neighbors, retaining JUMPs when collecting LOCAL links.
+    // Called by collectJumpTables() and Device::populateIncomingLocalSources().
+    // A separate bit records the offset of each existing nearby JUMP destination.
     TileNeighborCollector(const Tile& source, std::vector<const Tile*>& neighbors,
                           std::span<const Tile* const> earlier = {})
         : source(source), neighbors(neighbors), first_neighbor(neighbors.size()), earlier(earlier)
     {
         for (const Tile* target : earlier) nearby.setBit(nearbyBit(target->coord - source.coord));
     }
-    // Start an ordered set of neighbors, retaining JUMPs when collecting LOCAL links.
-    // Called by collectJumpTables() and Device::populateIncomingLocalSources().
-    // A separate bit records the offset of each existing nearby JUMP destination.
 
+    // Append the first link to each exact neighbor, including offsets outside the mask.
+    // Called when resolving JUMPs and dedicated LOCAL links during topology loading.
     void append(const Tile& target)
     {
         const int bit = nearbyBit(target.coord - source.coord);
@@ -2901,9 +2903,9 @@ struct TileNeighborCollector
         }
         neighbors.push_back(&target);
     }
-    // Append the first link to each exact neighbor, including offsets outside the mask.
-    // Called when resolving JUMPs and dedicated LOCAL links during topology loading.
 
+    // Encode the 225 nearby offsets in a 256-bit deduplication mask.
+    // Called by TileNeighborCollector() and append().
     static int nearbyBit(Coord delta)
     {
         constexpr int radius = 7;
@@ -2911,8 +2913,6 @@ struct TileNeighborCollector
         if (std::abs(delta.x) > radius || std::abs(delta.y) > radius) return -1;
         return (delta.y + radius) * width + delta.x + radius;
     }
-    // Encode the 225 nearby offsets in a 256-bit deduplication mask.
-    // Called by TileNeighborCollector() and append().
 };
 
 struct TileJumpTables
@@ -2921,6 +2921,9 @@ struct TileJumpTables
     std::vector<JumpEndpoint> incoming;
 };
 
+// Resolve each SRC once for both directions and for the ordered Tile neighbors.
+// Called by Device::populateReverseRoutingTopology().
+// Each SRC can resolve several physical destinations using different coordinate mappings.
 std::vector<TileJumpTables> collectJumpTables(Device& device,
     std::vector<size_t>& neighbor_offsets, std::vector<const Tile*>& neighbors)
 {
@@ -2991,10 +2994,9 @@ std::vector<TileJumpTables> collectJumpTables(Device& device,
     neighbor_offsets.push_back(neighbors.size());
     return tiles;
 }
-// Resolve each SRC once for both directions and for the ordered Tile neighbors.
-// Called by Device::populateReverseRoutingTopology().
-// Each SRC can resolve several physical destinations using different coordinate mappings.
 
+// Share a CBType only when its incoming and outgoing Tile mappings agree.
+// Called by Device::populateReverseRoutingTopology().
 void assignJumpTables(Device& device, std::vector<TileJumpTables>& tiles)
 {
     auto& types = device.cb_types;
@@ -3079,8 +3081,6 @@ void assignJumpTables(Device& device, std::vector<TileJumpTables>& tiles)
         tile.cb_type = tile.cb.type = &types[type_ids[index]];
     }
 }
-// Share a CBType only when its incoming and outgoing Tile mappings agree.
-// Called by Device::populateReverseRoutingTopology().
 
 // Invert each distinct set of Crossbar arcs once and share it across loaded subtypes.
 // Called by Device::populateReverseRoutingTopology().
@@ -3103,6 +3103,9 @@ void populateBackwardCrossbarMasks(Device& device)
 
 }
 
+// Index dedicated LOCAL links by typed destination and add their distinct Tile neighbors after JUMPs.
+// Called by Device::populateReverseRoutingTopology() and Device::rebuildLocalTransitions().
+// Each resolved link may connect a different pair of Tiles.
 void Device::populateIncomingLocalSources()
 {
     incoming_local_sources.clear();
@@ -3129,10 +3132,9 @@ void Device::populateIncomingLocalSources()
     }
     local_neighbor_offsets.push_back(local_neighbors.size());
 }
-// Index dedicated LOCAL links by typed destination and add their distinct Tile neighbors after JUMPs.
-// Called by Device::populateReverseRoutingTopology() and Device::rebuildLocalTransitions().
-// Each resolved link may connect a different pair of Tiles.
 
+// Populate both directions of the fabric and ordered Tile neighbors, returning the number of subtype splits.
+// Called by Device::applyTileConnSubtypes() and Device::activateDeferredCBTypes().
 size_t Device::populateReverseRoutingTopology()
 {
     reverse_topology_ready = false;
@@ -3145,9 +3147,9 @@ size_t Device::populateReverseRoutingTopology()
     reverse_topology_ready = true;
     return cb_types.size() - original_types;
 }
-// Populate both directions of the fabric and ordered Tile neighbors, returning the number of subtype splits.
-// Called by Device::applyTileConnSubtypes() and Device::activateDeferredCBTypes().
 
+// Return the exact ordered neighbors of a Tile in the loaded fabric.
+// Called by TraceRouteBackward::run() and the fixed-driver replay regression.
 std::optional<RoutingTileNeighbors> Device::routingTileNeighbors(const Tile& from) const
 {
     if (!reverse_topology_ready || neighbor_grid != tile_grid.data() ||
@@ -3165,9 +3167,10 @@ std::optional<RoutingTileNeighbors> Device::routingTileNeighbors(const Tile& fro
         std::span(jump_neighbors).subspan(jump_start, jump_neighbor_offsets[index + 1] - jump_start),
         std::span(local_neighbors).subspan(local_start, local_neighbor_offsets[index + 1] - local_start)};
 }
-// Return the exact ordered neighbors of a Tile in the loaded fabric.
-// Called by TraceRouteBackward::run() and the fixed-driver replay regression.
 
+// Warn about ambiguous forward SRCs and drop same-Crossbar alternatives shared by all Tile instances.
+// Called by Device::rebuildIncomingDstMasks() before incoming topology and single-link JOINT conversion.
+// A Tile-relative candidate can resolve to a different Crossbar for each instance of the same type.
 void Device::filterAmbiguousJumpTargets()
 {
     std::vector<std::vector<uint16_t>> ambiguous(cb_types.size());
@@ -3190,6 +3193,8 @@ void Device::filterAmbiguousJumpTargets()
     for (size_t id = 0; id < cb_types.size(); ++id) {
         if (ambiguous[id].empty()) continue;
         auto& type = cb_types[id];
+        // A shared mapping can be removed only when all its Tiles stay in their own Crossbar.
+        // Called while filtering the extra candidates of each ambiguous SRC.
         const auto stays_on_crossbar = [&](const CBType::ResolvedJump& jump) {
             if (jump.delta == Coord{0, 0}) return true;
             return jump.target_tile_coord && !instances[id].empty() &&
@@ -3199,8 +3204,6 @@ void Device::filterAmbiguousJumpTargets()
                     return destination && crossbarCoord(*destination) == crossbarCoord(*source);
                 });
         };
-        // A shared mapping can be removed only when all its Tiles stay in their own Crossbar.
-        // Called while filtering the extra candidates of each ambiguous SRC.
         bool removed_all = false;
         for (const uint16_t src : ambiguous[id]) {
             const auto& entries = std::as_const(type).dst_by_src.get(src);
@@ -3217,10 +3220,9 @@ void Device::filterAmbiguousJumpTargets()
         if (removed_all) pruneUnresolvedRouteSources(type);
     }
 }
-// Warn about ambiguous forward SRCs and drop same-Crossbar alternatives shared by all Tile instances.
-// Called by Device::rebuildIncomingDstMasks() before incoming topology and single-link JOINT conversion.
-// A Tile-relative candidate can resolve to a different Crossbar for each instance of the same type.
 
+// Record physical arrivals, classify internal JOINTs and remove intra-Crossbar jump entries.
+// Called by Device::applyTileConnSubtypes() and the numeric routing fixtures.
 void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
 {
     reverse_topology_ready = false;
@@ -3326,8 +3328,6 @@ void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
         tile.input_joint_reservations_initialized = false;
     }
 }
-// Record physical arrivals, classify internal JOINTs and remove intra-Crossbar jump entries.
-// Called by Device::applyTileConnSubtypes() and the numeric routing fixtures.
 
 void Device::loadTypeFromSpec(const std::string& spec_name, TechMap& map)
 {
@@ -3666,6 +3666,8 @@ void Device::loadTypeFromSpec(const std::string& spec_name, TechMap& map)
     }
 }
 
+// Load Crossbar specifications and prepare deferred fabrics without intra-Crossbar jumps.
+// Called by load_cb_spec, load_local_cb_spec and the device database regressions.
 void Device::loadCBFromSpec(const std::string& spec_name, TechMap& map,
                             bool local_fabric,
                             const std::vector<std::string>& constant_one_nodes,
@@ -3763,8 +3765,6 @@ void Device::loadCBFromSpec(const std::string& spec_name, TechMap& map,
         }
     }
 }
-// Load Crossbar specifications and prepare deferred fabrics without intra-Crossbar jumps.
-// Called by load_cb_spec, load_local_cb_spec and the device database regressions.
 
 void Device::loadTileConnFromSpec(const std::string& spec_name)
 {
@@ -4009,6 +4009,9 @@ void Device::rebuildLocalTransitions()
 // Activate dedicated Crossbar types and refresh the reverse JUMPs for the resulting topology.
 // Called by RouteClocks::routeDesign() and the subtype regression.
 // Each physical Tile needs the type matching its loaded resource name and the resulting incoming links.
+// Bind deferred resource Tiles before finalizing the two JUMP tables.
+// Called by RouteClocks::routeDesign() and the subtype regression.
+// Each deferred Tile needs its own exact CBType and coordinates.
 void Device::activateDeferredCBTypes()
 {
     if (!deferred_cb_types_pending) return;
@@ -4038,25 +4041,22 @@ void Device::activateDeferredCBTypes()
     PNR_LOG("FPGA", "activateDeferredCBTypes deferred={} matching_tiles={} activated_tiles={}",
         deferred_cb_types.size(), matching_tiles, activated_tiles);
 }
-// Bind deferred resource Tiles before finalizing the two JUMP tables.
-// Called by RouteClocks::routeDesign() and the subtype regression.
-// Each deferred Tile needs its own exact CBType and coordinates.
 
+// Look up a mutable routing Tile without changing the grid or its topology.
+// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and visitForwardJumpTargets().
 Tile* Device::getTile(Coord coord) const
 {
     if (coord.x < 0 || coord.y < 0 || coord.x >= size_width || coord.y >= size_height)
         return nullptr;
     return const_cast<Referable<Tile>*>(&tile_grid[coord.y * size_width + coord.x]);
 }
-// Look up a mutable routing Tile without changing the grid or its topology.
-// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and visitForwardJumpTargets().
 
+// Return a grid Tile by its column and row.
+// Called by device population, placement, routing, visualization, Tcl and tests.
 Tile* Device::getTile(int x, int y)
 {
     return getTile(Coord{x, y});
 }
-// Return a grid Tile by its column and row.
-// Called by device population, placement, routing, visualization, Tcl and tests.
 
 // Collapse resource-side crossbar views onto the physical routing tile that owns the leases.
 Tile* Device::routeTile(const Tile& tile)
@@ -4070,6 +4070,9 @@ Tile* Device::routeTile(const Tile& tile)
     return route_tile ? route_tile : const_cast<Tile*>(&tile);
 }
 
+// Resolve the first valid mapping of a forward SRC.
+// Called by route construction, Clock routing, Tcl wire queries and topology tests.
+// One SRC can have multiple loaded mappings whose validity depends on the destination Tile.
 TileJumpTarget Device::resolveJump(const Tile& from, int src_node) const
 {
     if (!from.cb_type || src_node < 0 || src_node >= CB_MAX_NODES) {
@@ -4111,10 +4114,10 @@ TileJumpTarget Device::resolveJump(const Tile& from, int src_node) const
     cache[cache_key] = {};
     return {};
 }
-// Resolve the first valid mapping of a forward SRC.
-// Called by route construction, Clock routing, Tcl wire queries and topology tests.
-// One SRC can have multiple loaded mappings whose validity depends on the destination Tile.
 
+// Stream distinct physical anchors in loaded order and preserve the first wire annotation.
+// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and visitForwardJumpTargets() on raw grids.
+// Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 bool Device::nextJumpTarget(const Tile& from, int src_node,
                             JumpTargetCursor& cursor, TileJumpTarget& target) const
 {
@@ -4135,24 +4138,24 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
         if (!target.tile)
             continue;
 
+        // Compare earlier aliases by their exact resolved Tile and numeric node.
+        // Called by nextJumpTarget() before exposing a distinct physical endpoint.
         const bool duplicate = std::any_of(entries.begin(), entries.begin() + position,
             [&](const CBType::ResolvedJump& earlier)
             {
                 return earlier.node == entry.node &&
                     resolvedJumpTarget(*this, from, src_node, earlier, false).tile == target.tile;
             });
-        // Compare earlier aliases by their exact resolved Tile and numeric node.
-        // Called by nextJumpTarget() before exposing a distinct physical endpoint.
         if (!duplicate)
             return true;
     }
 
     return false;
 }
-// Stream distinct physical anchors in loaded order and preserve the first wire annotation.
-// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and visitForwardJumpTargets() on raw grids.
-// Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 
+// Collect the same distinct anchors used by streaming search.
+// Called by route construction, lease validation, Clock routing, Repair, Tcl wire queries and routing tests.
+// Each destination has its own resolved Tile, numeric DST and wire annotation.
 std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src_node) const
 {
     std::vector<TileJumpTarget> targets;
@@ -4162,9 +4165,6 @@ std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src
         targets.push_back(std::move(target));
     return targets;
 }
-// Collect the same distinct anchors used by streaming search.
-// Called by route construction, lease validation, Clock routing, Repair, Tcl wire queries and routing tests.
-// Each destination has its own resolved Tile, numeric DST and wire annotation.
 
 // Visit loaded LOCAL links in numeric order and stop when the callback accepts.
 // Used by source repair and resolveLocalTargets.
@@ -4208,6 +4208,9 @@ std::vector<TileLocalTarget> Device::resolveLocalTargets(const Tile& from, int l
     return targets;
 }
 
+// Resolve the forward mapping whose displacement ranks best for the target direction.
+// Called by routing takeoff and transit code and the angle-priority tests.
+// Each candidate can reach a different Tile and needs its own directional rank.
 TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const Coord& target) const
 {
     if (!from.cb_type || src_node < 0 || src_node >= CB_MAX_NODES) {
@@ -4263,6 +4266,3 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     cache[cache_key] = best;
     return best;
 }
-// Resolve the forward mapping whose displacement ranks best for the target direction.
-// Called by routing takeoff and transit code and the angle-priority tests.
-// Each candidate can reach a different Tile and needs its own directional rank.

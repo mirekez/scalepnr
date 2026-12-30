@@ -119,6 +119,8 @@ private:
 
 enum class HeldPassOutcome { stage_cancelled, connection_expired, no_route };
 
+// Check cancellation and a single fresh deadline after normal rejection or a held sink timeout.
+// Called by case713() after the moved sink has a route to the stationary driver.
 void checkDeadlineAfterPublishedMove(HeldPassOutcome outcome)
 {
     const bool restart = outcome != HeldPassOutcome::stage_cancelled;
@@ -158,6 +160,8 @@ void checkDeadlineAfterPublishedMove(HeldPassOutcome outcome)
         int probes = 0;
         Budget::Clock::time_point held_deadline_probe{};
         bool checked_restart = false;
+        // Probe just past the original deadline in the restarted pass after either held outcome.
+        // Called by TaskCongestionDiagnostic at routing call boundaries.
         const auto observe = [&](const Task &task, std::string_view operation, bool entering)
         {
             if (!entering || task.net != &input || operation != "routeNetTask")
@@ -179,8 +183,6 @@ void checkDeadlineAfterPublishedMove(HeldPassOutcome outcome)
                         "a second renewal extended the outer connection");
             }
         };
-        // Probe just past the original deadline in the restarted pass after either held outcome.
-        // Called by TaskCongestionDiagnostic at routing call boundaries.
         const RouteTaskObserver::Callback callback(observe);
         const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
         const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -227,9 +229,9 @@ void checkDeadlineAfterPublishedMove(HeldPassOutcome outcome)
     require(!router.routeTaskIsComplete(nested_task), "the expired input was marked complete");
     mesh.audit();
 }
-// Check cancellation and a single fresh deadline after normal rejection or a held sink timeout.
-// Called by case713() after the moved sink has a route to the stationary driver.
 
+// Check both active scopes and their saved deadline stack after cancellation of the output probe.
+// Called by case713() after checking cancellation inside recursive Moving Trunks.
 void checkDeadlineOnNestedOutput()
 {
     Mesh mesh;
@@ -305,9 +307,9 @@ void checkDeadlineOnNestedOutput()
             "the deadline file lost the outer move or the nested output after rollback");
     mesh.audit();
 }
-// Check both active scopes and their saved deadline stack after cancellation of the output probe.
-// Called by case713() after checking cancellation inside recursive Moving Trunks.
 
+// Expire a sink placement at its first anchor or after its successful fixed retrace.
+// Called by case713() to check forward cancellation and the boundary before publishing a move.
 void checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger trigger)
 {
     Mesh mesh;
@@ -354,8 +356,6 @@ void checkDeadlineDuringPlacement(ExpireOnMovingTrace::Trigger trigger)
     }), "the deadline did not identify the unfinished placement search");
     mesh.audit();
 }
-// Expire a sink placement at its first anchor or after its successful fixed retrace.
-// Called by case713() to check forward cancellation and the boundary before publishing a move.
 
 // Return an expired Moving destination attempt to the stage scheduler for its timeout report.
 // Called by case713() to check cancellation before publishing a placement.
@@ -391,6 +391,8 @@ void checkDeadlineBeforePlacement()
 }
 
 // Admit two Fanouts with a deadline that expires before either can start.
+// Check terminal Fanout cancellation before dispatch, with the retained trunk intact.
+// Called by case713().
 void checkFanoutDeadlineBeforeDispatch()
 {
     Mesh mesh;
@@ -472,9 +474,9 @@ void checkFanoutDeadlineBeforeDispatch()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Check terminal Fanout cancellation before dispatch, with the retained trunk intact.
-// Called by case713().
 
+// Expire the whole connection while its parent search is paused and the child starts a fresh search.
+// Called by case713().
 void checkConnectionDeadlineInNestedSearch()
 {
     const std::chrono::seconds connection_timeout{pnr::RouteSearchBudget::Connection::timeoutSeconds()};
@@ -527,9 +529,9 @@ void checkConnectionDeadlineInNestedSearch()
             router.moving_destination_todo.empty(), "a connection timeout scheduled another attempt");
     mesh.audit();
 }
-// Expire the whole connection while its parent search is paused and the child starts a fresh search.
-// Called by case713().
 
+// Check periodic reporting, then watchdog recovery with three real routes and a fourth request.
+// Called by case713() for an entirely successful diagnostic cycle and for one failed route.
 void checkWatchdogDiagnosticRoutes(bool all_routes_available)
 {
     using Clock = scalepnr::ElapsedClock;
@@ -585,12 +587,12 @@ void checkWatchdogDiagnosticRoutes(bool all_routes_available)
 
     mesh.audit();
 }
-// Check periodic reporting, then watchdog recovery with three real routes and a fourth request.
-// Called by case713() for an entirely successful diagnostic cycle and for one failed route.
 
 } // namespace
 
 // Keep Moving stage cancellation with the scheduler both before and after publishing placements.
+// Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
+// Check root state lifetimes, first-pass recovery, stage cancellation and hard connection timeouts.
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 void case713()
 {
@@ -621,7 +623,5 @@ void case713()
     checkWatchdogDiagnosticRoutes(true);
     checkWatchdogDiagnosticRoutes(false);
 }
-// Check root state lifetimes, first-pass recovery, stage cancellation and hard connection timeouts.
-// Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 
 } // namespace routing_engines

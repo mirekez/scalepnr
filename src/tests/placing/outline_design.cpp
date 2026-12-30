@@ -1270,6 +1270,8 @@ void anchored_capacity_overflow_stays_near_preferred_tile()
     }
 }
 
+// Checks that fixed package pins guide an overflowed register toward its output.
+// Called by the anchored_capacity regression and the full Outline test.
 void anchored_capacity_keeps_fixed_output_local()
 {
     Fixture fixture(false);
@@ -1309,9 +1311,10 @@ void anchored_capacity_keeps_fixed_output_local()
     require(!driver->tile.peer && !blocker->tile.peer && output->coord == fpga::Coord{99, 50},
             "capacity planning changed a physical placement");
 }
-// Checks that fixed package pins guide an overflowed register toward its output.
-// Called by the anchored_capacity regression and the full Outline test.
 
+// Checks pin assignment and attraction in a deep bunch hierarchy with the normal stack.
+// Called by the deep_bunch_traversal regression and the full Outline test.
+// The fixture must build and remove the nested bunch nodes individually.
 void deep_bunch_traversal_preserves_anchors()
 {
     Fixture fixture(false);
@@ -1345,10 +1348,10 @@ void deep_bunch_traversal_preserves_anchors()
         leaf = parent;
     }
 }
-// Checks pin assignment and attraction in a deep bunch hierarchy with the normal stack.
-// Called by the deep_bunch_traversal regression and the full Outline test.
-// The fixture must build and remove the nested bunch nodes individually.
 
+// Checks cross-bunch link discovery on a dependency graph deeper than the stack.
+// Called by the deep_shared_comb regression and the full Outline test.
+// The graph must contain enough linked cells to reproduce the deep walk.
 void deep_graph_preserves_shared_comb_link()
 {
     Fixture fixture(false);
@@ -1373,12 +1376,11 @@ void deep_graph_preserves_shared_comb_link()
                 && outline.shared_comb_links.at(&sink_bunch) == std::vector<pnr::RegBunch*>{&source_bunch},
             "deep dependency walk missed the shared logic link at the bottom of the graph");
 }
-// Checks cross-bunch link discovery on a dependency graph deeper than the stack.
-// Called by the deep_shared_comb regression and the full Outline test.
-// The graph must contain enough linked cells to reproduce the deep walk.
 
 }
 
+// Runs all Outline regressions or the case selected by CTest.
+// Called by the outline_design_test executable.
 int main(int argc, char** argv)
 {
     try {
@@ -1415,5 +1417,3 @@ int main(int argc, char** argv)
     std::cout << "outline_design_test passed\n";
     return 0;
 }
-// Runs all Outline regressions or the case selected by CTest.
-// Called by the outline_design_test executable.

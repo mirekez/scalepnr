@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Keep the original driver when only its sink needs to move after a refused Landing.
+// Called by runRoutingEngineRegression() for 8.140_moving_traces_from_driver_after_landing_refusal.
 void case8140()
 {
     using namespace fpga;
@@ -55,6 +57,4 @@ void case8140()
     require(router.pending_route_todo.empty(), "a rejected Landing queued its owner");
     mesh.audit();
 }
-// Keep the original driver when only its sink needs to move after a refused Landing.
-// Called by runRoutingEngineRegression() for 8.140_moving_traces_from_driver_after_landing_refusal.
 } // namespace routing_engines

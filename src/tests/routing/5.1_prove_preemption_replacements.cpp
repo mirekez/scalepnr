@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Check that the victim's complete replacement is present as soon as preemption succeeds.
+// Called by case51().
 void checkProvedReplacement()
 {
     Mesh mesh;
@@ -25,9 +27,9 @@ void checkProvedReplacement()
     require(scope.finish(true), "the requester could not use the proved Takeoff");
     mesh.audit();
 }
-// Check that the victim's complete replacement is present as soon as preemption succeeds.
-// Called by case51().
 
+// Verify rollback after a failed joint proof and placed recovery after a Landing cut.
+// Called by case51().
 void checkBothVictimsAreRequired()
 {
     Mesh mesh;
@@ -69,16 +71,14 @@ void checkBothVictimsAreRequired()
     require(request.finish(true), "the requester failed to use the vacated arrival");
     mesh.audit();
 }
-// Verify rollback after a failed joint proof and placed recovery after a Landing cut.
-// Called by case51().
 
 } // namespace
 
+// Run the success and rejection checks for proving all replacement routes.
+// Called by the numbered routing regression runner.
 void case51()
 {
     checkProvedReplacement();
     checkBothVictimsAreRequired();
 }
-// Run the success and rejection checks for proving all replacement routes.
-// Called by the numbered routing regression runner.
 } // namespace routing_engines

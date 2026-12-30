@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Exercise the reserved and unreserved bridges in either angle-guided direction.
+// Called by case92() for forward, backward and sparse high-numbered nodes.
 void checkTransit(bool backward, int constant_root, int required_joint)
 {
     using namespace fpga;
@@ -73,18 +75,16 @@ void checkTransit(bool backward, int constant_root, int required_joint)
             "the repaired Const load missed its mandatory JOINT");
     mesh.audit();
 }
-// Exercise the reserved and unreserved bridges in either angle-guided direction.
-// Called by case92() for forward, backward and sparse high-numbered nodes.
 
 } // namespace
 
+// Check that angle-guided transit preserves mandatory Const JOINTs across mask words.
+// Called by runRoutingEngineRegression() for 9.2_transit_preserves_pending_const.
 void case92()
 {
     checkTransit(false, 100, 101);
     checkTransit(true, 100, 101);
     checkTransit(true, 390, 259);
 }
-// Check that angle-guided transit preserves mandatory Const JOINTs across mask words.
-// Called by runRoutingEngineRegression() for 9.2_transit_preserves_pending_const.
 
 } // namespace routing_engines

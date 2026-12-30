@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Check a sink whose two fixed drivers are grouped far from its routed output.
+// Called by case7123() with the nearby placement available and unavailable.
 static void checkInputGroup(bool nearby_capacity, bool fanout)
 {
     Mesh mesh(24, 10);
@@ -72,9 +74,9 @@ static void checkInputGroup(bool nearby_capacity, bool fanout)
     expectPath(mesh.route(trigger), nearby_capacity ? short_path : long_path);
     mesh.audit();
 }
-// Check a sink whose two fixed drivers are grouped far from its routed output.
-// Called by case7123() with the nearby placement available and unavailable.
 
+// Exercise input proximity and the fallback search in both Moving stages.
+// Called by runRoutingEngineRegression() for 7.123_moving_prefers_distant_input_group.
 void case7123()
 {
     checkInputGroup(true, false);
@@ -82,6 +84,4 @@ void case7123()
     checkInputGroup(true, true);
     checkInputGroup(false, true);
 }
-// Exercise input proximity and the fallback search in both Moving stages.
-// Called by runRoutingEngineRegression() for 7.123_moving_prefers_distant_input_group.
 } // namespace routing_engines

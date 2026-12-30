@@ -19,6 +19,9 @@ struct RouteDesign::FinishDriverPlacement
     std::vector<RejectedOutput> rejected_outputs;
     bool child_pass = false;
 
+    // Match the entire driver cluster at the same Tile after restoring this move's original routes.
+    // Called by candidate_positions() in driverMoving() and checkRepeatedOutputFailure() in 8.182.
+    // A slot mask cannot distinguish which cluster member occupied each slot.
     bool rejected(fpga::Tile *tile, std::span<const fpga::ElementPackingChoice> packing) const
     {
         return child_pass && std::ranges::any_of(rejected_outputs, [&](const auto &prior)
@@ -27,8 +30,5 @@ struct RouteDesign::FinishDriverPlacement
                 [](const auto &a, const auto &b) { return a.inst == b.inst && a.pos == b.pos; });
         });
     }
-    // Match the entire driver cluster at the same Tile after restoring this move's original routes.
-    // Called by candidate_positions() in driverMoving() and checkRepeatedOutputFailure() in 8.182.
-    // A slot mask cannot distinguish which cluster member occupied each slot.
 };
 }

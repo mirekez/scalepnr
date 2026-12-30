@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Connect a nearby trunk without moving either end of its driver's distant input.
+// Called by runRoutingEngineRegression() for 8.170_moving_preserves_distant_input_of_nearby_driver.
+// Each live input and the packed output have separate route bindings.
 void case8170()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -17,6 +20,9 @@ void case8170()
     require(router.moving_trunks_stage && trigger.from && trigger.from->makeName(FULL_NAME_LIMIT).ends_with("$31392") &&
             trigger.from_port == "O" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$37369") &&
             trigger.to_port == "I3" && !router.routeTaskIsComplete(trigger), "expected 31392/O to 37369/I3");
+    // Resolve an input through its current physical binding, including packed outputs.
+    // Called by case8170() for the distant input, the moved sink and its load.
+    // Each port has a different binding.
     const auto input = [&](rtl::Inst &cell, std::string_view port)
     {
         const auto inputs = router.movingInputTasks(cell);
@@ -24,9 +30,6 @@ void case8170()
         require(found != inputs.end() && found->from, "missing input on " + std::string(port));
         return *found;
     };
-    // Resolve an input through its current physical binding, including packed outputs.
-    // Called by case8170() for the distant input, the moved sink and its load.
-    // Each port has a different binding.
 
     const auto distant = input(*trigger.from, "I2");
     const auto load = input(*trigger.to, "I0").from;
@@ -51,7 +54,4 @@ void case8170()
     require(pnr::route_detail::movingSourcePlacementOwner(data.from) == trigger.to &&
                 router.routeTaskIsComplete(data), "missing packed output to 13617/D");
 }
-// Connect a nearby trunk without moving either end of its driver's distant input.
-// Called by runRoutingEngineRegression() for 8.170_moving_preserves_distant_input_of_nearby_driver.
-// Each live input and the packed output have separate route bindings.
 } // namespace routing_engines

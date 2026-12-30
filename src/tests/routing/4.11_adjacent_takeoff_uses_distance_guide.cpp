@@ -2,6 +2,9 @@
 
 namespace routing_engines
 {
+// Join an adjacent exact DST through a five-JUMP detour under ordinary and wider held-sink bounds.
+// Called by case411() for a final DST and for a DST with a remaining held suffix.
+// Each lane adds physical JUMPs between distinct Tiles, beyond one Crossbar mask.
 static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
 {
     using namespace fpga;
@@ -59,15 +62,12 @@ static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
     expectPath(wider_prefix, expected);
     mesh.audit();
 }
-// Join an adjacent exact DST through a five-JUMP detour under ordinary and wider held-sink bounds.
-// Called by case411() for a final DST and for a DST with a remaining held suffix.
-// Each lane adds physical JUMPs between distinct Tiles, beyond one Crossbar mask.
 
+// Check the adjacent Takeoff guide when reverse tracing ends at the sink or at a suffix DST.
+// Called by runRoutingEngineRegression() for 4.11_adjacent_takeoff_uses_distance_guide.
 void case411()
 {
     checkAdjacentTakeoff({.held_sink = Coord{4, 6}});
     checkAdjacentTakeoff({.tiles = pnr::held_route_overshoot_tiles, .held_sink = Coord{4, 8}});
 }
-// Check the adjacent Takeoff guide when reverse tracing ends at the sink or at a suffix DST.
-// Called by runRoutingEngineRegression() for 4.11_adjacent_takeoff_uses_distance_guide.
 }

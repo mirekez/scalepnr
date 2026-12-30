@@ -5,6 +5,9 @@
 
 namespace routing_engines
 {
+// Finish the trunk and restore the sink's other placed inputs and its original output.
+// Called by runRoutingEngineRegression() for 8.154_moving_bounds_input_checks_at_each_sink_position.
+// Logical bindings and their route storage have to be checked separately from Crossbar occupancy.
 void case8154()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -40,7 +43,4 @@ void case8154()
     router.canonicalizeRouteTaskSource(output);
     require(router.routeTaskIsComplete(output), "lost the original output of 31005");
 }
-// Finish the trunk and restore the sink's other placed inputs and its original output.
-// Called by runRoutingEngineRegression() for 8.154_moving_bounds_input_checks_at_each_sink_position.
-// Logical bindings and their route storage have to be checked separately from Crossbar occupancy.
 } // namespace routing_engines

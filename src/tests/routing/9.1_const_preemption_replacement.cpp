@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Detach one existing Const input and reject a driver placement with separate resource and routing Tiles.
+// Called by checkConstLanding() for an attached Crossbar and a later full save.
 void checkConstRollback(Mesh &mesh, const Task &input, fpga::Coord crossbar, bool full_save)
 {
     auto &net = *input.net;
@@ -33,9 +35,9 @@ void checkConstRollback(Mesh &mesh, const Task &input, fpga::Coord crossbar, boo
                       : "rollback missed the Const path in the attached Crossbar");
     mesh.audit();
 }
-// Detach one existing Const input and reject a driver placement with separate resource and routing Tiles.
-// Called by checkConstLanding() for an attached Crossbar and a later full save.
 
+// Reserve the only Const JOINT before its lease is installed and allow an independent alternate.
+// Called by case91() for the Map Reduce D and CE conflict.
 void checkLandingPreservesUnboundConst()
 {
     using namespace fpga;
@@ -89,9 +91,9 @@ void checkLandingPreservesUnboundConst()
     require(mesh.route(load).front().to_node == bypass, "Const did not use the alternate JOINT");
     mesh.audit();
 }
-// Reserve the only Const JOINT before its lease is installed and allow an independent alternate.
-// Called by case91() for the Map Reduce D and CE conflict.
 
+// Exercise Const preemption and a local retry after a proved replacement becomes occupied.
+// Called by case91() for the free, blocked, shared and post-cut occupancy controls.
 void checkConstLanding(bool alternate, bool shared_joint = false)
 {
     using namespace fpga;
@@ -201,11 +203,11 @@ void checkConstLanding(bool alternate, bool shared_joint = false)
             "unexpected count of Const cuts");
     mesh.audit();
 }
-// Exercise Const preemption and a local retry after a proved replacement becomes occupied.
-// Called by case91() for the free, blocked, shared and post-cut occupancy controls.
 
 } // namespace
 
+// Exercise mandatory Const reservations, synchronous repairs and restarts in one Crossbar.
+// Called by runRoutingEngineRegression() for 9.1_const_repair_during_preemption.
 void case91()
 {
     checkLandingPreservesUnboundConst();
@@ -213,7 +215,5 @@ void case91()
     checkConstLanding(false);
     checkConstLanding(true, true);
 }
-// Exercise mandatory Const reservations, synchronous repairs and restarts in one Crossbar.
-// Called by runRoutingEngineRegression() for 9.1_const_repair_during_preemption.
 
 } // namespace routing_engines

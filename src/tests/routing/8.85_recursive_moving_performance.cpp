@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Route through two recursive driver moves and reconnect the outer driver's displaced fanout.
+// Called by runRoutingEngineRegression() for 8.85_recursive_moving_performance.
 void case885()
 {
     using namespace fpga;
@@ -34,6 +36,8 @@ void case885()
     auto side_task = mesh.task(mesh.net(driver, "O", side, "I0", "driver"), driver, side);
     auto input_task = mesh.task(mesh.net(input, "O", driver, "I0", "input"), input, driver);
 
+    // Install a source, its JUMP and the exact sink LOCAL for one connection.
+    // Called for every old and relocated connection in case885().
     const auto branch = [&](Coord from, Coord to, int arrival, int pin, int lane)
     {
         Route route{mesh.pin(from, output_local, true),
@@ -41,8 +45,6 @@ void case885()
         mesh.ground(route, to, arrival, pin);
         return route;
     };
-    // Install a source, its JUMP and the exact sink LOCAL for one connection.
-    // Called for every old and relocated connection in case885().
 
     const auto trigger_route = mesh.line({trigger_source, {4, 4}, new_sink});
     const auto old_middle_route = branch(old_middle, old_sink, middle_arrival, secondary_local, 0);
@@ -100,7 +102,5 @@ void case885()
     require(trunks <= 32, "recursive moving expanded too many trunk states");
     mesh.audit();
 }
-// Route through two recursive driver moves and reconnect the outer driver's displaced fanout.
-// Called by runRoutingEngineRegression() for 8.85_recursive_moving_performance.
 
 } // namespace routing_engines

@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Check the exact return route, fixed sites and existing owners for a held output.
+// Called by case762() for direct and longer returns inside and outside the retry corridor.
 void checkHeldReturn(int detour_column, bool direct_return, bool should_route)
 {
     using namespace fpga;
@@ -62,11 +64,11 @@ void checkHeldReturn(int detour_column, bool direct_return, bool should_route)
     expectPath(mesh.route(request), request_path);
     mesh.audit();
 }
-// Check the exact return route, fixed sites and existing owners for a held output.
-// Called by case762() for direct and longer returns inside and outside the retry corridor.
 
 } // namespace
 
+// Check the held sink return through the production Moving output reconnection.
+// Called by runRoutingEngineRegression() for 7.62_moving_grounds_held_sink_after_long_jump.
 void case762()
 {
     checkHeldReturn(2, true, true);
@@ -74,7 +76,5 @@ void case762()
     checkHeldReturn(1, true, true);
     checkHeldReturn(0, false, false);
 }
-// Check the held sink return through the production Moving output reconnection.
-// Called by runRoutingEngineRegression() for 7.62_moving_grounds_held_sink_after_long_jump.
 
 } // namespace routing_engines

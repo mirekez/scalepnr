@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Prune a branch as soon as the east and west JUMPs leave no possible sink coordinate.
+// Called by runRoutingEngineRegression() for 7.49_moving_prunes_paths_without_a_possible_sink.
 void case749()
 {
     using namespace fpga;
@@ -41,7 +43,5 @@ void case749()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Prune a branch as soon as the east and west JUMPs leave no possible sink coordinate.
-// Called by runRoutingEngineRegression() for 7.49_moving_prunes_paths_without_a_possible_sink.
 
 } // namespace routing_engines

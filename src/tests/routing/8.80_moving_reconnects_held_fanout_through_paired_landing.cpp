@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Complete a held Fanout from its free mapped output and retain the paired Landing owner's downstream route.
+// Called by case880() with the driver or the input held during the two outer routing stages.
 static void checkHeldFanoutLanding(bool hold_driver, bool nested_in_fanouts)
 {
     using namespace fpga;
@@ -88,9 +90,9 @@ static void checkHeldFanoutLanding(bool hold_driver, bool nested_in_fanouts)
     require(router.route_stats.preempt_success == 1, "the paired Landing did not commit one transit replacement");
     mesh.audit();
 }
-// Complete a held Fanout from its free mapped output and retain the paired Landing owner's downstream route.
-// Called by case880() with the driver or the input held during the two outer routing stages.
 
+// Check a placed Takeoff when either Fanout endpoint is held by Moving Trunks.
+// Called by runRoutingEngineRegression() for 8.80_moving_reconnects_held_fanout_through_paired_landing.
 void case880()
 {
     checkHeldFanoutLanding(true, false);
@@ -98,7 +100,5 @@ void case880()
     checkHeldFanoutLanding(true, true);
     checkHeldFanoutLanding(false, true);
 }
-// Check a placed Takeoff when either Fanout endpoint is held by Moving Trunks.
-// Called by runRoutingEngineRegression() for 8.80_moving_reconnects_held_fanout_through_paired_landing.
 
 } // namespace routing_engines

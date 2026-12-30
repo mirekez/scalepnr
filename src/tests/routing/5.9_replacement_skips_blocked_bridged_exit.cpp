@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Check blocked exits, reverse work and successful replacement through the shared Forward trace.
+// Called by runRoutingEngineRegression() for 5.9_replacement_skips_blocked_bridged_exit.
 void case59()
 {
     using namespace fpga;
@@ -28,6 +30,9 @@ void case59()
     auto &tile = mesh.tile(origin);
     std::vector<int> traced;
     std::vector<int> inspected;
+    // Check resolved physical arrivals while the selector still holds only an SRC number.
+    // Called by localForwardSearch() for the bridged exits in this fixture.
+    // Each resolved destination has a distinct DST lease.
     const auto physical_exit_available = [&](int src)
     {
         inspected.push_back(src);
@@ -38,9 +43,8 @@ void case59()
                 return true;
         return false;
     };
-    // Check resolved physical arrivals while the selector still holds only an SRC number.
-    // Called by localForwardSearch() for the bridged exits in this fixture.
-    // Each resolved destination has a distinct DST lease.
+    // Refuse the direct continuation and accept only the free bridged exit.
+    // Called by visitForwardTransit() after it selects an eligible departure.
     const auto trace = [&](int src, const pnr::CrossbarPath *path)
     {
         traced.push_back(src);
@@ -49,8 +53,6 @@ void case59()
         require(path && path->bridge.node == free_joint, "the selected SRC lost its JOINT path");
         return true;
     };
-    // Refuse the direct continuation and accept only the free bridged exit.
-    // Called by visitForwardTransit() after it selects an eligible departure.
     bool cutoff = false;
     const bool routed = pnr::visitForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
                 trace, [] { return false; }, pnr::CrossbarTransit::all,
@@ -83,6 +85,8 @@ void case59()
     const auto before_sink = sink.cb;
     Route route;
     pnr::ReplacementProofWork diagnostic;
+    // Run through the public replacement root while keeping the incumbent's live leases in place.
+    // Called by case59() for the depth, requester claim and successful release checks.
     const auto replace = [&](size_t depth)
     {
         size_t work = 64;
@@ -96,8 +100,6 @@ void case59()
                 "a projected search modified the live Crossbars");
         return joined;
     };
-    // Run through the public replacement root while keeping the incumbent's live leases in place.
-    // Called by case59() for the depth, requester claim and successful release checks.
     require(!replace(1) && route.empty(), "a JOINT and JUMP fit into one STEP level");
     claimed[origin][CB_NODE_JOINT].setBit(free_joint);
     require(!replace(2) && route.empty(), "a requester claim lost priority over the release");
@@ -116,7 +118,5 @@ void case59()
             route[2].to_node == free.dst && route[3].to_node == input_local,
             "the projected forward trace lost the JOINT, JUMP or exact Landing");
 }
-// Check blocked exits, reverse work and successful replacement through the shared Forward trace.
-// Called by runRoutingEngineRegression() for 5.9_replacement_skips_blocked_bridged_exit.
 
 } // namespace routing_engines

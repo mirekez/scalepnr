@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Check forward sink placement after a refused Landing replacement in the active group.
+// Called by runRoutingEngineRegression() for 8.164_moving_traces_forward_after_landing_refusal.
 void case8164()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -53,6 +55,4 @@ void case8164()
             }
     require(outputs == 2, "expected both outputs of 31385");
 }
-// Check forward sink placement after a refused Landing replacement in the active group.
-// Called by runRoutingEngineRegression() for 8.164_moving_traces_forward_after_landing_refusal.
 } // namespace routing_engines

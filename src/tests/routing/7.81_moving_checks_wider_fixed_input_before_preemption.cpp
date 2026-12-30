@@ -9,6 +9,8 @@ namespace routing_engines
 namespace
 {
 
+// Check that a moved input prefers free wider routing and can still use a proved occupied Takeoff.
+// Called by case781() with and without the free route.
 void checkWiderFixedInput(bool free_route)
 {
     using namespace pnr::route_detail;
@@ -48,10 +50,10 @@ void checkWiderFixedInput(bool free_route)
     expectPath(mesh.route(victim.task), free_route ? victim.original : victim.bypass);
     mesh.audit();
 }
-// Check that a moved input prefers free wider routing and can still use a proved occupied Takeoff.
-// Called by case781() with and without the free route.
 
 
+// Reconnect an unfinished held input beyond the ordinary overshoot allowance.
+// Called by case781() with enough narrow work to widen and with an exhausted narrow pass.
 void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
 {
     using namespace fpga;
@@ -91,24 +93,24 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
     const bool connected = traceMovingConnection(router, task, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(connected, "the held trunk skipped its free wider Takeoff at the current driver");
+    // Identify the placed Backward proof that widened after seeing a later JUMP.
+    // Called by any_of() over the held connection's search decisions.
     const auto used_wider_takeoff = [&](const auto &event)
     {
         return event.contains("phase=source_backward") &&
                event.contains(exhaust_narrow ? "wide_takeoff=true" : "wider_retry=true") &&
                event.contains("success=true");
     };
-    // Identify the placed Backward proof that widened after seeing a later JUMP.
-    // Called by any_of() over the held connection's search decisions.
     require(std::ranges::any_of(router.failure_decisions, used_wider_takeoff),
             "the free path did not use the placed driver's seven-Tile retry");
     if (exhaust_narrow)
     {
+        // Find the narrow pass that spent its work after seeing an eligible wider JUMP.
+        // Called by any_of() over the held connection's search decisions.
         const auto left_wider_untried = [](const auto &event)
         {
             return event.contains("phase=source_backward") && event.contains("wider_untried=true");
         };
-        // Find the narrow pass that spent its work after seeing an eligible wider JUMP.
-        // Called by any_of() over the held connection's search decisions.
         require(std::ranges::any_of(router.failure_decisions, left_wider_untried),
                 "the narrow proof did not spend its work before the wider attempt");
     }
@@ -121,9 +123,9 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
     require(router.pending_route_todo.empty(), "the held input was deferred");
     mesh.audit();
 }
-// Reconnect an unfinished held input beyond the ordinary overshoot allowance.
-// Called by case781() with enough narrow work to widen and with an exhausted narrow pass.
 
+// Finish a held Trunk through the observed wider Takeoff before scanning deep retained branches.
+// Called by case781() while both mapped endpoints remain available.
 void checkWiderTakeoffBeforeDeepRetainedLanding()
 {
     using namespace fpga;
@@ -168,22 +170,22 @@ void checkWiderTakeoffBeforeDeepRetainedLanding()
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const bool connected = traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected, "the held input missed the free wider Takeoff from its placed driver");
+    // Verify that the narrow placed proof observed a wider JUMP and could not try it.
+    // Called by find_if() over the held connection's search decisions.
     const auto left_wider_untried = [](const auto &event)
     {
         return event.contains("phase=source_backward") && event.contains("wider_untried=true");
     };
-    // Verify that the narrow placed proof observed a wider JUMP and could not try it.
-    // Called by find_if() over the held connection's search decisions.
     const auto narrow = std::ranges::find_if(router.failure_decisions, left_wider_untried);
     require(narrow != router.failure_decisions.end(),
             "the narrow Takeoff did not leave an observed wider JUMP untried");
+    // Identify a successful wider Takeoff from the mapped driver.
+    // Called by find_if() over decisions after the narrow Takeoff.
     const auto wider_takeoff = [](const auto &event)
     {
         return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
                event.contains("success=true");
     };
-    // Identify a successful wider Takeoff from the mapped driver.
-    // Called by find_if() over decisions after the narrow Takeoff.
     const auto wider = std::ranges::find_if(std::next(narrow), router.failure_decisions.end(), wider_takeoff);
     require(wider != router.failure_decisions.end(), "the mapped driver did not complete its wider Takeoff");
     require(std::none_of(std::next(narrow), wider, [](const auto &event)
@@ -196,11 +198,11 @@ void checkWiderTakeoffBeforeDeepRetainedLanding()
             "the free route needed a cut or a move");
     mesh.audit();
 }
-// Finish a held Trunk through the observed wider Takeoff before scanning deep retained branches.
-// Called by case781() while both mapped endpoints remain available.
 
 } // namespace
 
+// Exercise nearby Takeoff and retained or narrow Landing exhaustion for a held trunk.
+// Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
 void case781()
 {
     checkWiderFixedInput(true);
@@ -209,7 +211,5 @@ void case781()
     checkWiderFixedTrunkWithRetainedPrefix(true);
     checkWiderTakeoffBeforeDeepRetainedLanding();
 }
-// Exercise nearby Takeoff and retained or narrow Landing exhaustion for a held trunk.
-// Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
 
 } // namespace routing_engines

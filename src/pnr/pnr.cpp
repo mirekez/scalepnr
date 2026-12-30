@@ -39,6 +39,9 @@ bool combinational(const rtl::Inst* cell) {
         && !technology::Tech::buffers_ports.contains(type);
 }
 
+// Verify that each admitted sink still has its physical route or a packed direct connection.
+// Called by Pnr::run after each incremental routing run.
+// Each sink has its own logical source, designator and physical route binding.
 void validateConnections(technology::Tech& tech, const std::vector<rtl::Inst*>& cells) {
     // Index by sink, not logical driver: constants and local-chain helpers can
     // replace a logical source with a physical one during this run.
@@ -69,9 +72,6 @@ void validateConnections(technology::Tech& tech, const std::vector<rtl::Inst*>& 
         }
     }
 }
-// Verify that each admitted sink still has its physical route or a packed direct connection.
-// Called by Pnr::run after each incremental routing run.
-// Each sink has its own logical source, designator and physical route binding.
 }
 
 void Pnr::plan() {

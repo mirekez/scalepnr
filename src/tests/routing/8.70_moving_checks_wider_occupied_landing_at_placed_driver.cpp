@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Route a wider placed Takeoff through one occupied Landing with a proved incumbent replacement.
+// Called by runRoutingEngineRegression() for 8.70_moving_checks_wider_occupied_landing_at_placed_driver.
 void case870()
 {
     using namespace fpga;
@@ -74,7 +76,5 @@ void case870()
     expectPath(mesh.route(owner), bypass);
     mesh.audit();
 }
-// Route a wider placed Takeoff through one occupied Landing with a proved incumbent replacement.
-// Called by runRoutingEngineRegression() for 8.70_moving_checks_wider_occupied_landing_at_placed_driver.
 
 }

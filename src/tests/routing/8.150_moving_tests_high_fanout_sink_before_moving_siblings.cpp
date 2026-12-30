@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Reconnect all four outputs of 28039 at their original sink placements within the outer deadline.
+// Called by runRoutingEngineRegression() for 8.150_moving_tests_high_fanout_sink_before_moving_siblings.
+// Each displaced branch has a separate physical route, destination Tile and placement slot.
 void case8150()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -48,7 +51,4 @@ void case8150()
                 "unnecessary downstream move at " + task.to->makeName(FULL_NAME_LIMIT));
     }
 }
-// Reconnect all four outputs of 28039 at their original sink placements within the outer deadline.
-// Called by runRoutingEngineRegression() for 8.150_moving_tests_high_fanout_sink_before_moving_siblings.
-// Each displaced branch has a separate physical route, destination Tile and placement slot.
 } // namespace routing_engines

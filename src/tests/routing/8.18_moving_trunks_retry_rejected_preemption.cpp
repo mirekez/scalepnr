@@ -11,6 +11,9 @@
 namespace routing_engines
 {
 
+// Check that sibling driver sites consume separate placement steps and refusal preserves every lease.
+// Called by case818() with the next Takeoff available at the same or a different placement.
+// Each fixed-placement trace reports its share of the remaining search allowance.
 static void checkRejectedReplacement(bool same_placement, bool original_landing = false,
                                      std::optional<int> depth_limit = std::nullopt)
 {
@@ -178,13 +181,13 @@ static void checkRejectedReplacement(bool same_placement, bool original_landing 
             "the fixture did not reject the first placement's replacement proof");
     if (original_owner)
     {
+        // Count the refusals at the original driver slot across the whole move.
+        // Called by count_if() to inspect the recorded replacement decisions.
         const auto rejected_in_place = std::ranges::count_if(router.failure_decisions, [](const auto &decision)
         {
             return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                 decision.contains("resource=(1,4)/3") && decision.contains("occupied_landing=true");
         });
-        // Count the refusals at the original driver slot across the whole move.
-        // Called by count_if() to inspect the recorded replacement decisions.
         if (rejected_in_place != 1)
             std::cerr << profile.str();
         require(rejected_in_place == 1,
@@ -198,10 +201,9 @@ static void checkRejectedReplacement(bool same_placement, bool original_landing 
     require(router.pending_route_todo.empty(), "a rejected preemption queued an owner");
     mesh.audit();
 }
-// Check that sibling driver sites consume separate placement steps and refusal preserves every lease.
-// Called by case818() with the next Takeoff available at the same or a different placement.
-// Each fixed-placement trace reports its share of the remaining search allowance.
 
+// Verify that a second site requires a second placement step after a refused Takeoff.
+// Called by runRoutingEngineRegression() for 8.18_moving_trunks_retry_rejected_preemption.
 void case818()
 {
     checkRejectedReplacement(false);
@@ -210,7 +212,5 @@ void case818()
     checkRejectedReplacement(false, false, 1);
     checkRejectedReplacement(false, false, 2);
 }
-// Verify that a second site requires a second placement step after a refused Takeoff.
-// Called by runRoutingEngineRegression() for 8.18_moving_trunks_retry_rejected_preemption.
 
 } // namespace routing_engines

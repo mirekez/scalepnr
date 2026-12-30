@@ -9,6 +9,8 @@
 
 namespace routing_engines
 {
+// Check that the relocated driver retains its fork and can still serve the trigger from the same LOCAL.
+// Called by case8205() with and without permission to start the second pass.
 static void checkMovedDriverOutput(bool allow_restart, bool local_trigger = false)
 {
     using namespace fpga;
@@ -67,31 +69,31 @@ static void checkMovedDriverOutput(bool allow_restart, bool local_trigger = fals
     router.moving_stage = true;
     const auto limit = std::exchange(moving_depth_limit, 1);
     bool requested = false;
+    // Simulate a held neighbor requesting permission to move before probing driver positions.
+    // Called by RouteTaskObserver when the first driver search starts.
     const auto request_child = [&](const Task &, std::string_view operation, bool entering)
     {
         if (allow_restart && entering && operation == "driverMoving" && !requested)
             requested = !pnr::MovingRollback::requestChildMove();
     };
-    // Simulate a held neighbor requesting permission to move before probing driver positions.
-    // Called by RouteTaskObserver when the first driver search starts.
     const RouteTaskObserver::Callback observer = request_child;
     const auto *previous = std::exchange(RouteTaskObserver::current, &observer);
+    // Restore the observer and the placement limit after either outcome.
+    // Called on return from checkMovedDriverOutput().
     const on_return restore([&]
     {
         RouteTaskObserver::current = previous;
         moving_depth_limit = limit;
     });
-    // Restore the observer and the placement limit after either outcome.
-    // Called on return from checkMovedDriverOutput().
     pnr::RouteDesign::MovingConnectionFailure parent;
     std::string reason;
     const bool connected = router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
+    // Count a trial only when the reached placement was actually rejected.
+    // Called by count_if() after the driver trace returns.
     const auto rejected_placement = [](const std::string &decision)
     {
         return decision.contains("MOVING_DRIVER_REJECT") && decision.contains("site=(3,3)/3");
     };
-    // Count a trial only when the reached placement was actually rejected.
-    // Called by count_if() after the driver trace returns.
     require(std::ranges::count_if(router.failure_decisions, rejected_placement) == !local_trigger,
             "only a remote trigger should reach the disconnected driver slot");
     require(requested == allow_restart && connected == (allow_restart || local_trigger), "unexpected driver result " + reason);
@@ -122,15 +124,13 @@ static void checkMovedDriverOutput(bool allow_restart, bool local_trigger = fals
     }
     mesh.audit();
 }
-// Check that the relocated driver retains its fork and can still serve the trigger from the same LOCAL.
-// Called by case8205() with and without permission to start the second pass.
 
+// Exercise a local trigger and both outcomes of the remote placement restart.
+// Called by runRoutingEngineRegression() for 8.205_moving_skips_exhausted_driver_packings.
 void case8205()
 {
     checkMovedDriverOutput(false, true);
     checkMovedDriverOutput(false);
     checkMovedDriverOutput(true);
 }
-// Exercise a local trigger and both outcomes of the remote placement restart.
-// Called by runRoutingEngineRegression() for 8.205_moving_skips_exhausted_driver_packings.
 }

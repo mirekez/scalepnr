@@ -24,6 +24,8 @@ namespace
 class ObserveStencilMoving final : public std::streambuf
 {
 public:
+    // Attach to the published Moving task timings.
+    // Called by case896().
     ObserveStencilMoving(const Mesh &mesh, const rtl::Inst &driver,
                          const Task &nested_trigger, const Task &held_input, bool reproduce_timeout)
         : router(mesh.router), driver(driver), original_site(driver.coord), previous_site(driver.coord),
@@ -34,20 +36,20 @@ public:
           output(std::cout.rdbuf(this))
     {
     }
-    // Attach to the published Moving task timings.
-    // Called by case896().
 
+    // Restore the runner's output stream.
+    // Called on exit from case896().
     ~ObserveStencilMoving() override
     {
         std::cout.rdbuf(output);
     }
-    // Restore the runner's output stream.
-    // Called on exit from case896().
 
     unsigned moves = 0;
     bool resumed_trace = true;
 
 private:
+    // Count new driver sites, excluding a return to the original site during rollback.
+    // Called by xsputn() and overflow() for each fragment of the Moving trace.
     void observeCharacter(char character)
     {
         if (character != '\n')
@@ -93,9 +95,10 @@ private:
         }
         line.clear();
     }
-    // Count new driver sites, excluding a return to the original site during rollback.
-    // Called by xsputn() and overflow() for each fragment of the Moving trace.
 
+    // Forward timing output and assemble its split lines.
+    // Called by std::cout.
+    // An insertion can start or end partway through a timing line, so process each written character in order.
     std::streamsize xsputn(const char *data, std::streamsize size) override
     {
         const auto written = output->sputn(data, size);
@@ -103,10 +106,9 @@ private:
             observeCharacter(character);
         return written;
     }
-    // Forward timing output and assemble its split lines.
-    // Called by std::cout.
-    // An insertion can start or end partway through a timing line, so process each written character in order.
 
+    // Observe separate characters such as the task timing line terminator.
+    // Called by std::cout.
     int_type overflow(int_type value) override
     {
         if (traits_type::eq_int_type(value, traits_type::eof()))
@@ -117,8 +119,6 @@ private:
             observeCharacter(character);
         return written;
     }
-    // Observe separate characters such as the task timing line terminator.
-    // Called by std::cout.
 
     const pnr::RouteDesign &router;
     const rtl::Inst &driver;
@@ -136,6 +136,9 @@ private:
 
 // Exercise a nested move with limited depth for retries at the last driver.
 // Called by case896() for the accepted, retried and depth-limited cases.
+// Reconnect a held input and optionally reject the first reached site's additional fixed Fanout.
+// Called by case896().
+// Each candidate has its own pair of physical paths, even though both Landing terminals are shared.
 void routeStencilHeldInput(bool reject_first_position, int depth_limit)
 {
     Mesh mesh;
@@ -173,6 +176,8 @@ void routeStencilHeldInput(bool reject_first_position, int depth_limit)
     const auto held_input = mesh.task(nested_net, nested, held, "I2");
     const auto nested_trigger = mesh.task(nested_net, nested, fanout, "I1");
 
+    // Wire a direct connection into a chosen Landing terminal.
+    // Called by case896() to build the original and replacement paths.
     const auto direct = [&](Coord from, Coord to, int dst, int local, int lane)
     {
         Route route{mesh.pin(from, output_local, true),
@@ -180,8 +185,6 @@ void routeStencilHeldInput(bool reject_first_position, int depth_limit)
         mesh.ground(route, to, dst, local);
         return route;
     };
-    // Wire a direct connection into a chosen Landing terminal.
-    // Called by case896() to build the original and replacement paths.
 
     const auto trigger_route = mesh.line({source_site, {2, 3}, new_held_site});
     Route old_first{mesh.pin(old_first_site, output_local, true),
@@ -302,15 +305,17 @@ void routeStencilHeldInput(bool reject_first_position, int depth_limit)
     }
     mesh.audit();
 }
-// Reconnect a held input and optionally reject the first reached site's additional fixed Fanout.
-// Called by case896().
-// Each candidate has its own pair of physical paths, even though both Landing terminals are shared.
 
 } // namespace
 
+// Each nested connection gets a fresh limit, and two placements on one trace still cost two.
+// Called by runRoutingEngineRegression() for 8.96_moving_finishes_stencil_held_input.
 void case896()
 {
     // Exercise the production count as well as the small limits used in the Mesh.
+    // Use every placement trial in the active search and check its boundary.
+    // Called by case896() for the parent, nested search and restart.
+    // Each call advances the counter and must independently report whether the trial is allowed.
     const auto consume_search = []
     {
         const auto limit = pnr::route_detail::moving_depth_limit;
@@ -319,9 +324,6 @@ void case896()
             require(pnr::MovingRollback::beginPlacement(limit), "a search inherited spent trials");
         require(!pnr::MovingRollback::beginPlacement(limit), "a search accepted a sixteenth placement");
     };
-    // Use every placement trial in the active search and check its boundary.
-    // Called by case896() for the parent, nested search and restart.
-    // Each call advances the counter and must independently report whether the trial is allowed.
     {
         pnr::MovingRollback parent;
         consume_search();
@@ -339,7 +341,5 @@ void case896()
     routeStencilHeldInput(true, 1);
     routeStencilHeldInput(true, 2);
 }
-// Each nested connection gets a fresh limit, and two placements on one trace still cost two.
-// Called by runRoutingEngineRegression() for 8.96_moving_finishes_stencil_held_input.
 
 } // namespace routing_engines

@@ -18,6 +18,8 @@ enum class BranchSelection
 
 // Exercise one production branch-selection phase with a single usable new sink.
 // Used by case70() for the indexed, additional, and occupied branch scenarios.
+// Check that each selected branch uses an actual fork and follows the expected path.
+// Called by case70() with indexed, additional and occupied branches.
 void checkBranchSelection(BranchSelection selection)
 {
     Mesh m;
@@ -104,11 +106,11 @@ void checkBranchSelection(BranchSelection selection)
     m.audit();
 }
 
-// Check that each selected branch uses an actual fork and follows the expected path.
-// Called by case70() with indexed, additional and occupied branches.
 
 enum class RelayEncoding { typed, compact, compact_after_move };
 
+// Fork from a sibling relay whether the Landing or the incoming JUMP holds its DST.
+// Called by case70() for JOINT and LOCAL relays.
 void checkRelayFork(fpga::CBNodeNameType relay_type, RelayEncoding encoding = RelayEncoding::typed)
 {
     using namespace fpga;
@@ -171,8 +173,6 @@ void checkRelayFork(fpga::CBNodeNameType relay_type, RelayEncoding encoding = Re
             "the free relay exit disturbed the existing sink");
     mesh.audit();
 }
-// Fork from a sibling relay whether the Landing or the incoming JUMP holds its DST.
-// Called by case70() for JOINT and LOCAL relays.
 
 // Give each branch a fresh trace budget and keep the explicit caller limit available.
 // Used by case70() for fixed-endpoint Moving Fanout fallback.
@@ -222,6 +222,8 @@ void checkBranchRootBudgets()
 
 // Check reuse, discovery, and preemption of a Destination Moving Fanout branch.
 // Used by 7.0_moving_destination_find_branch.
+// Check Fanout departures across the different encodings of a retained relay.
+// Called by runRoutingEngineRegression() for 7.0_moving_destination_find_branch.
 void case70()
 {
     checkBranchSelection(BranchSelection::indexed);
@@ -233,7 +235,5 @@ void case70()
     checkRelayFork(fpga::CB_NODE_JOINT, RelayEncoding::compact);
     checkRelayFork(fpga::CB_NODE_JOINT, RelayEncoding::compact_after_move);
 }
-// Check Fanout departures across the different encodings of a retained relay.
-// Called by runRoutingEngineRegression() for 7.0_moving_destination_find_branch.
 
 } // namespace routing_engines

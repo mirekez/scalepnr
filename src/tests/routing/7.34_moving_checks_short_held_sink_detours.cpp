@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Route a displaced Fanout through a short driver detour past a preferred disconnected exit.
+// Called by case734().
+// Walk the corridor in order to connect both physical DST lanes to each following Crossbar.
 static void checksReachableShortDetour()
 {
     Mesh mesh;
@@ -58,10 +61,10 @@ static void checksReachableShortDetour()
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Route a displaced Fanout through a short driver detour past a preferred disconnected exit.
-// Called by case734().
-// Walk the corridor in order to connect both physical DST lanes to each following Crossbar.
 
+// Route the held Fanout through the ordinary pass when its short pass cannot approach the sink.
+// Called by case734().
+// Each unit JUMP in the corridor has a different physical departure Tile.
 static void skipsUnreachableShortDetour()
 {
     Mesh mesh(10, 18);
@@ -104,6 +107,8 @@ static void skipsUnreachableShortDetour()
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
     require(router.rerouteMovedOutputs(outputs, &reason, failure), reason);
+    // Query the phase records for the specific displaced branch.
+    // Called for each Takeoff phase asserted by this fixture.
     const auto began = [&](std::string_view phase)
     {
         return std::ranges::any_of(router.failure_decisions, [&](const auto &event)
@@ -111,8 +116,6 @@ static void skipsUnreachableShortDetour()
             return event.contains(phase) && event.contains("remote_held_sink");
         });
     };
-    // Query the phase records for the specific displaced branch.
-    // Called for each Takeoff phase asserted by this fixture.
     require(!began("CONNECTION_BEGIN phase=source_short_detour ") &&
                 began("CONNECTION_BEGIN phase=source_exit "),
             "the held Fanout tried a ten-JUMP pass that could not reach Landing");
@@ -123,10 +126,10 @@ static void skipsUnreachableShortDetour()
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Route the held Fanout through the ordinary pass when its short pass cannot approach the sink.
-// Called by case734().
-// Each unit JUMP in the corridor has a different physical departure Tile.
 
+// Find a held Fanout from its Landing before a disconnected corridor consumes Forward work.
+// Called by case734() in Moving destinations and nested Moving Trunks, including after losing the first branch.
+// Each Crossbar needs separate arcs for the two numeric decoy lanes.
 static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs_wider_overshoot = false,
                                            bool retain_trunk = true)
 {
@@ -190,10 +193,10 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Find a held Fanout from its Landing before a disconnected corridor consumes Forward work.
-// Called by case734() in Moving destinations and nested Moving Trunks, including after losing the first branch.
-// Each Crossbar needs separate arcs for the two numeric decoy lanes.
 
+// Reject a protected connection whose free Landing cannot reach its driver or sibling trunk.
+// Called by case734() with a large driver component and a small separate sink component.
+// Each Tile in the driver corridor needs separate physical arcs for both numeric lanes.
 static void skipsDisconnectedProtectedConnection(bool retain_trunk)
 {
     using namespace fpga;
@@ -243,10 +246,9 @@ static void skipsDisconnectedProtectedConnection(bool retain_trunk)
         expectPath(mesh.route(seed), seed_path);
     mesh.audit();
 }
-// Reject a protected connection whose free Landing cannot reach its driver or sibling trunk.
-// Called by case734() with a large driver component and a small separate sink component.
-// Each Tile in the driver corridor needs separate physical arcs for both numeric lanes.
 
+// Join the nearby protected driver through a free detour when the direct Takeoff is occupied.
+// Called by case734() for a held input without a retained branch.
 static void checkNearbyProtectedTakeoff()
 {
     using namespace fpga;
@@ -275,18 +277,18 @@ static void checkNearbyProtectedTakeoff()
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
     require(traceMovingConnection(router, input, true, MovingForwardProbe::protected_endpoint),
             "the nearby protected input missed the free six-JUMP Takeoff");
+    // Verify the fixed-endpoint proof completed.
+    // Called by any_of() for the recorded Moving decisions.
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_backward ") && event.contains("success=true");
     }), "the nearby protected input skipped the bounded Backward Takeoff");
-    // Verify the fixed-endpoint proof completed.
-    // Called by any_of() for the recorded Moving decisions.
+    // Detect a Forward source trace that would spend work before the Backward proof.
+    // Called by none_of() for the recorded Moving decisions.
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=source_exit ");
     }), "the nearby protected input started Forward tracing before its free proof");
-    // Detect a Forward source trace that would spend work before the Backward proof.
-    // Called by none_of() for the recorded Moving decisions.
     require(router.route_stats.preempt_success == 0 && enclosing_move.finish(true),
             "the nearby protected Takeoff displaced a live route");
     expectPath(mesh.route(input), expected);
@@ -294,9 +296,9 @@ static void checkNearbyProtectedTakeoff()
     expectPath(mesh.route(victim.task), victim.original);
     mesh.audit();
 }
-// Join the nearby protected driver through a free detour when the direct Takeoff is occupied.
-// Called by case734() for a held input without a retained branch.
 
+// Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
+// Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.
 void case734()
 {
     checksReachableShortDetour();
@@ -309,7 +311,5 @@ void case734()
     skipsDisconnectedProtectedConnection(true);
     checkNearbyProtectedTakeoff();
 }
-// Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
-// Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.
 
 } // namespace routing_engines

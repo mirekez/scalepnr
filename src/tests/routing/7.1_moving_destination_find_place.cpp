@@ -41,6 +41,9 @@ static void checkFullSinkLanding()
     mesh.audit();
 }
 
+// Check that an unreachable arrival through reconverging JOINTs leaves time for a legal anchor.
+// Called by case71() to exercise exact Landing for the reached DST.
+// Each JOINT layer needs separate directed arcs to both JOINTs of the next layer.
 static void checkLandingThroughReconvergingCrossbar()
 {
     using namespace fpga;
@@ -79,9 +82,6 @@ static void checkLandingThroughReconvergingCrossbar()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check that an unreachable arrival through reconverging JOINTs leaves time for a legal anchor.
-// Called by case71() to exercise exact Landing for the reached DST.
-// Each JOINT layer needs separate directed arcs to both JOINTs of the next layer.
 
 // Keep the chosen sink placement and rebuild the trigger from the fixed target direction.
 // Called by case71().
@@ -109,6 +109,9 @@ static void checkPlacedSinkReroutesTrigger()
     mesh.audit();
 }
 
+// Check that the fixed sink trace checks other exits before exploring a long detour.
+// Called by case71().
+// Each Tile in the detour has distinct physical lanes that cause repeated downstream work.
 static void checkPlacedSinkTriesOtherExitsBeforeDeepening()
 {
     using namespace fpga;
@@ -146,10 +149,10 @@ static void checkPlacedSinkTriesOtherExitsBeforeDeepening()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check that the fixed sink trace checks other exits before exploring a long detour.
-// Called by case71().
-// Each Tile in the detour has distinct physical lanes that cause repeated downstream work.
 
+// Find a short route to a packable sink before following the first exit's deep detours.
+// Called by case71().
+// Each detour Tile needs separate physical lanes to reproduce the depth-first work.
 static void checkPlacementTriesOtherExitsBeforeDeepening()
 {
     using namespace fpga;
@@ -184,9 +187,6 @@ static void checkPlacementTriesOtherExitsBeforeDeepening()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Find a short route to a packable sink before following the first exit's deep detours.
-// Called by case71().
-// Each detour Tile needs separate physical lanes to reproduce the depth-first work.
 
 // Reach the only routable sink position, which is on the original resource Tile.
 // Called by case71() to check a forward move between two physical input mappings.
@@ -218,6 +218,9 @@ static void checkMovingTriesAnotherPositionOnOriginalTile()
     mesh.audit();
 }
 
+// Keep the second trace within the hop count already proved to the selected sink.
+// Called by case71() with a deeper corridor ordered ahead of the useful Takeoff.
+// Each disconnected corridor lane has its own physical JUMP mapping.
 static void checkFixedSinkBoundsRetrace()
 {
     using namespace fpga;
@@ -255,10 +258,9 @@ static void checkFixedSinkBoundsRetrace()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep the second trace within the hop count already proved to the selected sink.
-// Called by case71() with a deeper corridor ordered ahead of the useful Takeoff.
-// Each disconnected corridor lane has its own physical JUMP mapping.
 
+// Exercise local Landing and continue the forward trace beyond an ungroundable placement.
+// Called by runRoutingEngineRegression() for 7.1_moving_destination_find_place.
 void case71()
 {
     checkFullSinkLanding();
@@ -329,7 +331,5 @@ void case71()
     expectPath(m.route(trunk), trunk_path);
     m.audit();
 }
-// Exercise local Landing and continue the forward trace beyond an ungroundable placement.
-// Called by runRoutingEngineRegression() for 7.1_moving_destination_find_place.
 
 } // namespace routing_engines

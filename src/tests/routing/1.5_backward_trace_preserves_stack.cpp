@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Check that physical reverse traversal unwinds before reaching the thread stack boundary.
+// Called by runRoutingEngineRegression() for 1.5_backward_trace_preserves_stack.
+// Each corridor Tile needs its own resolved JUMP, so a node mask cannot replace the loop.
 void case15()
 {
     using namespace fpga;
@@ -18,13 +21,13 @@ void case15()
     mesh.finalize();
 
     auto incoming = pnr::buildBackwardResolveIndex(mesh.device, sink, width);
+    // Accept only the mapped driver output on the short branch.
+    // Called by traceBackwardToTakeoff() at each physical Takeoff candidate.
     const auto probe = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == driver && src == expected[1].jump;
     };
-    // Accept only the mapped driver output on the short branch.
-    // Called by traceBackwardToTakeoff() at each physical Takeoff candidate.
     auto result = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
                                             source_hint, incoming, probe);
     require(result.expanded > 1, "the Backward trace did not explore the first corridor");
@@ -33,8 +36,5 @@ void case15()
     mesh.store(task, std::move(result.fragments));
     mesh.audit();
 }
-// Check that physical reverse traversal unwinds before reaching the thread stack boundary.
-// Called by runRoutingEngineRegression() for 1.5_backward_trace_preserves_stack.
-// Each corridor Tile needs its own resolved JUMP, so a node mask cannot replace the loop.
 
 } // namespace routing_engines

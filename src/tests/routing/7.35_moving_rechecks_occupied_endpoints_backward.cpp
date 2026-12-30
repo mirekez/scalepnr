@@ -22,6 +22,8 @@ enum class RecoveryEntry
     active_feedback_sink
 };
 
+// Lease a contested physical jump as transit and leave its owner an exact Repair bypass.
+// Called for the Fanout's Takeoff and Landing victims by checkPlacedEndpoints().
 Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
                       Coord source, Coord bypass, Coord sink)
 {
@@ -44,9 +46,9 @@ Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
     const size_t binding = mesh.store(task, original);
     return {task, std::move(original), std::move(replacement), binding};
 }
-// Lease a contested physical jump as transit and leave its owner an exact Repair bypass.
-// Called for the Fanout's Takeoff and Landing victims by checkPlacedEndpoints().
 
+// Verify both endpoint replacements and preserve placements for moved inputs and outputs.
+// Called by case735() for trunk and Fanout reconnection, active dispatch and held endpoints.
 void checkPlacedEndpoints(bool protected_landing, RecoveryEntry entry)
 {
     Mesh mesh;
@@ -109,6 +111,8 @@ void checkPlacedEndpoints(bool protected_landing, RecoveryEntry entry)
         std::string reason;
         bool started_relocation = false;
         bool checked_driver = false;
+        // Check that the input finishes without opening driver relocation.
+        // Called by the route task observer on entry and exit of each operation.
         const auto observe = [&](const Task &active, std::string_view operation, bool entering)
         {
             if (entering && active.to == task.to)
@@ -117,8 +121,6 @@ void checkPlacedEndpoints(bool protected_landing, RecoveryEntry entry)
                 checked_driver |= operation == "driverMoving";
             }
         };
-        // Check that the input finishes without opening driver relocation.
-        // Called by the route task observer on entry and exit of each operation.
         using pnr::route_detail::RouteTaskObserver;
         const RouteTaskObserver::Callback callback(observe);
         const auto old = std::exchange(RouteTaskObserver::current, &callback);
@@ -195,11 +197,11 @@ void checkPlacedEndpoints(bool protected_landing, RecoveryEntry entry)
     }
     mesh.audit();
 }
-// Verify both endpoint replacements and preserve placements for moved inputs and outputs.
-// Called by case735() for trunk and Fanout reconnection, active dispatch and held endpoints.
 
 } // namespace
 
+// Check both directions of trunk reconnection and the Fanout controls.
+// Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.
 void case735()
 {
     checkPlacedEndpoints(false, RecoveryEntry::displaced_trunk);
@@ -211,7 +213,5 @@ void case735()
     checkPlacedEndpoints(true, RecoveryEntry::held_output);
     checkPlacedEndpoints(false, RecoveryEntry::active_feedback_sink);
 }
-// Check both directions of trunk reconnection and the Fanout controls.
-// Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.
 
 } // namespace routing_engines

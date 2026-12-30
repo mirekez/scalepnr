@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Check that one direct occupied JUMP leaves work for a second, replaceable owner.
+// Called by runRoutingEngineRegression() for 7.117_moving_bounds_direct_takeoff_replacements.
+// Each lane needs separate JUMPs from the retained origin and from the disconnected sink predecessors.
 void case7117()
 {
     using namespace fpga;
@@ -54,8 +57,5 @@ void case7117()
     expectPath(mesh.route(alternate.task), alternate.bypass);
     mesh.audit();
 }
-// Check that one direct occupied JUMP leaves work for a second, replaceable owner.
-// Called by runRoutingEngineRegression() for 7.117_moving_bounds_direct_takeoff_replacements.
-// Each lane needs separate JUMPs from the retained origin and from the disconnected sink predecessors.
 
 } // namespace routing_engines

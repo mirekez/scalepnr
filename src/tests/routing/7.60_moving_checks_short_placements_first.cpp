@@ -6,6 +6,9 @@ namespace routing_engines
 namespace
 {
 
+// Check the short placement paths before the old heading can exhaust a anchor's allowance.
+// Called by case760() for a two-JUMP placement off the old heading.
+// Each lane needs its own physical JUMP and arrival in the decoy corridor.
 void checkTwoJumpPlacement()
 {
     using namespace fpga;
@@ -48,10 +51,10 @@ void checkTwoJumpPlacement()
     expectPath(traced.fragments, expected);
     mesh.audit();
 }
-// Check the short placement paths before the old heading can exhaust a anchor's allowance.
-// Called by case760() for a two-JUMP placement off the old heading.
-// Each lane needs its own physical JUMP and arrival in the decoy corridor.
 
+// Reach a three-JUMP placement before exploring the dense route along the old heading.
+// Called by case760() for a first anchor with both a short exit and a near decoy corridor.
+// Each lane needs its own physical JUMP and arrival to consume the shared anchor allowance.
 void checkThreeJumpPlacement()
 {
     using namespace fpga;
@@ -94,18 +97,15 @@ void checkThreeJumpPlacement()
     expectPath(traced.fragments, expected);
     mesh.audit();
 }
-// Reach a three-JUMP placement before exploring the dense route along the old heading.
-// Called by case760() for a first anchor with both a short exit and a near decoy corridor.
-// Each lane needs its own physical JUMP and arrival to consume the shared anchor allowance.
 
 } // namespace
 
+// Verify short Moving placements with two different routes along the old heading.
+// Called by runRoutingEngineRegression() for 7.60_moving_checks_short_placements_first.
 void case760()
 {
     checkTwoJumpPlacement();
     checkThreeJumpPlacement();
 }
-// Verify short Moving placements with two different routes along the old heading.
-// Called by runRoutingEngineRegression() for 7.60_moving_checks_short_placements_first.
 
 } // namespace routing_engines

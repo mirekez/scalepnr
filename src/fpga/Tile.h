@@ -170,20 +170,20 @@ std::optional<ElementType> elementTypeForInst(const rtl::Inst& inst);
 bool inputLocalReservedByDriver(Tile& route_tile, int local,
                                 rtl::Conn* driver);
 
+// Check mapped Const paths against live leases and nodes in the candidate route.
+// Called by RouteDesign::driverMoving() and RouteDesign::sinkMoving().
 bool constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, int pos,
                                          const Tile& route_tile, const NodeMask& blocked_locals,
                                          const NodeMask& blocked_joints);
-// Check mapped Const paths against live leases and nodes in the candidate route.
-// Called by RouteDesign::driverMoving() and RouteDesign::sinkMoving().
 
 // Insert tile-local passthrough resources when a fabric route starts or ends
 // inside a packed chain; the caller owns atomic route unlease and retargeting.
+// Prepare the packed endpoints while retaining an explicitly selected fabric output.
+// Called by RouteDesign::prepareRouteTaskEndpoints(), local routing and FPGA regressions.
 bool preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_port,
                                       rtl::Inst*& to, std::string& to_port,
                                       rtl::Net*& net, bool allow_new_source_passthrough = true,
                                       bool keep_source_output = false);
-// Prepare the packed endpoints while retaining an explicitly selected fabric output.
-// Called by RouteDesign::prepareRouteTaskEndpoints(), local routing and FPGA regressions.
 
 // Repack an existing generated endpoint beside its newly placed connected cell.
 bool rehomeGeneratedPassthrough(rtl::Inst& inst, std::string* fail_reason = nullptr);

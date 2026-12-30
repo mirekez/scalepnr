@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Share a completed sibling's terminal chain with a different LOCAL on the same Tile.
+// Called by case752() for both matching and foreign drivers.
 static void checkSiblingLanding(bool same_driver)
 {
     using namespace fpga;
@@ -64,15 +66,13 @@ static void checkSiblingLanding(bool same_driver)
     expectPath(mesh.route(seed), original);
     mesh.audit();
 }
-// Share a completed sibling's terminal chain with a different LOCAL on the same Tile.
-// Called by case752() for both matching and foreign drivers.
 
+// Check that Moving can attach to a sibling Landing without releasing its route.
+// Called by runRoutingEngineRegression() for 7.52_moving_reuses_sibling_landing.
 void case752()
 {
     checkSiblingLanding(true);
     checkSiblingLanding(false);
 }
-// Check that Moving can attach to a sibling Landing without releasing its route.
-// Called by runRoutingEngineRegression() for 7.52_moving_reuses_sibling_landing.
 
 } // namespace routing_engines

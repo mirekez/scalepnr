@@ -930,6 +930,8 @@ struct ForwardMovingMesh {
         tile(to).incoming_dst_nodes |= bit(arrival);
     }
 
+    // Connect the actual register output through SRC 5 to the first retained DST.
+    // Called by moving_destination_commits_forward_landing() and moving_destination_branches_before_dead_tail().
     fpga::Wire retainedTakeoff(fpga::TileType &resource, int pos)
     {
         tile(0).tile_type = &resource;
@@ -941,8 +943,6 @@ struct ForwardMovingMesh {
         tile(1).incoming_dst_nodes.setBit(7);
         return crossbar(tile(0).coord, tile(1).coord, output, 5, 7, 0);
     }
-    // Connect the actual register output through SRC 5 to the first retained DST.
-    // Called by moving_destination_commits_forward_landing() and moving_destination_branches_before_dead_tail().
 };
 
 
@@ -1006,6 +1006,8 @@ void fanout_search_stack_retains_each_level()
 // Check in-place Moving and synchronous victim Repair when the sink DST needs preemption.
 // Called by the fixed_unbound, fixed_seed_promotion, movable_unbound and aggregate Moving test modes.
 
+// Prove fanout backtracking can select an alternate child of the retained root.
+// Used by the aggregate Moving test with near and far positive and negative cases.
 void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
                                                        bool near_target = false)
 {
@@ -1120,9 +1122,9 @@ void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
                 "DFS lease bookkeeping failed: " + out.str());
     }
 }
-// Prove fanout backtracking can select an alternate child of the retained root.
-// Used by the aggregate Moving test with near and far positive and negative cases.
 
+// Accept a third Tile arrival, reject a fourth and allow a legal detour from a retained Fanout.
+// Called by the fanout_tile_visits mode and the aggregate Moving regression.
 void fanout_continuation_counts_retained_visits(bool near_target, bool alternative,
                                                  bool fourth_visit = true)
 {
@@ -1261,8 +1263,6 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
                 "revisit backtracking ownership mismatch: " + audit_output.str());
     }
 }
-// Accept a third Tile arrival, reject a fourth and allow a legal detour from a retained Fanout.
-// Called by the fanout_tile_visits mode and the aggregate Moving regression.
 
 void moving_input_uses_mapped_io_endpoint()
 {
@@ -1794,6 +1794,8 @@ void moving_remote_local_reservation()
             "cold packed LOCAL reservation was bypassed by remote arrival");
 }
 
+// Follow a JOINT bridge and probe placement only on physically reached Tiles.
+// Called by the forward_growth dispatcher and the aggregate Moving regression.
 void moving_forward_growth_visits_only_reached_tiles() {
     ForwardMovingMesh mesh(5);
     mesh.tile(0).cb.dst_busy.nodes = bit(7);
@@ -1858,8 +1860,6 @@ void moving_forward_growth_visits_only_reached_tiles() {
     require(!result.success && mesh.tile(2).cb.src_busy.nodes == bit(13),
             "Moving crossed a busy edge or cleared another route");
 }
-// Follow a JOINT bridge and probe placement only on physically reached Tiles.
-// Called by the forward_growth dispatcher and the aggregate Moving regression.
 
 void moving_forward_internal_local_controls() {
     for (int mode = 0; mode < 7; ++mode) {
@@ -1927,6 +1927,8 @@ void moving_forward_internal_local_controls() {
     }
 }
 
+// Check the three-entrance cap on the active Moving path and its legal sibling.
+// Called by the moving_distinct_node_revisit and aggregate Moving test dispatchers.
 void moving_forward_limits_tile_entrances() {
     ForwardMovingMesh mesh(4);
     mesh.tile(0).cb.dst_busy.nodes = bit(0);
@@ -1993,8 +1995,6 @@ void moving_forward_limits_tile_entrances() {
                 mesh.tile(3).cb.dst_busy.nodes == NodeMask{} && mesh.tile(3).cb.src_busy.nodes == NodeMask{},
             "revisited Moving path changed committed or temporary node leases");
 }
-// Check the three-entrance cap on the active Moving path and its legal sibling.
-// Called by the moving_distinct_node_revisit and aggregate Moving test dispatchers.
 
 void moving_forward_exhaustion_reports_every_exit() {
     ForwardMovingMesh mesh(8);
@@ -2020,6 +2020,8 @@ void moving_forward_exhaustion_reports_every_exit() {
             "forward tracing altered committed or speculative occupancy");
 }
 
+// Bound live-path storage and verify lease cleanup at two expansion limits.
+// Called by the aggregate Moving and moving_forward_memory regressions.
 void moving_forward_trace_has_compact_path_storage() {
     // Reject parking along one angle-led trace. Its temporary leases bound
     // the live path by the available arrival nodes, without a search frontier.
@@ -2112,8 +2114,6 @@ void moving_forward_trace_has_compact_path_storage() {
     require(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
             "forward placement trace exceeded its 48 MiB growth budget or leaked leases");
 }
-// Bound live-path storage and verify lease cleanup at two expansion limits.
-// Called by the aggregate Moving and moving_forward_memory regressions.
 
 void moving_forward_trace_never_restarts_depth() {
     for (int depth : {1, 5, 23, 64}) {
@@ -2566,6 +2566,8 @@ enum class MovingObserverMode
 
 // Verify Destination Moving Landing, blocked Reset support, and candidate packing reports.
 // Called by moving_test's forward Landing, packing diagnostics and replay cases.
+// Check forward Landing, recursive Reset rollback and distinct candidate reports against live probe counts.
+// Called by the Moving destination and Landing regressions.
 void moving_destination_commits_forward_landing(
     bool blocked, bool retained = false, bool at_root = false,
     bool packing_blocked = false, bool source_focus = false,
@@ -3294,10 +3296,11 @@ void moving_destination_commits_forward_landing(
     }
 
 }
-// Check forward Landing, recursive Reset rollback and distinct candidate reports against live probe counts.
-// Called by the Moving destination and Landing regressions.
 
 
+// Check placement and diagnostic snapshot copies in default, disabled, and detailed modes.
+// Called by fpga.moving_placement_observer_work and the complete Moving test suite.
+// Each mode needs a fresh routed fixture because a successful move changes the live placement.
 void moving_placement_observer_work() {
     struct TraceSetting {
         std::string previous;
@@ -3325,9 +3328,6 @@ void moving_placement_observer_work() {
             false, false, 0, observer_mode);
     }
 }
-// Check placement and diagnostic snapshot copies in default, disabled, and detailed modes.
-// Called by fpga.moving_placement_observer_work and the complete Moving test suite.
-// Each mode needs a fresh routed fixture because a successful move changes the live placement.
 
 
 
@@ -3464,6 +3464,8 @@ void moving_local_only_seed_routes_remote_sink()
 
 // Verify that Moving can branch at an earlier source-connected anchor.
 // Used by the open and packing-blocked destination branch regressions.
+// Check that a mapped Takeoff survives branching and that the abandoned suffix is released.
+// Called by the destination branch regressions and the combined Moving test.
 void moving_destination_branches_before_dead_tail(bool packing_blocked)
 {
     ForwardMovingMesh mesh(5);
@@ -3574,11 +3576,11 @@ void moving_destination_branches_before_dead_tail(bool packing_blocked)
                     mesh.tile(x).pin_state.leased_nodes == NodeMask{},
                 "earlier-branch unroute leaked routing resources");
 }
-// Check that a mapped Takeoff survives branching and that the abandoned suffix is released.
-// Called by the destination branch regressions and the combined Moving test.
 
 // A saturated initial branch must not hide another routed sibling. The index
 // may be incomplete; existing routes are authoritative and must stay untouched.
+// Verify a moved sink records only the departure DST and its own route.
+// Called by the Moving regression suite.
 void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
                                          bool sibling_first)
 {
@@ -3740,8 +3742,6 @@ void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
                     mesh.tile(x).cb.local_busy.nodes == NodeMask{} && mesh.tile(x).cb.joint_busy.nodes == NodeMask{} &&
                     mesh.tile(x).pin_state.leased_nodes == NodeMask{}, "branch move leaked leases");
 }
-// Verify a moved sink records only the departure DST and its own route.
-// Called by the Moving regression suite.
 
 
 
@@ -3900,6 +3900,8 @@ void distributed_input_sharing_requires_a_live_route()
             "Moving accepted an orphan constant lease or changed live state");
 }
 
+// Verify the terminal failure writes the failed Tile view and clears stale endpoint images.
+// Called by the Moving destination and routing watchdog regression selectors.
 void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = false)
 {
     resetGrid(5, 5);
@@ -3984,8 +3986,6 @@ void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = 
         item.cb.type = nullptr;
     }
 }
-// Verify the terminal failure writes the failed Tile view and clears stale endpoint images.
-// Called by the Moving destination and routing watchdog regression selectors.
 
 void moving_empty_suffix_reuses_sibling_takeoff(bool indexed, bool alias)
 {
@@ -4081,6 +4081,8 @@ void moving_empty_suffix_reuses_sibling_takeoff(bool indexed, bool alias)
     tile.cb.type = nullptr;
 }
 
+// Verify that Moving releases one private fanout and retains the shared anchor.
+// Called by the aggregate Moving regression.
 void moving_one_fanout_releases_only_its_suffix()
 {
     constexpr int branch_count = 24;
@@ -4221,8 +4223,6 @@ void moving_one_fanout_releases_only_its_suffix()
             "Moving changed a protected sibling while forgetting one replica");
     }
 }
-// Verify that Moving releases one private fanout and retains the shared anchor.
-// Called by the aggregate Moving regression.
 
 // Keep a complete departure CB while truncating a partial source route.
 // Used by the aggregate Moving regression.

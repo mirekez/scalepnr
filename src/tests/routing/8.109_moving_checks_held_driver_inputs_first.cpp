@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Reject a new placement blocked at a held driver before routing an unrelated input.
+// Called by runRoutingEngineRegression() for 8.109_moving_checks_held_driver_inputs_first.
 void case8109()
 {
     Mesh mesh;
@@ -36,6 +38,4 @@ void case8109()
     require(!router.routeTaskIsComplete(first_input),
             "routed I0 before rejecting a placement unreachable from the active driver");
 }
-// Reject a new placement blocked at a held driver before routing an unrelated input.
-// Called by runRoutingEngineRegression() for 8.109_moving_checks_held_driver_inputs_first.
 } // namespace routing_engines

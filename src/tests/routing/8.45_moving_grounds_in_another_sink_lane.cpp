@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Route a fixed driver by selecting a sink lane that provides direct local Landing.
+// Called by runRoutingEngineRegression() for 8.45_moving_grounds_in_another_sink_lane.
 void case845()
 {
     using namespace fpga;
@@ -40,7 +42,5 @@ void case845()
     require(work(Engine::moving_trunk) == before, "Moving scanned JUMPs before trying the alternate lane");
     mesh.audit();
 }
-// Route a fixed driver by selecting a sink lane that provides direct local Landing.
-// Called by runRoutingEngineRegression() for 8.45_moving_grounds_in_another_sink_lane.
 
 } // namespace routing_engines

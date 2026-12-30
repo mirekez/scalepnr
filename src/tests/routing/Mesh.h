@@ -86,9 +86,6 @@ struct Mesh
 void expectPath(const Route &route, const Route &expected);
 Route traceToDriver(const Route &route);
 
-// Check the retained physical route and oriented boundaries after a failed Repair.
-// Used by the GAP regressions that deliberately exhaust their search.
-
 // Read the number of expansions for the selected engine.
 // Used by the numbered regressions to distinguish engine dispatch from route success.
 std::uint64_t work(Engine engine);
@@ -108,8 +105,6 @@ struct Transit
 };
 
 Transit occupyJump(Mesh &mesh, const Wire &jump, bool anchor_only = false);
-
-// Verify an exhausted cut's queued trunk and complete it through its stage dispatcher.
 
 // Run the fixed-endpoint forward search from a LOCAL or retained DST.
 // Used where a test must isolate the angle-guided engine from task dispatch.

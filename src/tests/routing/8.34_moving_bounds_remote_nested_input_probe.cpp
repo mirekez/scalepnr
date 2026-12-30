@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Check a moved input whose old driver can approach the sink through many disconnected paths.
+// Called by case834() through both placed retry paths before driver relocation.
 static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe probe,
                                           bool remote_local_decoy = false,
                                           bool continue_prefix = false)
@@ -48,9 +50,9 @@ static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe 
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
-    const auto forward_work = [] { return work(Engine::moving_destination) + work(Engine::trace_forward); };
     // Count both routes that a moved input can take through the Forward search.
     // Called before and after the placed attempt.
+    const auto forward_work = [] { return work(Engine::moving_destination) + work(Engine::trace_forward); };
     const auto before = forward_work();
     const bool routed = continue_prefix ? runIsolatedMovingTrace(router, task.net_name, [&]
     {
@@ -67,9 +69,9 @@ static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe 
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check a moved input whose old driver can approach the sink through many disconnected paths.
-// Called by case834() through both placed retry paths before driver relocation.
 
+// Keep the ordinary retained continuation when the moved sink can reach its branch.
+// Called by case834() after checking the disconnected placed paths.
 static void checkConnectedPlacedPrefix()
 {
     using namespace fpga;
@@ -94,9 +96,9 @@ static void checkConnectedPlacedPrefix()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep the ordinary retained continuation when the moved sink can reach its branch.
-// Called by case834() after checking the disconnected placed paths.
 
+// Bound or skip the placed probe before reconnecting a held input by relocating its driver.
+// Called by runRoutingEngineRegression() for 8.34_moving_bounds_remote_nested_input_probe.
 void case834()
 {
     using namespace fpga;
@@ -161,7 +163,5 @@ void case834()
     checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation, false, true);
     checkConnectedPlacedPrefix();
 }
-// Bound or skip the placed probe before reconnecting a held input by relocating its driver.
-// Called by runRoutingEngineRegression() for 8.34_moving_bounds_remote_nested_input_probe.
 
 } // namespace routing_engines

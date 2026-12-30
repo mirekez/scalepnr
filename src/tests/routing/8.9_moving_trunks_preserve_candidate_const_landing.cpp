@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Move a driver only when the selected Landing leaves its Const input reachable.
+// Called by runRoutingEngineRegression() for 8.9_moving_trunks_preserve_candidate_const_landing.
+// The old and candidate Tiles need separate local constant topology and pin mappings.
 void case89()
 {
     using namespace fpga;
@@ -67,8 +70,5 @@ void case89()
             "Moving did not reconnect the driver's Const input at the accepted placement");
     mesh.audit();
 }
-// Move a driver only when the selected Landing leaves its Const input reachable.
-// Called by runRoutingEngineRegression() for 8.9_moving_trunks_preserve_candidate_const_landing.
-// The old and candidate Tiles need separate local constant topology and pin mappings.
 
 } // namespace routing_engines

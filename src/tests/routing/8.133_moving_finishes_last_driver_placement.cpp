@@ -6,6 +6,8 @@
 
 namespace routing_engines
 {
+// Require the shared input on a moved driver and preserve its original request at a fixed driver.
+// Called by runRoutingEngineRegression() for 8.133_moving_finishes_last_driver_placement.
 void case8133()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -31,16 +33,14 @@ void case8133()
                                             task.to_port, task.net_name);
     require(route && fpga::isRouteComplete(*route), "31341/I5 has no committed route");
     const auto inputs = router.movingInputTasks(*task.from, task.net);
+    // Find the shared driver whose input could not connect at the first four sites.
+    // Called by case8133() on the driver inputs after the outer move returns.
     const auto shared = std::ranges::find_if(inputs, [](const auto &input)
     {
         return input.to_port == "I1" && input.from_port == "Q" && input.from &&
                input.from->makeName(FULL_NAME_LIMIT).ends_with("$12610");
     });
-    // Find the shared driver whose input could not connect at the first four sites.
-    // Called by case8133() on the driver inputs after the outer move returns.
     require(shared != inputs.end() && (router.routeTaskIsComplete(*shared) || unstarted.unchanged(*shared)),
             "Moving left 12610/Q to 31337/I1 disconnected");
 }
-// Require the shared input on a moved driver and preserve its original request at a fixed driver.
-// Called by runRoutingEngineRegression() for 8.133_moving_finishes_last_driver_placement.
 } // namespace routing_engines

@@ -72,6 +72,8 @@ static void insertBackwardSource(std::vector<BackwardResolveSource> &sources,
     sources.insert(position, source);
 }
 
+// Index an explicit numeric fixture's bounded fabric and its typed LOCAL transitions.
+// Called by standalone numeric routing fixtures and helpers without loaded fabric data.
 BackwardResolveIndex buildBackwardResolveIndex(
     fpga::Device &device, fpga::Coord center, int radius,
     const std::function<bool(const fpga::Coord &)> &include_source)
@@ -103,6 +105,8 @@ BackwardResolveIndex buildBackwardResolveIndex(
             {
                 ++result.mapping_scan_count;
                 if (entries.empty()) continue;
+                // Index each in-bounds physical source once per destination.
+                // Called by visitForwardJumpTargets() for explicit fixture topology.
                 visitForwardJumpTargets(device, *source, src, [&](const fpga::TileJumpTarget &target)
                 {
                     const auto c = target.tile->coord;
@@ -115,8 +119,6 @@ BackwardResolveIndex buildBackwardResolveIndex(
                     ++result.mapping_reaches_count;
                     return false;
                 }, [] { return false; });
-                // Index each in-bounds physical source once per destination.
-                // Called by visitForwardJumpTargets() for explicit fixture topology.
             }
         }
     }
@@ -124,8 +126,6 @@ BackwardResolveIndex buildBackwardResolveIndex(
         withinSearchWindow({device.size_width - 1, device.size_height - 1}, center, radius);
     return result;
 }
-// Index an explicit numeric fixture's bounded fabric and its typed LOCAL transitions.
-// Called by standalone numeric routing fixtures and helpers without loaded fabric data.
 
 // Decode incoming JUMPs for the exact arrival and filter only the current lookup.
 // Called by Landing, Takeoff, Moving, preemption and backward-route diagnostics.
@@ -134,13 +134,13 @@ BackwardSources resolveBackwardSources(const BackwardResolveIndex &index,
                                        bool include_external_sources)
 {
     BackwardSources result;
+    // Apply the search's own window at the source of each JUMP.
+    // Called for both loaded and explicitly indexed topology.
     const auto in_bounds = [&](const fpga::Tile &source)
     {
         return (include_external_sources && index.allow_external_sources) ||
             withinSearchWindow(source.coord, index.center, index.radius);
     };
-    // Apply the search's own window at the source of each JUMP.
-    // Called for both loaded and explicitly indexed topology.
 
     if (index.device)
     {

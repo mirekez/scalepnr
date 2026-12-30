@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Prove the same shared transit detour for two complete routes, or preserve both when it is disconnected.
+// Called by case519() for direct Takeoff, paired Landing and single-JOINT cuts.
 static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_prefix, bool cut_landing_joint = false)
 {
     using namespace fpga;
@@ -147,9 +149,9 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     }
     mesh.audit();
 }
-// Prove the same shared transit detour for two complete routes, or preserve both when it is disconnected.
-// Called by case519() for direct Takeoff, paired Landing and single-JOINT cuts.
 
+// Exercise a timed trunk replacement from a common retained DST back to its two intact branches.
+// Called by runRoutingEngineRegression() for 5.19_preemption_preserves_shared_trunk_tail.
 void case519()
 {
     checkSharedTrunkReturn(true, false);
@@ -159,7 +161,5 @@ void case519()
     checkSharedTrunkReturn(true, true, true);
     checkSharedTrunkReturn(false, true, true);
 }
-// Exercise a timed trunk replacement from a common retained DST back to its two intact branches.
-// Called by runRoutingEngineRegression() for 5.19_preemption_preserves_shared_trunk_tail.
 
 } // namespace routing_engines

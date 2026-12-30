@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Move the upstream driver after the scheduler exhausts its sink and placed recovery paths.
+// Called by runRoutingEngineRegression() for 7.36_moving_relocates_driver_after_sink_exhaustion.
 void case736()
 {
     Mesh mesh;
@@ -38,7 +40,5 @@ void case736()
     expectPath(mesh.route(seed), new_seed);
     mesh.audit();
 }
-// Move the upstream driver after the scheduler exhausts its sink and placed recovery paths.
-// Called by runRoutingEngineRegression() for 7.36_moving_relocates_driver_after_sink_exhaustion.
 
 } // namespace routing_engines

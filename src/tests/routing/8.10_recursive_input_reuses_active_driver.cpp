@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Complete a feedback input from its active driver's placement before searching backward.
+// Called by runRoutingEngineRegression() for 8.10_recursive_input_reuses_active_driver.
 void case810()
 {
     Mesh mesh;
@@ -39,7 +41,5 @@ void case810()
     expectPath(mesh.route(victim.task), victim.bypass);
     mesh.audit();
 }
-// Complete a feedback input from its active driver's placement before searching backward.
-// Called by runRoutingEngineRegression() for 8.10_recursive_input_reuses_active_driver.
 
 } // namespace routing_engines

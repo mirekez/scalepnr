@@ -47,6 +47,8 @@ bool complete(const rtl::Net& net,const rtl::Inst* sink) {
 
 // Exercise the independent input and transit replacement for each destination topology.
 // Called by the destination input cases in landing_preemption.cpp.
+// Check a complete transit replacement and report a disconnected input to an enclosing move.
+// Called by landing_preemption's destination input preemption cases and their controls.
 void destination_input_preemption_regression(int mode) {
   const bool repeated=mode>=6, broad=mode>=3 && !repeated, saturated=mode==5;
   SourceInputFixture f(false,0,16,repeated?16:8,repeated?20:broad?12:0);
@@ -253,5 +255,3 @@ void destination_input_preemption_regression(int mode) {
   require(sink->outline.fixed && !sink->pnr_completed && tight->outline.fixed && tight->pnr_completed,"Moving did not invalidate only the relocated cell completion");
   f.auditAll();
 }
-// Check a complete transit replacement and report a disconnected input to an enclosing move.
-// Called by landing_preemption's destination input preemption cases and their controls.

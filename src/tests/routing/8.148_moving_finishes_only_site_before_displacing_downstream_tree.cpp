@@ -3,6 +3,9 @@
 
 namespace routing_engines
 {
+// Allow the downstream driver to move only when changing the upstream placement cannot save it.
+// Called by case8148() with one and two possible upstream sites.
+// Separate logical loads establish the fanout independently of the one previously routed branch.
 static void checkDownstreamMove(bool alternate)
 {
     Mesh mesh;
@@ -50,15 +53,12 @@ static void checkDownstreamMove(bool alternate)
             router.routeTaskIsComplete(branch), "lost a route while changing position");
     mesh.audit();
 }
-// Allow the downstream driver to move only when changing the upstream placement cannot save it.
-// Called by case8148() with one and two possible upstream sites.
-// Separate logical loads establish the fanout independently of the one previously routed branch.
 
+// Compare the last placement fallback with a placement that keeps the downstream tree.
+// Called by runRoutingEngineRegression() for 8.148_moving_finishes_only_site_before_displacing_downstream_tree.
 void case8148()
 {
     checkDownstreamMove(false);
     checkDownstreamMove(true);
 }
-// Compare the last placement fallback with a placement that keeps the downstream tree.
-// Called by runRoutingEngineRegression() for 8.148_moving_finishes_only_site_before_displacing_downstream_tree.
 } // namespace routing_engines

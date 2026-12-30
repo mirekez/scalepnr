@@ -8,6 +8,8 @@ using namespace routing_tests;
 
 // Route a relocated source's CE via a retained tree with an occupied hop.
 // Used by the source input branch preemption cases and disconnected controls.
+// Verify placement, CE branching, and the exact complete replacement for a transit cut.
+// Used by the source_input_branch_preemption cases in landing_preemption.
 void source_input_branch_preemption_regression(int mode) {
   const bool control_only=mode==1, far=mode==2, blocked=mode==3;
   SourceInputFixture f(false,0,12,mode==7?40:far?16:8);
@@ -277,5 +279,3 @@ void source_input_branch_preemption_regression(int mode) {
       "branch routing damaged its retained control sibling");
   f.auditAll();
 }
-// Verify placement, CE branching, and the exact complete replacement for a transit cut.
-// Used by the source_input_branch_preemption cases in landing_preemption.

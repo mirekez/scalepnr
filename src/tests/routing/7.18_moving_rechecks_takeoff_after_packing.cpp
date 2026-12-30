@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Continue at the next Takeoff after packing and verify the exact foreign Repair bypass.
+// Called by runRoutingEngineRegression() for 7.18_moving_rechecks_takeoff_after_packing.
 void case718()
 {
     using namespace fpga;
@@ -85,7 +87,5 @@ void case718()
             "the rejected placement must leave its Takeoff owner intact");
     mesh.audit();
 }
-// Continue at the next Takeoff after packing and verify the exact foreign Repair bypass.
-// Called by runRoutingEngineRegression() for 7.18_moving_rechecks_takeoff_after_packing.
 
 } // namespace routing_engines

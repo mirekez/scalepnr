@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Compare sink relocation from a connected prefix with relocation around an isolated JUMP.
+// Called by case7125() with and without a Takeoff feeding the retained JUMP.
 static void checkTriggerIsland(bool connected)
 {
     using namespace fpga;
@@ -44,14 +46,12 @@ static void checkTriggerIsland(bool connected)
             "the interior JUMP leases disagree with the installed path");
     mesh.audit();
 }
-// Compare sink relocation from a connected prefix with relocation around an isolated JUMP.
-// Called by case7125() with and without a Takeoff feeding the retained JUMP.
 
+// Require the trigger to have a physical path from the driver before extending it.
+// Called by runRoutingEngineRegression() for 7.125_moving_skips_disconnected_trigger_jump.
 void case7125()
 {
     checkTriggerIsland(true);
     checkTriggerIsland(false);
 }
-// Require the trigger to have a physical path from the driver before extending it.
-// Called by runRoutingEngineRegression() for 7.125_moving_skips_disconnected_trigger_jump.
 } // namespace routing_engines

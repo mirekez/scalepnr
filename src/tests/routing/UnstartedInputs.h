@@ -22,16 +22,19 @@ class UnstartedInputs
     const int slot;
     std::vector<Request> before;
 
+    // A partly routed connection is already active even if its attempt count is zero.
+    // Called by UnstartedInputs() and unchanged().
     static bool hasFragments(const Task &input)
     {
         const auto *path = pnr::findBoundRoute(input.net, input.from, input.to, input.from_port,
                                                input.to_port, input.net_name);
         return path && !path->empty();
     }
-    // A partly routed connection is already active even if its attempt count is zero.
-    // Called by UnstartedInputs() and unchanged().
 
 public:
+    // Record only unstarted requests on this cell before the outer move begins.
+    // Called by case8111(), case8125(), case8133(), case8162(), case8165() and case8168().
+    // The queue contains distinct connections and the position of each matters.
     UnstartedInputs(pnr::RouteDesign &router, rtl::Inst &cell, const std::vector<Task> &queue)
         : requests(queue), sink(cell.coord), slot(cell.pos)
     {
@@ -46,10 +49,10 @@ public:
                 before.push_back({i, task, physical, physical.from->coord, physical.from->pos});
         }
     }
-    // Record only unstarted requests on this cell before the outer move begins.
-    // Called by case8111(), case8125(), case8133(), case8162(), case8165() and case8168().
-    // The queue contains distinct connections and the position of each matters.
 
+    // An unfinished input must still have its original request and both original placements.
+    // Called by case8111(), case8125(), case8133(), case8162(), case8165() and case8168().
+    // Compare each saved request by connection identity and queue position.
     bool unchanged(const Task &input) const
     {
         for (const auto &original : before)
@@ -64,8 +67,5 @@ public:
         }
         return false;
     }
-    // An unfinished input must still have its original request and both original placements.
-    // Called by case8111(), case8125(), case8133(), case8162(), case8165() and case8168().
-    // Compare each saved request by connection identity and queue position.
 };
 } // namespace routing_engines

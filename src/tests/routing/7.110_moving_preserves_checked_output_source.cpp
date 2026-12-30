@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that Moving uses the packed LUT output for the fixed external load.
+// Called by case7110() for a displaced route and an unstarted connection.
 static void checkMovedOutputSource(bool previously_routed)
 {
     using namespace fpga;
@@ -52,15 +54,13 @@ static void checkMovedOutputSource(bool previously_routed)
     expectPath(mesh.route(output), replacement);
     mesh.audit();
 }
-// Check that Moving uses the packed LUT output for the fixed external load.
-// Called by case7110() for a displaced route and an unstarted connection.
 
+// Check both ways an output can enter the list of connections for a moved sink.
+// Called by runRoutingEngineRegression() for 7.110_moving_preserves_checked_output_source.
 void case7110()
 {
     checkMovedOutputSource(true);
     checkMovedOutputSource(false);
 }
-// Check both ways an output can enter the list of connections for a moved sink.
-// Called by runRoutingEngineRegression() for 7.110_moving_preserves_checked_output_source.
 
 }

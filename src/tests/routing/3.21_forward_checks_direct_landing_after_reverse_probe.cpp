@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Allow the exact last direct JUMP and skip longer continuations after a failed reverse probe.
+// Called by case321() with general and mapped Landing callbacks.
 static void checkDirectLanding(bool mapped)
 {
     using namespace fpga;
@@ -25,6 +27,8 @@ static void checkDirectLanding(bool mapped)
     auto &target = mesh.tile(sink);
     const std::array targets{&target};
     bool tried_unmapped = false, reversed_outside_window = false, tried_reverse = false;
+    // Apply compact Landing only to a physical arrival on the mapped sink.
+    // Called by TraceRouteForward for candidate terminal DSTs in case321().
     RouteEndpoints endpoints{[&](Tile &tile, int dst, bool, std::vector<Wire> &terminal)
     {
         if (&tile != &target)
@@ -39,11 +43,11 @@ static void checkDirectLanding(bool mapped)
         terminal = RouteEndpoints::compactIngress(tile, input_local, *entry).suffix;
         return true;
     }};
-    // Apply compact Landing only to a physical arrival on the mapped sink.
-    // Called by TraceRouteForward for candidate terminal DSTs in case321().
     endpoints.terminal_tiles = targets;
     if (mapped)
         endpoints.sink_probe_mode = RouteEndpoints::SinkProbeMode::mapped_landing;
+    // Exhaust the reverse Landing probe at both candidate DSTs near the sink.
+    // Called by TraceRouteForward when the Forward path reaches the switch window.
     endpoints.approach = [&](Tile &tile, CBNodeNameType, int, std::vector<Wire> &)
     {
         if (pnr::withinSearchWindow(tile.coord, sink, ROUTE_DIRECTION_SWITCH_DISTANCE))
@@ -54,8 +58,6 @@ static void checkDirectLanding(bool mapped)
         reversed_outside_window = true;
         return RouteEndpoints::ApproachResult::continue_trace;
     };
-    // Exhaust the reverse Landing probe at both candidate DSTs near the sink.
-    // Called by TraceRouteForward when the Forward path reaches the switch window.
 
     pnr::TraceRouteForward trace;
     trace.docking = &endpoints;
@@ -71,15 +73,13 @@ static void checkDirectLanding(bool mapped)
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Allow the exact last direct JUMP and skip longer continuations after a failed reverse probe.
-// Called by case321() with general and mapped Landing callbacks.
 
+// Check that filtering unnecessary probes preserves the same final JUMP.
+// Called by runRoutingEngineRegression() for 3.21_forward_checks_direct_landing_after_reverse_probe.
 void case321()
 {
     checkDirectLanding(false);
     checkDirectLanding(true);
 }
-// Check that filtering unnecessary probes preserves the same final JUMP.
-// Called by runRoutingEngineRegression() for 3.21_forward_checks_direct_landing_after_reverse_probe.
 
 } // namespace routing_engines

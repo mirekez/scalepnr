@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Rejoin a retained DST on the same Crossbar or a remote Crossbar through a seven-Tile detour.
+// Called by case739() for the return and the remote approach after the typed Landing fixture.
+// Each JUMP connects a specific pair of numeric nodes, and the final arrival uses a distinct DST.
 static void checkRetainedDetour(bool remote)
 {
     using namespace fpga;
@@ -49,10 +52,9 @@ static void checkRetainedDetour(bool remote)
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Rejoin a retained DST on the same Crossbar or a remote Crossbar through a seven-Tile detour.
-// Called by case739() for the return and the remote approach after the typed Landing fixture.
-// Each JUMP connects a specific pair of numeric nodes, and the final arrival uses a distinct DST.
 
+// Take the two-JUMP return even when a longer suffix can rejoin the sink Crossbar's DST.
+// Called by case739() with and without a retained anchor on the sink Crossbar.
 static void checkNearbyRetainedReturn(bool other_anchor_on_sink)
 {
     using namespace fpga;
@@ -100,9 +102,10 @@ static void checkNearbyRetainedReturn(bool other_anchor_on_sink)
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Take the two-JUMP return even when a longer suffix can rejoin the sink Crossbar's DST.
-// Called by case739() with and without a retained anchor on the sink Crossbar.
 
+// Check that a nearby three-JUMP suffix wins before the remote Landing probe runs.
+// Called by case739().
+// Each decoy lane must have its own resolved JUMP and arrival.
 static void checkNearBranchBeforeRemoteLanding()
 {
     using namespace fpga;
@@ -132,28 +135,28 @@ static void checkNearBranchBeforeRemoteLanding()
             "the nearby retained branch could not complete the placed Fanout");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(seed), trunk);
+    // Find the one-JUMP pass before the multi-JUMP Forward suffix.
+    // Called once per recorded decision by find_if().
     const auto immediate = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("CONNECTION_END phase=retained_nearby");
     });
-    // Find the one-JUMP pass before the multi-JUMP Forward suffix.
-    // Called once per recorded decision by find_if().
     require(immediate != router.failure_decisions.end() && immediate->contains("expanded=4 "),
             immediate == router.failure_decisions.end() ? "the one-JUMP pass was missing" : *immediate);
+    // Detect a backward probe that tried to find a farther retained DST.
+    // Called once per recorded decision by find_if().
     const auto remote_search = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("CONNECTION_END phase=remote_retained_landing");
     });
-    // Detect a backward probe that tried to find a farther retained DST.
-    // Called once per recorded decision by find_if().
     require(remote_search == router.failure_decisions.end(),
             "the router spent Landing work on the remote branch before taking the nearer route");
     mesh.audit();
 }
-// Check that a nearby three-JUMP suffix wins before the remote Landing probe runs.
-// Called by case739().
-// Each decoy lane must have its own resolved JUMP and arrival.
 
+// Rejoin a retained Fanout through typed Landing or a seven-Tile detour.
+// Called by runRoutingEngineRegression() for 7.39_moving_rejoins_retained_branch_through_typed_landing.
+// The two-lane corridor models many distinct forward choices that cannot reach the sink.
 void case739()
 {
     using namespace fpga;
@@ -217,8 +220,5 @@ void case739()
     checkNearbyRetainedReturn(true);
     checkNearBranchBeforeRemoteLanding();
 }
-// Rejoin a retained Fanout through typed Landing or a seven-Tile detour.
-// Called by runRoutingEngineRegression() for 7.39_moving_rejoins_retained_branch_through_typed_landing.
-// The two-lane corridor models many distinct forward choices that cannot reach the sink.
 
 } // namespace routing_engines

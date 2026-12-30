@@ -9,6 +9,9 @@ namespace routing_engines
 namespace
 {
 
+// Check one typed Landing with an absent, occupied or usable physical ingress.
+// Called by case12UnusableIngress() for the three ingress states.
+// Each JOINT adds a distinct typed path that the disconnected cases must skip.
 void checkIngress(bool incoming, bool busy)
 {
     using namespace fpga;
@@ -48,10 +51,9 @@ void checkIngress(bool incoming, bool busy)
         mesh.audit();
     }
 }
-// Check one typed Landing with an absent, occupied or usable physical ingress.
-// Called by case12UnusableIngress() for the three ingress states.
-// Each JOINT adds a distinct typed path that the disconnected cases must skip.
 
+// Check a resolved LOCAL arriving from a Crossbar whose shared typed paths may lack a physical ingress.
+// Called by case12UnusableIngress() with and without a physical JUMP, including Moving on disconnection.
 void checkDedicatedLocalIngress(bool incoming)
 {
     using namespace fpga;
@@ -129,9 +131,9 @@ void checkDedicatedLocalIngress(bool incoming)
         mesh.audit();
     }
 }
-// Check a resolved LOCAL arriving from a Crossbar whose shared typed paths may lack a physical ingress.
-// Called by case12UnusableIngress() with and without a physical JUMP, including Moving on disconnection.
 
+// Check that one bounded scan can classify a large disconnected dedicated LOCAL component.
+// Called by case12UnusableIngress().
 void checkLargeDisconnectedLocalIngress()
 {
     using namespace fpga;
@@ -163,9 +165,9 @@ void checkLargeDisconnectedLocalIngress()
     require(task.net->routes.empty(), "the disconnected scan published a route");
     mesh.audit();
 }
-// Check that one bounded scan can classify a large disconnected dedicated LOCAL component.
-// Called by case12UnusableIngress().
 
+// Check mixed Landing and bound the fixed-driver STEP passes when a physical arrival exists.
+// Called by case12UnusableIngress() with and without a physical arrival behind the LOCAL link.
 void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
 {
     using namespace fpga;
@@ -240,11 +242,11 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
         mesh.audit();
     }
 }
-// Check mixed Landing and bound the fixed-driver STEP passes when a physical arrival exists.
-// Called by case12UnusableIngress() with and without a physical arrival behind the LOCAL link.
 
 } // namespace
 
+// Check that the terminal filter saves work and keeps a reachable typed route.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_skips_unusable_ingress.
 void case12UnusableIngress()
 {
     checkIngress(false, false);
@@ -256,7 +258,5 @@ void case12UnusableIngress()
     checkMixedPhysicalAndDedicatedIngress(false);
     checkMixedPhysicalAndDedicatedIngress(true);
 }
-// Check that the terminal filter saves work and keeps a reachable typed route.
-// Called by runRoutingEngineRegression() for 1.2_trace_backward_skips_unusable_ingress.
 
 } // namespace routing_engines

@@ -8,6 +8,9 @@
 
 namespace routing_engines
 {
+// Require all inputs on relocated cells and preserve untouched requests on stationary cells.
+// Called by case8111() with the captured placement and with the driver held.
+// Each input has an independent binding and must reach the current placement of the correct cell.
 static void checkConstrainedInputLandings(moving_checkpoint::MovingCheckpoint &checkpoint, bool hold_driver)
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -64,10 +67,9 @@ static void checkConstrainedInputLandings(moving_checkpoint::MovingCheckpoint &c
             }), "lost or unfinished input " + sink->makeName(FULL_NAME_LIMIT) + "/" + pin);
     }
 }
-// Require all inputs on relocated cells and preserve untouched requests on stationary cells.
-// Called by case8111() with the captured placement and with the driver held.
-// Each input has an independent binding and must reach the current placement of the correct cell.
 
+// Keep the original checkpoint and exercise constrained sink placement even when an output can move.
+// Called by runRoutingEngineRegression() for 8.111_moving_checks_constrained_input_landings_first.
 void case8111()
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
@@ -83,6 +85,4 @@ void case8111()
             !checkpoint.tech.route.routeTaskIsComplete(task), "rollback did not restore the original request");
     checkConstrainedInputLandings(checkpoint, true);
 }
-// Keep the original checkpoint and exercise constrained sink placement even when an output can move.
-// Called by runRoutingEngineRegression() for 8.111_moving_checks_constrained_input_landings_first.
 } // namespace routing_engines

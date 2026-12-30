@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check that a held input continues tracing a first arrival after a suffix leaves the driver's corridor.
+// Called by runRoutingEngineRegression() for 8.72_moving_retries_suffix_outside_driver_corridor.
 void case872()
 {
     using namespace fpga;
@@ -39,7 +41,5 @@ void case872()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Check that a held input continues tracing a first arrival after a suffix leaves the driver's corridor.
-// Called by runRoutingEngineRegression() for 8.72_moving_retries_suffix_outside_driver_corridor.
 
 } // namespace routing_engines

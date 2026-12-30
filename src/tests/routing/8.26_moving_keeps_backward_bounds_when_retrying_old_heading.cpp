@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check old angle priority within the installed driver's physical corridor.
+// Called by runRoutingEngineRegression() for 8.26_moving_keeps_backward_bounds_when_retrying_old_heading.
 void case826()
 {
     using namespace fpga;
@@ -15,14 +17,14 @@ void case826()
     const auto expected = mesh.line({source, {7, 5}, {6, 5}, sink});
     mesh.finalize();
 
+    // Accept the two Takeoff exits of the installed driver.
+    // Called by traceBackwardToTakeoff() while comparing the two corridors.
     const pnr::BackwardTakeoffProbe driver = [&](Tile &tile, int src,
                                                   pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == source && (src == expected[1].jump || src == excessive[1].jump);
     };
-    // Accept the two Takeoff exits of the installed driver.
-    // Called by traceBackwardToTakeoff() while comparing the two corridors.
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     auto trace = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
@@ -37,7 +39,5 @@ void case826()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Check old angle priority within the installed driver's physical corridor.
-// Called by runRoutingEngineRegression() for 8.26_moving_keeps_backward_bounds_when_retrying_old_heading.
 
 } // namespace routing_engines

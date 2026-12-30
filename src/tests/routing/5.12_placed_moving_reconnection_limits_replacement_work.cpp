@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Verify a short replacement proof caps and charges an active parent allowance.
+// Called by case512().
 static void checkNestedReplacementLimit()
 {
     using Budget = pnr::route_detail::RouteReplacementBudget;
@@ -18,9 +20,9 @@ static void checkNestedReplacementLimit()
     }
     require(Budget::workLeft(unscoped) == 3958, "the parent lost unused work or missed the early proof's charge");
 }
-// Verify a short replacement proof caps and charges an active parent allowance.
-// Called by case512().
 
+// Bound an occupied route proof during placed reconnection of a moved input.
+// Called by runRoutingEngineRegression() for 5.12_placed_moving_reconnection_limits_replacement_work.
 void case512()
 {
     using namespace fpga;
@@ -63,6 +65,4 @@ void case512()
     expectPath(mesh.route(incumbent), original);
     mesh.audit();
 }
-// Bound an occupied route proof during placed reconnection of a moved input.
-// Called by runRoutingEngineRegression() for 5.12_placed_moving_reconnection_limits_replacement_work.
 }

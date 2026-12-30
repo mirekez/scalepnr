@@ -10,6 +10,9 @@ struct TraceRouteForward::ForwardPruning
     JumpDistance distance;
     int final_src;
 
+    // Bound the remaining JUMPs and check connectivity to a unique final SRC within this STEP.
+    // Called by TraceRouteForward::fastForwardSearch() before descending into a transit DST.
+    // Physical JUMP neighbors are Tile pointers with coordinates outside the Crossbar masks.
     bool canFinish(const fpga::Tile &tile, int dst, size_t remaining, bool first_jump) const
     {
         const size_t last_jump = final_src >= 0 ? 1 : 0;
@@ -30,9 +33,6 @@ struct TraceRouteForward::ForwardPruning
         }
         return true;
     }
-    // Bound the remaining JUMPs and check connectivity to a unique final SRC within this STEP.
-    // Called by TraceRouteForward::fastForwardSearch() before descending into a transit DST.
-    // Physical JUMP neighbors are Tile pointers with coordinates outside the Crossbar masks.
 
     // A failed depth is valid only for the current fixed target and occupancy.
     absl::flat_hash_map<BackwardResolveKey, size_t, BackwardResolveKeyHash> failed;

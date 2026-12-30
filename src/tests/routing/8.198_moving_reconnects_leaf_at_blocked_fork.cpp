@@ -5,6 +5,8 @@ namespace routing_engines
 {
 namespace
 {
+// Exercise a blocked fork with a local load and a longer branch that can keep its suffix.
+// Called by case8198() for both ownership orders and a failed relocation.
 void checkForkLanding(bool leaf_owns_fork, bool alternate_landing)
 {
     using namespace fpga;
@@ -69,17 +71,15 @@ void checkForkLanding(bool leaf_owns_fork, bool alternate_landing)
     }
     mesh.audit();
 }
-// Exercise a blocked fork with a local load and a longer branch that can keep its suffix.
-// Called by case8198() for both ownership orders and a failed relocation.
 
 } // namespace
 
+// Verify the output plan treats both owners of the common JUMP consistently.
+// Called by runRoutingEngineRegression() for 8.198_moving_reconnects_leaf_at_blocked_fork.
 void case8198()
 {
     checkForkLanding(true, true);
     checkForkLanding(false, true);
     checkForkLanding(false, false);
 }
-// Verify the output plan treats both owners of the common JUMP consistently.
-// Called by runRoutingEngineRegression() for 8.198_moving_reconnects_leaf_at_blocked_fork.
 } // namespace routing_engines

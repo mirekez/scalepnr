@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Keep the only completed input when a nearby trunk can be finished by moving its sink.
+// Called by runRoutingEngineRegression() for 8.138_moving_preserves_single_input_for_nearby_trunk.
 void case8138()
 {
     using namespace fpga;
@@ -41,6 +43,4 @@ void case8138()
     expectPath(mesh.route(trunk), expected);
     mesh.audit();
 }
-// Keep the only completed input when a nearby trunk can be finished by moving its sink.
-// Called by runRoutingEngineRegression() for 8.138_moving_preserves_single_input_for_nearby_trunk.
 } // namespace routing_engines

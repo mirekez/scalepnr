@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Prefer the short fixed-driver route when a held input's partial prefix needs a longer detour.
+// Called by case874() for a free Takeoff and an occupied Takeoff.
 static void checkPlacedDriverBeforeDeepTrace(bool free_takeoff)
 {
     using namespace fpga;
@@ -36,15 +38,13 @@ static void checkPlacedDriverBeforeDeepTrace(bool free_takeoff)
             "the placed Takeoff changed an endpoint");
     mesh.audit();
 }
-// Prefer the short fixed-driver route when a held input's partial prefix needs a longer detour.
-// Called by case874() for a free Takeoff and an occupied Takeoff.
 
+// Check the placed Takeoff first and preserve the retained route when the Takeoff is occupied.
+// Called by runRoutingEngineRegression() for 8.74_moving_checks_placed_driver_before_deep_retained_trace.
 void case874()
 {
     checkPlacedDriverBeforeDeepTrace(true);
     checkPlacedDriverBeforeDeepTrace(false);
 }
-// Check the placed Takeoff first and preserve the retained route when the Takeoff is occupied.
-// Called by runRoutingEngineRegression() for 8.74_moving_checks_placed_driver_before_deep_retained_trace.
 
 } // namespace routing_engines

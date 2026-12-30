@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Verify a packed driver's connection and the inputs affected by relocating the driver.
+// Called by runRoutingEngineRegression() for 8.172_moving_checks_packed_driver_landing_before_relocation.
+// Each of the five driver inputs has a separate route binding.
 void case8172()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -38,7 +41,4 @@ void case8172()
         for (const auto &input : inputs)
             require(router.routeTaskIsComplete(input), "unfinished input on 31403/" + input.to_port);
 }
-// Verify a packed driver's connection and the inputs affected by relocating the driver.
-// Called by runRoutingEngineRegression() for 8.172_moving_checks_packed_driver_landing_before_relocation.
-// Each of the five driver inputs has a separate route binding.
 } // namespace routing_engines

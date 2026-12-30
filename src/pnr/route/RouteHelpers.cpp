@@ -49,6 +49,9 @@ NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
 
 }
 
+// Recover the original source endpoint feeding a generated passthrough.
+// Called by movingSourcePlacementOwner() and completeFanoutSeedBindings().
+// Each connected input port can have a different upstream driver.
 bool pnr::route_detail::passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Inst *&source_inst,
                                                       std::string &source_port)
 {
@@ -85,10 +88,9 @@ bool pnr::route_detail::passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Ins
 
     return false;
 }
-// Recover the original source endpoint feeding a generated passthrough.
-// Called by movingSourcePlacementOwner() and completeFanoutSeedBindings().
-// Each connected input port can have a different upstream driver.
 
+// Resolve the moving placement owner of a driver, including a generated passthrough.
+// Called by traceFixedConnection(), traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(), collectMovedConnections(), routeTaskOrFail(), routeWithDriverMoving() and driverMoving().
 rtl::Inst *pnr::route_detail::movingSourcePlacementOwner(rtl::Inst *driver)
 {
     return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
@@ -98,12 +100,12 @@ rtl::Inst *pnr::route_detail::movingSourcePlacementOwner(rtl::Inst *driver)
         return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
     });
 }
-// Resolve the moving placement owner of a driver, including a generated passthrough.
-// Called by traceFixedConnection(), traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(), collectMovedConnections(), routeTaskOrFail(), routeWithDriverMoving() and driverMoving().
 
 namespace pnr
 {
 
+// Materialize an ordinary LOCAL-to-LOCAL path inside one Crossbar.
+// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
 bool appendLocalLanding(Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
@@ -112,9 +114,10 @@ bool appendLocalLanding(Tile &tile, int start, int pin,
     return appendLocalLanding(tile, CB_NODE_LOCAL, start, NodeMask{0, 1} << pin,
                                 reserved_joints, path);
 }
-// Materialize an ordinary LOCAL-to-LOCAL path inside one Crossbar.
-// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
 
+// Materialize the free LOCAL and JOINT suffix returned by findLocalInputPath().
+// Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
+// Each arc must record its two typed nodes in route order.
 bool appendLocalLanding(Tile &tile, CBNodeNameType kind, int start,
                           const NodeMask &pins, const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
@@ -158,9 +161,6 @@ bool appendLocalLanding(Tile &tile, CBNodeNameType kind, int start,
 
     return true;
 }
-// Materialize the free LOCAL and JOINT suffix returned by findLocalInputPath().
-// Called by attachSharedDestinationLocalFanout() and the LOCAL-to-LOCAL overload.
-// Each arc must record its two typed nodes in route order.
 namespace
 {
 
@@ -1225,6 +1225,8 @@ bool routeHasFabricFragments(const std::vector<Wire> *route)
 // Recognize both physical steps and a branch attached directly to a leased endpoint.
 // Called by bindingHasRoutedSourceExit(), fanout routing and Moving.
 // Scanning distinguishes a route from pin records without a fabric connection.
+// Compare physical step identity across route construction, storage and retry.
+// Called by route ownership and shared-prefix helpers, Moving retries and preemption replacement.
 bool samePhysicalFragment(const Wire &left, const Wire &right)
 {
     if (left.type != right.type || !sameCoord(left.from, right.from) ||
@@ -1257,8 +1259,6 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
            left.to_node_type == right.to_node_type &&
            left.to_node == right.to_node;
 }
-// Compare physical step identity across route construction, storage and retry.
-// Called by route ownership and shared-prefix helpers, Moving retries and preemption replacement.
 
 // Match one compact JUMP to its ordered local arcs and resolved SRC-to-DST edge.
 // Called by samePhysicalPath() when a retrace switches between compact and typed storage.
@@ -1268,6 +1268,8 @@ static bool consumeTypedJump(const Wire &hop, std::span<const Wire> &edges)
         return false;
     auto type = hop.pos == route_detail::ROUTE_POS_SOURCE ? CB_NODE_LOCAL : CB_NODE_DST;
     int node = hop.local;
+    // Match and advance exactly one directed edge, retaining the resolved JUMP identifier.
+    // Called by consumeTypedJump() for each JOINT, SRC and DST in traversal order.
     const auto consume = [&](CBNodeNameType next_type, int next, Coord to, int jump = -1)
     {
         if (edges.empty())
@@ -1282,8 +1284,6 @@ static bool consumeTypedJump(const Wire &hop, std::span<const Wire> &edges)
         node = next;
         return true;
     };
-    // Match and advance exactly one directed edge, retaining the resolved JUMP identifier.
-    // Called by consumeTypedJump() for each JOINT, SRC and DST in traversal order.
     return (hop.joint2 < 0 || consume(CB_NODE_JOINT, hop.joint2, hop.from)) &&
            (hop.joint < 0 || consume(CB_NODE_JOINT, hop.joint, hop.from)) &&
            consume(CB_NODE_SRC, hop.jump, hop.from) &&
@@ -1320,14 +1320,14 @@ bool samePhysicalPath(std::span<const Wire> left, std::span<const Wire> right)
 // Called by afterTileVisit() and firstTileFragment().
 //
 // A Tile visit consists of its own routing fragments and any endpoint pin.
+// Keep the non-owning branch reference separate from the first physical Tile visit.
+// Called by afterTileVisit() and firstTileFragment().
 bool beginsTileVisit(const Wire &previous, const Wire &current)
 {
     return previous.type == Wire::WIRE_FORK ||
            previous.from != current.from || previous.to != current.from;
 }
 
-// Keep the non-owning branch reference separate from the first physical Tile visit.
-// Called by afterTileVisit() and firstTileFragment().
 
 // Find the first fragment of the Tile visit containing the specified index.
 // Called by eraseRouteSuffix(), firstCutTileFragment() and retainedRoutePrefixSize().
@@ -1381,6 +1381,8 @@ size_t endWithoutTilePins(const std::vector<Wire> &route)
 
 // Recover the open Tile and node from the tail of a partial route.
 // Called by RouteDesign::routeDesign(), dumpContinuationOptionsLog(), dumpTaskLastHopOptions() and extendPartialRoute().
+// Continue a physical arrival or a retained branch reference.
+// Called by extendPartialRoute() and Moving when tracing a detached sink.
 bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
                           int &local, std::string &dst_wire)
 {
@@ -1452,16 +1454,14 @@ bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
     return false;
 }
 
-// Continue a physical arrival or a retained branch reference.
-// Called by extendPartialRoute() and Moving when tracing a detached sink.
 
+// Recognize a branch reference and the expanded format in older captures.
+// Called by sinkMoving(), routeFanoutConnection() and hasRetainedFanoutPrefix().
 bool routeStartsAtFork(const std::vector<Wire> *route)
 {
     return route && !route->empty() &&
            (route->front().type == Wire::WIRE_FORK || route->front().shared);
 }
-// Recognize a branch reference and the expanded format in older captures.
-// Called by sinkMoving(), routeFanoutConnection() and hasRetainedFanoutPrefix().
 
 // Test whether a route includes any shared fragments.
 // Called by RouteDesign::checkSharedRoutePrefixOwners().
@@ -1471,13 +1471,13 @@ bool routeHasSharedFragments(const std::vector<Wire> *route)
                                 [](const Wire &wire) { return wire.shared; });
 }
 
+// Select route diagnostics using the current environment setting.
+// Called by route design, Moving, Fanout, preemption and placement diagnostics.
 bool routeDebugMatches(const char *env_name, const std::string &text)
 {
     const char *value = std::getenv(env_name);
     return value && matchesRouteFilter(value, text);
 }
-// Select route diagnostics using the current environment setting.
-// Called by route design, Moving, Fanout, preemption and placement diagnostics.
 
 // Resolve a typed Crossbar node's physical name for diagnostics.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
@@ -1613,10 +1613,15 @@ void RouteEndpoints::appendLocalEndpointEdges(const LocalNodePath &path,
 
 }
 
+// Visit each consecutive Tile entrance in route order.
+// Called by combinatorialRouteVisitsValid() and countReplacementTileVisits().
+// A mask cannot distinguish reentry after leaving a Tile from consecutive internal arcs.
 template<class Visit>
 static bool visitRouteEntrances(std::span<const Wire> route, Visit visit)
 {
     Coord previous{-1, -1};
+    // Count a continuous run of fragments in one Tile as a single entrance.
+    // Called by visitRouteEntrances() at both ends of each wire.
     const auto enter = [&](Coord at)
     {
         if (at.x < 0 || at.y < 0 || at == previous)
@@ -1624,17 +1629,14 @@ static bool visitRouteEntrances(std::span<const Wire> route, Visit visit)
         previous = at;
         return visit(at);
     };
-    // Count a continuous run of fragments in one Tile as a single entrance.
-    // Called by visitRouteEntrances() at both ends of each wire.
     for (const auto &wire : route)
         if (!enter(wire.from) || !enter(wire.to))
             return false;
     return true;
 }
-// Visit each consecutive Tile entrance in route order.
-// Called by combinatorialRouteVisitsValid() and countReplacementTileVisits().
-// A mask cannot distinguish reentry after leaving a Tile from consecutive internal arcs.
 
+// Validate the visit limit without requiring a loaded Device.
+// Called by endpoint joins, Moving, preemption, trace validation and route regressions.
 bool combinatorialRouteVisitsValid(const std::vector<Wire> &route, unsigned max_visits)
 {
     if (!max_visits)
@@ -1646,8 +1648,6 @@ bool combinatorialRouteVisitsValid(const std::vector<Wire> &route, unsigned max_
         return ++visits[key] <= max_visits;
     });
 }
-// Validate the visit limit without requiring a loaded Device.
-// Called by endpoint joins, Moving, preemption, trace validation and route regressions.
 
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
 // Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
@@ -1722,9 +1722,14 @@ NodeMask &RouteEndpoints::terminalMask(fpga::CBState &state, fpga::CBNodeNameTyp
 
 }
 
+// Count consecutive physical entrances in a retained prefix or tail once.
+// Called by searchReplacementPath() for the prefix and proveTransitReturn() for the tail.
+// Counting a new entrance requires the preceding fragment's last Crossbar.
 bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previous,
                                 ReplacementTileVisits &visits)
 {
+    // Count a new entrance beyond the current Crossbar.
+    // Called for both ends of each retained fragment.
     const auto append = [&](Coord coord)
     {
         const auto *tile = Device::current().getTile(coord.x, coord.y);
@@ -1733,12 +1738,7 @@ bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previo
         previous = tile;
         return ++visits[tile] <= RouteTileVisit::limit;
     };
-    // Count a new entrance beyond the current Crossbar.
-    // Called for both ends of each retained fragment.
     return visitRouteEntrances(route, append);
 }
-// Count consecutive physical entrances in a retained prefix or tail once.
-// Called by searchReplacementPath() for the prefix and proveTransitReturn() for the tail.
-// Counting a new entrance requires the preceding fragment's last Crossbar.
 
 } // namespace pnr

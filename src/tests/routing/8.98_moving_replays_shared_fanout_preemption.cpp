@@ -15,9 +15,13 @@ namespace
 using namespace fpga;
 using namespace pnr::route_detail;
 
+// Reconstruct the proposed I0 connection at entry to the fourteenth replacement proof.
+// Called by case898() after loading the placed driver and sink.
 Route capturedInputRoute(const Task &task)
 {
     Route route;
+    // Restore a compact fragment using the captured SRC and resolved DST.
+    // Called by capturedInputRoute() for the ten JUMPs and final Landing.
     const auto append = [&](Coord from, Coord to, int incoming, int src, int dst)
     {
         auto &edge = route.emplace_back();
@@ -28,8 +32,6 @@ Route capturedInputRoute(const Task &task)
         edge.jump = edge.route_jump = src;
         edge.dst = dst;
     };
-    // Restore a compact fragment using the captured SRC and resolved DST.
-    // Called by capturedInputRoute() for the ten JUMPs and final Landing.
     append({53,90}, {49,86}, 160, 3265, 3265);
     append({49,86}, {50,86}, 3265, 256, 256);
     append({50,86}, {53,86}, 256, 257, 259);
@@ -49,10 +51,10 @@ Route capturedInputRoute(const Task &task)
     fillTilePinEndpoint(pin, *task.to, task.to_port, TILE_PIN_INPUT);
     return route;
 }
-// Reconstruct the proposed I0 connection at entry to the fourteenth replacement proof.
-// Called by case898() after loading the placed driver and sink.
 } // namespace
 
+// Prove the shared Takeoff and refuse the complete request when the seventh route would lose its previous JUMP.
+// Called by runRoutingEngineRegression() for 8.98_moving_replays_shared_fanout_preemption.
 void case898()
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
@@ -88,6 +90,9 @@ void case898()
     constexpr auto engine = static_cast<size_t>(pnr::RouteSearchEngine::preemption_replacement);
     const auto before = pnr::routeSearchCounts()[engine];
     const std::vector<RouteCutNode> takeoff(cuts.begin(), cuts.begin() + 2);
+    // Check every displaced route and all four leases after each transaction.
+    // Called by case898() after preview and after rejecting the complete requester.
+    // Each binding stores its own physical route and all cut nodes have separate owner lists.
     const auto check_owners = [&]
     {
         for (size_t i = 0; i < victims.size(); ++i)
@@ -105,9 +110,6 @@ void case898()
                     { return owner.net == task.net; }), "a contested lease transferred before publication");
         }
     };
-    // Check every displaced route and all four leases after each transaction.
-    // Called by case898() after preview and after rejecting the complete requester.
-    // Each binding stores its own physical route and all cut nodes have separate owner lists.
     require(findNetRouteCutVictims(takeoff).size() == 6, "expected six Takeoff branches");
     {
         const RouteReplacementBudget budget(moving_trace_budget);
@@ -132,6 +134,4 @@ void case898()
             "the failed proof published a partial transaction");
     check_owners();
 }
-// Prove the shared Takeoff and refuse the complete request when the seventh route would lose its previous JUMP.
-// Called by runRoutingEngineRegression() for 8.98_moving_replays_shared_fanout_preemption.
 } // namespace routing_engines

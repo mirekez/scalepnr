@@ -2,6 +2,8 @@
 
 namespace routing_engines
 {
+// Reconnect the deep Trunk with every earlier connection intact.
+// Called by runRoutingEngineRegression() for 8.209_moving_reconnects_deep_trunk.
 void case8209()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -19,6 +21,4 @@ void case8209()
     const auto states = replayMovingTrunk(checkpoint, "15972/Q -> 30793/I1", 21784);
     require(states < 10'000'000, std::format("Deep Trunk expanded {} states", states));
 }
-// Reconnect the deep Trunk with every earlier connection intact.
-// Called by runRoutingEngineRegression() for 8.209_moving_reconnects_deep_trunk.
 } // namespace routing_engines

@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Check that a costly endpoint proof preserves its owner and leaves the next candidate usable.
+// Called by case850() with and without a larger enclosing replacement budget.
 static void checkEndpointReplacementAllowance(bool nested)
 {
     using namespace fpga;
@@ -69,15 +71,13 @@ static void checkEndpointReplacementAllowance(bool nested)
     require(!request.finish(false), "the replacement proof completed the requester");
     mesh.audit();
 }
-// Check that a costly endpoint proof preserves its owner and leaves the next candidate usable.
-// Called by case850() with and without a larger enclosing replacement budget.
 
+// Exercise a standalone endpoint and the same proof nested inside a displaced output search.
+// Called by runRoutingEngineRegression() for 8.50_moving_retries_occupied_endpoint_after_expensive_proof.
 void case850()
 {
     checkEndpointReplacementAllowance(false);
     checkEndpointReplacementAllowance(true);
 }
-// Exercise a standalone endpoint and the same proof nested inside a displaced output search.
-// Called by runRoutingEngineRegression() for 8.50_moving_retries_occupied_endpoint_after_expensive_proof.
 
 } // namespace routing_engines

@@ -4,6 +4,8 @@ namespace routing_engines
 {
 namespace
 {
+// Check held input and placed output replacement limits with a retained branch.
+// Called by case511().
 void checkRetainedFanoutReplacementLimit(bool recovery)
 {
     using namespace fpga;
@@ -60,9 +62,9 @@ void checkRetainedFanoutReplacementLimit(bool recovery)
     expectPath(mesh.route(incumbent), original);
     mesh.audit();
 }
-// Check held input and placed output replacement limits with a retained branch.
-// Called by case511().
 
+// Check the replacement allowance when the Fanout starts from the driver.
+// Called by case511().
 void checkSourceOnlyFanoutReplacementLimit()
 {
     using namespace fpga;
@@ -102,16 +104,14 @@ void checkSourceOnlyFanoutReplacementLimit()
     expectPath(mesh.route(incumbent), original);
     mesh.audit();
 }
-// Check the replacement allowance when the Fanout starts from the driver.
-// Called by case511().
 }
 
+// Exercise both starts for a held input and the normal placed output retry.
+// Called by the routing engine harness in Run.cpp.
 void case511()
 {
     checkRetainedFanoutReplacementLimit(false);
     checkRetainedFanoutReplacementLimit(true);
     checkSourceOnlyFanoutReplacementLimit();
 }
-// Exercise both starts for a held input and the normal placed output retry.
-// Called by the routing engine harness in Run.cpp.
 }

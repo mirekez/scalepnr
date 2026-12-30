@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Skip west anchors that cannot reach any packing Crossbar within the overshoot margin.
+// Called by runRoutingEngineRegression() for 7.59_moving_prunes_anchors_outside_packing_extent.
+// The loops create distinct Tiles and numeric JUMPs, which a Crossbar mask cannot create.
 void case759()
 {
     using namespace fpga;
@@ -44,8 +47,5 @@ void case759()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Skip west anchors that cannot reach any packing Crossbar within the overshoot margin.
-// Called by runRoutingEngineRegression() for 7.59_moving_prunes_anchors_outside_packing_extent.
-// The loops create distinct Tiles and numeric JUMPs, which a Crossbar mask cannot create.
 
 } // namespace routing_engines

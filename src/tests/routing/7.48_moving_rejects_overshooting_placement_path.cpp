@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Match the placed route's overshoot limits and reject impossible prefixes before visiting their descendants.
+// Called by runRoutingEngineRegression() for 7.48_moving_rejects_overshooting_placement_path.
+// Each detour lane needs an explicit edge on its own Tile to create independent search choices.
 void case748()
 {
     using namespace fpga;
@@ -44,8 +47,5 @@ void case748()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Match the placed route's overshoot limits and reject impossible prefixes before visiting their descendants.
-// Called by runRoutingEngineRegression() for 7.48_moving_rejects_overshooting_placement_path.
-// Each detour lane needs an explicit edge on its own Tile to create independent search choices.
 
 } // namespace routing_engines

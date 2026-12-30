@@ -7,6 +7,8 @@ namespace routing_engines
 namespace
 {
 
+// Occupy the request's exact Takeoff and leave its transit owner a Repair bypass.
+// Called by case738() for the two independent Takeoffs.
 Transit holdTakeoff(Mesh &mesh, const Wire &jump, int row)
 {
     const Coord origin{0, row}, approach{1, row}, relay{6, row}, sink{8, row};
@@ -27,11 +29,12 @@ Transit holdTakeoff(Mesh &mesh, const Wire &jump, int row)
                  original[5], original[6], original[7]};
     return {task, original, bypass, mesh.store(task, original)};
 }
-// Occupy the request's exact Takeoff and leave its transit owner a Repair bypass.
-// Called by case738() for the two independent Takeoffs.
 
 } // namespace
 
+// Check later occupied Takeoffs before exploring a large disconnected suffix.
+// Called by runRoutingEngineRegression() for 7.38_moving_checks_occupied_takeoffs_before_deep_trace.
+// Each corridor Tile has two physical jumps to produce more states than Moving's shared allowance.
 void case738()
 {
     Mesh mesh;
@@ -76,8 +79,5 @@ void case738()
             "only the proved Takeoff's owner should require Repair");
     mesh.audit();
 }
-// Check later occupied Takeoffs before exploring a large disconnected suffix.
-// Called by runRoutingEngineRegression() for 7.38_moving_checks_occupied_takeoffs_before_deep_trace.
-// Each corridor Tile has two physical jumps to produce more states than Moving's shared allowance.
 
 } // namespace routing_engines

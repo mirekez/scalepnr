@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Prove or refuse a held local route whose two occupied JOINTs belong to one live input.
+// Called by case7103() with a usable bypass, an absent bypass and a reserved bypass.
 static void checkHeldLocalLanding(bool bypass, bool reserve_incumbent_prefix)
 {
     using namespace fpga;
@@ -17,6 +19,8 @@ static void checkHeldLocalLanding(bool bypass, bool reserve_incumbent_prefix)
     auto &owner_sink = mesh.cell(common, "incumbent_sink", {{"I1", false}});
     const auto owner = mesh.task(mesh.net(owner_driver, "O", owner_sink, "I1", "incumbent"),
                                  owner_driver, owner_sink, "I1");
+    // Install the exact typed arcs used by both inputs on the shared Crossbar.
+    // Called for the incumbent, its alternate and the held request in checkHeldLocalLanding().
     const auto arc = [&](CBNodeNameType from_type, int from, CBNodeNameType to_type, int to)
     {
         mesh.arc(common, from_type, from, to_type, to);
@@ -29,8 +33,6 @@ static void checkHeldLocalLanding(bool bypass, bool reserve_incumbent_prefix)
         wire.to_node = to;
         return wire;
     };
-    // Install the exact typed arcs used by both inputs on the shared Crossbar.
-    // Called for the incumbent, its alternate and the held request in checkHeldLocalLanding().
     Route incumbent{mesh.pin(owner_source, output_local, true),
         mesh.jump(owner_source, common, output_local, arrival, 0, true),
         arc(CB_NODE_DST, arrival, CB_NODE_JOINT, 14),
@@ -75,6 +77,8 @@ static void checkHeldLocalLanding(bool bypass, bool reserve_incumbent_prefix)
     require(router.routeTaskIsComplete(request) == should_reconnect &&
             router.route_stats.preempt_success == (should_reconnect ? 1 : 0),
             "the held local proof published the wrong set of routes");
+    // Check the exact physical nodes on both sides of the replacement.
+    // Called for the incumbent in every fixture and for the held request on success.
     const auto expect_nodes = [&](const Task &task, const Route &path)
     {
         const auto &actual = mesh.route(task);
@@ -86,8 +90,6 @@ static void checkHeldLocalLanding(bool bypass, bool reserve_incumbent_prefix)
                 left.to_node == right.to_node;
         }), "the local proof selected the wrong typed JOINTs");
     };
-    // Check the exact physical nodes on both sides of the replacement.
-    // Called for the incumbent in every fixture and for the held request on success.
     expect_nodes(owner, should_reconnect ? alternate : incumbent);
     if (should_reconnect)
         expect_nodes(request, expected);
@@ -95,16 +97,14 @@ static void checkHeldLocalLanding(bool bypass, bool reserve_incumbent_prefix)
             "the local Landing proof moved a placed endpoint");
     mesh.audit();
 }
-// Prove or refuse a held local route whose two occupied JOINTs belong to one live input.
-// Called by case7103() with a usable bypass, an absent bypass and a reserved bypass.
 
+// Verify that a held local connection changes leases only after its incumbent can reconnect.
+// Called by runRoutingEngineRegression() for 7.103_moving_replaces_held_local_landing.
 void case7103()
 {
     checkHeldLocalLanding(true, false);
     checkHeldLocalLanding(false, false);
     checkHeldLocalLanding(true, true);
 }
-// Verify that a held local connection changes leases only after its incumbent can reconnect.
-// Called by runRoutingEngineRegression() for 7.103_moving_replaces_held_local_landing.
 
 } // namespace routing_engines

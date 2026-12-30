@@ -36,11 +36,12 @@ identifies the possible attachment points before the search, but the search
 can determine which one to use (see 3.1.5). In case 3, it is the driver's
 placement, not just the attachment point, that the search must find.
 
-**Locations.** `traceBackwardToTakeoff()` in `TraceRouteBackward.cpp` configures
-the fixed and moving driver cases. Callers reusing a route set
-`retained_anchors` before calling `run()`. In `FastBackwardSearch.cpp`,
-`fastBackwardSearch()` tests these anchors, `tryForwardJoin()` connects a fixed
-driver and `follow()` probes moving driver placements.
+**Locations.** `traceBackwardToTakeoff()` in `TraceRouteBackward.cpp:635–675`
+configures the fixed and moving driver cases. Callers reusing a route set
+`retained_anchors` before calling `run()` (see 3.1.5). In `FastBackwardSearch.cpp`,
+`fastBackwardSearch()` tests these anchors (630–676), `tryForwardJoin()`
+connects a fixed driver (268–418) and `follow()` probes moving driver
+placements (847–956).
 
 ### 3.1.2. Starting and scheduling backward searches
 
@@ -72,11 +73,13 @@ four-hop limit even on a wider retry. Fanout uses its own Landing visitor to
 check whether a free ingress exists, using the exact branch coordinate as a
 source hint. This check does not establish a connection to the branch.
 
-**Locations.** `TraceRouteBackward::run()` and `IngressVisitor::operator()` in
-`TraceRouteBackward.cpp` schedule the attempts. `RouteLanding.cpp` implements
-`visitLeasedIngress()` and `visitBackwardTerminals()`. See
-`traceFixedConnection()` in `RouteDesign.cpp` and `routeFanoutConnection()` in
-`RouteFanouts.cpp` for the caller limits and ingress checks.
+**Locations.** `TraceRouteBackward.cpp:428–627` schedules attempts in
+`TraceRouteBackward::run()`; `IngressVisitor::operator()` handles each ingress
+at `TraceRouteBackward.cpp:259–422`. `RouteLanding.cpp:529–582, 824–914`
+implements `visitLeasedIngress()` and `visitBackwardTerminals()`, respectively.
+See `traceFixedConnection()` in `RouteDesign.cpp:2662–2687` for the moved-input
+limit and `routeFanoutConnection()` in `RouteFanouts.cpp:1513–1530` for the
+ingress check and branch ordering.
 
 ### 3.1.3. Checks at the current DST
 
@@ -104,10 +107,11 @@ path. Stack and Tile visit limits restrict further recursion. Cancellation or
 exhaustion of the shared work allowance stops the search without accepting a
 route.
 
-**Locations.** `TraceRouteBackward::run()` in `TraceRouteBackward.cpp` prepares
-the distance bound using `visitForwardTileNeighbors()`.
-`TraceRouteBackward::fastBackwardSearch()` in `FastBackwardSearch.cpp` checks
-the current arrival and the depth required by each predecessor.
+**Locations.** `TraceRouteBackward::run()` prepares the distance bound in
+`TraceRouteBackward.cpp:463–488` using `visitForwardTileNeighbors()` in
+`FastSearchDevice.cpp:58–83`. `TraceRouteBackward::fastBackwardSearch()` checks
+the current arrival in `FastBackwardSearch.cpp:525–753` and the depth required
+by each predecessor in `FastBackwardSearch.cpp:1005–1062`.
 
 #### 3.1.3.1. Switching from Backward to Forward
 
@@ -130,9 +134,9 @@ attempt. If that fails, Backward can still explore predecessors at the same
 arrival while work remains.
 
 **Locations.** `ROUTE_DIRECTION_SWITCH_DISTANCE` in `Wire.h:24` sets the
-threshold. `withinSearchWindow()` in `FastSearch.cpp:366–374` checks both
+threshold. `withinSearchWindow()` in `FastSearch.cpp:370–374` checks both
 axes. See `nearFixedDriver()`, `tryForwardJoin()` and `fastBackwardSearch()`
-in `FastBackwardSearch.cpp:253–350, 674–727, 874–888` for the switch and
+in `FastBackwardSearch.cpp:256–263, 268–418, 677–730, 879–893` for the switch and
 direct Takeoff attempt.
 
 ### 3.1.4. Following incoming JUMPs
@@ -155,10 +159,11 @@ but none of their Tiles has an unmarked predecessor DST. This test depends on
 topology, not temporary occupancy. A cached deadend does not rule out a driver
 connection: if an incoming Tile matches a driver, the search ignores the mark.
 
-**Locations.** `TraceRouteBackward.cpp` implements `incomingJumps()`,
-`isDeadend()` and `markDeadend()`. `TraceRouteBackward::fastBackwardSearch()` in
-`FastBackwardSearch.cpp` supplies `follow()` to `visitIncomingJumpsByAngle()` in
-`FastSearch.cpp`.
+**Locations.** `TraceRouteBackward.cpp:101–113, 143–154, 158–179` implements
+`incomingJumps()`, `isDeadend()` and `markDeadend()`, respectively.
+`fastBackwardSearch()` defines `follow()` and dispatches the incoming sources
+in `FastBackwardSearch.cpp:756–760, 1223–1249`. The ordering is implemented by
+`visitIncomingJumpsByAngle()` in `FastSearch.cpp:197–234`.
 
 ### 3.1.5. Joining a retained route
 
@@ -180,8 +185,8 @@ physical source, including sibling nets. `movingConnectedPrefixSize()` limits
 the scan to the connected prefix. `movingBranchAnchorDst()` identifies branch
 arrivals. After skipping invalid, busy unrouted and duplicate points, the caller
 pairs each remaining `(Tile, DST)` with its reusable prefix
-(`RouteMoving.cpp:2158–2205`). For a retained fanout return,
-`traceFixedConnection()` allows just one anchor (`RouteDesign.cpp:2639–2654`).
+(`RouteMoving.cpp:2160–2207`). For a retained fanout return,
+`traceFixedConnection()` allows just one anchor (`RouteDesign.cpp:2645–2661`).
 
 **During the search**, a different DST in the same Tile does not match. On
 an exact match, the trace builds the suffix in signal order. The retained
@@ -191,13 +196,16 @@ active. Rejection ends this branch at the anchor. The search refreshes its
 projected occupancy before returning, so other branches can still be tried
 with the updated occupancy.
 
-**Locations.** `RouteMoving.cpp` collects anchors in `traceMovingConnection()`
-and checks suffixes in `claim_landing()`. `RouteDesign.cpp` supplies the
-single-anchor example in `traceFixedConnection()`. In `RoutePreemption.cpp`,
-`planReconnections()` uses the nearest connected DST to guide the search but
-allows all eligible arrivals. `fastBackwardSearch()` in `FastBackwardSearch.cpp`
-checks `retained_anchors`, calls `accept_retained_candidate` when supplied and
-records `anchor_id` and `completed_from_anchor` on success.
+**Locations.** `traceMovingConnectionImpl()` collects anchors in
+`RouteMoving.cpp:2160–2207`. See `claim_landing()` in `RouteMoving.cpp:3255–3321`
+and the retained-candidate callbacks in `RouteMoving.cpp:3493–3513, 3586–3613`.
+`traceFixedConnection()` supplies the single-anchor example in
+`RouteDesign.cpp:2645–2661`. `planReconnections()` in
+`RoutePreemption.cpp:5907–5931` passes all eligible arrivals, using the nearest
+connected DST only as a guide. `fastBackwardSearch()` in
+`FastBackwardSearch.cpp:630–676` checks `retained_anchors`, calls
+`accept_retained_candidate` when supplied and records `anchor_id` and
+`completed_from_anchor` on success.
 
 ### 3.1.6. Finding predecessor DSTs in the Crossbar
 
@@ -214,9 +222,13 @@ connection. When the endpoint search needs to check dedicated LOCAL links, it
 defers those paths to a separate `localBackwardSearch()` call with the active
 reservations and work budget. Both searches use the same predecessor callback.
 
-**Locations.** `follow()` and `visit_predecessor()` are in
-`FastBackwardSearch.cpp`. `visitBackwardTransit()` is in `FastSearch.cpp` and
-`localBackwardSearch()` is in `LocalSearch.cpp`.
+**Locations.** In `FastBackwardSearch.cpp`, `follow()` starts at line 756,
+`visit_predecessor()` at line 1005 and the preferred, ordinary and dedicated
+LOCAL paths are dispatched at lines 1171–1221. See `visitBackwardTransit()`
+in `FastSearch.cpp:268–297` and `localBackwardSearch()` in
+`LocalSearch.cpp:1801–1815`. The latter dispatches `BackwardRelays` to
+`followToDst()` and `TakeoffViaLocal` to `followViaLocal()` in
+`LocalSearch.cpp:1095–1234, 1350–1448`, respectively.
 
 ### 3.1.7. Backward routing between anchors
 
@@ -235,9 +247,10 @@ removes the temporary fragment and releases its leases, whether the search
 succeeded or failed. If the connection failed and work remains, the visitor can
 try another Crossbar path or incoming JUMP.
 
-**Locations.** In `FastBackwardSearch.cpp`,
-`TraceRouteBackward::fastBackwardSearch()` defines `visit_predecessor()`,
-`follow_bridge()` and `advance()`. The recursive call is in `advance()`.
+**Locations.** In `FastBackwardSearch.cpp:1005–1169`,
+`TraceRouteBackward::fastBackwardSearch()` defines `visit_predecessor()`.
+Its `advance()` callback makes the recursive call and `follow_bridge()` chains
+the temporary leases (`FastBackwardSearch.cpp:1122–1158`).
 
 ### 3.1.8. Connecting the driver to the backward path
 
@@ -257,10 +270,12 @@ still available. See 3.1.3.1 for when the search switches direction and which
 alternatives remain after a failed join. See [Fast search](routing_3_11-fast_search.md)
 for exact Takeoff ordering, pruning and wider retries.
 
-**Locations.** `tryForwardJoin()`, `follow()` and `acceptReachedDriver()` in
-`FastBackwardSearch.cpp` handle the driver connection. `tryForwardJoin()` uses
-`fastSearchToTakeoffAnchor()` for nearby drivers and
-`fastSearchToDirectTakeoffAnchor()` for direct joins to remote drivers.
+**Locations.** `tryForwardJoin()` in `FastBackwardSearch.cpp:268–418`
+selects `fastSearchToTakeoffAnchor()` for nearby drivers and
+`fastSearchToDirectTakeoffAnchor()` for direct joins to remote drivers
+(lines 350–353). See `FastBackwardSearch.cpp:847–956` for the moving placement
+probe in `follow()` and `FastBackwardSearch.cpp:134–154` for the acceptance
+check in `acceptReachedDriver()`.
 
 ### 3.1.9. Search completion and failure
 
@@ -291,11 +306,13 @@ save a longer attempted suffix in `diagnostic_fragments` and record its upstream
 end in `failure_tile` and `failure_dst`. These fragments hold no leases and do
 not form an accepted route.
 
-**Locations.** `writeSuffix()`, `retain_failure()` and
-`TraceRouteBackward::run()` are in `TraceRouteBackward.cpp`. `tryForwardJoin()`,
-`acceptReachedDriver()` and the retained-anchor check in `fastBackwardSearch()`
-are in `FastBackwardSearch.cpp`. The `advance()` callback there accounts for
-branch-local work.
+**Locations.** `writeSuffix()` is defined in `TraceRouteBackward.h:138–144`.
+`TraceRouteBackward.cpp:215–228, 428–627` implements `retain_failure()` and
+`TraceRouteBackward::run()`. In `FastBackwardSearch.cpp`, see
+`acceptReachedDriver()` (134–154), `tryForwardJoin()` (268–418) and the
+retained-anchor check (630–676). The predecessor callback allocates and
+accounts for branch-local work around `advance()` in
+`FastBackwardSearch.cpp:1109–1168`.
 
 ### 3.1.10. Backward tracing for endpoint joins
 
@@ -321,12 +338,14 @@ A caller that only needs to rule out a connection can use
 reverse component with complete topology. A true result can be inconclusive and
 does not supply a route.
 
-**Locations.** In `RouteAnchorJoins.cpp`, `routeBackwardToInput()` and
-`routeBackwardToAnchors()` use `routeBackwardToTakeoff()`.
-`fastSearchToLandingAnchor()` calls `reverseFastSearchToAnchor()`, which
-schedules the Forward screening and reverse attempts. `FastBackwardSearch.cpp`
-invokes the endpoint callbacks. `FastSearchDevice.cpp` implements
-`fastSearchCanReachStart()`.
+**Locations.** In `RouteAnchorJoins.cpp`, `routeBackwardToInput()` (1056–1067)
+and `routeBackwardToAnchors()` (1541–1552) call `routeBackwardToTakeoff()`
+(1072–1520). `traceFromLanding()` starts the traversal at
+`RouteAnchorJoins.cpp:87–105`. `fastSearchToLandingAnchor()` calls
+`reverseFastSearchToAnchor()` at `RouteAnchorJoins.cpp:769–770`. See
+`RouteAnchorJoins.cpp:618–715` for Forward screening and reverse attempts.
+`FastBackwardSearch.cpp:625, 759, 1104, 1229` invokes the endpoint callbacks.
+`FastSearchDevice.cpp:142–212` implements `fastSearchCanReachStart()`.
 
 ### 3.1.11. What if the net already has routed fragments on the path Backward search tries?
 
@@ -345,11 +364,12 @@ node, it stays busy. Ordinary Backward transit cannot cross a busy SRC or
 continue through a busy non-anchor DST. Joining a retained anchor (§3.1.5)
 and probing a blocked Takeoff are separate cases.
 
-**Locations.** `RouteMoving.cpp:13327–13441,14601–14619` builds and passes
-the temporary view. `FastBackwardSearch.cpp:762–764,842–872,1023–1037,1113–1118`
+**Locations.** `RouteMoving.cpp:13393–13515, 14676–14696` builds and passes
+the temporary view. `FastBackwardSearch.cpp:768–769, 847–877, 1030–1044, 1122–1127`
 reads it and checks SRC and DST occupancy.
 
-**Regression.** `fpga.backward_active_route_overlap` forces the only path
+**Regression.** `fpga.backward_active_route_overlap`
+(`src/tests/fpga/moving_fixed_cells.cpp:100–181`) forces the only path
 through an already leased interior JUMP of the active fanout. The completed
 route must contain that exact JUMP once, with both leases intact and no
 preemption.

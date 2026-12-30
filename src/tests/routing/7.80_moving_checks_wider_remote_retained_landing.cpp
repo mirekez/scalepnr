@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Check the free Landing path to the remote retained DST after the nearby probe fails.
+// Called by case780() for ordinary and wider probes and for a nested Fanout.
 static void checkRemoteRetainedLanding(bool wide, bool nested = false, bool exhaust_component = false)
 {
     using namespace fpga;
@@ -63,20 +65,20 @@ static void checkRemoteRetainedLanding(bool wide, bool nested = false, bool exha
     require(active.finish(complete), "the placed Fanout missed its free remote Landing");
     const auto retry = wide ? "wider_retry=true " : "wider_retry=false ";
     const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop) + ' ';
+    // Check the nearby probe reached the wider corridor or spent its work inside the ordinary bounds.
+    // Called by any_of() for the recorded Landing decisions.
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("phase=nearby_retained_landing ") &&
                event.contains(retry) && event.contains("success=false") && (wide || event.contains(spent));
     }), "the nearby retained search did not finish with the expected bounds and work");
-    // Check the nearby probe reached the wider corridor or spent its work inside the ordinary bounds.
+    // Check that the remote search used the required corridor and reached the retained DST.
     // Called by any_of() for the recorded Landing decisions.
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("phase=remote_retained_landing ") &&
                event.contains(retry) && event.contains("success=true");
     }), "the placed probe missed the free route from the remote retained branch");
-    // Check that the remote search used the required corridor and reached the retained DST.
-    // Called by any_of() for the recorded Landing decisions.
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=retained_tree ");
@@ -93,9 +95,10 @@ static void checkRemoteRetainedLanding(bool wide, bool nested = false, bool exha
         require(enclosing->finish(true), "the enclosing route did not complete");
     mesh.audit();
 }
-// Check the free Landing path to the remote retained DST after the nearby probe fails.
-// Called by case780() for ordinary and wider probes and for a nested Fanout.
 
+// Check that a long Landing JUMP directs the remaining search toward a reachable retained DST.
+// Called by case780() after the placed and nested Fanout probes.
+// Each decoy JUMP has a separate live anchor the old heading can try first.
 static void checkRetainedHeadingAfterLongJump()
 {
     using namespace fpga;
@@ -139,10 +142,9 @@ static void checkRetainedHeadingAfterLongJump()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Check that a long Landing JUMP directs the remaining search toward a reachable retained DST.
-// Called by case780() after the placed and nested Fanout probes.
-// Each decoy JUMP has a separate live anchor the old heading can try first.
 
+// Exercise early remote Landing after a wider retry and after nearby state exhaustion.
+// Called by runRoutingEngineRegression() for 7.80_moving_checks_wider_remote_retained_landing.
 void case780()
 {
     checkRemoteRetainedLanding(true);
@@ -151,7 +153,5 @@ void case780()
     checkRemoteRetainedLanding(false, false, true);
     checkRetainedHeadingAfterLongJump();
 }
-// Exercise early remote Landing after a wider retry and after nearby state exhaustion.
-// Called by runRoutingEngineRegression() for 7.80_moving_checks_wider_remote_retained_landing.
 
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Move one endpoint with a protected input and measure whether the enclosing move copied its tree.
+// Called by case7122() for driver and sink relocation.
 static void checkProtectedInput(bool move_driver)
 {
     Mesh mesh(10, 10);
@@ -40,15 +42,13 @@ static void checkProtectedInput(bool move_driver)
                                                   : "sink Moving copied the protected tree");
     mesh.audit();
 }
-// Move one endpoint with a protected input and measure whether the enclosing move copied its tree.
-// Called by case7122() for driver and sink relocation.
 
+// Verify both directions leave the protected tree leased without copying its paths.
+// Called by runRoutingEngineRegression() for 7.122_moving_preserves_protected_tree_in_place.
 void case7122()
 {
     checkProtectedInput(true);
     checkProtectedInput(false);
 }
-// Verify both directions leave the protected tree leased without copying its paths.
-// Called by runRoutingEngineRegression() for 7.122_moving_preserves_protected_tree_in_place.
 
 } // namespace routing_engines

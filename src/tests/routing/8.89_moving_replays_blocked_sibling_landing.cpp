@@ -20,16 +20,19 @@ struct SiblingLanding
     int local;
     int arrival;
 
+    // Identify a temporary Landing lease for which no routed branch owns the arrival.
+    // Called when finding the reserved I5 Landing and after I0 reconnection.
     bool held() const
     {
         return crossbar->cb.dst_busy.nodes.testBit(arrival) &&
                crossbar->cb.local_busy.nodes.testBit(local) && crossbar->isPinNodeLeased(local) &&
                fpga::findNetOwnersByNode(*crossbar, fpga::CB_NODE_DST, arrival).empty();
     }
-    // Identify a temporary Landing lease for which no routed branch owns the arrival.
-    // Called when finding the reserved I5 Landing and after I0 reconnection.
 };
 
+// Locate the provisional arrivals compatible with I5's reserved pin at the reached driver position.
+// Called by the case889() routing observer before I0.
+// The mapped pin can be on any attached Crossbar and have several possible DST entries.
 std::vector<SiblingLanding> findReservedSiblingLandings(rtl::Inst &cell)
 {
     using namespace pnr::route_detail;
@@ -52,11 +55,10 @@ std::vector<SiblingLanding> findReservedSiblingLandings(rtl::Inst &cell)
     }
     return reserved;
 }
-// Locate the provisional arrivals compatible with I5's reserved pin at the reached driver position.
-// Called by the case889() routing observer before I0.
-// The mapped pin can be on any attached Crossbar and have several possible DST entries.
 } // namespace
 
+// Replay the Example 1 relocation and check the live Landing leases through input reconnection.
+// Called by runRoutingEngineRegression() for 8.89_moving_replays_blocked_sibling_landing.
 void case889()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -93,6 +95,8 @@ void case889()
     bool reserved_after_i0 = false;
     bool i0_completed = false;
     bool reserved_before_i0 = false;
+    // Check displaced routes at I0 entry and I5's leases throughout I0 reconnection.
+    // Called by TaskCongestionDiagnostic through RouteTaskObserver.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         const bool placed_reconnect = operation == "routeNetTask";
@@ -142,8 +146,6 @@ void case889()
             }
         }
     };
-    // Check displaced routes at I0 entry and I5's leases throughout I0 reconnection.
-    // Called by TaskCongestionDiagnostic through RouteTaskObserver.
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
@@ -181,6 +183,4 @@ void case889()
                              cell.coord.x, cell.coord.y, cell.pos, reservation->crossbar->coord.x,
                              reservation->crossbar->coord.y, reservation->arrival);
 }
-// Replay the Example 1 relocation and check the live Landing leases through input reconnection.
-// Called by runRoutingEngineRegression() for 8.89_moving_replays_blocked_sibling_landing.
 } // namespace routing_engines

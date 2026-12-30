@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Reject the out-of-bounds driver before committing the selected placement.
+// Called by runRoutingEngineRegression() for 8.27_moving_rejects_out_of_bounds_driver_placement.
 void case827()
 {
     using namespace fpga;
@@ -15,6 +17,8 @@ void case827()
     mesh.finalize();
 
     bool offered_illegal_driver = false;
+    // Supply two valid placements whose traced suffixes have different physical bounds.
+    // Called by traceBackwardToTakeoff() at an eligible Takeoff.
     const auto place_driver = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
@@ -26,8 +30,6 @@ void case827()
 
         return tile.coord == legal_driver && src == expected[1].jump;
     };
-    // Supply two valid placements whose traced suffixes have different physical bounds.
-    // Called by traceBackwardToTakeoff() at an eligible Takeoff.
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
@@ -45,7 +47,5 @@ void case827()
     mesh.store(task, std::move(result.fragments));
     mesh.audit();
 }
-// Reject the out-of-bounds driver before committing the selected placement.
-// Called by runRoutingEngineRegression() for 8.27_moving_rejects_out_of_bounds_driver_placement.
 
 } // namespace routing_engines

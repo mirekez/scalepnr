@@ -4,6 +4,9 @@
 
 namespace pnr
 {
+// Match a route name against the nonempty substrings in a diagnostic filter.
+// Called by routeDebugMatches() and RouteTaskTiming::RouteTaskTiming().
+// Each variable-length name requires a separate substring comparison.
 inline bool matchesRouteFilter(std::string_view filters, std::string_view route)
 {
     if (filters == "*")
@@ -20,7 +23,4 @@ inline bool matchesRouteFilter(std::string_view filters, std::string_view route)
     }
     return false;
 }
-// Match a route name against the nonempty substrings in a diagnostic filter.
-// Called by routeDebugMatches() and RouteTaskTiming::RouteTaskTiming().
-// Each variable-length name requires a separate substring comparison.
 } // namespace pnr

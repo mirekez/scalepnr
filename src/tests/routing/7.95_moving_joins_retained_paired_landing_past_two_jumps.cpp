@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check a long retained approach to a paired final JUMP and its ordering against a free trace.
+// Called by case795() with an eligible incumbent, a protected incumbent and a retained arrival on the sink.
 static void checkPairedReverseLanding(bool protect_owner, bool retained_on_sink = false)
 {
     using namespace fpga;
@@ -102,16 +104,14 @@ static void checkPairedReverseLanding(bool protect_owner, bool retained_on_sink 
             "the trace cut a route other than the paired transit");
     mesh.audit();
 }
-// Check a long retained approach to a paired final JUMP and its ordering against a free trace.
-// Called by case795() with an eligible incumbent, a protected incumbent and a retained arrival on the sink.
 
+// Confirm a retained Landing can traverse a typed relay before a paired cut.
+// Called by runRoutingEngineRegression() for 7.95_moving_joins_retained_paired_landing_past_two_jumps.
 void case795()
 {
     checkPairedReverseLanding(false);
     checkPairedReverseLanding(true);
     checkPairedReverseLanding(false, true);
 }
-// Confirm a retained Landing can traverse a typed relay before a paired cut.
-// Called by runRoutingEngineRegression() for 7.95_moving_joins_retained_paired_landing_past_two_jumps.
 
 } // namespace routing_engines

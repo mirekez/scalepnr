@@ -19,6 +19,8 @@ void finalize(SourceInputFixture& f) {
 
 // Verify Moving Trunks fails at a blocked fixed sink and prove its alternate site.
 // Used by source_exhausted_budget_retry_regression().
+// Check failure at the occupied fixed sink and success after allowing the sink to move.
+// Called by source_exhausted_budget_retry_regression().
 void source_failure_keeps_blocked_fixed_sink_placed()
 {
     SourceInputFixture f(false);
@@ -76,13 +78,13 @@ void source_failure_keeps_blocked_fixed_sink_placed()
             "Destination Moving could not use the fixture's free sink placement: " + reason);
     f.auditAll();
 }
-// Check failure at the occupied fixed sink and success after allowing the sink to move.
-// Called by source_exhausted_budget_retry_regression().
 
 } // namespace
 
 // Verify failure at a blocked sink and retry after opening a disconnected trunk.
 // Used by fpga.source_exhausted_budget_retry.
+// Check held endpoints, a proven disconnected exit and the topology change that opens it.
+// Called by landing_preemption for fpga.source_exhausted_budget_retry.
 void source_exhausted_budget_retry_regression() {
     source_failure_keeps_blocked_fixed_sink_placed();
     SourceInputFixture f(false);
@@ -167,5 +169,3 @@ void source_exhausted_budget_retry_regression() {
 
     std::cout << "Source continuation: failed attempt unchanged, opened path complete\n";
 }
-// Check held endpoints, a proven disconnected exit and the topology change that opens it.
-// Called by landing_preemption for fpga.source_exhausted_budget_retry.

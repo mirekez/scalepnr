@@ -6,6 +6,9 @@
 namespace routing_engines
 {
 
+// Build a dead first anchor with two continuations in each Crossbar.
+// Called by checkDriverTakeoffs() and checkRetainedTakeoffs().
+// Each lane needs its own resolved JUMP and anchor DST in the fixture.
 static void addExpensiveAnchor(Mesh &mesh, int from, bool from_local)
 {
     using namespace fpga;
@@ -27,10 +30,9 @@ static void addExpensiveAnchor(Mesh &mesh, int from, bool from_local)
     mesh.arc(corridor.back(), CB_NODE_DST, decoy_a, CB_NODE_LOCAL, 181);
     mesh.arc(corridor.back(), CB_NODE_DST, decoy_b, CB_NODE_LOCAL, 182);
 }
-// Build a dead first anchor with two continuations in each Crossbar.
-// Called by checkDriverTakeoffs() and checkRetainedTakeoffs().
-// Each lane needs its own resolved JUMP and anchor DST in the fixture.
 
+// Require a later Takeoff to get search work in the selected Moving Trunks context.
+// Called by case816() for scheduled and nested trunks with one or more mapped output LOCALs.
 static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false, bool held_sink = false)
 {
     using namespace fpga;
@@ -71,9 +73,9 @@ static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false, bool
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Require a later Takeoff to get search work in the selected Moving Trunks context.
-// Called by case816() for scheduled and nested trunks with one or more mapped output LOCALs.
 
+// Finish a displaced Fanout or a held trunk from a retained arrival during Moving.
+// Called by case816() to verify that a later exit from the same retained DST gets work.
 static void checkRetainedTakeoffs(bool held_sink)
 {
     using namespace fpga;
@@ -118,9 +120,9 @@ static void checkRetainedTakeoffs(bool held_sink)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Finish a displaced Fanout or a held trunk from a retained arrival during Moving.
-// Called by case816() to verify that a later exit from the same retained DST gets work.
 
+// Exercise the same Takeoff limit on driver outputs and retained branches.
+// Called by runRoutingEngineRegression() for 8.16_moving_trunks_try_takeoff_after_expensive_anchor.
 void case816()
 {
     checkDriverTakeoffs(false);
@@ -130,7 +132,5 @@ void case816()
     checkRetainedTakeoffs(false);
     checkRetainedTakeoffs(true);
 }
-// Exercise the same Takeoff limit on driver outputs and retained branches.
-// Called by runRoutingEngineRegression() for 8.16_moving_trunks_try_takeoff_after_expensive_anchor.
 
 } // namespace routing_engines

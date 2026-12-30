@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Reconnect a held Moving destinations input by retracing a driver placement within seven Tiles.
+// Called by runRoutingEngineRegression() for 8.77_moving_relocates_driver_in_seven_tile_corridor.
 void case877()
 {
     using namespace fpga;
@@ -32,7 +34,5 @@ void case877()
     require(router.route_stats.preempt_success == 0, "the free route displaced another connection");
     mesh.audit();
 }
-// Reconnect a held Moving destinations input by retracing a driver placement within seven Tiles.
-// Called by runRoutingEngineRegression() for 8.77_moving_relocates_driver_in_seven_tile_corridor.
 
 } // namespace routing_engines

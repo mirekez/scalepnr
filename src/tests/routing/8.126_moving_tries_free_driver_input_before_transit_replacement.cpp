@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Verify placement selection when the control input would need an occupied transit DST.
+// Called by case8126() with and without a reachable alternative.
 static void checkDriverInputLanding(bool protected_transit)
 {
     using namespace fpga;
@@ -71,13 +73,13 @@ static void checkDriverInputLanding(bool protected_transit)
         router.preemption_protected_source_keys.insert(pnr::sourceRouteKey(&owner, "O"));
     startMovingStageTimers(router);
     bool published_crowded_site = false;
+    // Observe whether driver Moving published any of the positions sharing the occupied input Landing.
+    // Called by TaskCongestionDiagnostic when the reached placement exits driverMoving().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         published_crowded_site |= !entering && task.from == &driver &&
                                   operation == "driverMoving" && driver.coord == crowded;
     };
-    // Observe whether driver Moving published any of the positions sharing the occupied input Landing.
-    // Called by TaskCongestionDiagnostic when the reached placement exits driverMoving().
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -102,14 +104,12 @@ static void checkDriverInputLanding(bool protected_transit)
     expectPath(mesh.route(occupied), transit_path);
     mesh.audit();
 }
-// Verify placement selection when the control input would need an occupied transit DST.
-// Called by case8126() with and without a reachable alternative.
 
+// Check free Landing priority and rejection of protected transit before publishing a placement.
+// Called by runRoutingEngineRegression() for 8.126.
 void case8126()
 {
     checkDriverInputLanding(false);
     checkDriverInputLanding(true);
 }
-// Check free Landing priority and rejection of protected transit before publishing a placement.
-// Called by runRoutingEngineRegression() for 8.126.
 }

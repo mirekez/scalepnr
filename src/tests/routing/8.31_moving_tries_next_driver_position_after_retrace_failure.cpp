@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that a rejected fixed driver retrace leaves the next position eligible.
+// Called by runRoutingEngineRegression() for 8.31_moving_tries_next_driver_position_after_retrace_failure.
 void case831()
 {
     using namespace fpga;
@@ -71,7 +73,5 @@ void case831()
             "the held sink did not use the second position's exact LOCAL path");
     mesh.audit();
 }
-// Check that a rejected fixed driver retrace leaves the next position eligible.
-// Called by runRoutingEngineRegression() for 8.31_moving_tries_next_driver_position_after_retrace_failure.
 
 } // namespace routing_engines

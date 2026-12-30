@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Finish the fixed driver Takeoff through a physical JUMP longer than the direction-switch distance.
+// Called by runRoutingEngineRegression() for 4.8_fixed_takeoff_follows_long_direct_jump.
 void case48()
 {
     using namespace fpga;
@@ -13,6 +15,8 @@ void case48()
     mesh.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);
+    // Trace Landing toward the mapped driver with no placement candidates.
+    // Called by case48() for the valid output LOCAL and an unrelated output LOCAL.
     const auto search = [&](int local)
     {
         const pnr::FixedDriverTakeoff fixed[]{ {&mesh.tile(source), NodeMask{0, 1} << local} };
@@ -21,8 +25,6 @@ void case48()
             {}, nullptr, nullptr, 2000, [](Tile &) { return false; }, Engine::moving_trunk,
             {}, fixed, {}, nullptr, {}, nullptr, {}, nullptr, source);
     };
-    // Trace Landing toward the mapped driver with no placement candidates.
-    // Called by case48() for the valid output LOCAL and an unrelated output LOCAL.
     require(!search(output_local + 1).success, "an unrelated output LOCAL completed the fixed Takeoff");
     auto routed = search(output_local);
     require(routed.success && routed.used_fixed_takeoff,
@@ -32,7 +34,5 @@ void case48()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Finish the fixed driver Takeoff through a physical JUMP longer than the direction-switch distance.
-// Called by runRoutingEngineRegression() for 4.8_fixed_takeoff_follows_long_direct_jump.
 
 } // namespace routing_engines

@@ -10,6 +10,9 @@ namespace
 
 constexpr std::array landing_joints{15, 16, 17, 18, 19};
 
+// Give the reached DST one typed Landing into the mapped input LOCAL.
+// Called by checkLaterLanding() and checkNearbySourceExit() for the typed variants.
+// The loop adds consecutive directed arcs. A mask alone cannot specify their order.
 void addTypedLanding(Mesh &mesh, Route &expected, Coord target, int dst)
 {
     using namespace fpga;
@@ -20,10 +23,9 @@ void addTypedLanding(Mesh &mesh, Route &expected, Coord target, int dst)
     mesh.arc(target, CB_NODE_JOINT, landing_joints.back(), CB_NODE_LOCAL, input_local);
     expected.push_back(mesh.pin(target, input_local, false));
 }
-// Give the reached DST one typed Landing into the mapped input LOCAL.
-// Called by checkLaterLanding() and checkNearbySourceExit() for the typed variants.
-// The loop adds consecutive directed arcs. A mask alone cannot specify their order.
 
+// Ground a Fanout at a later retained anchor before tracing the earlier anchor's disconnected corridor.
+// Called by case714() for placed and relocated sinks with compact or typed Landing.
 void checkLaterLanding(bool direct, bool relocate, bool typed = false)
 {
     using namespace fpga;
@@ -92,9 +94,9 @@ void checkLaterLanding(bool direct, bool relocate, bool typed = false)
                     "the new Fanout branch must lease every typed Landing JOINT");
     mesh.audit();
 }
-// Ground a Fanout at a later retained anchor before tracing the earlier anchor's disconnected corridor.
-// Called by case714() for placed and relocated sinks with compact or typed Landing.
 
+// Check physical exits of a mapped driver before following a disconnected corridor.
+// Called by case714() for compact and typed Landing from Moving's Generic source-exit fallback.
 void checkNearbySourceExit(bool typed)
 {
     Mesh mesh;
@@ -133,11 +135,11 @@ void checkNearbySourceExit(bool typed)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check physical exits of a mapped driver before following a disconnected corridor.
-// Called by case714() for compact and typed Landing from Moving's Generic source-exit fallback.
 
 } // namespace
 
+// Prefer direct or one-hop Landing ahead of a disconnected retained branch.
+// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_landing_before_detour.
 void case714()
 {
     checkLaterLanding(true, false);
@@ -148,7 +150,5 @@ void case714()
     checkNearbySourceExit(false);
     checkNearbySourceExit(true);
 }
-// Prefer direct or one-hop Landing ahead of a disconnected retained branch.
-// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_landing_before_detour.
 
 } // namespace routing_engines

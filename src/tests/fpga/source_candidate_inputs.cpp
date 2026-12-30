@@ -6,6 +6,8 @@
 
 namespace routing_tests {
 
+// Build a source-placement and retained control-input fixture with an optional off-angle fallback.
+// Called by the Moving Trunks, input routing, and preemption regression cases.
 SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,size_t net_capacity,
                                        int width,int requested_height,fpga::Coord fallback) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
@@ -105,8 +107,6 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
     tech.route.indexSourceRoute(enable,control,"O");
     audit();
   }
-// Build a source-placement and retained control-input fixture with an optional off-angle fallback.
-// Called by the Moving Trunks, input routing, and preemption regression cases.
 
 void SourceInputFixture::capturedWire() {
     // Exact 53-node / 21-jump free witness from the second real source
@@ -265,6 +265,8 @@ void SourceInputFixture::capturedDispatcherWire() {
   for(int n=0;n<512;++n) edge({0,17},{1,17},2000,1000+n,2000+n);
 }
 
+// Build a long resolved LOCAL continuation with a JOINT bridge and a dead SRC frontier.
+// Called by SourceInputFixture::SourceInputFixture for fpga.source_resolved_local.
 void SourceInputFixture::capturedResolvedLocalWire() {
   // Remap the captured free completion to 117 nodes and 96 inter-Tile hops.
   // Enter the original JOINT pair directly from the incoming DST. The 86
@@ -333,8 +335,6 @@ void SourceInputFixture::capturedResolvedLocalWire() {
   resolvedLocal({7,15},3400,{6,15},fpga::CB_NODE_SRC,3330);
   resolvedLocal({7,15},3400,{6,15},fpga::CB_NODE_JOINT,3330);
 }
-// Build a long resolved LOCAL continuation with a JOINT bridge and a dead SRC frontier.
-// Called by SourceInputFixture::SourceInputFixture for fpga.source_resolved_local.
 
 } // namespace routing_tests
 
@@ -562,6 +562,8 @@ void moving_destination_promoted_source_regression() {
   }
 }
 
+// Verify that a one-hop Q route can finish with a twelve-hop retained CE connection.
+// Called by landing_preemption in source_candidate_input_depth mode.
 void moving_source_candidate_input_depth_regression() {
   // The run-5 failure rejected every placement at CE despite finding eight
   // retained control-tree anchors. Both placement growth and input repair
@@ -644,8 +646,6 @@ void moving_source_candidate_input_depth_regression() {
       "input repair moved a fixed peer");
   f.audit();
 }
-// Verify that a one-hop Q route can finish with a twelve-hop retained CE connection.
-// Called by landing_preemption in source_candidate_input_depth mode.
 
 void moving_fixed_sink_task_relocation_regression() {
   // The 50K run moved a register to repair its input, then hard-failed on its
@@ -805,6 +805,8 @@ void moving_fixed_sink_source_relocation_regression() {
 
 // Distinguish a disconnected CE input from an explicit retained-tree path.
 // Used by source_disconnected_control in both topology modes.
+// Check a relocated source with and without a path to its incident CE input.
+// Used by the source_disconnected_control case in landing_preemption.
 void moving_source_disconnected_control_regression() {
   // The latest example stopped on a movable register whose CE tree had one
   // complete sibling with six fabric anchors, all outside the explored Q
@@ -902,8 +904,6 @@ void moving_source_disconnected_control_regression() {
     f.audit();
   }
 }
-// Check a relocated source with and without a path to its incident CE input.
-// Used by the source_disconnected_control case in landing_preemption.
 
 void moving_source_timeout_diagnostics_regression() {
   // No sleep, shortened search budget, or altered clock is needed to check

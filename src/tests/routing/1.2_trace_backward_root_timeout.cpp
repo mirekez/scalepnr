@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Verify reverse root timeouts, cancellation and the independent Moving probes.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_root_timeout.
 void case12RootTimeout()
 {
     using namespace fpga;
@@ -24,15 +26,17 @@ void case12RootTimeout()
 
     bool delay_slow = true, cancel_on_slow = false, stage_cancelled = false;
     size_t slow_probes = 0, alternate_probes = 0;
+    // Keep a probe active longer than one search timer.
+    // Called by the ordinary Takeoff and Moving placement cases.
+    // Check the steady clock after each yield so the delay is independent of wakeup time.
     const auto wait_past_search_limit = []
     {
         const auto deadline = scalepnr::ElapsedClock::now() + 1100ms;
         while (scalepnr::ElapsedClock::now() < deadline)
             std::this_thread::yield();
     };
-    // Keep a probe active longer than one search timer.
-    // Called by the ordinary Takeoff and Moving placement cases.
-    // Check the steady clock after each yield so the delay is independent of wakeup time.
+    // Trace two Landing ingresses with separate timers and expansion allowances.
+    // Called by case12RootTimeout() for ordinary and Moving traces.
     const auto search = [&](Engine engine = Engine::trace_backward,
                             const pnr::RouteEndpoints::PlacementAllowed &placement = {})
     {
@@ -56,8 +60,6 @@ void case12RootTimeout()
             },
             [&] { return stage_cancelled; }, nullptr, nullptr, 1, placement, engine);
     };
-    // Trace two Landing ingresses with separate timers and expansion allowances.
-    // Called by case12RootTimeout() for ordinary and Moving traces.
 
     bool timed_out = false;
     try
@@ -106,7 +108,5 @@ void case12RootTimeout()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify reverse root timeouts, cancellation and the independent Moving probes.
-// Called by runRoutingEngineRegression() for 1.2_trace_backward_root_timeout.
 
 } // namespace routing_engines

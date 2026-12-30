@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Exercise driver relocation after an in-place Takeoff is refused and the sink cannot repack.
+// Called by runRoutingEngineRegression() for 8.57_moving_retries_takeoff_after_sink_repack_fails.
 void case857()
 {
     Mesh mesh(16, 10);
@@ -47,7 +49,5 @@ void case857()
             "Moving changed the incumbent or deferred work");
     mesh.audit();
 }
-// Exercise driver relocation after an in-place Takeoff is refused and the sink cannot repack.
-// Called by runRoutingEngineRegression() for 8.57_moving_retries_takeoff_after_sink_repack_fails.
 
 } // namespace routing_engines

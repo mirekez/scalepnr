@@ -9,6 +9,8 @@ namespace routing_engines
 namespace
 {
 
+// Prove a two-JUMP retained approach and check a protected final SRC once across both approaches.
+// Called by case743() with an eligible transit and with a protected owner.
 void checkPairedLanding(bool protected_owner)
 {
     using namespace fpga;
@@ -84,9 +86,9 @@ void checkPairedLanding(bool protected_owner)
             "the paired Landing should cut only the eligible transit");
     mesh.audit();
 }
-// Prove a two-JUMP retained approach and check a protected final SRC once across both approaches.
-// Called by case743() with an eligible transit and with a protected owner.
 
+// Verify a held Fanout's wider approach to a contested incoming JUMP and the incumbent's bypass.
+// Called by case743() during the Moving Destinations regression.
 void checkHeldPairedLandingBeyondShortApproaches()
 {
     using namespace fpga;
@@ -138,9 +140,10 @@ void checkHeldPairedLandingBeyondShortApproaches()
     require(router.route_stats.preempt_success == 1, "the held fanout must replace only the transit owner");
     mesh.audit();
 }
-// Verify a held Fanout's wider approach to a contested incoming JUMP and the incumbent's bypass.
-// Called by case743() during the Moving Destinations regression.
 
+// Use the reserved occupied Landing work after the free approach exhausts its share.
+// Called by case743() with a held sink and with an additional earlier occupied ingress.
+// The disconnected corridor needs distinct physical lanes across several Tiles.
 void checkReservedLandingAfterFreeTrace(bool crowded_terminal)
 {
     using namespace fpga;
@@ -243,10 +246,10 @@ void checkReservedLandingAfterFreeTrace(bool crowded_terminal)
         expectPath(mesh.route(*decoy), decoy_route);
     mesh.audit();
 }
-// Use the reserved occupied Landing work after the free approach exhausts its share.
-// Called by case743() with a held sink and with an additional earlier occupied ingress.
-// The disconnected corridor needs distinct physical lanes across several Tiles.
 
+// Connect a retained branch through available typed arcs and an occupied Landing JOINT.
+// Called by case743() with a free terminal DST, with and without an overshooting approach.
+// Each lane in the disconnected corridor must resolve to a distinct JUMP at every Tile.
 void checkRetainedLandingWithOccupiedJoint(bool overshooting_corridor)
 {
     using namespace fpga;
@@ -322,10 +325,9 @@ void checkRetainedLandingWithOccupiedJoint(bool overshooting_corridor)
     expectPath(mesh.route(victim), replacement);
     mesh.audit();
 }
-// Connect a retained branch through available typed arcs and an occupied Landing JOINT.
-// Called by case743() with a free terminal DST, with and without an overshooting approach.
-// Each lane in the disconnected corridor must resolve to a distinct JUMP at every Tile.
 
+// Choose the retained route that leaves the incumbent's only bypass available.
+// Called by case743() to detect restarting reverse search after the first complete route is refused.
 void checkRetainedLandingContinuesAfterRefusal()
 {
     using namespace fpga;
@@ -383,11 +385,11 @@ void checkRetainedLandingContinuesAfterRefusal()
     mesh.audit();
     require(expanded < 22, "retained candidate search expanded " + std::to_string(expanded) + " states");
 }
-// Choose the retained route that leaves the incumbent's only bypass available.
-// Called by case743() to detect restarting reverse search after the first complete route is refused.
 
 } // namespace
 
+// Exercise both outcomes of the occupied retained Landing proof.
+// Called by runRoutingEngineRegression() for 7.43_moving_joins_paired_landing_from_retained_relay.
 void case743()
 {
     checkPairedLanding(false);
@@ -399,7 +401,5 @@ void case743()
     checkRetainedLandingWithOccupiedJoint(true);
     checkRetainedLandingContinuesAfterRefusal();
 }
-// Exercise both outcomes of the occupied retained Landing proof.
-// Called by runRoutingEngineRegression() for 7.43_moving_joins_paired_landing_from_retained_relay.
 
 } // namespace routing_engines

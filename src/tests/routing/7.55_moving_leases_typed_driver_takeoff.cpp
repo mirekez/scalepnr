@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Exercise Moving's typed Takeoff from a driver LOCAL through three JOINTs.
+// Called by runRoutingEngineRegression() for 7.55_moving_leases_typed_driver_takeoff.
 void case755()
 {
     using namespace fpga;
@@ -42,7 +44,5 @@ void case755()
     expectPath(route, expected);
     mesh.audit();
 }
-// Exercise Moving's typed Takeoff from a driver LOCAL through three JOINTs.
-// Called by runRoutingEngineRegression() for 7.55_moving_leases_typed_driver_takeoff.
 
 } // namespace routing_engines

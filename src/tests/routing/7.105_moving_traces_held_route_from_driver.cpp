@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Reconnect a sparse held route while its Landing has a large disconnected predecessor component.
+// Called by runRoutingEngineRegression() for 7.105_moving_traces_held_route_from_driver.
 void case7105()
 {
     using namespace fpga;
@@ -52,7 +54,5 @@ void case7105()
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Reconnect a sparse held route while its Landing has a large disconnected predecessor component.
-// Called by runRoutingEngineRegression() for 7.105_moving_traces_held_route_from_driver.
 
 } // namespace routing_engines

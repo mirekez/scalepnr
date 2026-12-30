@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Exercise the shared driver-placement allowance for a disconnected input during Moving destinations.
+// Called by case8158() before the check with a reachable new driver site.
 static void checkDisconnectedHeldInput()
 {
     using namespace fpga;
@@ -45,9 +47,10 @@ static void checkDisconnectedHeldInput()
             "the free scan must keep the held-input placement allowance");
     mesh.audit();
 }
-// Exercise the shared driver-placement allowance for a disconnected input during Moving destinations.
-// Called by case8158() before the check with a reachable new driver site.
 
+// Leave states for a reachable driver placement after a wide mapped Takeoff fails to connect the held input.
+// Called by case8158() after the fully disconnected held input.
+// The two disjoint corridors contain distinct logical from/to node pairs at each Crossbar.
 static void checkRemotePlacedProofLeavesWorkForDriverMove()
 {
     using namespace fpga;
@@ -101,15 +104,12 @@ static void checkRemotePlacedProofLeavesWorkForDriverMove()
     expectPath(mesh.route(input), expected);
     mesh.audit();
 }
-// Leave states for a reachable driver placement after a wide mapped Takeoff fails to connect the held input.
-// Called by case8158() after the fully disconnected held input.
-// The two disjoint corridors contain distinct logical from/to node pairs at each Crossbar.
 
+// Check the held-input allowance when placement fails and when a free replacement site exists.
+// Called by runRoutingEngineRegression() for 8.158_moving_bounds_held_fanout_input_scan.
 void case8158()
 {
     checkDisconnectedHeldInput();
     checkRemotePlacedProofLeavesWorkForDriverMove();
 }
-// Check the held-input allowance when placement fails and when a free replacement site exists.
-// Called by runRoutingEngineRegression() for 8.158_moving_bounds_held_fanout_input_scan.
 } // namespace routing_engines

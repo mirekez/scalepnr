@@ -51,6 +51,9 @@ void Wire::assign(rtl::Net *net)
     net->wire.set(static_cast<Referable<Wire> *>(this));
 }
 
+// Recognize a finished driver path or a branch from a retained fork to a sink.
+// Called by router completion checks, export, diagnostics and routeState().
+// Pin coordinates and the order of physical steps distinguish incomplete paths.
 bool fpga::isRouteComplete(const std::vector<Wire> &route)
 {
     if (route.empty() || route.back().type != Wire::WIRE_TILE_PIN)
@@ -100,9 +103,6 @@ bool fpga::isRouteComplete(const std::vector<Wire> &route)
 
     return has_crossbar || (!distinct_endpoints && tile_pin_count >= 2);
 }
-// Recognize a finished driver path or a branch from a retained fork to a sink.
-// Called by router completion checks, export, diagnostics and routeState().
-// Pin coordinates and the order of physical steps distinguish incomplete paths.
 
 fpga::RouteState fpga::routeState(const std::vector<Wire> &route)
 {

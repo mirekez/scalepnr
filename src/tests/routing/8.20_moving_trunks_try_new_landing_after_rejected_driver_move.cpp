@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Try a different sink Landing after the selected driver's replacement proof fails.
+// Called by runRoutingEngineRegression() for 8.20_moving_trunks_try_new_landing_after_rejected_driver_move.
 void case820()
 {
     using namespace fpga;
@@ -40,13 +42,13 @@ void case820()
     std::string reason;
     const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
+    // Count the rejected proofs for the occupied Landing before the sink moves.
+    // Called by count_if() for each recorded routing decision.
     require(std::ranges::count_if(router.failure_decisions, [](const std::string &decision)
     {
         return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                decision.contains("occupied_landing=true");
     }) == 1, "Moving retried the occupied Landing through another driver placement");
-    // Count the rejected proofs for the occupied Landing before the sink moves.
-    // Called by count_if() for each recorded routing decision.
     require(router.routeTaskIsComplete(task) && driver.coord == source && sink.coord == new_sink,
             "the alternate sink placement did not complete the trunk from the original driver");
     expectPath(mesh.route(task), expected);
@@ -54,7 +56,5 @@ void case820()
     require(router.pending_route_todo.empty(), "a rejected Landing queued its owner");
     mesh.audit();
 }
-// Try a different sink Landing after the selected driver's replacement proof fails.
-// Called by runRoutingEngineRegression() for 8.20_moving_trunks_try_new_landing_after_rejected_driver_move.
 
 } // namespace routing_engines

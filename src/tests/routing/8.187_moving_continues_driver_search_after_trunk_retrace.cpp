@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Continue driver placement when a retraced trunk succeeds but its driver inputs cannot reconnect.
+// Called by runRoutingEngineRegression() for 8.187_moving_continues_driver_search_after_trunk_retrace.
+// Each input has its own binding and route completion check.
 void case8187()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -22,6 +25,8 @@ void case8187()
             sink->coord == Coord{56, 69} && sink->pos == 11 && !router.routeTaskIsComplete(trigger),
             "expected pending Moving Trunks connection 13908/Q to 30997/I0");
 
+    // Look up the current owner again after preemption can change the route storage.
+    // Called by case8187() before and after Moving.
     const auto jump_owner = [&]
     {
         const auto owners = fpga::findNetOwnersByNode(*checkpoint.device.getTile(66, 69), fpga::CB_NODE_SRC, 2305);
@@ -30,8 +35,6 @@ void case8187()
         const auto &binding = net->routes.at(owners.front().binding_index);
         return Task{binding.from, binding.to, net, binding.from_port, binding.to_port, binding.route_name};
     };
-    // Look up the current owner again after preemption can change the route storage.
-    // Called by case8187() before and after Moving.
     auto displaced = jump_owner();
     require(displaced.from && displaced.from->makeName(FULL_NAME_LIMIT).ends_with("$11314") &&
             displaced.from_port == "Q" && displaced.to && displaced.to->makeName(FULL_NAME_LIMIT).ends_with("$31162") &&
@@ -56,7 +59,4 @@ void case8187()
                 "unfinished input 13908/" + std::string(port));
     }
 }
-// Continue driver placement when a retraced trunk succeeds but its driver inputs cannot reconnect.
-// Called by runRoutingEngineRegression() for 8.187_moving_continues_driver_search_after_trunk_retrace.
-// Each input has its own binding and route completion check.
 } // namespace routing_engines

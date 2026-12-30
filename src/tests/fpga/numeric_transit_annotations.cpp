@@ -2,6 +2,8 @@
 
 // Names are optional export/debug annotations, not a second connectivity graph.
 // Keep the first transit outside landing range so docking cannot hide a veto.
+// Check that numeric transit follows the Crossbar masks without text connections.
+// Called by landing_preemption in numeric_transit_annotations mode.
 void numeric_transit_annotations_regression() {
   using namespace routing_tests;
   for (bool connected : {true, false}) {
@@ -35,5 +37,3 @@ void numeric_transit_annotations_regression() {
     f.auditAll();
   }
 }
-// Check that numeric transit follows the Crossbar masks without text connections.
-// Called by landing_preemption in numeric_transit_annotations mode.

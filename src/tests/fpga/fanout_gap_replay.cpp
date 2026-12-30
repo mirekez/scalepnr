@@ -451,6 +451,8 @@ static std::string independentRoutes(Fixture &fixture, const rtl::Net &victim)
     return out.str();
 }
 
+// Compare the physical nodes and ownership of each preserved route fragment.
+// Called by checkFailedRetainedGapNormalization().
 static auto retainedFragmentFields(const Wire &wire)
 {
     const auto &pin = wire.endpoint();
@@ -461,9 +463,10 @@ static auto retainedFragmentFields(const Wire &wire)
                     wire.anchor_unrouted, pin.resource, pin.resource_node, pin.pin_dir,
                     pin.cell_type, pin.port);
 }
-// Compare the physical nodes and ownership of each preserved route fragment.
-// Called by checkFailedRetainedGapNormalization().
 
+// Capture live Crossbar and pin leases in the stable order of fixture Tiles.
+// Called by checkFailedRetainedGapNormalization() before and after Repair.
+// Each Tile has its own independent ownership bitmaps.
 static auto capturedLeaseMasks(const Fixture &fixture)
 {
     std::vector<std::array<NodeMask, 5>> leases;
@@ -474,9 +477,6 @@ static auto capturedLeaseMasks(const Fixture &fixture)
                           tile->pin_state.leased_nodes});
     return leases;
 }
-// Capture live Crossbar and pin leases in the stable order of fixture Tiles.
-// Called by checkFailedRetainedGapNormalization() before and after Repair.
-// Each Tile has its own independent ownership bitmaps.
 
 
 // Verify the first failed search preserves the captured route except for the oriented GAP boundaries.
@@ -718,6 +718,8 @@ void fanout_island_audit_regression() {
 
 // Compare the fixed-endpoint fast trace with a free path beyond its first jump.
 // Used by the open fanout_remote_takeoff regression before the bound repair case.
+// Check that the free control can backtrack from a dead leaf outside the Landing window.
+// Called by fanout_remote_takeoff_regression().
 static void fixed_trace_stops_before_remote_takeoff()
 {
     Fixture f(3, 9);
@@ -786,8 +788,6 @@ static void fixed_trace_stops_before_remote_takeoff()
     fpga::releaseRouteLeases(route);
     f.state();
 }
-// Check that the free control can backtrack from a dead leaf outside the Landing window.
-// Called by fanout_remote_takeoff_regression().
 
 
 
@@ -829,6 +829,9 @@ static void fixed_trace_stops_before_remote_takeoff()
 
 static constexpr Coord gap_cost_local_finish{6, 6};
 
+// Load a deep stem and 65 convergent 4,096-lane layers in the selected search window.
+// Called by gap_parent_work_regression().
+// Each layer has its own physical links and per-DST exit masks.
 static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
   std::array<Coord, 99> corridor;
   if (nearby) {
@@ -860,9 +863,6 @@ static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
     }
   }
 }
-// Load a deep stem and 65 convergent 4,096-lane layers in the selected search window.
-// Called by gap_parent_work_regression().
-// Each layer has its own physical links and per-DST exit masks.
 
 
 
@@ -1155,6 +1155,8 @@ void directional_deadend_destination_regression()
 
 }
 
+// Check both incoming directions of one loaded DST and the empty-row case.
+// Called by backward_dst_deadends_regression().
 static void checkLoadedDeadendPredecessors()
 {
     using pnr::TraceRouteBackward;
@@ -1181,9 +1183,9 @@ static void checkLoadedDeadendPredecessors()
             TraceRouteBackward::isDeadend(sink, 21, {0, 1}, index),
             "only a driver on a predecessor Tile may finish through the marked DST");
 }
-// Check both incoming directions of one loaded DST and the empty-row case.
-// Called by backward_dst_deadends_regression().
 
+// Check reverse marking, mask restoration, and angle-guided DST filtering.
+// Called by the backward_dst_deadends test dispatch in landing_preemption.cpp.
 void backward_dst_deadends_regression()
 {
     checkLoadedDeadendPredecessors();
@@ -1281,8 +1283,6 @@ void backward_dst_deadends_regression()
     }
 
 }
-// Check reverse marking, mask restoration, and angle-guided DST filtering.
-// Called by the backward_dst_deadends test dispatch in landing_preemption.cpp.
 
 // Full reverse Takeoff uses DST marks, including its direct-source exception.
 void takeoff_dst_deadends_regression()

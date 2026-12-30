@@ -69,6 +69,8 @@ void checkLocalRelayLanding(bool owned_relay, size_t docking_budget)
     mesh.audit();
 }
 
+// Prove Landing on another Tile through a resolved LOCAL when the anchor has no free SRC.
+// Called by case32() for the cross-Tile typed path.
 void checkResolvedLocalLanding()
 {
     using namespace fpga;
@@ -97,9 +99,10 @@ void checkResolvedLocalLanding()
             "Landing did not use the exact resolved LOCAL link to the sink");
     mesh.audit();
 }
-// Prove Landing on another Tile through a resolved LOCAL when the anchor has no free SRC.
-// Called by case32() for the cross-Tile typed path.
 
+// Offer an incoming DST to the backward trace only when its LOCAL chain stays near the sink.
+// Called by case32() with chains ending on either side of the bounded index.
+// Each fixture Tile needs a separate resolved link to the next Crossbar.
 void checkBackwardLandingDistance(int distance, bool connects)
 {
     using namespace fpga;
@@ -149,12 +152,11 @@ void checkBackwardLandingDistance(int distance, bool connects)
         require(result.expanded == 0, "a remote DST started the angle-guided trace");
     mesh.audit();
 }
-// Offer an incoming DST to the backward trace only when its LOCAL chain stays near the sink.
-// Called by case32() with chains ending on either side of the bounded index.
-// Each fixture Tile needs a separate resolved link to the next Crossbar.
 
 // Verify that an exhausted JOINT learns from a lease outside the current path.
 // Called by case32() for a leased LOCAL and a reserved JOINT.
+// Keep a learned JOINT mark while permitting an exact proof after its blocker is released.
+// Called by case32() for leased LOCAL and reserved JOINT predecessors.
 void checkJointDstDeadend(bool reserved_predecessor)
 {
     using namespace fpga;
@@ -205,9 +207,9 @@ void checkJointDstDeadend(bool reserved_predecessor)
                 !proof.fragments.empty() && proof.fragments.front().dst == anchor_node,
             "the exact physical arrival did not recheck the released JOINT path");
 }
-// Keep a learned JOINT mark while permitting an exact proof after its blocker is released.
-// Called by case32() for leased LOCAL and reserved JOINT predecessors.
 
+// Preserve a packed input's Landing chain when another search considers its terminal JOINT.
+// Called by case32() with a three-JOINT entry that requires full Landing.
 void checkReservedLandingJoint()
 {
     using namespace fpga;
@@ -239,8 +241,6 @@ void checkReservedLandingJoint()
             "the input owning the reservation could not Ground through the JOINT");
     mesh.audit();
 }
-// Preserve a packed input's Landing chain when another search considers its terminal JOINT.
-// Called by case32() with a three-JOINT entry that requires full Landing.
 
 // Check that both endpoint directions accept mixed chains of more than two intermediate nodes.
 // Called by case32() with two and three intermediate nodes.
@@ -292,6 +292,9 @@ void checkLongEndpointPath(bool extra_joint)
 
 // Reject a path that consumes the only JOINT for a second input and retry through the same LOCAL.
 // Called by case32() to check localBackwardSearch() and localForwardSearch() in both directions.
+// Distinguish sibling input assignment from an ordinary rejected Takeoff.
+// Called by case32().
+// The two signal assignments exercise different held JOINTs and recursive callbacks.
 void checkCompetingLocalPaths()
 {
     using namespace fpga;
@@ -319,6 +322,9 @@ void checkCompetingLocalPaths()
 
     const auto free = [](const LocalNodePath &, const LocalSearchNode &) { return true; };
     const auto exhausted = [](const LocalNodePath &) {};
+    // Identify the JOINT that distinguishes the two candidate paths.
+    // Called by the Landing and Takeoff checks in checkCompetingLocalPaths().
+    // Each parent stores one node of the candidate path.
     const auto selected_joint = [&](const LocalNodePath &path)
     {
         for (auto *part = path.parent; part; part = part->parent)
@@ -326,11 +332,10 @@ void checkCompetingLocalPaths()
                 return part->node.node;
         return -1;
     };
-    // Identify the JOINT that distinguishes the two candidate paths.
-    // Called by the Landing and Takeoff checks in checkCompetingLocalPaths().
-    // Each parent stores one node of the candidate path.
     int attempts = 0;
     int required_joint = shared;
+    // Keep the first path's JOINT unavailable while searching for the sibling's entry.
+    // Called by localBackwardSearch() and localForwardSearch() at each node along an input path.
     const auto try_input = [&](const LocalNodePath &path)
     {
         if (path.node.type != CB_NODE_DST)
@@ -353,8 +358,6 @@ void checkCompetingLocalPaths()
         return localBackwardSearch(LocalPinWalk{second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr}})
             ? SearchStep::done : SearchStep::stop;
     };
-    // Keep the first path's JOINT unavailable while searching for the sibling's entry.
-    // Called by localBackwardSearch() and localForwardSearch() at each node along an input path.
     LocalPathSearch input{try_input, free, exhausted, false};
     input.assign_sibling_inputs = true;
     // Run both assignments so exactly one needs backtracking, regardless of adjacency order.
@@ -384,12 +387,11 @@ void checkCompetingLocalPaths()
             takeoffs == 1 && choices.testBit(shared) != choices.testBit(other),
             "a rejected SRC was retried through a different JOINT");
 }
-// Distinguish sibling input assignment from an ordinary rejected Takeoff.
-// Called by case32().
-// The two signal assignments exercise different held JOINTs and recursive callbacks.
 
 // Verify candidate order, live occupancy and cycle detection in both mask widths.
 // Called by case32() for compact and wide Crossbar types.
+// Check that rejected nodes stay consumed in each bank width.
+// Called by case32() for small and large Crossbars.
 void checkTypedSearchNodeBanks(bool wide)
 {
     using namespace fpga;
@@ -455,6 +457,8 @@ void checkTypedSearchNodeBanks(bool wide)
 
     NodeMask available = sources;
     std::vector<int> visited;
+    // Occupy a remaining lane before rejecting the first choice.
+    // Called by visitSourcesByAngle() in each mask width.
     require(!pnr::visitSourcesByAngle(type, {0, 1}, available, [&](int src)
         {
             visited.push_back(src);
@@ -462,8 +466,6 @@ void checkTypedSearchNodeBanks(bool wide)
             return false;
         }, [] { return false; }) && visited == std::vector<int>{first_src, third_src},
         "visitSourcesByAngle changed lane order or retried a consumed or newly occupied SRC");
-    // Occupy a remaining lane before rejecting the first choice.
-    // Called by visitSourcesByAngle() in each mask width.
 
     visited.clear();
     require(pnr::visitSearchNodes(type, CB_NODE_SRC, sources, [&](int src)
@@ -473,11 +475,11 @@ void checkTypedSearchNodeBanks(bool wide)
         }) && visited == std::vector<int>{first_src, second_src},
         "numeric enumeration did not stop at the accepted SRC");
 }
-// Check that rejected nodes stay consumed in each bank width.
-// Called by case32() for small and large Crossbars.
 
 } // namespace
 
+// Verify local and resolved LOCAL Landing and protect existing leases.
+// Called by runRoutingEngineRegression() for 3.2_landing_via_local_relay.
 void case32()
 {
     checkLocalRelayLanding(false, 64);
@@ -497,7 +499,5 @@ void case32()
     checkTypedSearchNodeBanks(false);
     checkTypedSearchNodeBanks(true);
 }
-// Verify local and resolved LOCAL Landing and protect existing leases.
-// Called by runRoutingEngineRegression() for 3.2_landing_via_local_relay.
 
 } // namespace routing_engines

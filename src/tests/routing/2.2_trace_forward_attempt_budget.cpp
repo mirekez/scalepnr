@@ -11,19 +11,21 @@
 namespace routing_engines
 {
 
+// Check renewal at search roots, independent search timeouts and attribution of connection failures.
+// Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 void case22AttemptBudget()
 {
     using namespace fpga;
     using namespace std::chrono_literals;
+    // Keep the caller active beyond the deadline under test.
+    // Called by the connection, root, nested, LOCAL and typed timeout probes in case22AttemptBudget().
+    // A steady-clock check after each yield avoids relying on a host sleep wakeup.
     const auto wait_past_deadline = [](std::chrono::milliseconds allowance = 1s)
     {
         const auto deadline = scalepnr::ElapsedClock::now() + allowance + 100ms;
         while (scalepnr::ElapsedClock::now() < deadline)
             std::this_thread::yield();
     };
-    // Keep the caller active beyond the deadline under test.
-    // Called by the connection, root, nested, LOCAL and typed timeout probes in case22AttemptBudget().
-    // A steady-clock check after each yield avoids relying on a host sleep wakeup.
 
     Mesh mesh;
     const Coord source{1, 1}, relay{5, 3}, alternate{2, 8}, sink{9, 7};
@@ -46,13 +48,13 @@ void case22AttemptBudget()
     busy.setBit(expected[1].jump);
     Route prefix;
     size_t takeoff_work = 32;
+    // Simulate a child that completes under the enclosing connection deadline.
+    // Called by TraceRouteForward::fastForwardSearch() after releasing its temporary leases.
     const auto finish_child = [&](std::span<const Wire>)
     {
         wait_past_deadline();
         return true;
     };
-    // Simulate a child that completes under the enclosing connection deadline.
-    // Called by TraceRouteForward::fastForwardSearch() after releasing its temporary leases.
     require(pnr::fastSearchToTakeoffAnchor(mesh.tile(source), NodeMask{0, 1} << output_local,
         mesh.tile(relay), anchor_node, prefix, takeoff_work, nullptr,
         [&](const Wire &jump, bool) { return jump.jump == expected[1].jump; },
@@ -85,6 +87,8 @@ void case22AttemptBudget()
         return true;
     };
 
+    // Recognize the hard error from the elapsed connection or search deadline.
+    // Called by the connection, forward, Moving, LOCAL and typed search cases below.
     const auto expect_timeout = [](auto &&search, std::string_view reason = "routing failed: search timeout")
     {
         try
@@ -98,8 +102,6 @@ void case22AttemptBudget()
 
         return false;
     };
-    // Recognize the hard error from the elapsed connection or search deadline.
-    // Called by the connection, forward, Moving, LOCAL and typed search cases below.
 
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
@@ -172,13 +174,13 @@ void case22AttemptBudget()
     const pnr::RouteStartNodes starts{
         {&mesh.tile(source), output_local, CB_NODE_LOCAL},
         {&mesh.tile(alternate), output_local, CB_NODE_LOCAL}};
+    // Run ordered Moving anchors and distinguish search timeout from stage cancellation.
+    // Called for the timeout and the stage cancellation control.
     const auto scan = [&]
     {
         return pnr::routeForwardToPlacement(starts, docking, 64, nullptr, {}, sink,
             nullptr, nullptr, {}, pnr::RouteSearchEngine::moving_destination, 8, true);
     };
-    // Run ordered Moving anchors and distinguish search timeout from stage cancellation.
-    // Called for the timeout and the stage cancellation control.
     require(expect_timeout(scan) && sink_probes == 1,
             "Moving tried the second anchor after a search timeout");
 
@@ -236,7 +238,5 @@ void case22AttemptBudget()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check renewal at search roots, independent search timeouts and attribution of connection failures.
-// Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 
 } // namespace routing_engines

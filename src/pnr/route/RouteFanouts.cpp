@@ -271,6 +271,9 @@ int countAvailableForkExits(Tile &tile, int dst_node, bool exact_count = true)
     if (!tile.cb_type || !tile.cb.dst_busy.nodes.testBit(dst_node))
         return 0;
 
+    // Count each physically resolved free SRC once.
+    // Called for direct exits and, when there are none, for internal transit.
+    // Each SRC needs its own physical-link check before it contributes to the count.
     const auto count_sources = [&](const NodeMask &sources)
     {
         int count = 0;
@@ -283,9 +286,6 @@ int countAvailableForkExits(Tile &tile, int dst_node, bool exact_count = true)
         });
         return count;
     };
-    // Count each physically resolved free SRC once.
-    // Called for direct exits and, when there are none, for internal transit.
-    // Each SRC needs its own physical-link check before it contributes to the count.
     const int direct = count_sources(tile.cb_type->dst_src.get(dst_node).nodes &
                                      ~tile.cb.src_busy.nodes);
     return direct ? direct : count_sources(pnr::freeTransitSources(tile, dst_node));
@@ -469,6 +469,8 @@ bool RouteDesign::routeFanoutTask(RouteTask &task, int depth, MovingForwardProbe
 }
 
 // Trace a Fanout from a source-connected branch to its placed sink.
+// Called by RouteDesign::routeFanoutTask().
+// Route a Fanout from the connected tree, ranking ordinary starts by distance to the sink.
 // Called by RouteDesign::routeFanoutTask().
 bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwardProbe probe)
 {
@@ -828,6 +830,9 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     std::unordered_map<Tile *, NodeMask> source_starts;
     std::vector<Tile *> to_route_tiles =
         routeTileCandidates(*task.to, task.to_port, false);
+    // Measure a branch's Manhattan distance to its closest mapped sink Crossbar.
+    // Called by index_branches_from_binding() and the distance bucket builder in routeFanoutConnection().
+    // Each mapped Crossbar has distinct coordinates, so find the minimum of their distances.
     const auto distance_to_sink = [&](const Tile &tile)
     {
         if (to_route_tiles.empty())
@@ -837,9 +842,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             distance = std::min(distance, routeDistance(tile.coord, sink_tile->coord));
         return distance;
     };
-    // Measure a branch's Manhattan distance to its closest mapped sink Crossbar.
-    // Called by index_branches_from_binding() and the distance bucket builder in routeFanoutConnection().
-    // Each mapped Crossbar has distinct coordinates, so find the minimum of their distances.
     rtl::Inst *seed_inst = nullptr;
     std::string seed_port;
     // Index every completed branch of this source tree. Limiting this lookup to
@@ -1088,6 +1090,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                      max_fanout_branch_attempts_per_task + retry_skip);
     }
 
+    // Append a usable indexed DST to the preferred or fallback list for its distance and fork count.
+    // Called by the branch collection loop in routeFanoutConnection().
     auto collect_indexed_branch = [&](size_t indexed_branch_number, int distance)
     {
         if (indexed_branch_number >= branch_index.branches.size())
@@ -1178,8 +1182,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         }
 
     };
-    // Append a usable indexed DST to the preferred or fallback list for its distance and fork count.
-    // Called by the branch collection loop in routeFanoutConnection().
 
     std::vector<std::vector<size_t>> branches_by_distance;
     for (size_t branch_number = 0; branch_number < branch_index.branches.size(); ++branch_number)
@@ -1560,6 +1562,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         return &prefix_route;
     };
 
+    // Install only the departure node and the new steps to this sink.
+    // Called by routeFanoutConnection() after tracing a new branch.
     auto commit_fanout_route = [&](const BranchPoint &branch,
                                    std::vector<Wire> &wire,
                                    bool attempt_complete)
@@ -1645,8 +1649,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
         return true;
     };
-    // Install only the departure node and the new steps to this sink.
-    // Called by routeFanoutConnection() after tracing a new branch.
 
     // Share the first Landing pass and keep work for branches that reach their limit.
     int fanout_attempt_budget = fanout_attempt_limit;
@@ -1682,6 +1684,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     }
     size_t first_pass_work = share_landing_work ? fanout_landing_budget / 2 : 0;
     std::vector<std::pair<size_t, size_t>> deeper_branches;
+    // Try one branch within its Landing allowance and publish a completed or permitted partial route.
+    // Called for each candidate pair and the deeper searches in routeFanoutConnection().
     const auto try_branch = [&](size_t branch_index, size_t target_index, bool deeper)
         -> std::optional<bool>
     {
@@ -1800,8 +1804,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
         return attempt_complete;
     };
-    // Try one branch within its Landing allowance and publish a completed or permitted partial route.
-    // Called for each candidate pair and the deeper searches in routeFanoutConnection().
 
     for (size_t branch_index = 0; branch_index < branches.size() && fanout_attempt_budget > 0;
          ++branch_index)
@@ -1837,8 +1839,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     task.fanout_branch_offset += std::max(1, fanout_attempts_used);
     return false;
 }
-// Route a Fanout from the connected tree, ranking ordinary starts by distance to the sink.
-// Called by RouteDesign::routeFanoutTask().
 
 // Index a net under its physical driver and port for later branch lookup.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::enqueueRouteTask(),
@@ -1928,6 +1928,8 @@ namespace pnr
 {
 // Reuse an owned fanout prefix and commit its local connection to the new pin.
 // Called by RouteDesign::routeFanoutConnection().
+// Keep only the new terminal steps after the exact fork on the existing output tree.
+// Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
 bool attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
     const RouteDesign::FanoutBranchIndex &branch_index,
@@ -2024,6 +2026,8 @@ bool attachSharedDestinationLocalFanout(
 
             else if (fragment_index > 0 && to_route_tile->cb_type)
             {
+                // Check that each lease belongs to the driver of this fanout.
+                // Called by allNetOwnersMatch() for compact and typed branch points.
                 const auto same_source = [&](const NetRouteRef &owner)
                 {
                     if (!owner.net || owner.binding_index >= owner.net->routes.size())
@@ -2031,8 +2035,6 @@ bool attachSharedDestinationLocalFanout(
                     const auto &binding = owner.net->routes[owner.binding_index];
                     return samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port);
                 };
-                // Check that each lease belongs to the driver of this fanout.
-                // Called by allNetOwnersMatch() for compact and typed branch points.
                 const Wire &terminal = base[fragment_index - 1];
                 bool terminal_on_target =
                     terminal.type == Wire::WIRE_CROSSBAR && terminal.jump < 0 &&
@@ -2084,6 +2086,8 @@ bool attachSharedDestinationLocalFanout(
                             fpga::packedInputJointReservations(*to_route_tile, task.to, task.to_port);
                         const NodeMask free_pins = pin_nodes & ~to_route_tile->cb.local_busy.nodes &
                             ~to_route_tile->pin_state.leased_nodes;
+                        // Select an input that shares the first JOINT and has its own continuation.
+                        // Called for each free mapped pin during compact Landing reuse.
                         free_pins.for_each_set_bit([&](int pin)
                         {
                             return visitLocalPinPaths(*to_route_tile->cb_type, LocalSearchDirection::input,
@@ -2107,8 +2111,6 @@ bool attachSharedDestinationLocalFanout(
                                     return true;
                                 });
                         });
-                        // Select an input that shares the first JOINT and has its own continuation.
-                        // Called for each free mapped pin during compact Landing reuse.
                     }
                 }
 
@@ -2214,8 +2216,6 @@ bool attachSharedDestinationLocalFanout(
     return false;
 }
 
-// Keep only the new terminal steps after the exact fork on the existing output tree.
-// Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
 
 // Borrow an exact Landing path already owned by the same physical source.
 // Called by RouteDesign::sinkMoving() for a reached candidate at a leased input.

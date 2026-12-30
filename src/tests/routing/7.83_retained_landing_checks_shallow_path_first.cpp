@@ -3,6 +3,9 @@
 
 namespace routing_engines
 {
+// Reach the shallow retained branch before tracing the nearer-looking corridor to full depth.
+// Called by runRoutingEngineRegression() for 7.83_retained_landing_checks_shallow_path_first.
+// Each iteration creates a distinct JUMP or connecting lane in the synthetic Crossbars.
 void case783()
 {
     using namespace fpga;
@@ -47,7 +50,4 @@ void case783()
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Reach the shallow retained branch before tracing the nearer-looking corridor to full depth.
-// Called by runRoutingEngineRegression() for 7.83_retained_landing_checks_shallow_path_first.
-// Each iteration creates a distinct JUMP or connecting lane in the synthetic Crossbars.
 }

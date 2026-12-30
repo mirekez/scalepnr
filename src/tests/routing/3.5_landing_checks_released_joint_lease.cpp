@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Recover the compact Landing after its predecessor lease is released.
+// Called by runRoutingEngineRegression() for 3.5_landing_checks_released_joint_lease.
 void case35()
 {
     using namespace fpga;
@@ -27,13 +29,13 @@ void case35()
     pnr::RouteEndpoints::prepareBackwardTrace(index);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     const NodeMask pins = NodeMask{0, 1} << input_local;
+    // Trace Landing and Takeoff with the supplied packed-input reservations.
+    // Called for the leased, reserved, and available compact entries.
     const auto trace = [&](const NodeMask &reserved)
     {
         return pnr::traceBackwardToTakeoff(target, pins, source, index, {}, {},
             nullptr, nullptr, 256, {}, Engine::trace_backward, {}, {&fixed, 1}, {}, nullptr, reserved);
     };
-    // Trace Landing and Takeoff with the supplied packed-input reservations.
-    // Called for the leased, reserved, and available compact entries.
     const auto requester_reservations =
         packedInputJointReservations(target, task.to, task.to_port);
     const auto free_state = target.cb;
@@ -67,7 +69,5 @@ void case35()
     mesh.audit();
 }
 
-// Recover the compact Landing after its predecessor lease is released.
-// Called by runRoutingEngineRegression() for 3.5_landing_checks_released_joint_lease.
 
 } // namespace routing_engines

@@ -13,6 +13,8 @@ struct Node { int x,y,kind,id; };
 // Unrelated congestion is omitted, so the golden solution is independently
 // verifiable instead of assuming that moving another owner will succeed.
 struct LocalInputFixture : SourceInputFixture {
+  // Build the captured CE relay and the other connections for the moved register.
+  // Used by the connected and disconnected controls in moving_source_local_input_regression().
   explicit LocalInputFixture(bool connected=true) : SourceInputFixture(false,0,16,100,80) {
     auto element=[&](fpga::Coord c,fpga::ElementType type,int bit=0) {
       fpga::Element e; e.name="slot_"+std::to_string(int(type))+"_"+std::to_string(bit);
@@ -197,8 +199,6 @@ struct LocalInputFixture : SourceInputFixture {
     for(auto& cb:device.cb_types)cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
   }
-  // Build the captured CE relay and the other connections for the moved register.
-  // Used by the connected and disconnected controls in moving_source_local_input_regression().
 
   rtl::Inst* data_driver=nullptr;rtl::Net* data_net=nullptr;
   std::vector<Node> q_path,ce_path,data_path;
@@ -240,6 +240,8 @@ struct LocalInputFixture : SourceInputFixture {
 
 // Verify Moving Trunks can accommodate typed LOCAL relays on coupled inputs.
 // Used by source_local_input and its disconnected control.
+// Verify the relocated register keeps its committed Q, CE and D routes or rejects a site with disconnected CE.
+// Used by the source_local_input case in landing_preemption.
 void moving_source_local_input_regression() {
   // Construct and commit the golden solution separately. A bare free suffix
   // is insufficient evidence; all three paths must coexist in a legal slot.
@@ -336,5 +338,3 @@ void moving_source_local_input_regression() {
   require(rejected.route_stats.preempt_success==0,"disconnected recursive input cut an unrelated route");
   disconnected.auditAll();
 }
-// Verify the relocated register keeps its committed Q, CE and D routes or rejects a site with disconnected CE.
-// Used by the source_local_input case in landing_preemption.

@@ -5,6 +5,9 @@
 
 namespace routing_engines
 {
+// Reconnect the first input from its original driver before displacing a chain of upstream cells.
+// Called by runRoutingEngineRegression() for 8.157_moving_retries_nearby_first_trunk_input.
+// Each of the six physical input routes has its own binding and completion state.
 void case8157()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -34,7 +37,4 @@ void case8157()
     require(upstream_site == std::pair{first->from->tile.peer, first->from->pos},
             "moving 31409 should preserve the nearby driver of I0");
 }
-// Reconnect the first input from its original driver before displacing a chain of upstream cells.
-// Called by runRoutingEngineRegression() for 8.157_moving_retries_nearby_first_trunk_input.
-// Each of the six physical input routes has its own binding and completion state.
 } // namespace routing_engines

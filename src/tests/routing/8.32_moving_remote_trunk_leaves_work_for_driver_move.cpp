@@ -11,6 +11,8 @@ namespace routing_engines
 namespace
 {
 
+// Verify bounded placed probes and exact Backward relocation for a direct Trunk and a nested input.
+// Called by case832() for the Moving Trunks and Moving destinations entry points.
 void checkRemoteTrunkBeforeDriverMove(bool recursive_input)
 {
     using namespace fpga;
@@ -100,9 +102,9 @@ void checkRemoteTrunkBeforeDriverMove(bool recursive_input)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify bounded placed probes and exact Backward relocation for a direct Trunk and a nested input.
-// Called by case832() for the Moving Trunks and Moving destinations entry points.
 
+// Keep the first probe bounded when a fixed driver already has a routed exit.
+// Called by case832() for the unreachable input alongside a completed sibling.
 void checkFixedCurrentSiteProbe()
 {
     using namespace fpga;
@@ -139,6 +141,8 @@ void checkFixedCurrentSiteProbe()
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     unsigned driver_calls = 0, driver_depth = 0;
     size_t first_probe_work = 0, probe_start = 0;
+    // Measure the first driver probe separately from the full search that follows it.
+    // Called by TaskCongestionDiagnostic through RouteTaskObserver.
     const auto observe = [&](const Task &observed, std::string_view operation, bool entering)
     {
         if (operation != "driverMoving" || observed.to != task.to)
@@ -148,8 +152,6 @@ void checkFixedCurrentSiteProbe()
         if (!entering && --driver_depth == 0 && driver_calls == 1)
             first_probe_work = work(Engine::moving_trunk) - probe_start;
     };
-    // Measure the first driver probe separately from the full search that follows it.
-    // Called by TaskCongestionDiagnostic through RouteTaskObserver.
     const RouteTaskObserver::Callback callback(observe);
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -163,18 +165,16 @@ void checkFixedCurrentSiteProbe()
     expectPath(mesh.route(retained), retained_route);
     mesh.audit();
 }
-// Keep the first probe bounded when a fixed driver already has a routed exit.
-// Called by case832() for the unreachable input alongside a completed sibling.
 
 } // namespace
 
+// Exercise remote driver relocation and the initial placed probe for a fixed source.
+// Called by runRoutingEngineRegression() for 8.32_moving_remote_trunk_leaves_work_for_driver_move.
 void case832()
 {
     checkRemoteTrunkBeforeDriverMove(false);
     checkRemoteTrunkBeforeDriverMove(true);
     checkFixedCurrentSiteProbe();
 }
-// Exercise remote driver relocation and the initial placed probe for a fixed source.
-// Called by runRoutingEngineRegression() for 8.32_moving_remote_trunk_leaves_work_for_driver_move.
 
 } // namespace routing_engines

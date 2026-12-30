@@ -57,6 +57,9 @@ void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
     retainBackwardBlocked(result, cuts);
 }
 
+// Check packing eligibility outside the calling search timer when a budget is supplied.
+// Called by sinkMoving(), next(), tryBlockedTakeoff(), canPlaceAtReverseAnchor(),
+// canProbeSink(), tryDriver(), recordBackwardDstBlock(), and canGroundMarkedAnchor().
 bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     if (!placement_allowed)
@@ -64,9 +67,6 @@ bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budg
     const RouteSearchBudget::Pause pause{parent_budget};
     return placement_allowed(tile);
 }
-// Check packing eligibility outside the calling search timer when a budget is supplied.
-// Called by sinkMoving(), next(), tryBlockedTakeoff(), canPlaceAtReverseAnchor(),
-// canProbeSink(), tryDriver(), recordBackwardDstBlock(), and canGroundMarkedAnchor().
 
 // Moving separates three decisions that must not be collapsed into
 // a single placement eligibility check:
@@ -94,13 +94,13 @@ bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budg
 // This predicate controls sink inspection only. It does not grant
 // access to occupied routing resources, override deadend handling,
 // or authorize an endpoint placement.
+// Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
+// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::fastForwardSearch().
 bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     return sink && (inspect_ineligible_arrivals ||
         canPlaceIn(tile, sink_probe_mode == SinkProbeMode::simple ? nullptr : parent_budget));
 }
-// Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
-// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::fastForwardSearch().
 
 // Check whether the forward trace has a mapped terminal or a physical exit.
 // Called by TraceRouteForward::fastForwardSearch().
@@ -132,6 +132,9 @@ bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root
 // The terminal wires must be appended individually in their existing order.
 //
 // A marked arrival may finish here but cannot leave this routing CB again.
+// Append a proved terminal after checking eligibility and assign ownership of its arrival.
+// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
+// The terminal-only check needs each fragment's coordinates and resource type.
 bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
                              int node, bool root_dst, bool terminal_only,
                              std::vector<fpga::Wire> &path,
@@ -140,9 +143,9 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     using namespace fpga;
     std::vector<fpga::Wire> terminal;
     const auto saved = sink_depth ? std::exchange(*sink_depth, depth) : LocalSearchDepth{};
-    const on_return restore([&] { if (sink_depth) *sink_depth = saved; });
     // Restore the enclosing placement depth after the callback finishes its own recursive work.
     // Called by appendTerminal() on every return.
+    const on_return restore([&] { if (sink_depth) *sink_depth = saved; });
     if (type == CB_NODE_DST)
     {
         if (!canProbeSink(tile, parent_budget))
@@ -198,9 +201,6 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     }
     return true;
 }
-// Append a proved terminal after checking eligibility and assign ownership of its arrival.
-// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
-// The terminal-only check needs each fragment's coordinates and resource type.
 
 // Preserve a blocked anchor for the caller's later targeted cut attempt.
 // Called by TraceRouteForward::fastForwardSearch().

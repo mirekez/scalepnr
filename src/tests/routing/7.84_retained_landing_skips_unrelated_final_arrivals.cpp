@@ -5,6 +5,9 @@
 
 namespace routing_engines
 {
+// Reject unrelated final reverse arrivals and keep the same route eligible at a larger hop limit.
+// Called by runRoutingEngineRegression() for 7.84_retained_landing_skips_unrelated_final_arrivals.
+// Each decoy DST needs its own JOINT chain to the relay's SRC.
 void case784()
 {
     using namespace fpga;
@@ -51,7 +54,4 @@ void case784()
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Reject unrelated final reverse arrivals and keep the same route eligible at a larger hop limit.
-// Called by runRoutingEngineRegression() for 7.84_retained_landing_skips_unrelated_final_arrivals.
-// Each decoy DST needs its own JOINT chain to the relay's SRC.
 }

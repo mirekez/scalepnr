@@ -4,6 +4,8 @@ namespace routing_engines
 {
 namespace
 {
+// Check the same reverse anchor under two total hop allowances and two lease states.
+// Called by case49().
 void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
 {
     using namespace fpga;
@@ -18,13 +20,13 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     pnr::FixedTakeoffPreemptionProbe approve_takeoff;
+    // Let the search preview the known occupied first JUMP while the incumbent stays leased.
+    // Called by the fixed Takeoff probe in TraceRouteBackward::tryForwardJoin().
     if (occupied_takeoff)
         approve_takeoff = [&](const Wire &first, bool)
         {
             return first.from == driver && first.to == detour && first.jump == expected[1].jump;
         };
-    // Let the search preview the known occupied first JUMP while the incumbent stays leased.
-    // Called by the fixed Takeoff probe in TraceRouteBackward::tryForwardJoin().
     const auto route = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 256, {}, Engine::moving_trunk, {}, {&fixed, 1}, approve_takeoff,
@@ -45,9 +47,9 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
         expectPath(mesh.route(incumbent->task), incumbent->original);
     mesh.audit();
 }
-// Check the same reverse anchor under two total hop allowances and two lease states.
-// Called by case49().
 
+// Check that the first backward STEP prefers the short branch and a later STEP can use the long detour.
+// Called by case49() with each anchor strategy and with a detour as the only route.
 void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
 {
     using namespace fpga;
@@ -72,10 +74,10 @@ void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Check that the first backward STEP prefers the short branch and a later STEP can use the long detour.
-// Called by case49() with each anchor strategy and with a detour as the only route.
 }
 
+// Exercise free and occupied Takeoff limits and the order of backward depth passes.
+// Called by the routing engine harness in Run.cpp.
 void case49()
 {
     checkFixedTakeoffHopLimit(2, false);
@@ -86,6 +88,4 @@ void case49()
     checkBackwardStepsBeforeTakeoff(true, true);
     checkBackwardStepsBeforeTakeoff(true, false);
 }
-// Exercise free and occupied Takeoff limits and the order of backward depth passes.
-// Called by the routing engine harness in Run.cpp.
 }

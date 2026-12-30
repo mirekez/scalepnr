@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Check that a fixed retrace tries another single occupied Landing after a refused replacement.
+// Called by case856().
 static void checkFreeTakeoffToOccupiedLanding()
 {
     using namespace fpga;
@@ -78,13 +80,13 @@ static void checkFreeTakeoffToOccupiedLanding()
     const bool complete = router.routeWithDriverMoving(request, nullptr, &reason, nullptr,
                                                        nullptr, nullptr, &parent);
     require(complete, reason);
+    // Count refused single-endpoint replacements before the succeeding Landing.
+    // Called by count_if() for each recorded Moving decision.
     const auto refused = std::ranges::count_if(router.failure_decisions, [](const auto &entry)
     {
         return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                entry.contains("occupied_landing=true occupied_takeoff=false");
     });
-    // Count refused single-endpoint replacements before the succeeding Landing.
-    // Called by count_if() for each recorded Moving decision.
     require(refused == 1, "the fixture did not reject exactly one Landing replacement");
     require(request.from->coord == driver && request.to->coord == sink,
             "the driver or sink moved away from the intended route");
@@ -97,9 +99,9 @@ static void checkFreeTakeoffToOccupiedLanding()
     expectPath(mesh.route(extra_owner), extra);
     mesh.audit();
 }
-// Check that a fixed retrace tries another single occupied Landing after a refused replacement.
-// Called by case856().
 
+// Compare the two-JUMP placement and a held input that needs a longer occupied Landing route.
+// Called by case856().
 static void checkOccupiedLandingPlacements(bool held_input)
 {
     using namespace fpga;
@@ -173,9 +175,9 @@ static void checkOccupiedLandingPlacements(bool held_input)
             "Moving left an open incumbent or deferred work");
     mesh.audit();
 }
-// Compare the two-JUMP placement and a held input that needs a longer occupied Landing route.
-// Called by case856().
 
+// Find the eight-JUMP Takeoff through a second occupied Landing before opening the deep dead corridor.
+// Called by case856().
 static void checkHeldFanoutOccupiedLandingDepth()
 {
     using namespace fpga;
@@ -246,10 +248,10 @@ static void checkHeldFanoutOccupiedLandingDepth()
     require(router.route_stats.preempt_success == 1, "The owner must receive its single proved bypass");
     mesh.audit();
 }
-// Find the eight-JUMP Takeoff through a second occupied Landing before opening the deep dead corridor.
-// Called by case856().
 
 
+// Try a later occupied Landing before deepening a disconnected entry at the placed driver.
+// Called by case856() for the wider placed-driver proof.
 static void checkLaterOccupiedLandingFromPlacedDriver()
 {
     using namespace fpga;
@@ -311,10 +313,10 @@ static void checkLaterOccupiedLandingFromPlacedDriver()
     expectPath(mesh.route(owner), bypass);
     mesh.audit();
 }
-// Try a later occupied Landing before deepening a disconnected entry at the placed driver.
-// Called by case856() for the wider placed-driver proof.
 
 
+// Test short occupied Landing and exact replacements for ordinary and held inputs.
+// Called by runRoutingEngineRegression() for 8.56_moving_checks_short_occupied_landing_placements.
 void case856()
 {
     checkLaterOccupiedLandingFromPlacedDriver();
@@ -323,7 +325,5 @@ void case856()
     checkFreeTakeoffToOccupiedLanding();
     checkHeldFanoutOccupiedLandingDepth();
 }
-// Test short occupied Landing and exact replacements for ordinary and held inputs.
-// Called by runRoutingEngineRegression() for 8.56_moving_checks_short_occupied_landing_placements.
 
 } // namespace routing_engines

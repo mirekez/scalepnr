@@ -6,6 +6,9 @@ namespace routing_engines
 namespace
 {
 
+// Connect a retained branch through the only free wider Landing path.
+// Called by case776() for five- and six-JUMP returns from a nearby branch.
+// Each consecutive pair of Crossbars needs its own physical JUMP.
 void checkWiderRetainedReturn(Coord sink, std::initializer_list<Coord> suffix)
 {
     using namespace fpga;
@@ -42,18 +45,15 @@ void checkWiderRetainedReturn(Coord sink, std::initializer_list<Coord> suffix)
             "the free retained branch displaced an existing owner");
     mesh.audit();
 }
-// Connect a retained branch through the only free wider Landing path.
-// Called by case776() for five- and six-JUMP returns from a nearby branch.
-// Each consecutive pair of Crossbars needs its own physical JUMP.
 
 } // namespace
 
+// Exercise five- and six-JUMP returns through seven-Tile overshoot.
+// Called by runRoutingEngineRegression() for 7.76_moving_grounds_retained_branch_through_wider_detour.
 void case776()
 {
     checkWiderRetainedReturn({7, 4}, {{4, 1}, {1, 2}, {0, 3}, {6, 3}, {7, 4}});
     checkWiderRetainedReturn({7, 4}, {{4, 1}, {2, 2}, {1, 2}, {0, 3}, {6, 3}, {7, 4}});
 }
-// Exercise five- and six-JUMP returns through seven-Tile overshoot.
-// Called by runRoutingEngineRegression() for 7.76_moving_grounds_retained_branch_through_wider_detour.
 
 } // namespace routing_engines

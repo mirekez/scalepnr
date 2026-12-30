@@ -9,6 +9,8 @@
 
 namespace routing_engines
 {
+// Check the final data route and the live sibling after a driver or sink move.
+// Called by runRoutingEngineRegression() for 8.125_moving_stops_exhausted_landing_scan.
 void case8125()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -23,14 +25,14 @@ void case8125()
             "expected the unfinished Moving Trunk from 13606/Q to 31367/I4");
 
     unsigned driver_calls = 0;
+    // Count driver attempts at the first position without relying on a speculative completion.
+    // Called on entry to and return from each observed routing operation.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && operation == "driverMoving" && task.to && task.to_port == "D" &&
             task.to->makeName(FULL_NAME_LIMIT).ends_with("$13605") && task.to->coord == Coord{55, 94})
             ++driver_calls;
     };
-    // Count driver attempts at the first position without relying on a speculative completion.
-    // Called on entry to and return from each observed routing operation.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -53,6 +55,4 @@ void case8125()
             "Moving did not finish 13605/D");
     require(driver_calls <= 4, "Moving continued to install positions after exhausting the occupied retrace");
 }
-// Check the final data route and the live sibling after a driver or sink move.
-// Called by runRoutingEngineRegression() for 8.125_moving_stops_exhausted_landing_scan.
 } // namespace routing_engines

@@ -9,6 +9,9 @@
 
 namespace routing_engines
 {
+// Replay a sink move where choosing a nearby driver with free input paths avoids cascading moves.
+// Called by runRoutingEngineRegression() for 8.103_moving_prefers_nearby_free_input_landings.
+// Each observed binding must still be complete after the other inputs have been routed.
 void case8103()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -22,6 +25,9 @@ void case8103()
             "expected the captured move of 29394/O to 29388/I2");
 
     std::array<std::optional<Task>, 6> sink_inputs, driver_inputs;
+    // Include completed bindings that retained their route without entering a child task.
+    // Called by case8103() before Moving and after it finishes the entire connection.
+    // The checkpoint stores the eleven input bindings in separate variable-length net records.
     const auto read_bindings = [&]
     {
         for (auto &net : checkpoint.module->nets)
@@ -40,12 +46,11 @@ void case8103()
                     (is_sink ? sink_inputs : driver_inputs)[binding.to_port[1] - '0'] = input;
             }
     };
-    // Include completed bindings that retained their route without entering a child task.
-    // Called by case8103() before Moving and after it finishes the entire connection.
-    // The checkpoint stores the eleven input bindings in separate variable-length net records.
     read_bindings();
     for (const auto &input : driver_inputs)
         require(input && router.routeTaskIsComplete(*input), "expected six routed inputs on 29390 before Moving");
+    // Record completed connections to the moved sink and its six-input driver.
+    // Called by TaskCongestionDiagnostic on entry to and return from routing calls.
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (entering || !task.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||
@@ -57,8 +62,6 @@ void case8103()
         else if (task.to->makeName(FULL_NAME_LIMIT).ends_with("$29390"))
             driver_inputs[pin] = task;
     };
-    // Record completed connections to the moved sink and its six-input driver.
-    // Called by TaskCongestionDiagnostic on entry to and return from routing calls.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -75,7 +78,4 @@ void case8103()
     for (const auto &input : driver_inputs)
         require(input && input->to == driver && router.routeTaskIsComplete(*input), "29390 lost a routed input");
 }
-// Replay a sink move where choosing a nearby driver with free input paths avoids cascading moves.
-// Called by runRoutingEngineRegression() for 8.103_moving_prefers_nearby_free_input_landings.
-// Each observed binding must still be complete after the other inputs have been routed.
 } // namespace routing_engines

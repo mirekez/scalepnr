@@ -8,6 +8,8 @@
 
 namespace routing_engines
 {
+// Check that a sink with both inputs routed needs only a downstream move on the second pass.
+// Called by runRoutingEngineRegression() for 8.202_moving_prefers_sink_with_all_inputs.
 void case8202()
 {
     using pnr::route_detail::RouteTaskObserver;
@@ -48,6 +50,8 @@ void case8202()
     auto &limit = pnr::route_detail::moving_depth_limit;
     const auto saved_limit = std::exchange(limit, 1);
     size_t sink_passes = 0, upstream_moves = 0;
+    // Count movement of the trigger sink and requests to displace the driver's source.
+    // Called by TaskCongestionDiagnostic while case8202() routes the trigger.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && operation == "moveSinkAndReconnect" && task.to == &sink)
@@ -55,17 +59,15 @@ void case8202()
         if (entering && operation == "routeWithDriverMoving" && task.to == &driver)
             ++upstream_moves;
     };
-    // Count movement of the trigger sink and requests to displace the driver's source.
-    // Called by TaskCongestionDiagnostic while case8202() routes the trigger.
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
+    // Restore the caller's observer and production placement limit.
+    // Called when case8202() exits.
     const on_return restore([&]
     {
         RouteTaskObserver::current = previous;
         limit = saved_limit;
     });
-    // Restore the caller's observer and production placement limit.
-    // Called when case8202() exits.
     startMovingStageTimers(router);
     std::string reason;
     const bool routed = router.routeWithDriverMoving(trigger, nullptr, &reason);
@@ -80,6 +82,4 @@ void case8202()
     expectPath(mesh.route(output), downstream);
     mesh.audit();
 }
-// Check that a sink with both inputs routed needs only a downstream move on the second pass.
-// Called by runRoutingEngineRegression() for 8.202_moving_prefers_sink_with_all_inputs.
 } // namespace routing_engines

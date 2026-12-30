@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that a reached DST consumes work even when STEP prevents a reverse JUMP.
+// Called by case322() before the parallel arrival test.
 static void checkLandingNeedsJump()
 {
     using namespace fpga;
@@ -32,9 +34,9 @@ static void checkLandingNeedsJump()
             "the two-step proof missed the JUMP and Landing JOINT");
     mesh.audit();
 }
-// Check that a reached DST consumes work even when STEP prevents a reverse JUMP.
-// Called by case322() before the parallel arrival test.
 
+// Check the one-JUMP depth boundary and preserve entry order for the three-JUMP alternatives.
+// Called by runRoutingEngineRegression() for 3.22_reverse_landing_checks_each_last_arrival_once.
 void case322()
 {
     using namespace fpga;
@@ -98,7 +100,5 @@ void case322()
     mesh.store(task, std::move(joined));
     mesh.audit();
 }
-// Check the one-JUMP depth boundary and preserve entry order for the three-JUMP alternatives.
-// Called by runRoutingEngineRegression() for 3.22_reverse_landing_checks_each_last_arrival_once.
 
 } // namespace routing_engines

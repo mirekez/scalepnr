@@ -85,6 +85,8 @@ Node readCaptureNode(std::istream &row)
 
 // Read the numeric paths, captured masks and placement aim.
 // Called by case12Detour().
+// Load numeric fabric records and the independently stored expected jumps.
+// Called by case12Detour().
 DetourCapture readCapture()
 {
     const auto path = std::filesystem::path(__FILE__).replace_extension(".txt");
@@ -159,8 +161,6 @@ DetourCapture readCapture()
 
     return capture;
 }
-// Load numeric fabric records and the independently stored expected jumps.
-// Called by case12Detour().
 
 // Replace free zero-displacement SRC/DST pairs with same-Crossbar JOINTs for replay.
 // Called by case12Detour() on the long paths while the stored capture remains intact.
@@ -397,6 +397,8 @@ Route expectedRoute(const std::vector<Node> &path)
 
 // Prefer the nine-jump route in a capture with two longer alternatives.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
+// Check exact angle-directed routing and reject the raw path as an open Moving placement.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
 void case12Detour()
 {
     auto capture = readCapture();
@@ -463,7 +465,5 @@ void case12Detour()
     require(!moving.success, "Moving accepted a driver outside the captured path's placement bounds");
     require(!moving.expansion_limit_reached, "Moving exhausted its allowance before rejecting the captured placement");
 }
-// Check exact angle-directed routing and reject the raw path as an open Moving placement.
-// Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
 
 } // namespace routing_engines

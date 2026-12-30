@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Reconnect a displaced trunk within the successful Basic request that invalidated it.
+// Called by runRoutingEngineRegression() for 8.49_moving_reconnects_displaced_basic_trunk.
 void case849()
 {
     Mesh mesh;
@@ -41,7 +43,5 @@ void case849()
     expectPath(mesh.route(displaced), displaced_path);
     mesh.audit();
 }
-// Reconnect a displaced trunk within the successful Basic request that invalidated it.
-// Called by runRoutingEngineRegression() for 8.49_moving_reconnects_displaced_basic_trunk.
 
 } // namespace routing_engines

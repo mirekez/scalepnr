@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Pick a legal detour when the shorter return would exceed visits already used by the retained tail.
+// Called by runRoutingEngineRegression() for 5.22_preemption_counts_retained_tail_visits.
 void case522()
 {
     using namespace fpga;
@@ -82,7 +84,5 @@ void case522()
     mesh.audit();
     require(active.finish(replaced), "the paired Landing left unfinished routing work");
 }
-// Pick a legal detour when the shorter return would exceed visits already used by the retained tail.
-// Called by runRoutingEngineRegression() for 5.22_preemption_counts_retained_tail_visits.
 
 } // namespace routing_engines

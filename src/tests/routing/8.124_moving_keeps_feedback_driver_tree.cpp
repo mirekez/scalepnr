@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Extend a completed tree and reconnect the feedback input before displacing its driver.
+// Called by runRoutingEngineRegression() for 8.124_moving_keeps_feedback_driver_tree.
 void case8124()
 {
     Mesh mesh(12, 10);
@@ -46,6 +48,4 @@ void case8124()
     expectPath(mesh.route(completed), existing);
     mesh.audit();
 }
-// Extend a completed tree and reconnect the feedback input before displacing its driver.
-// Called by runRoutingEngineRegression() for 8.124_moving_keeps_feedback_driver_tree.
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Keep a completed enclosing trunk's sink in place while tracing one of its outputs.
+// Called by runRoutingEngineRegression() for 8.41_moving_keeps_enclosing_trunk_sink.
 void case841()
 {
     Mesh mesh;
@@ -44,7 +46,5 @@ void case841()
     expectPath(mesh.route(child), child_route);
     mesh.audit();
 }
-// Keep a completed enclosing trunk's sink in place while tracing one of its outputs.
-// Called by runRoutingEngineRegression() for 8.41_moving_keeps_enclosing_trunk_sink.
 
 } // namespace routing_engines

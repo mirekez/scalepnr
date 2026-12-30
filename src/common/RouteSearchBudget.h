@@ -39,6 +39,8 @@ struct RouteSearchBudget
         using TimeoutHandler = void (*)(void *);
         static constexpr unsigned default_timeout_seconds = 20;
 
+        // Read the connection deadline once per process. Invalid values keep the production default.
+        // Called by Connection(), startChildMovePass(), enterSearch(), checkConnection() and ActiveRouteRequest::failConnectionTimeout().
         static unsigned timeoutSeconds()
         {
             static const unsigned seconds = []
@@ -54,9 +56,9 @@ struct RouteSearchBudget
             }();
             return seconds;
         }
-        // Read the connection deadline once per process. Invalid values keep the production default.
-        // Called by Connection(), startChildMovePass(), enterSearch(), checkConnection() and ActiveRouteRequest::failConnectionTimeout().
 
+        // Start the connection timer before the first search root takes over.
+        // Called by RouteDesign::ActiveRouteRequest().
         Connection(TimeoutHandler report, void *request)
             : report(report), request(request)
         {
@@ -66,28 +68,28 @@ struct RouteSearchBudget
                 active = this;
             }
         }
-        // Start the connection timer before the first search root takes over.
-        // Called by RouteDesign::ActiveRouteRequest().
 
         Connection(const Connection &) = delete;
         Connection &operator=(const Connection &) = delete;
 
+        // End the connection deadline when the outer attempt unwinds.
+        // Called when RouteDesign::ActiveRouteRequest leaves scope.
         ~Connection()
         {
             if (active == this)
                 active = nullptr;
         }
-        // End the connection deadline when the outer attempt unwinds.
-        // Called when RouteDesign::ActiveRouteRequest leaves scope.
 
+        // Stop charging elapsed time once routing has entered failure reporting.
+        // Called by RouteDesign::failRouting().
         static void stop()
         {
             if (active)
                 active->deadline = {};
         }
-        // Stop charging elapsed time once routing has entered failure reporting.
-        // Called by RouteDesign::failRouting().
 
+        // Give the outer move one fresh deadline whether the held pass failed or expired.
+        // Called by MovingRollback::restartWithChildMoves() and RouteSearchBudget::checkConnection().
         static bool startChildMovePass()
         {
             if (!active || active->deadline == Clock::time_point{} || active->child_pass_started)
@@ -96,9 +98,9 @@ struct RouteSearchBudget
             active->deadline = Clock::now() + std::chrono::seconds(timeoutSeconds());
             return true;
         }
-        // Give the outer move one fresh deadline whether the held pass failed or expired.
-        // Called by MovingRollback::restartWithChildMoves() and RouteSearchBudget::checkConnection().
 
+        // Exclude explicitly requested snapshot I/O from the live connection budget.
+        // Called by RouteDesign::driverMoving() before its selected diagnostic attempt.
         template <typename Write>
         static void writeDiagnosticSnapshot(Write write)
         {
@@ -116,8 +118,6 @@ struct RouteSearchBudget
             if (started < deadline && finished >= started)
                 connection->deadline += finished - started;
         }
-        // Exclude explicitly requested snapshot I/O from the live connection budget.
-        // Called by RouteDesign::driverMoving() before its selected diagnostic attempt.
 
     private:
         friend struct RouteSearchBudget;
@@ -131,13 +131,15 @@ struct RouteSearchBudget
     static constexpr size_t default_state_limit = 32768;
     size_t states_left;
 
+    // Give each root a fresh stack counter before its first expansion starts the clock.
+    // Called by fast and local search roots, including nested searches.
     explicit RouteSearchBudget(std::string_view engine, size_t limit = default_state_limit)
         : states_left(limit), engine(engine)
     {
     }
-    // Give each root a fresh stack counter before its first expansion starts the clock.
-    // Called by fast and local search roots, including nested searches.
 
+    // Spend one state without refilling on recursion, STEP retries or repeated timer checks.
+    // Called by fast searches, local searches and the root budget regression.
     bool consumeState()
     {
         if (!states_left)
@@ -145,9 +147,9 @@ struct RouteSearchBudget
         --states_left;
         return true;
     }
-    // Spend one state without refilling on recursion, STEP retries or repeated timer checks.
-    // Called by fast searches, local searches and the root budget regression.
 
+    // Renew a live connection once per search root. Recursive expansions and STEP retries reuse its budget.
+    // Called by enterExpansion(), RouteAnchorJoins, local searches, TraceRouteBackward and Moving searches.
     static bool enterSearch(RouteSearchBudget *budget)
     {
         if (!budget || budget->started)
@@ -160,18 +162,18 @@ struct RouteSearchBudget
         budget->started = true;
         return true;
     }
-    // Renew a live connection once per search root. Recursive expansions and STEP retries reuse its budget.
-    // Called by enterExpansion(), RouteAnchorJoins, local searches, TraceRouteBackward and Moving searches.
 
+    // Start each root immediately and check the timer every sixteen recursive expansions.
+    // Called by TraceRouteForward::fastForwardSearch() and TraceRouteBackward::fastBackwardSearch().
     static bool enterExpansion(RouteSearchBudget *budget, bool root, size_t expanded)
     {
         if (root || !budget || !budget->started || (expanded & 15u) == 0)
             return enterSearch(budget);
         return !budget->timed_out;
     }
-    // Start each root immediately and check the timer every sixteen recursive expansions.
-    // Called by TraceRouteForward::fastForwardSearch() and TraceRouteBackward::fastBackwardSearch().
 
+    // Check the enclosing connection and up to two search budgets with one clock reading.
+    // Called by the recursive engines, their root result checks and failure handling.
     static bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
     {
         if ((!Connection::active || Connection::active->deadline == Clock::time_point{}) &&
@@ -180,8 +182,6 @@ struct RouteSearchBudget
         const auto now = Clock::now();
         return expiredAt(now, budget) || (other != budget && checkSearch(other, now));
     }
-    // Check the enclosing connection and up to two search budgets with one clock reading.
-    // Called by the recursive engines, their root result checks and failure handling.
 
     // Keep a separate counter in each scan. Root, callback and publication
     // boundaries always check the deadline directly.
@@ -190,19 +190,19 @@ struct RouteSearchBudget
     {
         static_assert(interval > 0 && (interval & (interval - 1)) == 0);
     public:
+        // Share a clock read across consecutive probes within one scan.
+        // Called by expired() and replacePreemptionVictims().
         bool due()
         {
             return (++probes & (interval - 1)) == 0;
         }
-        // Share a clock read across consecutive probes within one scan.
-        // Called by expired() and replacePreemptionVictims().
 
+        // Check the enclosing connection and any active search clocks together.
+        // Called by the forward and backward traces, typed Landing, both join searches and Moving scans.
         bool expired(RouteSearchBudget *budget, RouteSearchBudget *other = nullptr)
         {
             return due() && RouteSearchBudget::expired(budget, other);
         }
-        // Check the enclosing connection and any active search clocks together.
-        // Called by the forward and backward traces, typed Landing, both join searches and Moving scans.
 
     private:
         unsigned probes = 0;
@@ -211,15 +211,17 @@ struct RouteSearchBudget
     using ProbeTimer = PeriodicProbeTimer<16>;
     using NodeProbeTimer = PeriodicProbeTimer<64>;
 
+    // Apply the connection and search deadlines to the caller's current timestamp.
+    // Called by expired(), Pause and RouteDesign::routeStageSearchCancelled().
     static bool expiredAt(Clock::time_point now, RouteSearchBudget *budget = nullptr)
     {
         checkConnection(now);
         return checkSearch(budget, now);
     }
-    // Apply the connection and search deadlines to the caller's current timestamp.
-    // Called by expired(), Pause and RouteDesign::routeStageSearchCancelled().
 
 private:
+    // End a held placement pass or report a hard search timeout, excluding paused time.
+    // Called by expired() and expiredAt().
     static bool checkSearch(RouteSearchBudget *budget, Clock::time_point now)
     {
         if (!budget || !budget->started)
@@ -243,8 +245,6 @@ private:
 
         return budget->timed_out;
     }
-    // End a held placement pass or report a hard search timeout, excluding paused time.
-    // Called by expired() and expiredAt().
 
 public:
     // Suspend the parent timer while a nested search or placement probe owns the call stack.
@@ -252,6 +252,8 @@ public:
     class Pause
     {
     public:
+        // Stop the caller's timer after checking its deadline at the direction change.
+        // Called before entering a nested route search or placement callback.
         explicit Pause(RouteSearchBudget *parent)
             : budget(parent && parent->started && parent->paused_at == Clock::time_point{} ? parent : nullptr)
         {
@@ -262,12 +264,12 @@ public:
                 budget->paused_at = now;
             }
         }
-        // Stop the caller's timer after checking its deadline at the direction change.
-        // Called before entering a nested route search or placement callback.
 
         Pause(const Pause &) = delete;
         Pause &operator=(const Pause &) = delete;
 
+        // Resume charging only the parent search once control returns to it.
+        // Called when the nested search or placement callback leaves scope.
         ~Pause()
         {
             if (budget)
@@ -278,8 +280,6 @@ public:
                 budget->paused_at = {};
             }
         }
-        // Resume charging only the parent search once control returns to it.
-        // Called when the nested search or placement callback leaves scope.
 
     private:
         RouteSearchBudget *budget;
@@ -293,6 +293,8 @@ public:
     }
 
 private:
+    // Give an expired outer held pass one fresh deadline for child moves, otherwise report the failure.
+    // Called by enterSearch() and expiredAt().
     static void checkConnection(Clock::time_point now)
     {
         auto *connection = Connection::active;
@@ -306,8 +308,6 @@ private:
         throw RouteSearchTimeout("routing failed: connection timeout after " +
                                  std::to_string(Connection::timeoutSeconds()) + " seconds");
     }
-    // Give an expired outer held pass one fresh deadline for child moves, otherwise report the failure.
-    // Called by enterSearch() and expiredAt().
 
     bool started = false;
     bool timed_out = false;

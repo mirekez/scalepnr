@@ -157,6 +157,8 @@ findEndpoint(const pnr::PlaceTimingAnalysis &analysis,
 
 } // namespace
 
+// Collects placed design cells and applies the Swapping stage.
+// Called by Tech::placeDesign() and the placement fixtures.
 pnr::PlaceSwappingResult pnr::PlaceSwapping::run(
     clk::Timings &timings,
     const std::unordered_map<RegBunch *, RegBunch *> &shared_reservations) {
@@ -165,8 +167,6 @@ pnr::PlaceSwappingResult pnr::PlaceSwapping::run(
     collectInsts(tech->design.top, cells);
   return run(timings, cells, shared_reservations);
 }
-// Collects placed design cells and applies the Swapping stage.
-// Called by Tech::placeDesign() and the placement fixtures.
 
 double pnr::PlaceSwapping::temperatureForPass(
     double initial_temperature, size_t pass_index) const {
@@ -236,6 +236,8 @@ bool pnr::PlaceSwapping::acceptsTimingTradeoff(
   return relaxed;
 }
 
+// Repairs setup timing in legal packed placement using bounded bunch moves.
+// Called by the whole-design overload, placement fixtures, and focused Swapping and clock tests.
 pnr::PlaceSwappingResult
 pnr::PlaceSwapping::run(clk::Timings &timings,
                         const std::vector<rtl::Inst *> &cells,
@@ -3100,5 +3102,3 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
   report();
   return result;
 }
-// Repairs setup timing in legal packed placement using bounded bunch moves.
-// Called by the whole-design overload, placement fixtures, and focused Swapping and clock tests.

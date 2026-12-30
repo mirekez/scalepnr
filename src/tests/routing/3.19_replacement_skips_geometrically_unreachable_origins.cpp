@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Prove a deep owner replacement without exploring a physically impossible short origin.
+// Called by runRoutingEngineRegression() for 3.19_replacement_skips_geometrically_unreachable_origins.
 void case319()
 {
     using namespace fpga;
@@ -62,7 +64,5 @@ void case319()
     require(mesh.router.route_stats.preempt_success == 1, "the requester did not use the proved cut");
     mesh.audit();
 }
-// Prove a deep owner replacement without exploring a physically impossible short origin.
-// Called by runRoutingEngineRegression() for 3.19_replacement_skips_geometrically_unreachable_origins.
 
 } // namespace routing_engines

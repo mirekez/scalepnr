@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Reconnect a held Fanout from a free alternate LOCAL while preserving its routed sibling.
+// Called by case7106() with each predecessor density.
 static void reconnectHeldRemoteFanout(bool dense_ingress)
 {
     using namespace fpga;
@@ -62,15 +64,13 @@ static void reconnectHeldRemoteFanout(bool dense_ingress)
             "the held Fanout changed a placement or displaced an incumbent");
     mesh.audit();
 }
-// Reconnect a held Fanout from a free alternate LOCAL while preserving its routed sibling.
-// Called by case7106() with each predecessor density.
 
+// Exercise ordinary and dense reverse ingress on the same held Fanout.
+// Called by runRoutingEngineRegression() for 7.106_moving_reconnects_held_remote_fanout_from_driver.
 void case7106()
 {
     reconnectHeldRemoteFanout(false);
     reconnectHeldRemoteFanout(true);
 }
-// Exercise ordinary and dense reverse ingress on the same held Fanout.
-// Called by runRoutingEngineRegression() for 7.106_moving_reconnects_held_remote_fanout_from_driver.
 
 } // namespace routing_engines

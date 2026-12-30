@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Replace an occupied final JUMP using the chain through a persistent JOINT mark.
+// Called by runRoutingEngineRegression() for 8.193_moving_checks_marked_joint_at_occupied_landing.
 void case8193()
 {
     using namespace fpga;
@@ -61,19 +63,17 @@ void case8193()
     require(path.size() == 8 && path[1].jump == takeoff.jump &&
             path[2].jump == contested.jump && path[2].dst == sink_dst,
             "the requester did not use the expected paired JUMP and typed Landing");
+    // Check for the physical arc after the learned mark.
+    // Called by the path assertion in case8193().
     require(std::ranges::any_of(path, [](const Wire &fragment)
     {
         return fragment.from_node_type == CB_NODE_JOINT && fragment.from_node == marked_joint &&
                fragment.to_node_type == CB_NODE_JOINT && fragment.to_node == terminal_joint;
     }), "the proof did not pass through the marked JOINT");
-    // Check for the physical arc after the learned mark.
-    // Called by the path assertion in case8193().
     expectPath(mesh.route(incumbent), bypass);
     require(request.from->coord == source && request.to->coord == sink &&
             target.cb.joint_dst_deadend.nodes.testBit(marked_joint),
             "the proof changed either endpoint or removed the learned mark");
     mesh.audit();
 }
-// Replace an occupied final JUMP using the chain through a persistent JOINT mark.
-// Called by runRoutingEngineRegression() for 8.193_moving_checks_marked_joint_at_occupied_landing.
 }

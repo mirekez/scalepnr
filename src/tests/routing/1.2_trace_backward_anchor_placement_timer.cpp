@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Separate Moving placement time from the Backward budget at a marked or busy DST.
+// Called by case12AnchorPlacementTimer() for both reverse anchor checks.
 void checkAnchorPlacementTimer(bool occupied)
 {
     using namespace fpga;
@@ -34,6 +36,8 @@ void checkAnchorPlacementTimer(bool occupied)
     const Coord slow_placement = occupied ? blocker : source;
     bool delayed = false;
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    // Accept the selected driver and delay its first anchor-related placement query.
+    // Passed to traceBackwardToTakeoff() as the driver probe and placement callback.
     auto traced = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
@@ -48,8 +52,6 @@ void checkAnchorPlacementTimer(bool occupied)
             }
             return true;
         }, Engine::moving_trunk);
-    // Accept the selected driver and delay its first anchor-related placement query.
-    // Passed to traceBackwardToTakeoff() as the driver probe and placement callback.
     require(delayed && traced.success, "the Moving trace did not reach its free Takeoff after checking a anchor");
     traced.fragments.insert(traced.fragments.begin(), expected.front());
     mesh.store(request, std::move(traced.fragments));
@@ -57,17 +59,15 @@ void checkAnchorPlacementTimer(bool occupied)
     expectPath(mesh.route(incumbent), incumbent_path);
     mesh.audit();
 }
-// Separate Moving placement time from the Backward budget at a marked or busy DST.
-// Called by case12AnchorPlacementTimer() for both reverse anchor checks.
 
 } // namespace
 
+// Verify that both anchor placement checks preserve the root Backward budget.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_anchor_placement_timer.
 void case12AnchorPlacementTimer()
 {
     checkAnchorPlacementTimer(false);
     checkAnchorPlacementTimer(true);
 }
-// Verify that both anchor placement checks preserve the root Backward budget.
-// Called by runRoutingEngineRegression() for 1.2_trace_backward_anchor_placement_timer.
 
 } // namespace routing_engines

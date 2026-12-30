@@ -35,6 +35,9 @@ struct Capture
     Route sibling_prefix;
 };
 
+// Read the numeric node indices for one captured mask.
+// Called by loadFabric() for Crossbar topology and Tile masks.
+// Each listed index sets a different bit.
 NodeMask readMask(std::istream &row)
 {
     NodeMask mask;
@@ -42,10 +45,9 @@ NodeMask readMask(std::istream &row)
         mask.setBit(node);
     return mask;
 }
-// Read the numeric node indices for one captured mask.
-// Called by loadFabric() for Crossbar topology and Tile masks.
-// Each listed index sets a different bit.
 
+// Install intra-Crossbar arcs with the same source node and destination type.
+// Called by loadFabric() when reading captured Crossbar topology.
 void addArcs(CBType &shape, int from_type, int from, int to_type, const NodeMask &destinations)
 {
     using Table = CBType::StateTable CBType::*;
@@ -68,9 +70,9 @@ void addArcs(CBType &shape, int from_type, int from, int to_type, const NodeMask
     require(table, "unsupported captured Crossbar arc");
     (shape.*table)[from].nodes |= destinations;
 }
-// Install intra-Crossbar arcs with the same source node and destination type.
-// Called by loadFabric() when reading captured Crossbar topology.
 
+// Load abstract Crossbar templates, resolved connections, masks and the sibling prefix.
+// Called by case886() before rebuilding the production routing indexes.
 Capture loadFabric(Mesh &mesh)
 {
     auto path = std::filesystem::path(__FILE__).replace_extension("fabric");
@@ -199,9 +201,10 @@ Capture loadFabric(Mesh &mesh)
     }
     return capture;
 }
-// Load abstract Crossbar templates, resolved connections, masks and the sibling prefix.
-// Called by case886() before rebuilding the production routing indexes.
 
+// Restore live occupancy, packed reservations and search deadends after registering the sibling.
+// Called by case886() immediately before checking the free path and running Moving.
+// Each Tile has separate masks and each reserved LOCAL needs its own owner entry.
 void restoreMasks(Mesh &mesh, const Capture &capture, Task &task)
 {
     for (const auto &[position, masks] : capture.masks)
@@ -229,10 +232,10 @@ void restoreMasks(Mesh &mesh, const Capture &capture, Task &task)
             tile.input_local_reservations[sink_local] = task.to->conns.front().follow();
     }
 }
-// Restore live occupancy, packed reservations and search deadends after registering the sibling.
-// Called by case886() immediately before checking the free path and running Moving.
-// Each Tile has separate masks and each reserved LOCAL needs its own owner entry.
 
+// Confirm the captured seven-JUMP path using only physical arcs, live masks and packed reservations.
+// Called by case886() independently of the production search.
+// Check each consecutive pair because it can use a different Crossbar or resolved JUMP.
 void checkFreePath(Mesh &mesh)
 {
     struct Node { Coord tile; CBNodeNameType kind; int number; };
@@ -282,12 +285,12 @@ void checkFreePath(Mesh &mesh)
         }
     }
 }
-// Confirm the captured seven-JUMP path using only physical arcs, live masks and packed reservations.
-// Called by case886() independently of the production search.
-// Check each consecutive pair because it can use a different Crossbar or resolved JUMP.
 
 } // namespace
 
+// Route the displaced fanout through the captured fabric while retaining the driver's nearby branch.
+// Called by runRoutingEngineRegression() for 8.86_moving_retraces_captured_displaced_fanout.
+// Each search engine's expansion count is reported separately to diagnose a change in the search.
 void case886()
 {
     Mesh mesh(11, 15, false);
@@ -341,19 +344,16 @@ void case886()
     require(connected && router.routeTaskIsComplete(task), "the captured fanout did not reconnect");
     require(driver.coord == source && load.coord == sink && router.route_stats.preempt_success == 0,
             "the captured fanout changed placement or preempted a route");
+    // Compare engine work independently of the wall-clock time spent loading indexes.
+    // Called by the work limits below for both join directions.
     const auto expanded = [&](Engine engine)
     {
         const auto slot = static_cast<size_t>(engine);
         return after[slot] - before[slot];
     };
-    // Compare engine work independently of the wall-clock time spent loading indexes.
-    // Called by the work limits below for both join directions.
     require(expanded(Engine::forward_join) + expanded(Engine::backward_join) <= 6500,
             "the captured fanout expanded too many join states");
     expectPath(mesh.route(seed), capture.sibling_prefix);
 }
-// Route the displaced fanout through the captured fabric while retaining the driver's nearby branch.
-// Called by runRoutingEngineRegression() for 8.86_moving_retraces_captured_displaced_fanout.
-// Each search engine's expansion count is reported separately to diagnose a change in the search.
 
 } // namespace routing_engines

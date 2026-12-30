@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Reject an unowned arrival when another driver holds the exact destination node.
+// Called by case763() for compact JUMPs and typed route edges.
 static void checkPrefixArrival(bool typed)
 {
     using namespace fpga;
@@ -53,15 +55,13 @@ static void checkPrefixArrival(bool typed)
     expectPath(mesh.route(owner), occupied);
     mesh.audit();
 }
-// Reject an unowned arrival when another driver holds the exact destination node.
-// Called by case763() for compact JUMPs and typed route edges.
 
+// Check prefix validation and normal Moving reconnection on an existing partial route.
+// Called by runRoutingEngineRegression() for 7.63_moving_rejects_foreign_prefix_arrival.
 void case763()
 {
     checkPrefixArrival(false);
     checkPrefixArrival(true);
 }
-// Check prefix validation and normal Moving reconnection on an existing partial route.
-// Called by runRoutingEngineRegression() for 7.63_moving_rejects_foreign_prefix_arrival.
 
 } // namespace routing_engines

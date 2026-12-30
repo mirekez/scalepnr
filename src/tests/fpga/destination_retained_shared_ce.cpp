@@ -97,6 +97,8 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
 // The fixture keeps the 17-fragment prefix, the portion shared with the
 // sibling, and its DST -> JOINT -> CE terminal. Route bindings own the
 // occupied nodes.
+// Verify same-source CE Repair and transfer the shared LOCAL when its owner is removed.
+// Called by the destination_retained_shared_ce and destination_retained_shared_ce_foreign regressions.
 void destination_retained_shared_ce_regression(bool foreign) {
   SourceInputFixture f(false,0,16,45,27);
   slots(f,{42,17}); init(f,{35,11}); init(f,{36,11});init(f,{41,17});
@@ -190,5 +192,3 @@ void destination_retained_shared_ce_regression(bool foreign) {
       "the surviving input lost its shared LOCAL lease when the owner was removed");
   f.auditAll();
 }
-// Verify same-source CE Repair and transfer the shared LOCAL when its owner is removed.
-// Called by the destination_retained_shared_ce and destination_retained_shared_ce_foreign regressions.

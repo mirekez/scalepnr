@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Keep Forward Landing work when a remote retained probe exhausts its allowance.
+// Called by runRoutingEngineRegression() for 7.71_moving_reserves_work_after_remote_retained_landing.
+// Each lane and JOINT supplies a distinct physical arc in the disconnected corridor.
 void case771()
 {
     using namespace fpga;
@@ -52,8 +55,5 @@ void case771()
     require(router.route_stats.preempt_success == 0, "the nearby retained proof displaced a branch");
     mesh.audit();
 }
-// Keep Forward Landing work when a remote retained probe exhausts its allowance.
-// Called by runRoutingEngineRegression() for 7.71_moving_reserves_work_after_remote_retained_landing.
-// Each lane and JOINT supplies a distinct physical arc in the disconnected corridor.
 
 } // namespace routing_engines

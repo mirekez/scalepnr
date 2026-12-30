@@ -10,6 +10,8 @@ namespace
 
 enum class TransitOwner { detour, trapped, protected_by_parent };
 
+// Check a held trunk or Fanout that needs a transit JUMP owned by another live route.
+// Called by case7107() for nearby, remote, and protected endpoint probes with eligible and ineligible incumbents.
 void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool nearby = false,
                           bool protected_source = false)
 {
@@ -102,11 +104,11 @@ void checkHeldTransitJump(TransitOwner arrangement, bool fanout = false, bool ne
         require(enclosing->finish(true), "the held trunk invalidated an enclosing connection");
     mesh.audit();
 }
-// Check a held trunk or Fanout that needs a transit JUMP owned by another live route.
-// Called by case7107() for nearby, remote, and protected endpoint probes with eligible and ineligible incumbents.
 
 } // namespace
 
+// Accept one paired transit cut only after a legal incumbent replacement is proved.
+// Called by runRoutingEngineRegression() for 7.107_moving_replaces_one_transit_jump_in_held_trunk.
 void case7107()
 {
     checkHeldTransitJump(TransitOwner::detour);
@@ -119,7 +121,5 @@ void case7107()
     checkHeldTransitJump(TransitOwner::detour, true, true, true);
     checkHeldTransitJump(TransitOwner::trapped, true, true, true);
 }
-// Accept one paired transit cut only after a legal incumbent replacement is proved.
-// Called by runRoutingEngineRegression() for 7.107_moving_replaces_one_transit_jump_in_held_trunk.
 
 } // namespace routing_engines

@@ -4,6 +4,8 @@
 
 namespace routing_engines
 {
+// Retain the remote JUMP and reroute the local load after losing its arrival and relay.
+// Called by case8207() for compact and typed Landings.
 static void checkRelaySplit(bool compact)
 {
     using namespace fpga;
@@ -66,14 +68,12 @@ static void checkRelaySplit(bool compact)
             "the old fork is still leased or the new Landing is missing");
     mesh.audit();
 }
-// Retain the remote JUMP and reroute the local load after losing its arrival and relay.
-// Called by case8207() for compact and typed Landings.
 
+// Exercise both relay encodings with a fork built by sink Moving.
+// Called by runRoutingEngineRegression() for 8.207_moving_splits_fork_at_landing_relay.
 void case8207()
 {
     checkRelaySplit(true);
     checkRelaySplit(false);
 }
-// Exercise both relay encodings with a fork built by sink Moving.
-// Called by runRoutingEngineRegression() for 8.207_moving_splits_fork_at_landing_relay.
 } // namespace routing_engines

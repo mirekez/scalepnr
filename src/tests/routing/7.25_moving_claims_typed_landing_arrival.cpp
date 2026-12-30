@@ -9,6 +9,8 @@ namespace
 
 enum class Arrival { retained_free, retained_owned, new_jump };
 
+// Ground a moved sink through typed arcs and audit ownership of its exact arrival.
+// Called by case725() for a free retained DST, an owned retained DST and a new jump.
 void checkTypedLandingArrival(Arrival arrival)
 {
     using namespace fpga;
@@ -67,8 +69,6 @@ void checkTypedLandingArrival(Arrival arrival)
         expectPath(mesh.route(healthy), healthy_path);
     mesh.audit();
 }
-// Ground a moved sink through typed arcs and audit ownership of its exact arrival.
-// Called by case725() for a free retained DST, an owned retained DST and a new jump.
 
 
 // Ground a placed sink directly from the second retained DST in a cut sibling's prefix.
@@ -76,13 +76,13 @@ void checkTypedLandingArrival(Arrival arrival)
 
 } // namespace
 
+// Compare retained and new arrivals for relocated and already-placed sinks.
+// Called by runRoutingEngineRegression() for 7.25_moving_claims_typed_landing_arrival.
 void case725()
 {
     checkTypedLandingArrival(Arrival::retained_free);
     checkTypedLandingArrival(Arrival::retained_owned);
     checkTypedLandingArrival(Arrival::new_jump);
 }
-// Compare retained and new arrivals for relocated and already-placed sinks.
-// Called by runRoutingEngineRegression() for 7.25_moving_claims_typed_landing_arrival.
 
 } // namespace routing_engines

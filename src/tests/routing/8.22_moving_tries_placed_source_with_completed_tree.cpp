@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Limit the initial proof at a movable driver with a completed Fanout before finding a new Takeoff.
+// Called by case822() to exercise relocation while preserving the driver's completed output.
 static void checkCurrentPlacementBeforeRelocation()
 {
     using namespace fpga;
@@ -53,9 +55,9 @@ static void checkCurrentPlacementBeforeRelocation()
     require(router.pending_route_todo.empty(), "Moving left a prior Fanout unfinished");
     mesh.audit();
 }
-// Limit the initial proof at a movable driver with a completed Fanout before finding a new Takeoff.
-// Called by case822() to exercise relocation while preserving the driver's completed output.
 
+// Finish a new output at the current placement despite a separately scheduled, blocked input.
+// Called by case822() for the unchanged-driver path in both Moving stages.
 static void checkUnchangedDriverKeepsScheduledInput(bool moving_trunks)
 {
     Mesh mesh;
@@ -93,9 +95,9 @@ static void checkUnchangedDriverKeepsScheduledInput(bool moving_trunks)
             "the placed output changed the scheduled input or created deferred work");
     mesh.audit();
 }
-// Finish a new output at the current placement despite a separately scheduled, blocked input.
-// Called by case822() for the unchanged-driver path in both Moving stages.
 
+// Route from the current placement before searching for a new place for a driver with a completed tree.
+// Called by runRoutingEngineRegression() for 8.22_moving_tries_placed_source_with_completed_tree.
 void case822()
 {
     using namespace fpga;
@@ -131,7 +133,5 @@ void case822()
     checkUnchangedDriverKeepsScheduledInput(false);
     checkUnchangedDriverKeepsScheduledInput(true);
 }
-// Route from the current placement before searching for a new place for a driver with a completed tree.
-// Called by runRoutingEngineRegression() for 8.22_moving_tries_placed_source_with_completed_tree.
 
 } // namespace routing_engines

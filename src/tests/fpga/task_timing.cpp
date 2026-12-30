@@ -3,6 +3,9 @@
 #include <sstream>
 #include <stdexcept>
 
+// Verify stable route names, selection and attribution of nested input timings.
+// Called by CTest as fpga.task_timing.
+// Count variable-length text records by their line endings.
 int main() {
     setenv("SCALEPNR_PROFILE_TASK_NET", "signal_70;;signal_71\nsignal_73", 1);
     std::ostringstream output;
@@ -47,6 +50,3 @@ int main() {
     // Even a large search emits only one begin/end pair, never per-node output.
     require(records==6, "unexpected number of task timing records");
 }
-// Verify stable route names, selection and attribution of nested input timings.
-// Called by CTest as fpga.task_timing.
-// Count variable-length text records by their line endings.

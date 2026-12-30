@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Prefer another free sink lane on the same Tile before proving occupied Landing.
+// Called by runRoutingEngineRegression() for 8.64_moving_tries_free_sink_lane_before_occupied_landing.
 void case864()
 {
     using namespace fpga;
@@ -44,18 +46,16 @@ void case864()
     require(completed, reason);
     require(sink.coord == sink_at && sink.pos == alternative_lane && driver.coord == source,
             "Moving did not keep both Tiles while choosing the free sink lane");
+    // Detect a replacement proof at the original occupied Landing.
+    // Called for each recorded Moving decision in case864().
     require(std::ranges::none_of(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof");
     }), "Moving tried to replace an owner before checking the free sink lane");
-    // Detect a replacement proof at the original occupied Landing.
-    // Called for each recorded Moving decision in case864().
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(transit), owned);
     require(router.route_stats.preempt_success == 0, "Moving displaced the original transit");
     mesh.audit();
 }
-// Prefer another free sink lane on the same Tile before proving occupied Landing.
-// Called by runRoutingEngineRegression() for 8.64_moving_tries_free_sink_lane_before_occupied_landing.
 
 } // namespace routing_engines

@@ -391,6 +391,9 @@ void nearby_source_routes_by_reverse_landing()
             "Landing committed its source LOCAL as a transit DST");
 }
 
+// Verify that a failed Landing returns to the source and tries its next exit.
+// Used by the aggregate arena test in both Generic and Moving modes.
+// The fixture masks each departure outside the two intentionally reachable branches.
 void routing_retries_parent_after_blocked_docking_endpoint()
 {
 
@@ -509,14 +512,13 @@ void routing_retries_parent_after_blocked_docking_endpoint()
     run_mode(pnr::RouteDesign::RouteTaskMode::Generic, false);
     run_mode(pnr::RouteDesign::RouteTaskMode::Moving, true);
 }
-// Verify that a failed Landing returns to the source and tries its next exit.
-// Used by the aggregate arena test in both Generic and Moving modes.
-// The fixture masks each departure outside the two intentionally reachable branches.
 
 // Reproduce a high-fanout output consuming a new Takeoff for every suffix,
 // despite a connected trunk with free downstream forks. All nodes use the
 // abstract arena mesh. Success must spread forks, not merely move the star
 // from the source to one downstream Tile.
+// Keep the shared Takeoff while later Fanouts reuse closer anchors from completed siblings.
+// Called by fanout_exit_classification_preserves_routing().
 std::string fanout_spreads_over_connected_tiles()
 {
     resetArenaGrid(15, 10);
@@ -628,8 +630,6 @@ std::string fanout_spreads_over_connected_tiles()
         << router.route_stats.edge_trials << ':' << router.route_stats.edge_accepted;
     return route_signature.str();
 }
-// Keep the shared Takeoff while later Fanouts reuse closer anchors from completed siblings.
-// Called by fanout_exit_classification_preserves_routing().
 
 void fanout_exit_classification_preserves_routing()
 {
@@ -739,6 +739,8 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
 // A completed one-hop trunk must not hide either endpoint Tile from Fanouts:
 // the driver can take another exit, and the anchor can ground without any
 // outgoing exit. The occupied controls must leave the original tree intact.
+// Check an independent Takeoff and a fork at a completed sink, including both removal orders.
+// Called by the fanout_source and fanout_destination modes in main().
 void fanout_search_includes_endpoint_tiles(bool source_start)
 {
     if (std::getenv("SCALEPNR_DEBUG_FANOUT_NET")) debug_level = 1;
@@ -883,8 +885,6 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
     }
 }
 
-// Check an independent Takeoff and a fork at a completed sink, including both removal orders.
-// Called by the fanout_source and fanout_destination modes in main().
 
 void failed_uncommitted_hop_reports_downstream_congestion()
 {
@@ -969,6 +969,8 @@ void failed_uncommitted_hop_reports_downstream_congestion()
 
 // Verify that Takeoff replaces only the owner of its exact SRC.
 // Used by the aggregate arena regression.
+// Check the exact Takeoff owner is replaced while other owners retain their nodes.
+// Called by the aggregate arena regression.
 void takeoff_preemption_filters_exact_source_before_owner_policy()
 {
     constexpr int width = 10, height = 7;
@@ -1098,8 +1100,6 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
             start->cb.src_busy.nodes.testBit(protected_east) && start->cb.src_busy.nodes.testBit(north),
         "takeoff failed to use the freed SRC or damaged unrelated leases");
 }
-// Check the exact Takeoff owner is replaced while other owners retain their nodes.
-// Called by the aggregate arena regression.
 
 void generic_arena_routes_reference_load()
 {
@@ -1449,6 +1449,8 @@ void docking_preserves_occupied_transit()
 
 // Exhaust a blocked connection and verify that the dispatcher stops immediately.
 // Used by the arena_test fail-fast and active_failure selectors.
+// Verify terminal failure, unchanged leases, and three diagnostic views of the failed connection.
+// Called by the arena_test fail_fast and active_failure selectors.
 void routing_tasks_fail_fast(bool ordinary_only = false)
 {
     using Router = pnr::RouteDesign;
@@ -1643,8 +1645,6 @@ void routing_tasks_fail_fast(bool ordinary_only = false)
     unsetenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
     std::printf("fail-fast diagnostic artifacts: %s\n", directory.c_str());
 }
-// Verify terminal failure, unchanged leases, and three diagnostic views of the failed connection.
-// Called by the arena_test fail_fast and active_failure selectors.
 
 
 // Check GAP boundary ownership, its centered failure image and the unchanged live route.

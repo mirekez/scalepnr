@@ -13,6 +13,8 @@ struct Node { int x,y,kind,id; };
 // Import that owner's complete path too; never manufacture busy bits.
 // Resource coordinates are mapped to their CB coordinates; names are neutral.
 struct LocalOutputFixture : SourceInputFixture {
+  // Build the typed output bridge, auxiliary input routes, and eligible transit bypass.
+  // Used by moving_source_local_output_regression() and moving_source_local_output_frontier_regression().
   explicit LocalOutputFixture(bool occupied=true,bool connected=true,int protected_count=0)
       : SourceInputFixture(false,0,16,100,40) {
     auto element=[&](fpga::Coord co,fpga::ElementType type) {
@@ -189,8 +191,6 @@ struct LocalOutputFixture : SourceInputFixture {
       install(path,*protected_net,*blocker_driver,*receiver,"I0");
     auditAll();
   }
-  // Build the typed output bridge, auxiliary input routes, and eligible transit bypass.
-  // Used by moving_source_local_output_regression() and moving_source_local_output_frontier_regression().
 
   rtl::Inst *data_driver=nullptr,*victim_source=nullptr,*victim_sink=nullptr;
   rtl::Net *data_net=nullptr,*victim=nullptr,*protected_net=nullptr;
@@ -269,6 +269,8 @@ struct LocalOutputFixture : SourceInputFixture {
 
 // Verify Moving Trunks uses a typed output bridge and repairs its owner.
 // Used by source_local_output and its protected and disconnected controls.
+// Check typed Takeoff, exact replacement of its transit, and rejection of unreplaceable owners.
+// Called by landing_preemption for fpga.source_local_output.
 void moving_source_local_output_regression() {
   // Prove the entire reference placement, including the real transit cut,
   // before asking SourceMoving to discover it on a fresh design.
@@ -322,6 +324,8 @@ void moving_source_local_output_regression() {
     require(router.route_stats.preempt_success==(occupied?1:0),"unexpected transit preemption count");
     if (occupied) {
       const auto &route = f.victim_sink->wires.front();
+      // Check the last retained fragment and the first replacement edge in route order.
+      // Called by the occupied case of moving_source_local_output_regression().
       const auto retained = std::adjacent_find(route.begin(),route.end(),[](const fpga::Wire &in,
                                                                             const fpga::Wire &out)
       {
@@ -332,8 +336,6 @@ void moving_source_local_output_regression() {
                out.from_node_type == fpga::CB_NODE_LOCAL && out.from_node == 165 &&
                out.to_node_type == fpga::CB_NODE_SRC && out.to_node == 4000;
       });
-      // Check the last retained fragment and the first replacement edge in route order.
-      // Called by the occupied case of moving_source_local_output_regression().
       require(fpga::isRouteComplete(route) && retained != route.end(),
               "Moving Trunks lost the owner's DST 260 to LOCAL 165 before SRC 4000");
     }
@@ -360,8 +362,6 @@ void moving_source_local_output_regression() {
     f.auditAll();
   }
 }
-// Check typed Takeoff, exact replacement of its transit, and rejection of unreplaceable owners.
-// Called by landing_preemption for fpga.source_local_output.
 
 // Verify a protected frontier does not hide the one eligible LOCAL bridge cut.
 // Used by source_local_output_frontier.

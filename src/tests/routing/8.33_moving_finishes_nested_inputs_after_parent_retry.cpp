@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that another sink placement finishes the inputs of an already relocated driver.
+// Called by runRoutingEngineRegression() for 8.33_moving_finishes_nested_inputs_after_parent_retry.
 void case833()
 {
     using namespace fpga;
@@ -74,7 +76,5 @@ void case833()
     expectPath(mesh.route(data_input), data_retarget);
     mesh.audit();
 }
-// Check that another sink placement finishes the inputs of an already relocated driver.
-// Called by runRoutingEngineRegression() for 8.33_moving_finishes_nested_inputs_after_parent_retry.
 
 } // namespace routing_engines

@@ -7,6 +7,8 @@ namespace routing_engines
 namespace
 {
 
+// Offer a one-hop Landing after an angle-preferred disconnected corridor.
+// Called by case717() for a driver LOCAL and for a retained Fanout DST.
 void checkSingleAnchorExit(bool retained_branch)
 {
     Mesh mesh;
@@ -78,9 +80,9 @@ void checkSingleAnchorExit(bool retained_branch)
     }
     mesh.audit();
 }
-// Offer a one-hop Landing after an angle-preferred disconnected corridor.
-// Called by case717() for a driver LOCAL and for a retained Fanout DST.
 
+// Complete a placed connection whose driver LOCAL needs bounded full Landing.
+// Called by case717().
 void checkDriverDocking()
 {
     using namespace fpga;
@@ -110,18 +112,16 @@ void checkDriverDocking()
             "the driver Takeoff omitted one of its JOINT leases");
     mesh.audit();
 }
-// Complete a placed connection whose driver LOCAL needs bounded full Landing.
-// Called by case717().
 
 } // namespace
 
+// Check bounded Landing before forward detours from a single anchor.
+// Called by runRoutingEngineRegression() for 7.17_moving_checks_single_anchor_exits.
 void case717()
 {
     checkSingleAnchorExit(false);
     checkSingleAnchorExit(true);
     checkDriverDocking();
 }
-// Check bounded Landing before forward detours from a single anchor.
-// Called by runRoutingEngineRegression() for 7.17_moving_checks_single_anchor_exits.
 
 } // namespace routing_engines

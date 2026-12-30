@@ -227,6 +227,8 @@ struct FanoutBudget {
 
 } // namespace
 
+// Verify that an unreplaceable victim, its sibling and the protected foreign Takeoff all survive.
+// Used by fixed_endpoint_takeoff_protected and moving_wire_first_takeoff_protected.
 void fixed_endpoint_preemption_regression(bool movable_owner) {
   debug_level=1;
   Fixture f(true,movable_owner);
@@ -328,5 +330,3 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   f.audit();
   std::puts("PROTECTED TAKEOFF CONTROL PASSED");
 }
-// Verify that an unreplaceable victim, its sibling and the protected foreign Takeoff all survive.
-// Used by fixed_endpoint_takeoff_protected and moving_wire_first_takeoff_protected.

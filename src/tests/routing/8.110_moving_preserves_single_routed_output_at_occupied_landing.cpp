@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Reconnect 31462/I0 in place while preserving the only routed fanout from 31462/O.
+// Called by runRoutingEngineRegression() for 8.110_moving_preserves_single_routed_output_at_occupied_landing.
+// The enclosing route and the downstream connection have separate net bindings and physical paths.
 void case8110()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -53,7 +56,4 @@ void case8110()
             "the driver lost its enclosing route or its displaced Fanout");
     require(router.routeTaskIsComplete(*downstream), "Moving lost the original route to 31464/I0");
 }
-// Reconnect 31462/I0 in place while preserving the only routed fanout from 31462/O.
-// Called by runRoutingEngineRegression() for 8.110_moving_preserves_single_routed_output_at_occupied_landing.
-// The enclosing route and the downstream connection have separate net bindings and physical paths.
 } // namespace routing_engines

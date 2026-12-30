@@ -6,6 +6,9 @@
 namespace routing_engines
 {
 
+// Verify that a long first JUMP can join two more JUMPs before a nearby route goes deep.
+// Called by runRoutingEngineRegression() for 8.14_moving_trunks_check_short_landing_after_long_takeoff.
+// Each decoy edge creates independently selectable anchors on the branching corridor.
 void case814()
 {
     using namespace fpga;
@@ -48,8 +51,5 @@ void case814()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify that a long first JUMP can join two more JUMPs before a nearby route goes deep.
-// Called by runRoutingEngineRegression() for 8.14_moving_trunks_check_short_landing_after_long_takeoff.
-// Each decoy edge creates independently selectable anchors on the branching corridor.
 
 } // namespace routing_engines

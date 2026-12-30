@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Verify that one busy reverse approach leaves budget for a later, physically reachable anchor.
+// Called by runRoutingEngineRegression() for 3.11_landing_preserves_later_approach.
 void case311()
 {
     using namespace fpga;
@@ -48,7 +50,5 @@ void case311()
     expectPath(route, expected);
     mesh.audit();
 }
-// Verify that one busy reverse approach leaves budget for a later, physically reachable anchor.
-// Called by runRoutingEngineRegression() for 3.11_landing_preserves_later_approach.
 
 } // namespace routing_engines

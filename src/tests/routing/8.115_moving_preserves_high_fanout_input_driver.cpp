@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Reconnect a moved sink while retaining its high-fanout input driver and completed siblings.
+// Called by runRoutingEngineRegression() for 8.115_moving_preserves_high_fanout_input_driver.
 void case8115()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -55,6 +57,4 @@ void case8115()
     for (auto &sibling : siblings)
         require(router.routeTaskIsComplete(sibling), "Moving disconnected a sibling on " + sibling.net_name);
 }
-// Reconnect a moved sink while retaining its high-fanout input driver and completed siblings.
-// Called by runRoutingEngineRegression() for 8.115_moving_preserves_high_fanout_input_driver.
 } // namespace routing_engines

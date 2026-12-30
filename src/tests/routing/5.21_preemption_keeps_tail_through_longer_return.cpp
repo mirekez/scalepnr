@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Cut one paired Landing JUMP and rejoin an incumbent's intact tail after an eleven-JUMP detour.
+// Called by runRoutingEngineRegression() for 5.21_preemption_keeps_tail_through_longer_return.
 void case521()
 {
     using namespace fpga;
@@ -76,7 +78,5 @@ void case521()
     mesh.audit();
     require(active.finish(replaced), "the paired Landing left unfinished routing work");
 }
-// Cut one paired Landing JUMP and rejoin an incumbent's intact tail after an eleven-JUMP detour.
-// Called by runRoutingEngineRegression() for 5.21_preemption_keeps_tail_through_longer_return.
 
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Check that lease rollback preserves the net and count of the active recursive call.
+// Called by case22TileVisits() before the forward route and Fanout checks.
 static void checkNestedVisitRestoration()
 {
     using pnr::RouteTileVisit;
@@ -38,9 +40,9 @@ static void checkNestedVisitRestoration()
     }
     require(cb.route_visits == 0, "the parent left an active visit after returning");
 }
-// Check that lease rollback preserves the net and count of the active recursive call.
-// Called by case22TileVisits() before the forward route and Fanout checks.
 
+// Use the donor's earlier hub visit when choosing the suffix of the new Fanout.
+// Called by case22TileVisits() after tracing a complete route from its driver.
 static void checkFanoutCountsRetainedVisits()
 {
     using namespace fpga;
@@ -78,9 +80,9 @@ static void checkFanoutCountsRetainedVisits()
     require(mesh.tile(hub).cb.route_visits == 0, "Fanout leaked the retained hub visit");
     mesh.audit();
 }
-// Use the donor's earlier hub visit when choosing the suffix of the new Fanout.
-// Called by case22TileVisits() after tracing a complete route from its driver.
 
+// Check the visit limit across nested nets, a forward route and a Fanout from a retained DST.
+// Called by runRoutingEngineRegression() for 2.2_trace_forward_tile_visits.
 void case22TileVisits()
 {
     using namespace fpga;
@@ -134,7 +136,5 @@ void case22TileVisits()
 
     checkFanoutCountsRetainedVisits();
 }
-// Check the visit limit across nested nets, a forward route and a Fanout from a retained DST.
-// Called by runRoutingEngineRegression() for 2.2_trace_forward_tile_visits.
 
 } // namespace routing_engines

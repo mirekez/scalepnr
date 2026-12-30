@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Prefer a completely free fixed-driver retrace over an earlier occupied approach.
+// Called by case854().
 static void checkFreeTakeoffBeforeOccupiedApproach()
 {
     using namespace fpga;
@@ -33,9 +35,9 @@ static void checkFreeTakeoffBeforeOccupiedApproach()
     expectPath(mesh.route(incumbent.task), incumbent.original);
     mesh.audit();
 }
-// Prefer a completely free fixed-driver retrace over an earlier occupied approach.
-// Called by case854().
 
+// Exercise the direct, occupied JUMP to a held sink after publishing the driver's placement.
+// Called by runRoutingEngineRegression() for 8.54_moving_checks_direct_occupied_landing_takeoff.
 void case854()
 {
     Mesh mesh(10, 10);
@@ -87,7 +89,5 @@ void case854()
     mesh.audit();
     checkFreeTakeoffBeforeOccupiedApproach();
 }
-// Exercise the direct, occupied JUMP to a held sink after publishing the driver's placement.
-// Called by runRoutingEngineRegression() for 8.54_moving_checks_direct_occupied_landing_takeoff.
 
 } // namespace routing_engines

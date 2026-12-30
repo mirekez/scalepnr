@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check that a free fixed retrace can use two more JUMPs and preserve an incumbent Landing route.
+// Called by runRoutingEngineRegression() for 8.76_moving_retraces_relocated_driver_before_preemption.
 void case876()
 {
     using namespace fpga;
@@ -54,7 +56,5 @@ void case876()
     expectPath(mesh.route(incumbent), occupied_route);
     mesh.audit();
 }
-// Check that a free fixed retrace can use two more JUMPs and preserve an incumbent Landing route.
-// Called by runRoutingEngineRegression() for 8.76_moving_retraces_relocated_driver_before_preemption.
 
 } // namespace routing_engines

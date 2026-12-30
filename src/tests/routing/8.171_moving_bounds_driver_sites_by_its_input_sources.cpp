@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Reconnect a driver near its sink without displacing either upstream source.
+// Called by runRoutingEngineRegression() for 8.171_moving_bounds_driver_sites_by_its_input_sources.
+// The two driver inputs and four sink inputs have independent route bindings.
 void case8171()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -42,7 +45,4 @@ void case8171()
     for (const auto &input : sink_inputs)
         require(router.routeTaskIsComplete(input), "unfinished sink input on " + input.to_port);
 }
-// Reconnect a driver near its sink without displacing either upstream source.
-// Called by runRoutingEngineRegression() for 8.171_moving_bounds_driver_sites_by_its_input_sources.
-// The two driver inputs and four sink inputs have independent route bindings.
 } // namespace routing_engines

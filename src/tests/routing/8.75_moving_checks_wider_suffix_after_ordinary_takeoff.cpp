@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check a distant placed trunk whose free path leaves the five-Tile corridor after its first arrival.
+// Called by runRoutingEngineRegression() for 8.75_moving_checks_wider_suffix_after_ordinary_takeoff.
 void case875()
 {
     using namespace fpga;
@@ -41,7 +43,5 @@ void case875()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Check a distant placed trunk whose free path leaves the five-Tile corridor after its first arrival.
-// Called by runRoutingEngineRegression() for 8.75_moving_checks_wider_suffix_after_ordinary_takeoff.
 
 } // namespace routing_engines

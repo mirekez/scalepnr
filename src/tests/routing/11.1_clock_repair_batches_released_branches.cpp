@@ -8,6 +8,9 @@ namespace routing_engines
 
 // Release one admission's protected clock branches while preserving the same-source frozen leaves.
 // Called by runRoutingEngineRegression() for 11.1_clock_repair_batches_released_branches.
+// Compare complete clock paths before release and after a surviving branch takes over the trunk.
+// Called by runRoutingEngineRegression() for 11.1_clock_repair_batches_released_branches.
+// Every branch belongs to a separate clock sink and has its own completion state.
 void case111()
 {
     Mesh mesh;
@@ -56,7 +59,4 @@ void case111()
     require(revisions <= 3, "clock release repeated binding registration " + std::to_string(revisions) + " times");
 }
 
-// Compare complete clock paths before release and after a surviving branch takes over the trunk.
-// Called by runRoutingEngineRegression() for 11.1_clock_repair_batches_released_branches.
-// Every branch belongs to a separate clock sink and has its own completion state.
 } // namespace routing_engines

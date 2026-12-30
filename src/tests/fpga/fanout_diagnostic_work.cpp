@@ -38,6 +38,8 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* from,const char* out
 // its candidate Tiles. Count owner-table builds printed by the expansion
 // diagnostic, not seconds. Moving's typed trace needs no such tables, even
 // for explicit tracing; explicit mode must still print its node decisions.
+// Check diagnostic overhead and the full driver-to-sink path through the fanout fork.
+// Called by main() in landing_preemption.cpp for the three diagnostic modes.
 void fanout_diagnostic_work_regression(int mode) {
   SourceInputFixture f(false,0,8,20);
   auto& target=f.tile({19,2});
@@ -94,5 +96,3 @@ void fanout_diagnostic_work_regression(int mode) {
   expected.push_back({19,1});expected.push_back({19,2});
   require(path==expected,"diagnostic settings changed the unique physical routing path");
 }
-// Check diagnostic overhead and the full driver-to-sink path through the fanout fork.
-// Called by main() in landing_preemption.cpp for the three diagnostic modes.

@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Check driver placement with a reachable input, a displaced input and an expired held search.
+// Called by case8159() with and without a fixed route to the later site.
+// Each position exposes its own Landing and is observed before any upstream placement changes.
 static void checkDriverPlacementPasses(bool placed_input, bool expire_first_search = false)
 {
     using namespace fpga;
@@ -38,6 +41,8 @@ static void checkDriverPlacementPasses(bool placed_input, bool expire_first_sear
     mesh.finalize();
 
     std::vector<Coord> fixed_probes, child_moves;
+    // Optionally expire the first input search after the new driver and its trunk are installed.
+    // Called by TaskCongestionDiagnostic on entry to the corresponding route operation.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering || task.net != &input_net)
@@ -55,8 +60,6 @@ static void checkDriverPlacementPasses(bool placed_input, bool expire_first_sear
         if (operation == "routeWithDriverMoving")
             child_moves.push_back(driver.coord);
     };
-    // Optionally expire the first input search after the new driver and its trunk are installed.
-    // Called by TaskCongestionDiagnostic on entry to the corresponding route operation.
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -91,16 +94,13 @@ static void checkDriverPlacementPasses(bool placed_input, bool expire_first_sear
             "both the trunk and its input must be complete");
     mesh.audit();
 }
-// Check driver placement with a reachable input, a displaced input and an expired held search.
-// Called by case8159() with and without a fixed route to the later site.
-// Each position exposes its own Landing and is observed before any upstream placement changes.
 
+// Check driver placement pass order and recovery after the first search timeout.
+// Called by runRoutingEngineRegression() for 8.159_moving_driver_restarts_placement_search.
 void case8159()
 {
     checkDriverPlacementPasses(true);
     checkDriverPlacementPasses(false);
     checkDriverPlacementPasses(false, true);
 }
-// Check driver placement pass order and recovery after the first search timeout.
-// Called by runRoutingEngineRegression() for 8.159_moving_driver_restarts_placement_search.
 } // namespace routing_engines

@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Finish the trigger and its distant input without exhausting the outer connection timer.
+// Called by runRoutingEngineRegression() for 8.135_moving_retries_distant_trunk_input.
 void case8135()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -27,16 +29,14 @@ void case8135()
             "Moving failed to finish 30667/I3 within the connection limit. " + reason);
 
     const auto inputs = router.movingInputTasks(*trigger.from, trigger.net);
+    // Locate the input whose early relocation originally displaced a long chain of drivers.
+    // Called by case8135() on the final bindings of 12323.
     const auto data = std::ranges::find_if(inputs, [](const Task &task)
     {
         return task.to_port == "D" && task.from_port == "Q" && task.from &&
                task.from->makeName(FULL_NAME_LIMIT).ends_with("$12690");
     });
-    // Locate the input whose early relocation originally displaced a long chain of drivers.
-    // Called by case8135() on the final bindings of 12323.
     require(data != inputs.end() && router.routeTaskIsComplete(*data),
             "Moving left 12690/Q to 12323/D disconnected");
 }
-// Finish the trigger and its distant input without exhausting the outer connection timer.
-// Called by runRoutingEngineRegression() for 8.135_moving_retries_distant_trunk_input.
 } // namespace routing_engines

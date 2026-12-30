@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Reject a detour that needs the failed cut and keep a separate JOINT eligible on either DST.
+// Called by case828() for distinct arrival DSTs and one shared DST.
 static void checkLandingRefusal(bool shared_arrival)
 {
     using namespace fpga;
@@ -74,13 +76,13 @@ static void checkLandingRefusal(bool shared_arrival)
     std::string reason;
     const bool complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
     require(complete, reason);
+    // Count refusals for the selected driver's occupied Landing.
+    // Called by count_if() for each recorded routing decision.
     const auto refused = std::ranges::count_if(router.failure_decisions, [](const auto &entry)
     {
         return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                entry.contains("resource=(1,4)/3") && entry.contains("occupied_landing=true");
     });
-    // Count refusals for the selected driver's occupied Landing.
-    // Called by count_if() for each recorded routing decision.
     require(refused == 1, "tried " + std::to_string(refused) +
             " refused routes from the selected driver before trying a different Landing");
     require(moving_driver.coord == driver && moving_driver.pos == 3 && load.coord == sink &&
@@ -91,15 +93,13 @@ static void checkLandingRefusal(bool shared_arrival)
     expectPath(mesh.route(replaceable), replacement);
     mesh.audit();
 }
-// Reject a detour that needs the failed cut and keep a separate JOINT eligible on either DST.
-// Called by case828() for distinct arrival DSTs and one shared DST.
 
+// Verify that a relocated driver tries a different Landing after one refused replacement.
+// Called by runRoutingEngineRegression() for 8.28_moving_relocated_driver_tries_other_landing.
 void case828()
 {
     checkLandingRefusal(false);
     checkLandingRefusal(true);
 }
-// Verify that a relocated driver tries a different Landing after one refused replacement.
-// Called by runRoutingEngineRegression() for 8.28_moving_relocated_driver_tries_other_landing.
 
 } // namespace routing_engines

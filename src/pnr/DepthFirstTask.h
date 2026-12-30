@@ -35,6 +35,9 @@ public:
         if (handle_.promise().error) std::rethrow_exception(handle_.promise().error);
         return handle_.promise().result;
     }
+    // Visits each suspended child before resuming its parent.
+    // Called by the top-level Estimate and Outline graph walks.
+    // A child can suspend again, so work must continue until the stack is empty.
     Result run() {
         handle_.resume();
         if (handle_.done()) return await_resume();
@@ -49,9 +52,6 @@ public:
         }
         return await_resume();
     }
-    // Visits each suspended child before resuming its parent.
-    // Called by the top-level Estimate and Outline graph walks.
-    // A child can suspend again, so work must continue until the stack is empty.
 private:
     Handle handle_;
 };

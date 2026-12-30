@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Check a bounded free Takeoff for a nearby held input with no occupied approach.
+// Called by runRoutingEngineRegression() for 8.63_moving_input_checks_free_takeoff_after_forward_failure.
 void case863()
 {
     using namespace fpga;
@@ -31,7 +33,5 @@ void case863()
             "the placed retry changed an endpoint or attempted a replacement");
     mesh.audit();
 }
-// Check a bounded free Takeoff for a nearby held input with no occupied approach.
-// Called by runRoutingEngineRegression() for 8.63_moving_input_checks_free_takeoff_after_forward_failure.
 
 } // namespace routing_engines

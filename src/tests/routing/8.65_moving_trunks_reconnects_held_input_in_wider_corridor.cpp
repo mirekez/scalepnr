@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Reconnect a held input whose free path needs wider bounds after the first JUMP.
+// Called by case865() to verify the wider continuation from the placed driver.
 void checkWiderContinuation()
 {
     using namespace fpga;
@@ -36,9 +38,9 @@ void checkWiderContinuation()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Reconnect a held input whose free path needs wider bounds after the first JUMP.
-// Called by case865() to verify the wider continuation from the placed driver.
 
+// Check a wider mapped Takeoff when the narrow Backward proof spends its allowance on typed decoys.
+// Called by case865() for a held Trunk input and a Fanout before placement can move.
 void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
 {
     using namespace fpga;
@@ -116,18 +118,16 @@ void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
             "the wider Takeoff moved an endpoint");
     mesh.audit();
 }
-// Check a wider mapped Takeoff when the narrow Backward proof spends its allowance on typed decoys.
-// Called by case865() for a held Trunk input and a Fanout before placement can move.
 
 } // namespace
 
+// Verify wider placed Fanout routes that need extra reach at and after Takeoff.
+// Called by runRoutingEngineRegression() for 8.65_moving_trunks_reconnects_held_input_in_wider_corridor.
 void case865()
 {
     checkWiderContinuation();
     checkWiderTakeoffAfterNarrowLimit(true);
     checkWiderTakeoffAfterNarrowLimit(false);
 }
-// Verify wider placed Fanout routes that need extra reach at and after Takeoff.
-// Called by runRoutingEngineRegression() for 8.65_moving_trunks_reconnects_held_input_in_wider_corridor.
 
 } // namespace routing_engines

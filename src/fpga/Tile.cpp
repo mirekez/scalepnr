@@ -80,6 +80,9 @@ void Tile::clearRoutedNets()
     routed_net_index_data = routedNets.data();
 }
 
+// Register a binding and extend its route-fragment range on this Tile.
+// Called by registerNetRouteTilesFrom() and packing_perf.cpp.
+// Each registered net and route ID needs its own range within the list.
 void Tile::addRoutedBinding(rtl::Net* net, uint64_t route_id, size_t fragment)
 {
     if (!net || route_id == 0) {
@@ -102,9 +105,6 @@ void Tile::addRoutedBinding(rtl::Net* net, uint64_t route_id, size_t fragment)
     }
     addRoutedNet(net);
 }
-// Register a binding and extend its route-fragment range on this Tile.
-// Called by registerNetRouteTilesFrom() and packing_perf.cpp.
-// Each registered net and route ID needs its own range within the list.
 
 void Tile::removeRoutedBindings(rtl::Net* net)
 {
@@ -1659,6 +1659,8 @@ enum class BlockerStatus
     incompatible,
 };
 
+// Identify the opposite data lane of a source passthrough with a single modeled mux input.
+// Called by linkedElementStatus() when examining either side of a dedicated mux link.
 bool unusedSourcePassthroughMuxLane(rtl::Inst& mux, ElementType mux_type, int mux_bit,
                                    ElementType driver_type, int driver_bit)
 {
@@ -1673,9 +1675,9 @@ bool unusedSourcePassthroughMuxLane(rtl::Inst& mux, ElementType mux_type, int mu
     const std::string_view unused_port = input->port_ref->name == "I0" ? "I1" : "I0";
     return strictLocalChainLaneMatches(driver_type, driver_bit, mux_type, mux_bit, unused_port);
 }
-// Identify the opposite data lane of a source passthrough with a single modeled mux input.
-// Called by linkedElementStatus() when examining either side of a dedicated mux link.
 
+// Verify that occupied neighbors on the selected resource chain agree with the netlist.
+// Called by neighborsCompatible() and recursively for free linked elements.
 BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type, int bit, bool left_side,
                                   std::array<std::array<bool, ELEMENT_BITMAP_BITS>, ELEMENT_TYPE_COUNT>& visited)
 {
@@ -1800,8 +1802,6 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
     }
     return covered_lanes ? BlockerStatus::compatible : BlockerStatus::clear;
 }
-// Verify that occupied neighbors on the selected resource chain agree with the netlist.
-// Called by neighborsCompatible() and recursively for free linked elements.
 
 NodeMask outputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst* inst)
 {
@@ -1820,6 +1820,8 @@ NodeMask outputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst*
     return tile.getOutputPinNodes(passthroughCellType(type), output_port, pos);
 }
 
+// Check that a generated target drives only its dedicated mux input.
+// Called by outputLocalCompatible() when the helper's fabric output mapping aliases another cell.
 bool targetPassthroughUsesDedicatedOutput(Tile &tile, rtl::Inst &inst, ElementType type, int bit)
 {
     if (generatedPassthroughKind(&inst) != "target")
@@ -1841,9 +1843,10 @@ bool targetPassthroughUsesDedicatedOutput(Tile &tile, rtl::Inst &inst, ElementTy
            placedStrictPeerUsesLane(tile, type, bit, *sink_type, sink_bit, true) &&
            strictLocalChainLaneMatches(type, bit, *sink_type, sink_bit, input->port_ref.peer);
 }
-// Check that a generated target drives only its dedicated mux input.
-// Called by outputLocalCompatible() when the helper's fabric output mapping aliases another cell.
 
+// Check whether the candidate and its Tile neighbors need the same mapped output LOCAL.
+// Used by packing candidate checks and strict sink-lane feasibility checks.
+// Each packed neighbor has its own mapped pins, driver and local chain connections.
 bool outputLocalCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bit)
 {
     // Reject external outputs that alias an already occupied output local.
@@ -1895,9 +1898,6 @@ bool outputLocalCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bi
     }
     return true;
 }
-// Check whether the candidate and its Tile neighbors need the same mapped output LOCAL.
-// Used by packing candidate checks and strict sink-lane feasibility checks.
-// Each packed neighbor has its own mapped pins, driver and local chain connections.
 
 struct InputRouteEndpoint
 {
@@ -2070,6 +2070,8 @@ NodeMask inputNodesForInst(Tile& tile, rtl::Inst& inst, bool external_only)
     return inputNodesForInstAt(tile, inst, inst.pos, external_only);
 }
 
+// Resolve the physical LOCALs for a cell port and a candidate resource position.
+// Called by the RTL input lookup and constant mux predecessor packing check.
 NodeMask inputNodesForRouteTileAt(Tile& resource_tile, const Tile& route_tile,
                                  const std::string& cell_type, const std::string& port, int pos)
 {
@@ -2087,9 +2089,9 @@ NodeMask inputNodesForRouteTileAt(Tile& resource_tile, const Tile& route_tile,
 
     return nodes;
 }
-// Resolve the physical LOCALs for a cell port and a candidate resource position.
-// Called by the RTL input lookup and constant mux predecessor packing check.
 
+// Match a placed RTL input to the LOCALs used by routing on its Crossbar.
+// Called by ensureInputJointReservations(), inputEndpointCompatible(), inputJointCompatible() and constantInputsAvailableForPlacement().
 NodeMask inputNodesForRouteTileAt(Tile& resource_tile, const Tile& route_tile,
                                  rtl::Inst& inst, rtl::Conn& conn, int pos)
 {
@@ -2100,8 +2102,6 @@ NodeMask inputNodesForRouteTileAt(Tile& resource_tile, const Tile& route_tile,
     return inputNodesForRouteTileAt(resource_tile, route_tile, inst.cell_ref->type,
                                     conn.port_ref->makeName(), pos);
 }
-// Match a placed RTL input to the LOCALs used by routing on its Crossbar.
-// Called by ensureInputJointReservations(), inputEndpointCompatible(), inputJointCompatible() and constantInputsAvailableForPlacement().
 
 NodeMask inputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst* inst)
 {
@@ -2173,6 +2173,9 @@ rtl::Conn* packingInputDriver(rtl::Conn& input, const Element* element)
         ? driver : nullptr;
 }
 
+// Find the JOINTs whose removal disconnects every local path from the requested Const polarity.
+// Called by ensureInputJointReservations() for each placed Const input.
+// Excluding each candidate separately distinguishes required JOINTs from independent alternatives.
 NodeMask mandatoryConstantInputJoints(const CBType& crossbar, const NodeMask& targets, bool one)
 {
     if (targets == NodeMask{}) return {};
@@ -2188,10 +2191,9 @@ NodeMask mandatoryConstantInputJoints(const CBType& crossbar, const NodeMask& ta
     }
     return mandatory;
 }
-// Find the JOINTs whose removal disconnects every local path from the requested Const polarity.
-// Called by ensureInputJointReservations() for each placed Const input.
-// Excluding each candidate separately distinguishes required JOINTs from independent alternatives.
 
+// Index mapped inputs and their mandatory ordinary or Const JOINTs for a packed Crossbar.
+// Called by inputLocalReservedByDriverImpl(), inputEndpointCompatible(), inputJointCompatible(), packingInputHeadroom() and packedInputJointReservations().
 void ensureInputJointReservations(Tile& route_tile)
 {
     // Cache exact input locals and mandatory joints; placement changes invalidate both lists.
@@ -2258,8 +2260,6 @@ void ensureInputJointReservations(Tile& route_tile)
     }
     route_tile.input_joint_reservations_initialized = true;
 }
-// Index mapped inputs and their mandatory ordinary or Const JOINTs for a packed Crossbar.
-// Called by inputLocalReservedByDriverImpl(), inputEndpointCompatible(), inputJointCompatible(), packingInputHeadroom() and packedInputJointReservations().
 
 bool inputLocalReservedByDriverImpl(Tile& route_tile, int local,
                                     rtl::Conn* driver)
@@ -2319,6 +2319,8 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
 
 // Check whether the packed input can still use its constant distribution network.
 // Called by constantPackingInputAvailable() and constantInputsAvailableForPlacement().
+// Check whether the placed Const input can be reached through the live local leases.
+// Called by constantPackingInputAvailable() and constantInputsAvailableForPlacement().
 bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
                                 const NodeMask* blocked_locals = nullptr,
                                 const NodeMask* blocked_joints = nullptr)
@@ -2351,12 +2353,12 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
             tile.coord.x, tile.coord.y, one);
     return false;
 }
-// Check whether the placed Const input can be reached through the live local leases.
-// Called by constantPackingInputAvailable() and constantInputsAvailableForPlacement().
 
 bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* element,
                                    const rtl::Port& port, const NodeMask& locals, rtl::Conn& driver);
 
+// Check mapped input ownership and live routing resources for a placement candidate.
+// Called by inputLocalCompatible() with or without routing-capacity checks.
 bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element* element)
 {
     // A concrete route-tile local may serve several packed cells only for one signal.
@@ -2460,8 +2462,6 @@ bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element
     }
     return true;
 }
-// Check mapped input ownership and live routing resources for a placement candidate.
-// Called by inputLocalCompatible() with or without routing-capacity checks.
 
 bool inputJointCompatible(Tile& tile, rtl::Inst& inst, int pos)
 {
@@ -2906,6 +2906,8 @@ struct NeighborElement
     std::string input_port;
 };
 
+// Choose the first free linked predecessor or successor for the required port.
+// Called by constantPackingInputAvailable(), sparsePredecessorCapacityAvailable(), passthrough insertion and rehoming.
 std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, int bit, bool right_side,
                                                  std::string_view current_input_port = {},
                                                  std::optional<ElementType> required_type = std::nullopt,
@@ -2991,8 +2993,6 @@ std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, i
     }
     return std::nullopt;
 }
-// Choose the first free linked predecessor or successor for the required port.
-// Called by constantPackingInputAvailable(), sparsePredecessorCapacityAvailable(), passthrough insertion and rehoming.
 
 bool hasNeighbor(Tile& tile, ElementType type, int bit, bool right_side)
 {
@@ -3006,6 +3006,8 @@ bool hasNeighbor(Tile& tile, ElementType type, int bit, bool right_side)
     return false;
 }
 
+// Identify a tied mux input that uses a linked predecessor instead of a fabric LOCAL.
+// Called by constantPackingInputAvailable() and sparsePredecessorCapacityAvailable().
 bool constantPackingPredecessorRequired(Tile& tile, const Tile& route_tile, ElementType type,
                                        int bit, const rtl::Port& port, const NodeMask& locals)
 {
@@ -3016,9 +3018,9 @@ bool constantPackingPredecessorRequired(Tile& tile, const Tile& route_tile, Elem
          strictLocalChainInput(ELEMENT_MUXF7, type, &port)) &&
         hasNeighbor(tile, type, bit, false);
 }
-// Identify a tied mux input that uses a linked predecessor instead of a fabric LOCAL.
-// Called by constantPackingInputAvailable() and sparsePredecessorCapacityAvailable().
 
+// Check a dedicated mux input through the same predecessor selected by endpoint preparation.
+// Called by inputEndpointCompatible() before packing a cell driven by a constant.
 bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* element,
                                    const rtl::Port& port, const NodeMask& locals, rtl::Conn& driver)
 {
@@ -3038,9 +3040,9 @@ bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* 
         passthroughCellType(predecessor->type), passthroughPorts(predecessor->type).first, position);
     return constantInputPathAvailable(route_tile, predecessor_locals, driver);
 }
-// Check a dedicated mux input through the same predecessor selected by endpoint preparation.
-// Called by inputEndpointCompatible() before packing a cell driven by a constant.
 
+// Check the sparse element quotas with the candidate and the tied mux predecessors counted together.
+// Called by canHost() for ordinary placements, exact placements, previews and generated helpers.
 bool sparsePredecessorCapacityAvailable(Tile& tile, rtl::Inst& candidate, ElementType type,
                                         int bit, int pos)
 {
@@ -3064,6 +3066,9 @@ bool sparsePredecessorCapacityAvailable(Tile& tile, rtl::Inst& candidate, Elemen
     if (type == ELEMENT_LUT5 && isFullLut6(candidate))
         free[ELEMENT_LUT1] &= static_cast<uint16_t>(~bit16(bit));
 
+    // Count the selected lanes of this mux's tied inputs against the candidate placement.
+    // Called for each packed mux and the candidate itself.
+    // Each tied port selects a separate lane and can require a different element type.
     const auto count_mux_predecessors = [&](rtl::Inst& mux, ElementType mux_type,
                                            int mux_bit, int mux_pos)
     {
@@ -3108,9 +3113,6 @@ bool sparsePredecessorCapacityAvailable(Tile& tile, rtl::Inst& candidate, Elemen
 
         return true;
     };
-    // Count the selected lanes of this mux's tied inputs against the candidate placement.
-    // Called for each packed mux and the candidate itself.
-    // Each tied port selects a separate lane and can require a different element type.
 
     if (packed_muxes)
         for (auto* peer : static_cast<Referable<Tile>&>(tile).getPeers())
@@ -3128,8 +3130,6 @@ bool sparsePredecessorCapacityAvailable(Tile& tile, rtl::Inst& candidate, Elemen
 
     return !candidate_is_mux || count_mux_predecessors(candidate, type, bit, pos);
 }
-// Check the sparse element quotas with the candidate and the tied mux predecessors counted together.
-// Called by canHost() for ordinary placements, exact placements, previews and generated helpers.
 
 void invalidateInputJointReservations(rtl::Conn& input)
 {
@@ -3206,6 +3206,8 @@ void refreshPassthroughVoidNets(Tile& tile)
     markVoidNetsForTile(tile);
 }
 
+// Resolve the source endpoint and keep dedicated links in increasing element column order.
+// Called by preparePassthroughRouteEndpoints().
 bool ensureSourcePassthrough(rtl::Inst*& from, std::string& from_port, rtl::Net*& net,
                              bool allow_new_source_passthrough)
 {
@@ -3357,8 +3359,6 @@ bool ensureSourcePassthrough(rtl::Inst*& from, std::string& from_port, rtl::Net*
     net = route_net;
     return true;
 }
-// Resolve the source endpoint and keep dedicated links in increasing element column order.
-// Called by preparePassthroughRouteEndpoints().
 
 bool ensureTargetPassthrough(rtl::Inst*& to, std::string& to_port, rtl::Net*& net)
 {
@@ -3605,6 +3605,8 @@ bool sharedClockCompatible(Tile& tile, rtl::Inst* inst, int pos)
     return true;
 }
 
+// Check abstract Tile capacity, pending tied-input predecessors and legal packed resources.
+// Called by futureStrictInputDriversFit(), hasSharedFreeSinkLane(), tryElementPlacement(), elementPlacementAtLegal(), placeGeneratedAtElement() and Tile::tryAddAt().
 bool canHost(Tile& tile, rtl::Inst* inst, int pos)
 {
     // Reject placements that the abstract tile type cannot host.
@@ -3631,8 +3633,6 @@ bool canHost(Tile& tile, rtl::Inst* inst, int pos)
     }
     return true;
 }
-// Check abstract Tile capacity, pending tied-input predecessors and legal packed resources.
-// Called by futureStrictInputDriversFit(), hasSharedFreeSinkLane(), tryElementPlacement(), elementPlacementAtLegal(), placeGeneratedAtElement() and Tile::tryAddAt().
 
 bool useResourcePinNameFallback(const std::string& type)
 {
@@ -3646,6 +3646,8 @@ bool useResourcePinNameFallback(const std::string& type)
         || type == "OBUF";
 }
 
+// Resolve the physical site pin for a logical port at its packed BEL position.
+// Used by modeledResourcePinName for Tile and routing endpoint lookups.
 std::string normalizedResourcePinName(std::string type, std::string port, int pos)
 {
     // Convert generic cell ports and placement position to a tile resource pin name.
@@ -3713,8 +3715,6 @@ std::string normalizedResourcePinName(std::string type, std::string port, int po
     }
     return port;
 }
-// Resolve the physical site pin for a logical port at its packed BEL position.
-// Used by modeledResourcePinName for Tile and routing endpoint lookups.
 
 std::string modeledResourcePinName(const TileType* tile_type, std::string type, std::string port, int pos)
 {
@@ -3826,6 +3826,8 @@ NodeMask fpga::packedInputJointReservations(Tile& route_tile, rtl::Inst* except_
     return reserved;
 }
 
+// Prepare packed endpoints while retaining a previously selected fabric source.
+// Called by RouteDesign::prepareRouteTaskEndpoints(), RouteVCC and passthrough_test.cpp.
 bool fpga::preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_port,
                                            rtl::Inst*& to, std::string& to_port,
                                            rtl::Net*& net, bool allow_new_source_passthrough,
@@ -3865,8 +3867,6 @@ bool fpga::preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_
     }
     return changed;
 }
-// Prepare packed endpoints while retaining a previously selected fabric source.
-// Called by RouteDesign::prepareRouteTaskEndpoints(), RouteVCC and passthrough_test.cpp.
 
 bool fpga::rehomeGeneratedPassthrough(rtl::Inst& inst, std::string* fail_reason)
 {
@@ -3988,6 +3988,9 @@ bool fpga::inputLocalReservedByDriver(Tile& route_tile, int local,
     return inputLocalReservedByDriverImpl(route_tile, local, driver);
 }
 
+// Ensure each candidate Const input can still reach its root with the chosen route.
+// Called by the placement probes in RouteDesign::driverMoving() and RouteDesign::sinkMoving().
+// Each port maps to different LOCALs, drivers and possibly constant polarities.
 bool fpga::constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, int pos,
                                                const Tile& candidate_route_tile,
                                                const NodeMask& blocked_locals,
@@ -4007,9 +4010,6 @@ bool fpga::constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& i
             on_candidate_route ? &blocked_joints : nullptr);
     });
 }
-// Ensure each candidate Const input can still reach its root with the chosen route.
-// Called by the placement probes in RouteDesign::driverMoving() and RouteDesign::sinkMoving().
-// Each port maps to different LOCALs, drivers and possibly constant polarities.
 
 const char* fpga::elementTypeName(ElementType type)
 {
@@ -4278,6 +4278,8 @@ bool Tile::isPinNodeLeased(int local) const
     return pin_state.leased_nodes.testBit(local);
 }
 
+// Resolve the site-local resource number for the selected BEL and logical port.
+// Used by Tile pin lookups, packing, routing diagnostics, and fabric fixtures.
 int Tile::getNodeNum(std::string type, std::string port, int pos)
 {
     // A generic inverter occupies the primary LUT element and its I0/O pins;
@@ -4353,8 +4355,6 @@ int Tile::getNodeNum(std::string type, std::string port, int pos)
     }
     return -1;
 }
-// Resolve the site-local resource number for the selected BEL and logical port.
-// Used by Tile pin lookups, packing, routing diagnostics, and fabric fixtures.
 
 bool fpga::isPlaceableElement(const rtl::Inst& inst)
 {

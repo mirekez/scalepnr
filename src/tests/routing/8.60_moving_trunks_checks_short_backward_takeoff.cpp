@@ -9,6 +9,8 @@ namespace routing_engines
 namespace
 {
 
+// Route a distant four-JUMP Trunk before the Forward trace enters disconnected exits.
+// Called by case860() with a route inside the ordinary corridor.
 void checkShortBackwardTakeoff()
 {
     using namespace fpga;
@@ -76,9 +78,9 @@ void checkShortBackwardTakeoff()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Route a distant four-JUMP Trunk before the Forward trace enters disconnected exits.
-// Called by case860() with a route inside the ordinary corridor.
 
+// Route a distant placed Trunk whose Landing arrives from beyond the ordinary corridor.
+// Called by case860() with and without an occupied Landing probe before the wider proof.
 void checkWiderBackwardTakeoff(bool occupied_landing_probe)
 {
     using namespace fpga;
@@ -182,18 +184,16 @@ void checkWiderBackwardTakeoff(bool occupied_landing_probe)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Route a distant placed Trunk whose Landing arrives from beyond the ordinary corridor.
-// Called by case860() with and without an occupied Landing probe before the wider proof.
 
 } // namespace
 
+// Check the short placed Backward probe and the wider route it can reveal.
+// Called by runRoutingEngineRegression() for 8.60_moving_trunks_checks_short_backward_takeoff.
 void case860()
 {
     checkShortBackwardTakeoff();
     checkWiderBackwardTakeoff(false);
     checkWiderBackwardTakeoff(true);
 }
-// Check the short placed Backward probe and the wider route it can reveal.
-// Called by runRoutingEngineRegression() for 8.60_moving_trunks_checks_short_backward_takeoff.
 
 } // namespace routing_engines

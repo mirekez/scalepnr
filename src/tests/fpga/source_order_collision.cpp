@@ -53,6 +53,9 @@ struct Fixture {
     fpga::CBType cb;
     fpga::Tile tile{};
 
+    // Give the two entry roles separate connectivity on the same Tile.
+    // Called by snapshot(), collision() and directions().
+    // Each SRC needs its own resolved JUMP and endpoint ID.
     Fixture()
     {
         cb.name = "abstract_matrix";
@@ -66,9 +69,6 @@ struct Fixture {
         cb.rebuildOutgoingSrcs();
         tile.cb_type = tile.cb.type = &cb;
     }
-    // Give the two entry roles separate connectivity on the same Tile.
-    // Called by snapshot(), collision() and directions().
-    // Each SRC needs its own resolved JUMP and endpoint ID.
 
     // Give one fixture SRC an anchor at its encoded displacement.
     // Used by the LOCAL and DST setup in Fixture.
@@ -80,6 +80,8 @@ struct Fixture {
                                       cb.type_id, uint16_t(src), {}, false});
     }
 
+    // Record each attempted departure from a typed entry until the live search finishes.
+    // Called by snapshot(), collision() and directions().
     std::vector<uint16_t> trace(fpga::CBNodeNameType role, fpga::Coord angle = sink - source)
     {
         std::vector<uint16_t> seen;
@@ -91,10 +93,10 @@ struct Fixture {
         }, [] { return false; });
         return seen;
     }
-    // Record each attempted departure from a typed entry until the live search finishes.
-    // Called by snapshot(), collision() and directions().
 };
 
+// Check that applying the recorded leases removes exactly one reachable SRC.
+// Called by main() in snapshot mode.
 void snapshot()
 {
     Fixture fixture;
@@ -113,9 +115,9 @@ void snapshot()
     require((mask(local_exits) & mask(arrival_exits)) == NodeMask{},
             "LOCAL and DST exits must be disjoint");
 }
-// Check that applying the recorded leases removes exactly one reachable SRC.
-// Called by main() in snapshot mode.
 
+// Check that switching roles on the same node ID preserves each departure sequence.
+// Called by main() in dst_first and local_first modes.
 void collision(bool dst_first)
 {
     Fixture control_local, control_dst, shared;
@@ -129,9 +131,10 @@ void collision(bool dst_first)
     require(shared.trace(second_role) == expected_second, "search reused another role's exits");
     require(shared.trace(first_role) == expected_first, "second search changed the first role's order");
 }
-// Check that switching roles on the same node ID preserves each departure sequence.
-// Called by main() in dst_first and local_first modes.
 
+// Compare actual callbacks against the fixture IDs sorted by offset rank and lane.
+// Called by main() in directions mode.
+// The callback order depends on both the heading and the entry role for each search.
 void directions()
 {
     Fixture fixture;
@@ -153,9 +156,6 @@ void directions()
         }
     }
 }
-// Compare actual callbacks against the fixture IDs sorted by offset rank and lane.
-// Called by main() in directions mode.
-// The callback order depends on both the heading and the entry role for each search.
 
 } // namespace
 

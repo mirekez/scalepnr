@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Check exact shared and independent replacement paths for two victims of the same cut.
+// Called by case514() with and without the independent bypass.
 static void checkRetainedAndSharedReplacement(bool independent_short_route)
 {
     using namespace fpga;
@@ -103,14 +105,12 @@ static void checkRetainedAndSharedReplacement(bool independent_short_route)
     expectPath(mesh.route(second), second_replace);
     mesh.audit();
 }
-// Check exact shared and independent replacement paths for two victims of the same cut.
-// Called by case514() with and without the independent bypass.
 
+// Exercise shared replacement and the priority of a short route from the victim's own retained prefix.
+// Called by runRoutingEngineRegression() for 5.14_replacement_shares_detour_from_cut.
 void case514()
 {
     checkRetainedAndSharedReplacement(false);
     checkRetainedAndSharedReplacement(true);
 }
-// Exercise shared replacement and the priority of a short route from the victim's own retained prefix.
-// Called by runRoutingEngineRegression() for 5.14_replacement_shares_detour_from_cut.
 }

@@ -50,6 +50,8 @@ Route capturedRequester(Task &task)
 
 } // namespace
 
+// Replay the captured replacement transaction with an interrupted proof and a complete proof.
+// Called by runRoutingEngineRegression() for 8.90_moving_proves_captured_shared_takeoff_replacements.
 void case890()
 {
     using namespace fpga;
@@ -121,6 +123,4 @@ void case890()
     }
     std::cout << "Moving proved both replacements for 12640/Q to 28547/I3 within its shared allowance.\n";
 }
-// Replay the captured replacement transaction with an interrupted proof and a complete proof.
-// Called by runRoutingEngineRegression() for 8.90_moving_proves_captured_shared_takeoff_replacements.
 } // namespace routing_engines

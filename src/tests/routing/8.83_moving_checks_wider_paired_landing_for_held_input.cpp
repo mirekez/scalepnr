@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Reconnect a held input through an occupied Landing whose free approach needs seven-Tile bounds.
+// Called by runRoutingEngineRegression() for 8.83_moving_checks_wider_paired_landing_for_held_input.
 void case883()
 {
     using namespace fpga;
@@ -59,7 +61,5 @@ void case883()
     expectPath(mesh.route(owner), bypass);
     mesh.audit();
 }
-// Reconnect a held input through an occupied Landing whose free approach needs seven-Tile bounds.
-// Called by runRoutingEngineRegression() for 8.83_moving_checks_wider_paired_landing_for_held_input.
 
 } // namespace routing_engines

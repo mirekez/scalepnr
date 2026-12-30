@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Reject a reached sink whose displaced output has no route, then finish from the live trigger tree.
+// Called by case724() with a preexisting trunk and without a preexisting trunk.
 static void checkDisplacedOutput(bool retained_trunk)
 {
     Mesh mesh;
@@ -58,20 +60,20 @@ static void checkDisplacedOutput(bool retained_trunk)
     require(sink.coord == selected && output_load.coord == load,
             "the output failure did not lead to a different parent placement");
     const auto trigger_label = " net=\"" + trigger.net_name + "\"";
+    // Find the return from the rejected one-JUMP placement.
+    // Called by any_of() to inspect the Moving decisions.
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("MOVING_SINK_RESUME" + trigger_label) &&
                decision.ends_with("placement_depth=1");
     }), "the rejected one-JUMP candidate did not return to its active Forward trace");
-    // Find the return from the rejected one-JUMP placement.
-    // Called by any_of() to inspect the Moving decisions.
+    // Count the open Forward placement passes from the retained tree.
+    // Called by count_if() to distinguish the open pass from fixed-site retraces.
     require(std::ranges::count_if(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("SCAN phase=indexed_branches" + trigger_label) &&
                decision.ends_with("fixed_sink=false");
     }) == 1, "the destination move started another open placement scan");
-    // Count the open Forward placement passes from the retained tree.
-    // Called by count_if() to distinguish the open pass from fixed-site retraces.
     expectPath(mesh.route(trigger), expected_trigger);
     expectPath(mesh.route(output), expected_output);
     if (retained_trunk)
@@ -82,13 +84,13 @@ static void checkDisplacedOutput(bool retained_trunk)
     }
     else
     {
+        // A failed placement cannot become a new starting branch.
+        // Called by any_of() when the initial driver had no route tree.
         require(std::ranges::none_of(router.failure_decisions, [&](const auto &decision)
         {
             return decision.contains("SCAN phase=new_trigger_prefix" + trigger_label) &&
                    decision.contains("success=true");
         }), "the rejected trial became a new committed route prefix");
-        // A failed placement cannot become a new starting branch.
-        // Called by any_of() when the initial driver had no route tree.
     }
     require(!mesh.tile(rejected).isPinNodeLeased(input_local) &&
             !mesh.tile(rejected).cb.src_busy.nodes.testBit(isolated_jump.jump),
@@ -99,15 +101,13 @@ static void checkDisplacedOutput(bool retained_trunk)
             "the destination move sent its displaced output to a scheduler queue");
     mesh.audit();
 }
-// Reject a reached sink whose displaced output has no route, then finish from the live trigger tree.
-// Called by case724() with a preexisting trunk and without a preexisting trunk.
 
+// Check both retained-prefix paths after a displaced output rejects a reached sink.
+// Called by runRoutingEngineRegression() for 7.24_moving_retries_after_displaced_output.
 void case724()
 {
     checkDisplacedOutput(true);
     checkDisplacedOutput(false);
 }
-// Check both retained-prefix paths after a displaced output rejects a reached sink.
-// Called by runRoutingEngineRegression() for 7.24_moving_retries_after_displaced_output.
 
 } // namespace routing_engines

@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Reach the exact anchor after screening a disconnected occupied first arrival.
+// Called by runRoutingEngineRegression() for 4.14_occupied_takeoff_skips_disconnected_first_arrivals.
+// The corridor loops create distinct physical lanes and branching arrivals.
 void case414()
 {
     using namespace fpga;
@@ -40,14 +43,14 @@ void case414()
     source.cb.src_busy.nodes.setBit(decoy.jump);
     mesh.tile(first).cb.dst_busy.nodes.setBit(entry.dst);
     bool tried_decoy = false, tried_entry = false;
+    // Allow either first lease to be replaced in this routing-only proof.
+    // Called by fastSearchToTakeoffAnchor() for the fixed driver's occupied exits.
     const pnr::FixedTakeoffPreemptionProbe eligible = [&](const Wire &wire, bool)
     {
         tried_decoy |= wire.jump == decoy.jump;
         tried_entry |= wire.jump == entry.jump;
         return wire.jump == entry.jump || wire.jump == decoy.jump;
     };
-    // Allow either first lease to be replaced in this routing-only proof.
-    // Called by fastSearchToTakeoffAnchor() for the fixed driver's occupied exits.
     size_t remaining = 100;
     Route prefix;
     size_t narrow_work = 100;
@@ -69,8 +72,5 @@ void case414()
     mesh.tile(first).cb.dst_busy.nodes.clearBit(entry.dst);
     mesh.audit();
 }
-// Reach the exact anchor after screening a disconnected occupied first arrival.
-// Called by runRoutingEngineRegression() for 4.14_occupied_takeoff_skips_disconnected_first_arrivals.
-// The corridor loops create distinct physical lanes and branching arrivals.
 
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Find the short retained suffix through occupied Landing and replace its owner.
+// Called by case768() with the three-JUMP suffix and the seven-Tile detour.
 static void checkRetainedLanding(bool seven_tiles)
 {
     using namespace fpga;
@@ -19,6 +21,8 @@ static void checkRetainedLanding(bool seven_tiles)
     auto task = connection(mesh, driver, sink);
     task.from->outline.fixed = task.to->outline.fixed = true;
 
+    // Connect a distinct arrival and input LOCAL through the same two JOINTs.
+    // Called to build the incumbent Landing and the requester's competing suffix.
     const auto ground_through_pair = [&](Route &route, int dst, int local)
     {
         mesh.arc(sink, CB_NODE_DST, dst, CB_NODE_JOINT, first_joint);
@@ -33,8 +37,6 @@ static void checkRetainedLanding(bool seven_tiles)
         route.push_back(wire);
         route.push_back(mesh.pin(sink, local, false));
     };
-    // Connect a distinct arrival and input LOCAL through the same two JOINTs.
-    // Called to build the incumbent Landing and the requester's competing suffix.
 
     const auto takeoff = mesh.jump(driver, anchor, output_local, anchor_node, 0, true);
     Wire departure;
@@ -117,9 +119,9 @@ static void checkRetainedLanding(bool seven_tiles)
             "the occupied Landing must replace its owner in the requesting call");
     mesh.audit();
 }
-// Find the short retained suffix through occupied Landing and replace its owner.
-// Called by case768() with the three-JUMP suffix and the seven-Tile detour.
 
+// Connect a protected trunk through a JOINT after proving both incumbent replacements.
+// Called by case768() with a fixed input and no surviving branch.
 static void checkMappedTakeoffWithoutRetainedBranch()
 {
     using namespace fpga;
@@ -200,16 +202,14 @@ static void checkMappedTakeoffWithoutRetainedBranch()
             "Moving must reconnect both branches before leasing their JOINT");
     mesh.audit();
 }
-// Connect a protected trunk through a JOINT after proving both incumbent replacements.
-// Called by case768() with a fixed input and no surviving branch.
 
+// Test occupied Landing from retained arrivals and a mapped output with no retained branch.
+// Called by runRoutingEngineRegression() for 7.68_moving_nested_trunk_uses_occupied_landing.
 void case768()
 {
     checkRetainedLanding(false);
     checkRetainedLanding(true);
     checkMappedTakeoffWithoutRetainedBranch();
 }
-// Test occupied Landing from retained arrivals and a mapped output with no retained branch.
-// Called by runRoutingEngineRegression() for 7.68_moving_nested_trunk_uses_occupied_landing.
 
 } // namespace routing_engines

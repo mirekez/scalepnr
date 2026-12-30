@@ -6,6 +6,9 @@
 namespace routing_engines
 {
 
+// Keep an existing driver when a wider reverse proof can finish with unused narrow work.
+// Called by runRoutingEngineRegression() for 8.47_moving_reuses_narrow_work_for_wider_takeoff.
+// Each lane has its own resolved SRC and DST and must be wired into each adjacent Crossbar.
 void case847()
 {
     using namespace fpga;
@@ -55,8 +58,5 @@ void case847()
             "the held solution did not use the wider Landing arrival");
     mesh.audit();
 }
-// Keep an existing driver when a wider reverse proof can finish with unused narrow work.
-// Called by runRoutingEngineRegression() for 8.47_moving_reuses_narrow_work_for_wider_takeoff.
-// Each lane has its own resolved SRC and DST and must be wired into each adjacent Crossbar.
 
 } // namespace routing_engines

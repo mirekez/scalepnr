@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Finish a held input through fourteen physical JUMPs including a seven-Tile detour.
+// Called by case8139() for a held sink in each Moving stage.
 static void checkRemoteInput(bool moving_trunks)
 {
     using namespace fpga;
@@ -47,14 +49,12 @@ static void checkRemoteInput(bool moving_trunks)
     router.moving_input_cells.erase(&receiver);
     mesh.audit();
 }
-// Finish a held input through fourteen physical JUMPs including a seven-Tile detour.
-// Called by case8139() for a held sink in each Moving stage.
 
+// Check the original endpoints even when Moving Fanouts can relocate the driver beside the sink.
+// Called by runRoutingEngineRegression() for 8.139_moving_routes_remote_held_input.
 void case8139()
 {
     checkRemoteInput(true);
     checkRemoteInput(false);
 }
-// Check the original endpoints even when Moving Fanouts can relocate the driver beside the sink.
-// Called by runRoutingEngineRegression() for 8.139_moving_routes_remote_held_input.
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 
 namespace routing_engines
 {
+// Replay a sink move that used to reconnect a pin already occupied by the same connection.
+// Called by runRoutingEngineRegression() for 8.197_moving_merges_empty_bindings_after_source_retarget.
 void case8197()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -17,13 +19,13 @@ void case8197()
             trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$31363") &&
             trigger.to->coord == Coord{33, 87} && trigger.to_port == "I0" && trigger.net,
             "expected the original 31363/I0 placement");
+    // Identify the exact trigger without matching another sink of the same driver.
+    // Called by case8197() before and after Moving.
     const auto lookup = [&]
     {
         return trigger.net->findRouteBinding(trigger.from, trigger.to, trigger.from_port,
                                              trigger.to_port, trigger.net_name);
     };
-    // Identify the exact trigger without matching another sink of the same driver.
-    // Called by case8197() before and after Moving.
     require(lookup().count == 2 && !router.routeTaskIsComplete(trigger),
             "expected two outstanding records for 31363/I0");
     std::vector<Task> complete;
@@ -55,6 +57,4 @@ void case8197()
         require(router.routeTaskIsComplete(task), std::format("Moving disconnected {}", task.net_name));
     }
 }
-// Replay a sink move that used to reconnect a pin already occupied by the same connection.
-// Called by runRoutingEngineRegression() for 8.197_moving_merges_empty_bindings_after_source_retarget.
 } // namespace routing_engines

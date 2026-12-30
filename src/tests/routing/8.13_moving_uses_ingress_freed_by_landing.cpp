@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Check the same occupied ingress with an eligible or protected transit owner.
+// Called by case813().
 void checkLandingIngress(bool protected_owner)
 {
     Mesh mesh;
@@ -58,17 +60,15 @@ void checkLandingIngress(bool protected_owner)
     expectPath(mesh.route(unrelated_task), unrelated);
     mesh.audit();
 }
-// Check the same occupied ingress with an eligible or protected transit owner.
-// Called by case813().
 
 } // namespace
 
+// Trace through the incoming SRC that the selected Landing also releases.
+// Called by runRoutingEngineRegression() for 8.13_moving_uses_ingress_freed_by_landing.
 void case813()
 {
     checkLandingIngress(true);
     checkLandingIngress(false);
 }
-// Trace through the incoming SRC that the selected Landing also releases.
-// Called by runRoutingEngineRegression() for 8.13_moving_uses_ingress_freed_by_landing.
 
 } // namespace routing_engines

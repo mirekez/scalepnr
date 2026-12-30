@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Check both outcomes of the sink placement trace with an incident output.
+// Called by case7112() with and without a fixed route from the later site.
+// Each position exposes its own Takeoff and is observed before any downstream placement changes.
 static void checkSinkPlacementPasses(bool placed_output)
 {
     using pnr::route_detail::RouteTaskObserver;
@@ -33,6 +36,8 @@ static void checkSinkPlacementPasses(bool placed_output)
     mesh.finalize();
 
     std::vector<Coord> fixed_probes, child_moves;
+    // Record where the incident output is attempted and where its sink may move.
+    // Called by TaskCongestionDiagnostic on entry to the corresponding route operation.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering || task.net != &output_net)
@@ -42,8 +47,6 @@ static void checkSinkPlacementPasses(bool placed_output)
         if (operation == "moveSinkAndReconnect")
             child_moves.push_back(sink.coord);
     };
-    // Record where the incident output is attempted and where its sink may move.
-    // Called by TaskCongestionDiagnostic on entry to the corresponding route operation.
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -67,10 +70,9 @@ static void checkSinkPlacementPasses(bool placed_output)
             "both the trigger and the output must be complete");
     mesh.audit();
 }
-// Check both outcomes of the sink placement trace with an incident output.
-// Called by case7112() with and without a fixed route from the later site.
-// Each position exposes its own Takeoff and is observed before any downstream placement changes.
 
+// Bound site selection and the fixed retrace across nineteen starts on a retained trunk.
+// Called by case7112() for a site near the driver and a site reached from the last start.
 static void checkPreferredSiteWork(bool distant_site)
 {
     using namespace fpga;
@@ -145,9 +147,9 @@ static void checkPreferredSiteWork(bool distant_site)
             "preferred placement consumed " + std::to_string(spent) + " states across the retained branches");
     mesh.audit();
 }
-// Bound site selection and the fixed retrace across nineteen starts on a retained trunk.
-// Called by case7112() for a site near the driver and a site reached from the last start.
 
+// Check the order of the held and recursive sink placement passes.
+// Called by runRoutingEngineRegression() for 7.112_moving_sink_restarts_placement_search.
 void case7112()
 {
     checkSinkPlacementPasses(true);
@@ -155,6 +157,4 @@ void case7112()
     checkPreferredSiteWork(false);
     checkPreferredSiteWork(true);
 }
-// Check the order of the held and recursive sink placement passes.
-// Called by runRoutingEngineRegression() for 7.112_moving_sink_restarts_placement_search.
 } // namespace routing_engines

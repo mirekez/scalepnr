@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Check placement preference and fallback while an enclosing route holds both endpoints.
+// Called by case8123().
 static void checkHeldInputPlacement(bool nearby)
 {
     Mesh mesh(16, 10);
@@ -46,14 +48,12 @@ static void checkHeldInputPlacement(bool nearby)
     router.moving_input_cells.erase(&held);
     mesh.audit();
 }
-// Check placement preference and fallback while an enclosing route holds both endpoints.
-// Called by case8123().
 
+// Exercise a feedback loop with and without a nearby legal driver position.
+// Called by runRoutingEngineRegression() for 8.123_moving_prefers_driver_near_held_input.
 void case8123()
 {
     checkHeldInputPlacement(true);
     checkHeldInputPlacement(false);
 }
-// Exercise a feedback loop with and without a nearby legal driver position.
-// Called by runRoutingEngineRegression() for 8.123_moving_prefers_driver_near_held_input.
 } // namespace routing_engines

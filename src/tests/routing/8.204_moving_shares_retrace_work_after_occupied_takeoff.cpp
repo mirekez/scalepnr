@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Check that the trunk and driver inputs finish and rejected placements leave no Crossbar leases.
+// Called by runRoutingEngineRegression() for 8.204_moving_shares_retrace_work_after_occupied_takeoff.
+// Inputs can change drivers, so each Tile's leases must be matched to the individual bindings left after Moving.
 void case8204()
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
@@ -40,7 +43,4 @@ void case8204()
                 !audit.missing_registrations && !audit.stale_registrations, detail.str());
     }
 }
-// Check that the trunk and driver inputs finish and rejected placements leave no Crossbar leases.
-// Called by runRoutingEngineRegression() for 8.204_moving_shares_retrace_work_after_occupied_takeoff.
-// Inputs can change drivers, so each Tile's leases must be matched to the individual bindings left after Moving.
 } // namespace routing_engines

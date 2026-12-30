@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that Basic limits rejected replacement work and completes via Moving.
+// Called by runRoutingEngineRegression() for 5.10_basic_leaves_replacement_work_for_moving.
 void case510()
 {
     using namespace fpga;
@@ -46,7 +48,5 @@ void case510()
             "Moving changed the incumbent or deferred work");
     mesh.audit();
 }
-// Check that Basic limits rejected replacement work and completes via Moving.
-// Called by runRoutingEngineRegression() for 5.10_basic_leaves_replacement_work_for_moving.
 
 } // namespace routing_engines

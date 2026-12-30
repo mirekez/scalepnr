@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Reconnect an occupied input without moving its sink or losing any of that sink's routed outputs.
+// Called by runRoutingEngineRegression() for 8.108_moving_preserves_high_fanout_sink_at_occupied_landing.
+// Each stored path has a distinct binding and must still reach its original endpoint after Moving.
 void case8108()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -54,7 +57,4 @@ void case8108()
     for (const auto &output : fanouts)
         require(router.routeTaskIsComplete(output), "Moving lost a previously routed output of 28037");
 }
-// Reconnect an occupied input without moving its sink or losing any of that sink's routed outputs.
-// Called by runRoutingEngineRegression() for 8.108_moving_preserves_high_fanout_sink_at_occupied_landing.
-// Each stored path has a distinct binding and must still reach its original endpoint after Moving.
 } // namespace routing_engines

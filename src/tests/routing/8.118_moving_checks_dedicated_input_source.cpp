@@ -8,6 +8,8 @@
 
 namespace routing_engines
 {
+// Distinguish isolated Crossbar traversal from a linked forward or backward search.
+// Called by checkDedicatedInput() with the incoming DST connected.
 static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile &sink)
 {
     using namespace fpga;
@@ -16,13 +18,13 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     const LocalNodePath input{{&sink, CB_NODE_LOCAL, secondary_local}, nullptr};
     const auto available = [](const LocalNodePath &, const LocalSearchNode &) { return true; };
     const auto exhausted = [](const LocalNodePath &) {};
+    // Accept the input only after crossing the dedicated link.
+    // Called by both the isolated and linked forward searches.
     const auto remote = [&](const LocalNodePath &path)
     {
         return path.node.tile == &sink && path.node.node == secondary_local
             ? SearchStep::done : SearchStep::expand;
     };
-    // Accept the input only after crossing the dedicated link.
-    // Called by both the isolated and linked forward searches.
     const LocalPathSearch output{remote, available, exhausted, true};
     require(!localForwardSearch(LocalPinWalk{output, source}), "local output search left the source Crossbar");
     RouteSearchBudget short_budget{"limited dedicated link", 2};
@@ -37,13 +39,13 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     require(followDedicatedOutputs(mesh.device, 1, output, arrival, from_dst) && !from_dst.states_left,
             "forward search lost the relay between the incoming DST and dedicated link");
 
+    // Require the exact incoming DST on the remote Tile.
+    // Called by both the isolated and linked backward searches.
     const auto ingress = [&](const LocalNodePath &path)
     {
         return path.node.tile == &relay && path.node.type == CB_NODE_DST && path.node.node == 66
             ? SearchStep::done : SearchStep::expand;
     };
-    // Require the exact incoming DST on the remote Tile.
-    // Called by both the isolated and linked backward searches.
     const LocalPathSearch backward{ingress, available, exhausted};
     auto index = buildBackwardResolveIndex(mesh.device, sink.coord, 1);
     require(!localBackwardSearch(LocalPinWalk{backward, input}), "local input search left the sink Crossbar");
@@ -54,21 +56,21 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     // The dedicated link is one Tile long. The driver is three Tiles from the input.
     auto jumps = buildBackwardResolveIndex(mesh.device, sink.coord, 3);
     const auto &outputs = driver.cb_type->local_src.get(output_local).nodes;
+    // Prove the incoming JUMP separately from the following dedicated LOCAL link.
+    // Called by fastForwardSearch() for each reachable target of the driver output.
     const auto check_reverse = [&](int src, const TileJumpTarget &target)
     {
         if (target.tile != &relay || target.dst_node != 66)
             return false;
+        // Require the reverse traversal to identify the exact live departure.
+        // Called by fastBackwardSearch() from the forward JUMP callback.
         const auto match = [&](const BackwardResolveSource &from, CrossbarTransit)
         {
             return from.tile == &driver && from.src == src;
         };
-        // Require the reverse traversal to identify the exact live departure.
-        // Called by fastBackwardSearch() from the forward JUMP callback.
         return TraceRouteBackward{}.fastBackwardSearch(TraceRouteBackward::IncomingJumps{
             jumps, relay, 66, driver.coord - relay.coord, match, [] { return false; }});
     };
-    // Prove the incoming JUMP separately from the following dedicated LOCAL link.
-    // Called by fastForwardSearch() for each reachable target of the driver output.
     require(TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
                 driver, relay.coord - driver.coord, outputs, check_reverse}),
             "the two JUMP directions disagree about the driver of the dedicated link");
@@ -76,12 +78,12 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     RouteEndpoints endpoints;
     std::array<Tile *, 1> targets{&sink};
     endpoints.terminal_tiles = targets;
+    // Finish only at the input pin beyond the second Crossbar's LOCAL chain.
+    // Called by TraceRouteForward through RouteEndpoints::appendTerminal().
     endpoints.local_terminal = [&](Tile &tile, int local, Route &)
     {
         return &tile == &sink && local == secondary_local;
     };
-    // Finish only at the input pin beyond the second Crossbar's LOCAL chain.
-    // Called by TraceRouteForward through RouteEndpoints::appendTerminal().
     TraceRouteForward unmatched;
     unmatched.docking = &endpoints;
     require(!relay.cb_type->local_by_local.get(75).empty() &&
@@ -100,9 +102,9 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
             !relay.cb.local_busy.nodes.testBit(74) && !sink.cb.local_busy.nodes.testBit(78),
             "the dedicated trace leaked a Tile visit or intermediate LOCAL");
 }
-// Distinguish isolated Crossbar traversal from a linked forward or backward search.
-// Called by checkDedicatedInput() with the incoming DST connected.
 
+// Test whether Moving follows an incoming LOCAL to the actual source of I1.
+// Called by case8118() with and without a JUMP feeding the remote end of the link.
 static void checkDedicatedInput(bool driven)
 {
     using namespace fpga;
@@ -148,13 +150,13 @@ static void checkDedicatedInput(bool driven)
     auto &router = mesh.router;
     router.moving_stage = true;
     bool attempted_first = false;
+    // Detect a premature placement even if a later retry succeeds.
+    // Called by TaskCongestionDiagnostic for each recursive connection.
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (entering && task.to == &sink && task.to_port == "I1" && sink.coord == first)
             attempted_first = true;
     };
-    // Detect a premature placement even if a later retry succeeds.
-    // Called by TaskCongestionDiagnostic for each recursive connection.
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
@@ -170,14 +172,12 @@ static void checkDedicatedInput(bool driven)
         expectPath(mesh.route(sibling), other_path);
     mesh.audit();
 }
-// Test whether Moving follows an incoming LOCAL to the actual source of I1.
-// Called by case8118() with and without a JUMP feeding the remote end of the link.
 
+// Distinguish a floating link from a driven link before committing the sink site.
+// Called by runRoutingEngineRegression() for 8.118.
 void case8118()
 {
     checkDedicatedInput(false);
     checkDedicatedInput(true);
 }
-// Distinguish a floating link from a driven link before committing the sink site.
-// Called by runRoutingEngineRegression() for 8.118.
 }

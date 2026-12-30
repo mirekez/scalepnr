@@ -9,6 +9,8 @@
 
 namespace routing_engines
 {
+// Reject a site with blocked feedback before Moving displaces the other input drivers.
+// Called by runRoutingEngineRegression() for 8.113_moving_reconnects_held_outputs_before_displacing_drivers.
 void case8113()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -30,6 +32,8 @@ void case8113()
     const auto original_slot = (*driver)->pos;
     std::optional<Task> feedback;
     bool displaced_before_feedback = false;
+    // Observe the held feedback connection and any premature move of the I2 driver.
+    // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && operation == "routeWithDriverMoving" && task.to == trigger.to &&
@@ -38,8 +42,6 @@ void case8113()
         if (!entering && task.to == trigger.from && task.to_port == "D" && router.routeTaskIsComplete(task))
             feedback = task;
     };
-    // Observe the held feedback connection and any premature move of the I2 driver.
-    // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -58,6 +60,4 @@ void case8113()
             return input.to == trigger.to && input.to_port == pin && router.routeTaskIsComplete(input);
         }), "incomplete input after moving 37411/" + std::string(pin));
 }
-// Reject a site with blocked feedback before Moving displaces the other input drivers.
-// Called by runRoutingEngineRegression() for 8.113_moving_reconnects_held_outputs_before_displacing_drivers.
 } // namespace routing_engines

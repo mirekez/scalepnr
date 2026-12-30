@@ -172,6 +172,9 @@ fpga::CBType makeLinearDockingCrossbar() {
   return cb;
 }
 
+// Build a seven-arrival reverse chain through distinct Crossbar nodes.
+// Called by combinatorial_search_allows_three_tile_visits_and_rejects_fourth().
+// Every arrival needs its own typed arcs and physical jump.
 fpga::CBType makeRevisitingBackwardCrossbar() {
   fpga::CBType cb{};
   cb.name = "REVISIT";
@@ -215,9 +218,6 @@ fpga::CBType makeRevisitingBackwardCrossbar() {
   cb.rebuildOutgoingSrcs();
   return cb;
 }
-// Build a seven-arrival reverse chain through distinct Crossbar nodes.
-// Called by combinatorial_search_allows_three_tile_visits_and_rejects_fourth().
-// Every arrival needs its own typed arcs and physical jump.
 
 fpga::CBType makeTargetStepOutCrossbar() {
   fpga::CBType cb{};
@@ -273,6 +273,8 @@ fpga::CBType makeTwoJointTerminalCrossbar() {
   return cb;
 }
 
+// Define a physical JUMP from the forward Crossbar into the target type's DST namespace.
+// Called by endpoint_backward_uses_resolved_target_dst_namespace().
 fpga::CBType makeForwardNamespaceCrossbar() {
   fpga::CBType cb{};
   cb.name = "FORWARD_NS";
@@ -289,8 +291,6 @@ fpga::CBType makeForwardNamespaceCrossbar() {
   cb.rebuildOutgoingSrcs();
   return cb;
 }
-// Define a physical JUMP from the forward Crossbar into the target type's DST namespace.
-// Called by endpoint_backward_uses_resolved_target_dst_namespace().
 
 fpga::CBType makeTargetNamespaceCrossbar() {
   fpga::CBType cb{};
@@ -610,6 +610,8 @@ void endpoint_reaches_direct_target_with_other_numeric_exit() {
           "search did not select the direct target connection");
 }
 
+// Join the leased DST anchor through its exact incoming anchor while screening seven disconnected entries.
+// Called by the endpoint_search aggregate.
 void endpoint_backward_meets_an_existing_anchor_dst() {
   fpga::CBType cb{};
   cb.name = "LEASED_ANCHOR";
@@ -683,9 +685,9 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
               target_tile->cb.dst_busy.nodes == NodeMask{} && !target_tile->isPinNodeLeased(pin),
           "leased-anchor search changed the live leases");
 }
-// Join the leased DST anchor through its exact incoming anchor while screening seven disconnected entries.
-// Called by the endpoint_search aggregate.
 
+// Verify a reachable later terminal when an earlier terminal has 32 unusable predecessors.
+// Called by the endpoint_search aggregate.
 void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
   fpga::CBType forward_cb{};
   forward_cb.name = "WIDTH_FORWARD";
@@ -784,9 +786,9 @@ void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
               result.fragments[1].dst == useful_entry,
           "late-entry search did not use the useful seed's two-hop path");
 }
-// Verify a reachable later terminal when an earlier terminal has 32 unusable predecessors.
-// Called by the endpoint_search aggregate.
 
+// Verify a reachable predecessor after six dead choices and twelve disconnected terminal entries.
+// Called by the endpoint_search aggregate.
 void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
   fpga::CBType route_cb{};
   route_cb.name = "BEAM_ROUTE";
@@ -864,11 +866,11 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
               result.fragments[1].jump == middle_src,
           "dead-seed beam recovery did not use the seventh predecessor");
 }
-// Verify a reachable predecessor after six dead choices and twelve disconnected terminal entries.
-// Called by the endpoint_search aggregate.
 
 // Check that bounded reverse Landing obeys DST marks along its route.
 // Used by the RouteEndpoints aggregate and bounded deadend regression.
+// Check shared hop depth and direction-specific deadends during reverse Landing.
+// Called by endpoint_search for the aggregate and bounded_deadend entry points.
 void endpoint_square_landing_reuses_src_deadends() {
   fpga::CBType cb = makeDockingCrossbar();
   resetGrid(13, 13, cb);
@@ -927,8 +929,6 @@ void endpoint_square_landing_reuses_src_deadends() {
   require(!blocked.success && corridor[2]->cb.dst_deadend.nodes.testBit(0),
           "reverse Landing ignored or changed the marked transit DST");
 }
-// Check shared hop depth and direction-specific deadends during reverse Landing.
-// Called by endpoint_search for the aggregate and bounded_deadend entry points.
 
 void endpoint_steps_out_from_non_enterable_target_dst() {
   fpga::CBType cb = makeTargetStepOutCrossbar();
@@ -964,6 +964,8 @@ void endpoint_steps_out_from_non_enterable_target_dst() {
 // Exercise I/O Landing at eight and nine Tiles from the sink.
 // Called by the RouteEndpoints aggregate regression.
 
+// Verify reverse Landing joins two Crossbar types with different DST numbers.
+// Called by the endpoint_search aggregate.
 void endpoint_backward_uses_resolved_target_dst_namespace() {
   fpga::CBType forward_cb = makeForwardNamespaceCrossbar();
   fpga::CBType target_cb = makeTargetNamespaceCrossbar();
@@ -1007,8 +1009,6 @@ void endpoint_backward_uses_resolved_target_dst_namespace() {
   require(result.fragments[1].local == 7 && result.fragments.back().local == 20,
           "namespace search did not enter the resolved target dst/local");
 }
-// Verify reverse Landing joins two Crossbar types with different DST numbers.
-// Called by the endpoint_search aggregate.
 
 void endpoint_reports_only_the_reachable_blocked_terminal() {
   fpga::CBType forward_cb = makeForwardNamespaceCrossbar();
@@ -1143,6 +1143,9 @@ void endpoint_builds_random_multi_hop_backward_routes(unsigned seed) {
                                  "distinct destination namespaces");
 }
 
+// Check backward cycle rejections and a single reverse-index build on exhaustion.
+// Called by the RouteEndpoints regression executable's main().
+// The index-scan bound sums the independently sized SRC mapping tables of all Tiles.
 void endpoint_exhausts_backward_positions_without_negative_cache() {
   fpga::CBType cb = makeDockingCrossbar();
   resetGrid(9, 9, cb);
@@ -1197,9 +1200,6 @@ void endpoint_exhausts_backward_positions_without_negative_cache() {
           "search rescanned the reverse jump database after its temporary "
           "index was built");
 }
-// Check backward cycle rejections and a single reverse-index build on exhaustion.
-// Called by the RouteEndpoints regression executable's main().
-// The index-scan bound sums the independently sized SRC mapping tables of all Tiles.
 
 void endpoint_reports_busy_bridge_at_committed_forward_anchor() {
   fpga::CBType cb = makeLinearDockingCrossbar();
@@ -1245,6 +1245,8 @@ void endpoint_reports_busy_bridge_at_committed_forward_anchor() {
 
 // Check that one reverse traversal finds an occupied Takeoff behind many decoys.
 // Used by the RouteEndpoints aggregate regression.
+// Verify a late occupied SRC yields a complete reverse Landing proof with leases intact.
+// Called by the endpoint_search aggregate.
 void endpoint_finds_blocked_bridge_after_full_backward_beam() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   resetGrid(13, 13, cb);
@@ -1313,9 +1315,9 @@ void endpoint_finds_blocked_bridge_after_full_backward_beam() {
               source->cb.src_busy.nodes.testBit(east) && source->cb.dst_busy.nodes.testBit(0),
           "reverse Landing did not prove the occupied bridge through its exact sink pin");
 }
-// Verify a late occupied SRC yields a complete reverse Landing proof with leases intact.
-// Called by the endpoint_search aggregate.
 
+// Verify either occupied or reserved JOINT blocks two-JOINT Landing without changing leases.
+// Called by the endpoint_search aggregate.
 void endpoint_preserves_and_checks_both_terminal_joints() {
   constexpr int dst = 0;
   constexpr int first_joint = 11;
@@ -1388,8 +1390,6 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
     }
   }
 }
-// Verify either occupied or reserved JOINT blocks two-JOINT Landing without changing leases.
-// Called by the endpoint_search aggregate.
 
 void backward_input_avoids_proposed_output(bool input_can_alternate) {
   constexpr int output_pin = 20, input_pin = 21, local = 31;
@@ -2307,6 +2307,8 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
           "backward routing seeded a nonphysical terminal destination");
 }
 
+// Reject a cycle and observe simultaneous leases of a LOCAL and JOINT with the same ID.
+// Called by main() in the aggregate and backward_endpoint_leases regressions.
 void backward_anchor_masks_bound_local_bridge_cycles() {
   constexpr int anchor_dst = 7, relay_dst = 20, sink_dst = 21, pin = 50;
   constexpr int relay_local = 30, relay_joint = 30;
@@ -2368,8 +2370,6 @@ void backward_anchor_masks_bound_local_bridge_cycles() {
   }
 }
 
-// Reject a cycle and observe simultaneous leases of a LOCAL and JOINT with the same ID.
-// Called by main() in the aggregate and backward_endpoint_leases regressions.
 
 void backward_anchor_search_does_not_starve_free_terminal_entries() {
   constexpr int pin = 20;
@@ -2456,6 +2456,8 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
           "moving input proof failed to reuse the sole surviving prefix");
 }
 
+// Compare a capped walk, its deepest failure evidence, and the complete linear route.
+// Called by main() for the RouteEndpoints test.
 void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
   constexpr int pin = 20;
   constexpr int width = 4102;
@@ -2491,8 +2493,6 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
               anchor->cb.dst_busy.nodes == bit(0) && target->cb.dst_busy.nodes == NodeMask{},
           "input proof ignored cancellation or modified live leases");
 }
-// Compare a capped walk, its deepest failure evidence, and the complete linear route.
-// Called by main() for the RouteEndpoints test.
 
 void moving_input_proof_keeps_its_incomplete_owned_prefix() {
   constexpr int pin = 20;
@@ -2611,6 +2611,9 @@ void moving_source_backward_endpoint_preserves_partial_prefix() {
           "Moving Trunks backward search changed live prefix leases");
 }
 
+// Check reverse search and materialized routes at the three-visit limit.
+// Called by the aggregate search test.
+// Each wire records an independent Crossbar entrance.
 void combinatorial_search_allows_three_tile_visits_and_rejects_fourth() {
   constexpr int pin = 20;
   fpga::CBType cb = makeRevisitingBackwardCrossbar();
@@ -2646,9 +2649,6 @@ void combinatorial_search_allows_three_tile_visits_and_rejects_fourth() {
   require(!pnr::combinatorialRouteVisitsValid(valid),
           "combinatorial route accepted a fourth Crossbar visit");
 }
-// Check reverse search and materialized routes at the three-visit limit.
-// Called by the aggregate search test.
-// Each wire records an independent Crossbar entrance.
 
 void backward_anchor_chooses_short_route(unsigned seed, int rotation,
                                          bool block_short_route) {
@@ -2727,6 +2727,8 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
   }
 }
 
+// Reject different-ID SRC-to-DST self-anchors and trace the legal inter-Tile relay.
+// Called by the RouteEndpoints regression executable for one and two relay hops.
 void endpoint_rejects_same_tile_jump(int relay_hops) {
   fpga::CBType cb;
   cb.name = "RELAY_MATRIX";
@@ -2807,8 +2809,6 @@ void endpoint_rejects_same_tile_jump(int relay_hops) {
             "speculative continuity search changed occupancy");
   }
 }
-// Reject different-ID SRC-to-DST self-anchors and trace the legal inter-Tile relay.
-// Called by the RouteEndpoints regression executable for one and two relay hops.
 
 
 
@@ -2885,6 +2885,8 @@ void landing_dense_source_local(int rotation, int width) {
 
 
 
+// Verify the report includes incoming JUMPs outside the requested radius and identifies actual blockers.
+// Called by the endpoint_search aggregate.
 void backward_failure_report_explains_incoming_blockers() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   resetGrid(2, 1, cb);
@@ -2916,8 +2918,6 @@ void backward_failure_report_explains_incoming_blockers() {
             "failure report mutated routing leases");
   }
 }
-// Verify the report includes incoming JUMPs outside the requested radius and identifies actual blockers.
-// Called by the endpoint_search aggregate.
 
 void backward_failure_report_prints_second_terminal_joint() {
   fpga::CBType cb = makeTwoJointTerminalCrossbar();
@@ -2938,6 +2938,8 @@ void backward_failure_report_prints_second_terminal_joint() {
 
 } // namespace
 
+// Verify backward RouteEndpoints reaches the in-window predecessor after lower-numbered decoys.
+// Used by the aggregate RouteEndpoints test.
 void endpoint_checks_late_join_after_all_predecessors()
 {
   for (int decoys : {31, 32, 33, 40}) {
@@ -2998,8 +3000,6 @@ void endpoint_checks_late_join_after_all_predecessors()
     unchanged();
   }
 }
-// Verify backward RouteEndpoints reaches the in-window predecessor after lower-numbered decoys.
-// Used by the aggregate RouteEndpoints test.
 
 void endpoint_preserves_interned_edge_names() {
   fpga::CBType cb{};
@@ -3036,6 +3036,9 @@ void endpoint_preserves_interned_edge_names() {
   }
 }
 
+// Return to the sink Tile with a Takeoff that must avoid the JOINT used by Landing.
+// Called by main() in the backward_endpoint_leases regression.
+// The two topologies distinguish a real alternative from preempting the search's own JOINT.
 void backward_landing_revisits_tile() {
   constexpr int local = 40, pin = 50, shared = 7, alternate = 8;
   constexpr int middle = 20, arrival = 21;
@@ -3068,10 +3071,9 @@ void backward_landing_revisits_tile() {
             tiles[1]->cb.dst_busy.nodes == NodeMask{}, "Landing left a temporary lease behind");
   }
 }
-// Return to the sink Tile with a Takeoff that must avoid the JOINT used by Landing.
-// Called by main() in the backward_endpoint_leases regression.
-// The two topologies distinguish a real alternative from preempting the search's own JOINT.
 
+// Observe the entire reverse route during a driver probe and after unwinding.
+// Called by the backward_endpoint_leases regression in main().
 void backward_endpoint_leases() {
   constexpr int root_dst = 7, transit_dst = 20, sink_dst = 21, pin = 50;
   constexpr int first = 30, second = 31, landing = 32, occupied = 33;
@@ -3092,6 +3094,8 @@ void backward_endpoint_leases() {
   auto &driver = *tiles[0], &relay = *tiles[1], &sink = *tiles[2];
   driver.cb.dst_busy.nodes.setBit(root_dst);
   relay.cb.joint_busy.nodes.setBit(occupied);
+  // Verify restoration after each search, including early returns.
+  // Called by backward_endpoint_leases().
   const auto restored = [&] {
     require(driver.cb.dst_busy.nodes == bit(root_dst) && driver.cb.src_busy.nodes == NodeMask{} &&
             relay.cb.src_busy.nodes == NodeMask{} && relay.cb.dst_busy.nodes == NodeMask{} &&
@@ -3099,8 +3103,6 @@ void backward_endpoint_leases() {
             sink.cb.dst_busy.nodes == NodeMask{} && sink.cb.joint_busy.nodes == NodeMask{},
             "backtracking leaked a temporary lease or released a pre-existing lease");
   };
-  // Verify restoration after each search, including early returns.
-  // Called by backward_endpoint_leases().
   const auto joined = pnr::fastSearchToLandingAnchor(driver, root_dst, {}, sink, bit(pin), 8, 3);
   require(joined.success, "Landing could not use the compact two-JOINT path");
   restored();
@@ -3132,9 +3134,9 @@ void backward_endpoint_leases() {
     }
   }
 }
-// Observe the entire reverse route during a driver probe and after unwinding.
-// Called by the backward_endpoint_leases regression in main().
 
+// Run the requested endpoint regression or the aggregate checks.
+// Called by CTest and standalone invocations.
 int main(int argc, char **argv) {
   try {
     if (argc == 2 && std::string(argv[1]) == "backward_endpoint_leases") {
@@ -3213,5 +3215,3 @@ int main(int argc, char **argv) {
   }
   return EXIT_SUCCESS;
 }
-// Run the requested endpoint regression or the aggregate checks.
-// Called by CTest and standalone invocations.

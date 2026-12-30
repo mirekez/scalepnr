@@ -230,6 +230,8 @@ struct Fixture {
 };
 } // namespace
 
+// Complete a Fanout with no routed source exit inside one batch.
+// Called by fanout_trunk_handoff_regression().
 static void check_missing_trunk_recovery()
 {
   Fixture fixture;
@@ -252,8 +254,6 @@ static void check_missing_trunk_recovery()
           "missing-trunk recovery left unfinished or rescheduled work");
 
 }
-// Complete a Fanout with no routed source exit inside one batch.
-// Called by fanout_trunk_handoff_regression().
 
 static void run_handoff_regression(bool takeoff) {
   debug_level=1;
@@ -266,12 +266,12 @@ static void run_handoff_regression(bool takeoff) {
   f.checkComplete();
 }
 
+// Exercise active missing-trunk recovery and Landing preemption after replacement is proved.
+// Called by the trunk handoff and control cases in landing_preemption.cpp.
 void fanout_trunk_handoff_regression() {
   check_missing_trunk_recovery();
   run_handoff_regression(false);
 }
-// Exercise active missing-trunk recovery and Landing preemption after replacement is proved.
-// Called by the trunk handoff and control cases in landing_preemption.cpp.
 
 void fanout_takeoff_handoff_regression() {
   run_handoff_regression(true);

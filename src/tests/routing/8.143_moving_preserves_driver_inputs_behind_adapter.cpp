@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Check that a nearby trunk preserves the routed inputs of its generated adapter's placement owner.
+// Called by runRoutingEngineRegression() for 8.143_moving_preserves_driver_inputs_behind_adapter.
 void case8143()
 {
     using namespace fpga;
@@ -57,6 +59,8 @@ void case8143()
     auto trunk = mesh.task(trunk_net, adapter, sink);
     const auto first = mesh.task(left_net, left, driver, "I0");
     const auto second = mesh.task(right_net, right, driver, "I1");
+    // Install one input JUMP and its exact Landing.
+    // Called for each routed input and for the same input at the spare driver placement.
     const auto input_path = [&](Coord source, Coord target, int arrival, int pin, int lane)
     {
         Route path{mesh.pin(source, output_local, true),
@@ -64,8 +68,6 @@ void case8143()
         mesh.ground(path, target, arrival, pin);
         return path;
     };
-    // Install one input JUMP and its exact Landing.
-    // Called for each routed input and for the same input at the spare driver placement.
     const auto first_path = input_path(upstream_a, driver_site, first_arrival, input_local, 1);
     const auto second_path = input_path(upstream_b, driver_site, second_arrival, secondary_local, 2);
     input_path(upstream_a, driver_spare, first_arrival, input_local, 3);
@@ -96,7 +98,5 @@ void case8143()
     expectPath(mesh.route(trunk), keep_driver);
     mesh.audit();
 }
-// Check that a nearby trunk preserves the routed inputs of its generated adapter's placement owner.
-// Called by runRoutingEngineRegression() for 8.143_moving_preserves_driver_inputs_behind_adapter.
 
 } // namespace routing_engines

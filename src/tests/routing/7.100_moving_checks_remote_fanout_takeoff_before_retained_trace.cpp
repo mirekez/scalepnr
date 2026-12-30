@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Verify that a remote Fanout finds its wider free Takeoff before the deep retained trace.
+// Called by case7100() for a placed Fanout and an unbound input of a held trunk sink.
 static void checkRemoteFanoutTakeoff(bool held_trunk_input)
 {
     using namespace fpga;
@@ -63,15 +65,13 @@ static void checkRemoteFanoutTakeoff(bool held_trunk_input)
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Verify that a remote Fanout finds its wider free Takeoff before the deep retained trace.
-// Called by case7100() for a placed Fanout and an unbound input of a held trunk sink.
 
+// Check remote fanout Takeoff priority during both Moving stages.
+// Called by runRoutingEngineRegression() for 7.100_moving_checks_remote_fanout_takeoff_before_retained_trace.
 void case7100()
 {
     checkRemoteFanoutTakeoff(false);
     checkRemoteFanoutTakeoff(true);
 }
-// Check remote fanout Takeoff priority during both Moving stages.
-// Called by runRoutingEngineRegression() for 7.100_moving_checks_remote_fanout_takeoff_before_retained_trace.
 
 } // namespace routing_engines

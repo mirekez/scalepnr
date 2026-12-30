@@ -77,6 +77,8 @@ size_t expansions(const std::string& trace) {
 // a committed, registered route owner. No real-device node names are used.
 // Check incident routing when a triangle endpoint can or cannot finish Moving.
 // Used by the source and destination triangle cases for each packing family.
+// Check incident connections after a move and report a disconnected input to its caller.
+// Called by the source and destination triangle family regressions in landing_preemption.
 void run_moving_triangle(int family,bool open,bool source_moving) {
   SourceInputFixture f(false,0,32,55,55);
   const Coord original{46,4},relay{45,5},reg_at{38,37},trunk_at{37,39},candidate{40,49};
@@ -325,8 +327,6 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   // input-proof search while selecting placement candidates.
   require(work==0,"Moving performed a removed input-reachability proof");
 }
-// Check incident connections after a move and report a disconnected input to its caller.
-// Called by the source and destination triangle family regressions in landing_preemption.
 
 void destination_triangle_family_regression(int family,bool open) {run_moving_triangle(family,open,false);}
 void destination_triangle_regression(bool open) {destination_triangle_family_regression(0,open);}

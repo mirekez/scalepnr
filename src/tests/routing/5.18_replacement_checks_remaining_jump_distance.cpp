@@ -4,6 +4,9 @@
 namespace routing_engines
 {
 
+// Connect twelve short vertical lanes that cannot finish at the requested input.
+// Called by checkRemainingDistance() and checkBlockedArrival().
+// Each lane requires distinct physical JUMPs and directed arcs to all subsequent lanes.
 static void addShortLanes(Mesh &mesh, Coord branch)
 {
     using namespace fpga;
@@ -19,10 +22,10 @@ static void addShortLanes(Mesh &mesh, Coord branch)
         }
     }
 }
-// Connect twelve short vertical lanes that cannot finish at the requested input.
-// Called by checkRemainingDistance() and checkBlockedArrival().
-// Each lane requires distinct physical JUMPs and directed arcs to all subsequent lanes.
 
+// Keep a replacement with four two-Tile JUMPs eligible among shorter departures.
+// Called by case518() for the reachable control.
+// The fixture needs each physical JOINT to be a separate input predecessor.
 static void checkRemainingDistance()
 {
     using namespace fpga;
@@ -57,11 +60,10 @@ static void checkRemainingDistance()
     expectPath(mesh.route(request), requested);
     mesh.audit();
 }
-// Keep a replacement with four two-Tile JUMPs eligible among shorter departures.
-// Called by case518() for the reachable control.
-// The fixture needs each physical JOINT to be a separate input predecessor.
 
 
+// Reject the cut before deep replacement search when all connected arrivals are reserved.
+// Called by case518() for an unreachable sink with a free local entry.
 static void checkBlockedArrival()
 {
     using namespace fpga;
@@ -94,14 +96,12 @@ static void checkBlockedArrival()
     expectPath(mesh.route(victim), original);
     mesh.audit();
 }
-// Reject the cut before deep replacement search when all connected arrivals are reserved.
-// Called by case518() for an unreachable sink with a free local entry.
 
+// Test distance pruning with a viable final JUMP and with no available final JUMP.
+// Called by runRoutingEngineRegression() for 5.18_replacement_checks_remaining_jump_distance.
 void case518()
 {
     checkRemainingDistance();
     checkBlockedArrival();
 }
-// Test distance pruning with a viable final JUMP and with no available final JUMP.
-// Called by runRoutingEngineRegression() for 5.18_replacement_checks_remaining_jump_distance.
 }

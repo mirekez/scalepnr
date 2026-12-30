@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Reconnect a held Fanout through a LOCAL relay from a nearby or remote retained branch.
+// Called by case853().
 static void checkThreeJumpReturn(bool remote_branch)
 {
     using namespace fpga;
@@ -48,15 +50,13 @@ static void checkThreeJumpReturn(bool remote_branch)
     expectPath(mesh.route(request), branch);
     mesh.audit();
 }
-// Reconnect a held Fanout through a LOCAL relay from a nearby or remote retained branch.
-// Called by case853().
 
+// Confirm that a short route can start at a distant retained branch when nearer branches also exist.
+// Called by runRoutingEngineRegression() for 8.53_moving_checks_three_jump_return_for_held_fanout.
 void case853()
 {
     checkThreeJumpReturn(false);
     checkThreeJumpReturn(true);
 }
-// Confirm that a short route can start at a distant retained branch when nearer branches also exist.
-// Called by runRoutingEngineRegression() for 8.53_moving_checks_three_jump_return_for_held_fanout.
 
 } // namespace routing_engines

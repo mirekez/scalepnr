@@ -463,6 +463,8 @@ const fpga::Tile* wireResourceTile(const fpga::Wire& wire)
     return fpga::Device::current().getTile(wire.from.x, wire.from.y);
 }
 
+// Name the departure node of a branch without generating a second physical connection.
+// Called by wireToJson() and routeBindingRootKey().
 Json::Value wireAnnotation(const fpga::Wire& wire)
 {
     const fpga::WireEndpoint &endpoint = wire.endpoint();
@@ -685,9 +687,9 @@ Json::Value wireAnnotation(const fpga::Wire& wire)
     out["fasm_features"] = features;
     return out;
 }
-// Name the departure node of a branch without generating a second physical connection.
-// Called by wireToJson() and routeBindingRootKey().
 
+// Store the exact fork kind and number with its branch.
+// Called by appendRoutePathToTree() and physical route export.
 Json::Value wireToJson(const fpga::Wire& wire, const std::string& route_name)
 {
     const fpga::WireEndpoint &endpoint = wire.endpoint();
@@ -722,8 +724,6 @@ Json::Value wireToJson(const fpga::Wire& wire, const std::string& route_name)
     value["annotation"] = wireAnnotation(wire);
     return value;
 }
-// Store the exact fork kind and number with its branch.
-// Called by appendRoutePathToTree() and physical route export.
 
 std::vector<fpga::Wire>* routeBindingRoute(const rtl::NetRouteBinding& binding)
 {
@@ -1058,6 +1058,8 @@ Json::Value routeTreesToJson(rtl::Inst& root)
     return out;
 }
 
+// Restore the original step type including non-owning fork references.
+// Called by Tech::readDesignState().
 fpga::Wire wireFromJson(const Json::Value& value)
 {
     fpga::Wire wire;
@@ -1093,8 +1095,6 @@ fpga::Wire wireFromJson(const Json::Value& value)
     wire.owns_anchor = value.get("owns_anchor", false).asBool();
     return wire;
 }
-// Restore the original step type including non-owning fork references.
-// Called by Tech::readDesignState().
 
 void resetDeviceState(fpga::Device& device)
 {
@@ -1132,6 +1132,8 @@ void markJump(fpga::CBNodeState& state, int index)
     }
 }
 
+// Restore each physical lease once, skipping references to an existing node.
+// Called by Tech::readDesignState().
 void restoreWireState(const fpga::Wire& wire)
 {
     if (wire.shared || wire.type == fpga::Wire::WIRE_FORK) {
@@ -1176,8 +1178,6 @@ void restoreWireState(const fpga::Wire& wire)
         markJump(to->cb.dst_busy, wire.dst >= 0 ? wire.dst : wire.jump);
     }
 }
-// Restore each physical lease once, skipping references to an existing node.
-// Called by Tech::readDesignState().
 
 }
 
@@ -1310,6 +1310,8 @@ void Tech::outlineDesign()
     if (placement_stage_completed) placement_stage_completed("outline");
 }
 
+// Runs the placement stages on the whole design or the cells admitted by PnR.
+// Called by place_design, Pnr::run(), and placement fixtures.
 void Tech::placeDesign(bool outline_first)
 {
     std::print("\nPlacing design...");
@@ -1381,8 +1383,6 @@ void Tech::placeDesign(bool outline_first)
     std::print("\nPLACE_STATE insts={} placed={} routes={} fragments={}",
         counts.insts, counts.placed, counts.routes, counts.route_fragments);
 }
-// Runs the placement stages on the whole design or the cells admitted by PnR.
-// Called by place_design, Pnr::run(), and placement fixtures.
 
 void Tech::routeDesign()
 {

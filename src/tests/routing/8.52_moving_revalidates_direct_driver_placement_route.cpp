@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Keep the one-JUMP route that Moving proved when it selected the driver placement.
+// Called by runRoutingEngineRegression() for 8.52_moving_revalidates_direct_driver_placement_route.
 void case852()
 {
     Mesh mesh(12, 10);
@@ -23,7 +25,5 @@ void case852()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep the one-JUMP route that Moving proved when it selected the driver placement.
-// Called by runRoutingEngineRegression() for 8.52_moving_revalidates_direct_driver_placement_route.
 
 } // namespace routing_engines

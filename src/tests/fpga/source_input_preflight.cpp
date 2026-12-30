@@ -7,6 +7,8 @@
 // proof. The next output/slot repeated that expensive work on the same tile.
 // Exercise recursive input failure at the angle-preferred source placement.
 // Used by fpga.source_input_preflight and fpga.source_input_preflight_open.
+// Test the first and fallback register placements with real control and data routes.
+// Called by main() in landing_preemption.cpp for both source input preflight controls.
 void source_input_preflight_regression(bool connect_second) {
     using namespace routing_tests;
     setenv("SCALEPNR_SOURCE_TIMEOUT_TRACE_MS", "10000", 1);
@@ -121,5 +123,3 @@ void source_input_preflight_regression(bool connect_second) {
     require(private_bad_proofs==0 && text.find("INPUT_PROOF_END")==std::string::npos,
             "recursive input routing restored a removed speculative proof");
 }
-// Test the first and fallback register placements with real control and data routes.
-// Called by main() in landing_preemption.cpp for both source input preflight controls.

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Reach a legal Moving placement from the second retained branch within the first work allowance.
+// Called by runRoutingEngineRegression() for 7.57_moving_checks_later_retained_placement_branch.
 void case757()
 {
     using namespace fpga;
@@ -54,7 +56,5 @@ void case757()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Reach a legal Moving placement from the second retained branch within the first work allowance.
-// Called by runRoutingEngineRegression() for 7.57_moving_checks_later_retained_placement_branch.
 
 } // namespace routing_engines

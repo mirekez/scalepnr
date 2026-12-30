@@ -11,6 +11,9 @@
 
 namespace fpga
 {
+// Keep every live route or the first empty record for each exact connection on one net.
+// Called by retargetNetRouteSourceBindings() and sinkMoving() after resolving source adapters.
+// Each branch has its own source, sink, ports, name and storage. Compaction preserves surviving route IDs.
 inline void discardDuplicateEmptyBindings(rtl::Net &net)
 {
     if (net.routes.size() < 2)
@@ -57,7 +60,4 @@ inline void discardDuplicateEmptyBindings(rtl::Net &net)
     net.invalidateRouteLookup();
     net.invalidateRouteIdLookup();
 }
-// Keep every live route or the first empty record for each exact connection on one net.
-// Called by retargetNetRouteSourceBindings() and sinkMoving() after resolving source adapters.
-// Each branch has its own source, sink, ports, name and storage. Compaction preserves surviving route IDs.
 } // namespace fpga

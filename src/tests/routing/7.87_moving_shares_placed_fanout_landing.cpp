@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Reconnect a nearby Fanout by the free wider Takeoff after retained Landing fails.
+// Called by case787() for a placed Fanout before relocation and for a protected nested input.
 static void checkNearbyDriverBeforeDeepRetainedTrace(bool protected_placements)
 {
     using namespace pnr::route_detail;
@@ -43,6 +45,8 @@ static void checkNearbyDriverBeforeDeepRetainedTrace(bool protected_placements)
     expectPath(mesh.route(retained), trunk);
     require(request.to->coord == sink && router.route_stats.preempt_success == 0,
             "the free wider path needed a lease cut or a different sink");
+    // Identify a placed Takeoff completed by a wider Backward trace or arrival proof.
+    // Called by any_of() over the Fanout's search decisions.
     const auto widened_takeoff = [](const auto &event)
     {
         const bool wider_backward = event.contains("phase=source_backward ") &&
@@ -51,16 +55,14 @@ static void checkNearbyDriverBeforeDeepRetainedTrace(bool protected_placements)
                                    event.contains("wider_suffix=true");
         return (wider_backward || wider_arrival) && event.contains("success=true");
     };
-    // Identify a placed Takeoff completed by a wider Backward trace or arrival proof.
-    // Called by any_of() over the Fanout's search decisions.
     require(std::ranges::any_of(router.failure_decisions, widened_takeoff),
             "the placed Takeoff did not complete a wider proof after the narrow route failed");
+    // Detect the deep retained scan that would delay the nearby driver proof.
+    // Called by none_of() over the Fanout's search decisions.
     const auto started_retained_tree = [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=retained_tree ");
     };
-    // Detect the deep retained scan that would delay the nearby driver proof.
-    // Called by none_of() over the Fanout's search decisions.
     require(std::ranges::none_of(router.failure_decisions, started_retained_tree),
             "a deep retained trace ran before the nearby driver's reserved proof");
     if (enclosing)
@@ -68,9 +70,9 @@ static void checkNearbyDriverBeforeDeepRetainedTrace(bool protected_placements)
     require(router.pending_route_todo.empty(), "the free Fanout was deferred");
     mesh.audit();
 }
-// Reconnect a nearby Fanout by the free wider Takeoff after retained Landing fails.
-// Called by case787() for a placed Fanout before relocation and for a protected nested input.
 
+// Bound the placed Fanout search and check its nearby driver before moving the sink.
+// Called by runRoutingEngineRegression() for 7.87_moving_shares_placed_fanout_landing.
 void case787()
 {
     using namespace fpga;
@@ -141,7 +143,5 @@ void case787()
     checkNearbyDriverBeforeDeepRetainedTrace(false);
     checkNearbyDriverBeforeDeepRetainedTrace(true);
 }
-// Bound the placed Fanout search and check its nearby driver before moving the sink.
-// Called by runRoutingEngineRegression() for 7.87_moving_shares_placed_fanout_landing.
 
 } // namespace routing_engines

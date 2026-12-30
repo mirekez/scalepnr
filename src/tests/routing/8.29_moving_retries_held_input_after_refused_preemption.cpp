@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check the ordinary nested trunk retry at an existing driver and a held sink.
+// Called by runRoutingEngineRegression() for 8.29_moving_retries_held_input_after_refused_preemption.
 void case829()
 {
     using namespace fpga;
@@ -61,13 +63,13 @@ void case829()
     std::string reason;
     const bool complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
     require(complete, reason);
+    // Check that the unsuccessful route needed both endpoint cuts.
+    // Called by count_if() on each Moving decision.
     const auto combined_refusals = std::ranges::count_if(router.failure_decisions, [](const auto &entry)
     {
         return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                entry.contains("occupied_landing=true occupied_takeoff=true");
     });
-    // Check that the unsuccessful route needed both endpoint cuts.
-    // Called by count_if() on each Moving decision.
     require(combined_refusals == 1, "the fixture did not reject exactly one combined endpoint proof");
     expectPath(mesh.route(task), wanted);
     expectPath(mesh.route(first), first_route);
@@ -77,7 +79,5 @@ void case829()
             "routing the held input changed a placement or deferred an owner");
     mesh.audit();
 }
-// Check the ordinary nested trunk retry at an existing driver and a held sink.
-// Called by runRoutingEngineRegression() for 8.29_moving_retries_held_input_after_refused_preemption.
 
 } // namespace routing_engines

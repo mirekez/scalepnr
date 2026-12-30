@@ -4,6 +4,9 @@
 namespace routing_engines
 {
 
+// Check that each bridged relay inherits the depth limit of the current root pass.
+// Called by case22Depth() before the long detour.
+// Each physical relay needs a separate JUMP and JOINT in its own Crossbar.
 static void checkBridgedSteps()
 {
     using namespace fpga;
@@ -17,6 +20,8 @@ static void checkBridgedSteps()
     mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
 
+    // Ground only the last arrival of the nine-JUMP chain.
+    // Called by the forward trace at each candidate endpoint.
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -24,8 +29,6 @@ static void checkBridgedSteps()
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
-    // Ground only the last arrival of the nine-JUMP chain.
-    // Called by the forward trace at each candidate endpoint.
     pnr::TraceRouteForward trace;
     trace.docking = &endpoint;
     // STEP 14 visits the root and seven arrivals. STEP 28 visits the root and all nine.
@@ -38,10 +41,10 @@ static void checkBridgedSteps()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Check that each bridged relay inherits the depth limit of the current root pass.
-// Called by case22Depth() before the long detour.
-// Each physical relay needs a separate JUMP and JOINT in its own Crossbar.
 
+// Bound forward bridge work and check that direct exits precede the long detour.
+// Called by runRoutingEngineRegression() for 2.2_trace_forward_depth.
+// Install each successive Tile jump explicitly so the long branch has a single continuation.
 void case22Depth()
 {
     checkBridgedSteps();
@@ -66,6 +69,8 @@ void case22Depth()
     mesh.finalize();
 
     pnr::RouteEndpoints docking;
+    // Ground only the exact mapped input at the end of either branch.
+    // Called by RouteEndpoints::appendTerminal() during the forward trace.
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -73,8 +78,6 @@ void case22Depth()
         input.assign(expected.end() - 2, expected.end());
         return true;
     };
-    // Ground only the exact mapped input at the end of either branch.
-    // Called by RouteEndpoints::appendTerminal() during the forward trace.
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0),
@@ -109,8 +112,5 @@ void case22Depth()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Bound forward bridge work and check that direct exits precede the long detour.
-// Called by runRoutingEngineRegression() for 2.2_trace_forward_depth.
-// Install each successive Tile jump explicitly so the long branch has a single continuation.
 
 } // namespace routing_engines

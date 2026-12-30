@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Complete the captured trunk without spending the connection deadline on repeated packing checks.
+// Called by runRoutingEngineRegression() for 8.131_moving_rechecks_driver_input_blockers.
 void case8131()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -29,6 +31,4 @@ void case8131()
                                             task.to_port, task.net_name);
     require(route && !route->empty(), "30996/I1 has no committed route");
 }
-// Complete the captured trunk without spending the connection deadline on repeated packing checks.
-// Called by runRoutingEngineRegression() for 8.131_moving_rechecks_driver_input_blockers.
 } // namespace routing_engines

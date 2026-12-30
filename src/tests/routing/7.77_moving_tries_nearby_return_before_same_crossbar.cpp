@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Prove a short return from a nearby retained DST before a same-Crossbar detour.
+// Called by runRoutingEngineRegression() for 7.77_moving_tries_nearby_return_before_same_crossbar.
 void case777()
 {
     using namespace fpga;
@@ -40,19 +42,17 @@ void case777()
     require(traceMovingConnection(router, request, true,
                                   MovingForwardProbe::before_endpoint_relocation),
             "Moving did not Ground the four-JUMP nearby branch");
+    // Detect the expensive return that must follow the nearby branch check.
+    // Called for each placed Moving Landing decision in case777().
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=retained_crossbar_landing");
     }), "Moving searched the same-Crossbar return before the free nearby branch");
-    // Detect the expensive return that must follow the nearby branch check.
-    // Called for each placed Moving Landing decision in case777().
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(seed), trunk);
     require(router.route_stats.preempt_success == 0,
             "the nearby branch displaced another route");
     mesh.audit();
 }
-// Prove a short return from a nearby retained DST before a same-Crossbar detour.
-// Called by runRoutingEngineRegression() for 7.77_moving_tries_nearby_return_before_same_crossbar.
 
 } // namespace routing_engines

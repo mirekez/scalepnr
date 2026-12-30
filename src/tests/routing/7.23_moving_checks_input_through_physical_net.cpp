@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Finish a moved input through its bound physical Net when its logical designator names an alias.
+// Called by runRoutingEngineRegression() for 7.23_moving_checks_input_through_physical_net.
 void case723()
 {
     Mesh mesh;
@@ -45,7 +47,5 @@ void case723()
             "the alias acquired a separate binding or displaced the original lease");
     mesh.audit();
 }
-// Finish a moved input through its bound physical Net when its logical designator names an alias.
-// Called by runRoutingEngineRegression() for 7.23_moving_checks_input_through_physical_net.
 
 } // namespace routing_engines

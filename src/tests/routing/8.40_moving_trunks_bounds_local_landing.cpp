@@ -9,6 +9,8 @@ namespace routing_engines
 namespace
 {
 
+// Add one Takeoff and a typed Landing chain with a controlled lateral detour.
+// Called by checkLocalLandingOvershoot() and checkPlacedTrunkLandingChoice().
 Wire addLocalLandingDetour(Mesh &mesh, Coord driver, Coord entry, Coord sink, int detour)
 {
     using namespace fpga;
@@ -18,6 +20,8 @@ Wire addLocalLandingDetour(Mesh &mesh, Coord driver, Coord entry, Coord sink, in
     mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_LOCAL, input_local);
 
     const int outer = sink.x - detour;
+    // Add one resolved numeric LOCAL link along the fixture's terminal chain.
+    // Called for the three sides of that chain in addLocalLandingDetour().
     const auto link = [&](Coord from, Coord to)
     {
         auto &departure = mesh.tile(from);
@@ -28,8 +32,6 @@ Wire addLocalLandingDetour(Mesh &mesh, Coord driver, Coord entry, Coord sink, in
         hop.target_nodes.setBit(relay);
         departure.cb_type->local_by_local[relay].push_back(hop);
     };
-    // Add one resolved numeric LOCAL link along the fixture's terminal chain.
-    // Called for the three sides of that chain in addLocalLandingDetour().
     for (int x = entry.x; x > outer; --x)
         link({x, entry.y}, {x - 1, entry.y});
     for (int y = entry.y; y < sink.y; ++y)
@@ -38,9 +40,9 @@ Wire addLocalLandingDetour(Mesh &mesh, Coord driver, Coord entry, Coord sink, in
         link({x, sink.y}, {x + 1, sink.y});
     return takeoff;
 }
-// Add one Takeoff and a typed Landing chain with a controlled lateral detour.
-// Called by checkLocalLandingOvershoot() and checkPlacedTrunkLandingChoice().
 
+// Trace a single legal Takeoff and a typed Landing chain with a controlled lateral detour.
+// Called by case840() at the ordinary and widened corridor boundaries.
 void checkLocalLandingOvershoot(int detour, int allowance, bool expected)
 {
     using namespace fpga;
@@ -53,13 +55,13 @@ void checkLocalLandingOvershoot(int detour, int allowance, bool expected)
     auto index = mesh.router.backwardResolveIndex(sink, 10);
     NodeMask inputs;
     inputs.setBit(input_local);
+    // Accept the only Takeoff after Landing offers its exact incoming DST.
+    // Passed to traceBackwardToTakeoff() in checkLocalLandingOvershoot().
     const auto probe = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == driver && src == takeoff.jump;
     };
-    // Accept the only Takeoff after Landing offers its exact incoming DST.
-    // Passed to traceBackwardToTakeoff() in checkLocalLandingOvershoot().
     bool wider_anchor_seen = false;
     const auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
@@ -78,22 +80,22 @@ void checkLocalLandingOvershoot(int detour, int allowance, bool expected)
     if (expected)
     {
         expectPath(result.fragments, {takeoff, mesh.pin(sink, input_local, false)});
+        // Count the resolved LOCAL chain separately from the fixture's physical JUMP.
+        // Called by checkLocalLandingOvershoot() to verify the accepted route.
         const auto local_hops = std::ranges::count_if(result.fragments, [](const Wire &wire)
         {
             return wire.type == Wire::WIRE_ROUTE_EDGE && wire.from != wire.to &&
                 wire.from_node_type == CB_NODE_LOCAL && wire.to_node_type == CB_NODE_LOCAL;
         });
-        // Count the resolved LOCAL chain separately from the fixture's physical JUMP.
-        // Called by checkLocalLandingOvershoot() to verify the accepted route.
         require(local_hops == 2 * detour + sink.y - entry.y,
                 "the trace lost a resolved LOCAL link");
     }
 
     mesh.audit();
 }
-// Trace a single legal Takeoff and a typed Landing chain with a controlled lateral detour.
-// Called by case840() at the ordinary and widened corridor boundaries.
 
+// Prefer the shorter proved route at the placed driver and accept the detour when it is the only route.
+// Called by case840() with and without a second physical route through the seven-Tile corridor.
 void checkPlacedTrunkLandingChoice(bool has_shorter_route)
 {
     Mesh mesh;
@@ -122,9 +124,10 @@ void checkPlacedTrunkLandingChoice(bool has_shorter_route)
             "the Landing choice moved an endpoint or deferred the trunk");
     mesh.audit();
 }
-// Prefer the shorter proved route at the placed driver and accept the detour when it is the only route.
-// Called by case840() with and without a second physical route through the seven-Tile corridor.
 
+// Reach an in-bounds typed Landing without enumerating remote LOCAL predecessors first.
+// Called by case840() to check the fixed driver's first bounded searches.
+// The loop adds distinct predecessor nodes behind the remote LOCAL link.
 void checkPlacedLandingSkipsRemoteLocalFanIn()
 {
     using namespace fpga;
@@ -161,12 +164,11 @@ void checkPlacedLandingSkipsRemoteLocalFanIn()
     require(spent < 200, "placed Landing spent " + std::to_string(spent) + " states on remote LOCAL fan-in");
     mesh.audit();
 }
-// Reach an in-bounds typed Landing without enumerating remote LOCAL predecessors first.
-// Called by case840() to check the fixed driver's first bounded searches.
-// The loop adds distinct predecessor nodes behind the remote LOCAL link.
 
 } // namespace
 
+// Check LOCAL bounds in the shorter placed proof and preserve an eligible detour when needed.
+// Called by runRoutingEngineRegression() for 8.40_moving_trunks_bounds_local_landing.
 void case840()
 {
     checkLocalLandingOvershoot(5, pnr::route_overshoot_tiles, true);
@@ -177,7 +179,5 @@ void case840()
     checkPlacedTrunkLandingChoice(false);
     checkPlacedLandingSkipsRemoteLocalFanIn();
 }
-// Check LOCAL bounds in the shorter placed proof and preserve an eligible detour when needed.
-// Called by runRoutingEngineRegression() for 8.40_moving_trunks_bounds_local_landing.
 
 } // namespace routing_engines

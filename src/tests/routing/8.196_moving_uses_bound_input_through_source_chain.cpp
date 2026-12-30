@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Check that each sink pin is counted once when the logical source chain extends past its bound output.
+// Called by runRoutingEngineRegression() for 8.196_moving_uses_bound_input_through_source_chain.
 void case8196()
 {
     Mesh mesh;
@@ -75,6 +77,4 @@ void case8196()
     expectPath(mesh.route(bound), path);
     mesh.audit();
 }
-// Check that each sink pin is counted once when the logical source chain extends past its bound output.
-// Called by runRoutingEngineRegression() for 8.196_moving_uses_bound_input_through_source_chain.
 } // namespace routing_engines

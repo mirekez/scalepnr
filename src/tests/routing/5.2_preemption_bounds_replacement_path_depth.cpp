@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Prove a short replacement before the first departure can exhaust the recursive route depth.
+// Called by runRoutingEngineRegression() for 5.2_preemption_bounds_replacement_path_depth.
+// Each loop installs distinct physical JUMPs or JOINT arcs, so a mask operation cannot replace it.
 void case52()
 {
     using namespace fpga;
@@ -41,8 +44,5 @@ void case52()
             "Preemption reported an incomplete replacement or requester");
     mesh.audit();
 }
-// Prove a short replacement before the first departure can exhaust the recursive route depth.
-// Called by runRoutingEngineRegression() for 5.2_preemption_bounds_replacement_path_depth.
-// Each loop installs distinct physical JUMPs or JOINT arcs, so a mask operation cannot replace it.
 
 } // namespace routing_engines

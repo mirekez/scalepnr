@@ -17,6 +17,8 @@ void mapinput(SourceInputFixture& f,C at,const char*port,int pos,int pin) {
  auto&t=f.tile(at);t.tile_type->pin_map.nodes[{"LUT6",port,pos}].setBit(pin);t.cb_type->local_input_nodes.setBit(pin);SourceInputFixture::name(t,fpga::CB_NODE_LOCAL,pin);
 }
 void install(SourceInputFixture&f,rtl::Net&n,rtl::Inst&from,const char*out,rtl::Inst&to,const char*in,std::vector<fpga::Wire>r){require(pnr::commitPreparedRoute(r),"cannot install probe owner");to.wires.push_back(std::move(r));auto id=fpga::attachNetRoute(n,to,to.wires.size()-1,&from,&to,out,in,SourceInputFixture::port(to,in).makeNetName());fpga::registerNetRouteTiles(n,to.wires.back(),id);}
+// Check incident routing at the legal placement and report failed inputs to an enclosing move.
+// Called by destination_input_order_regression() for the input order, late rejection and probe budget cases.
 void run(int mode) {
  // Vary lane density, input order and 48-layer retained-path connectivity.
  // These are physical graphs, not search-budget or input-preview tests.
@@ -172,7 +174,5 @@ void run(int mode) {
  }
  require(r.route_stats.preempt_success==0,"proof-order regression preempted another owner");
 }
-// Check incident routing at the legal placement and report failed inputs to an enclosing move.
-// Called by destination_input_order_regression() for the input order, late rejection and probe budget cases.
 }
 void destination_input_order_regression(int mode) {run(mode);}

@@ -22,6 +22,8 @@ class RouteTaskTiming
   public:
     inline static thread_local RouteTaskTiming *current = nullptr;
 
+    // Keep the selected name alive through task swaps in Moving.
+    // Called by task, placement and search diagnostics and fpga.task_timing.
     RouteTaskTiming(std::string_view phase, std::string_view name = {})
         : parent(current), phase(phase)
     {
@@ -42,8 +44,6 @@ class RouteTaskTiming
                   << " phase=" << std::quoted(phase)
                   << " route=" << std::quoted(route) << '\n';
     }
-    // Keep the selected name alive through task swaps in Moving.
-    // Called by task, placement and search diagnostics and fpga.task_timing.
 
     // Report elapsed task time and restore the enclosing timing record.
     // Called on scope exit in TaskCongestionDiagnostic::TaskCongestionDiagnostic(), with calls in task_timing.cpp.
@@ -194,13 +194,13 @@ class RouteProgressWatchdog
         active = remaining_tasks != 0;
     }
 
+    // Start a fresh progress window with the stage's current sampling settings.
+    // Called by RouteDesign::finishWatchdogAttempt() when every diagnostic route completes.
     void resumeAfterRecovery(size_t remaining_tasks, Clock::time_point now)
     {
         reset(remaining_tasks, now, window_duration, progress_percent,
               low_progress_window_limit);
     }
-    // Start a fresh progress window with the stage's current sampling settings.
-    // Called by RouteDesign::finishWatchdogAttempt() when every diagnostic route completes.
 
     // Measure queue reduction, resuming the observation window when work returns.
     // Called by RouteDesign::routeStageSearchCancelled(), with calls in routing_test.cpp and
@@ -272,6 +272,8 @@ class RouteProgressWatchdog
         return active;
     }
 
+    // Keep reporting active work once per window without rearming the watchdog.
+    // Called by RouteDesign::routeStageSearchCancelled() and checkWatchdogDiagnosticRoutes().
     bool takeDiagnosticSample(Clock::time_point now)
     {
         if (!watchdog_latched || now - window_started < window_duration)
@@ -279,15 +281,13 @@ class RouteProgressWatchdog
         window_started = now;
         return true;
     }
-    // Keep reporting active work once per window without rearming the watchdog.
-    // Called by RouteDesign::routeStageSearchCancelled() and checkWatchdogDiagnosticRoutes().
 
+    // Report when the caller needs a live queue count for the next progress sample.
+    // Called by RouteDesign::routeStageSearchCancelled().
     bool sampleDue(Clock::time_point now) const
     {
         return active && !watchdog_latched && now - window_started >= window_duration;
     }
-    // Report when the caller needs a live queue count for the next progress sample.
-    // Called by RouteDesign::routeStageSearchCancelled().
 
   private:
     size_t baseline_tasks = 0;

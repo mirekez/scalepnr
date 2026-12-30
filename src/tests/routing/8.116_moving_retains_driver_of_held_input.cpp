@@ -6,6 +6,8 @@
 
 namespace routing_engines
 {
+// Reconnect an ordinary input driver from its existing placement after a refused occupied path.
+// Called by runRoutingEngineRegression() for 8.116_moving_retains_driver_of_held_input.
 void case8116()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -38,6 +40,4 @@ void case8116()
             "Moving displaced 28607 despite an available route from its original placement");
     require(router.routeTaskIsComplete(*other), "Moving left 28607/O to 28622/I0 disconnected");
 }
-// Reconnect an ordinary input driver from its existing placement after a refused occupied path.
-// Called by runRoutingEngineRegression() for 8.116_moving_retains_driver_of_held_input.
 } // namespace routing_engines

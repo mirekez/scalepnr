@@ -60,6 +60,8 @@ void checkRecursiveInputs()
     m.audit();
 }
 
+// Capture the driver's probe counts or the endpoints of one input's placed search.
+// Called by checkPackedInputReservations() and checkCachedDriverAfterRollback().
 template<class Move>
 bool profileDriverMove(const Task &task, std::ostringstream &profile, Move &&move)
 {
@@ -77,11 +79,11 @@ bool profileDriverMove(const Task &task, std::ostringstream &profile, Move &&mov
     setenv("SCALEPNR_PROFILE_TASK_NET", task.net_name.c_str(), 1);
     return move();
 }
-// Capture the driver's probe counts or the endpoints of one input's placed search.
-// Called by checkPackedInputReservations() and checkCachedDriverAfterRollback().
 
 // Reject a driver position where packing reserves a different input's only free Landing JOINT.
 // Used by case82() to check the live reservations before Moving publishes a driver placement.
+// Verify the packed input reservations at a new driver position.
+// Called by case82() with two independently routed inputs.
 void checkPackedInputReservations()
 {
     using namespace fpga;
@@ -127,12 +129,12 @@ void checkPackedInputReservations()
     auto far_task = mesh.task(far_net, far_input, driver, "I1");
     std::string reason;
     std::ostringstream profile;
+    // Record the far input's placed search endpoints during the driver move.
+    // Called by profileDriverMove() before checking completed routes.
     require(profileDriverMove(far_task, profile, [&]
     {
         return mesh.router.moveUnfinishedTrunk(output, nullptr, &reason);
     }), reason);
-    // Record the far input's placed search endpoints during the driver move.
-    // Called by profileDriverMove() before checking completed routes.
     require(!profile.str().contains(" sink=(6,4)/3"),
             "Moving tried routing the input at the blocked driver position");
     require(driver.coord == selected, "Moving published a driver whose packed inputs could not Ground");
@@ -141,8 +143,6 @@ void checkPackedInputReservations()
     expectPath(mesh.route(far_task), selected_far);
     mesh.audit();
 }
-// Verify the packed input reservations at a new driver position.
-// Called by case82() with two independently routed inputs.
 
 // Route feedback while its driver placement and input work belong to a parent move.
 // Used by case82() with a path at the current placement and at an alternative Tile.
@@ -280,6 +280,8 @@ void checkPublishedDriverAsSink(bool backward)
 
 // Resolve a saved logical driver to its current physical source before Moving.
 // Used by case82() to cover a task retained across source legalization.
+// Check that rejecting a nested placement leaves logical tasks using their restored physical output.
+// Called by case82() before checking the driver's displaced output.
 void checkRetargetedSource()
 {
     Mesh mesh;
@@ -325,9 +327,9 @@ void checkRetargetedSource()
     expectPath(mesh.route(task), proposed);
     mesh.audit();
 }
-// Check that rejecting a nested placement leaves logical tasks using their restored physical output.
-// Called by case82() before checking the driver's displaced output.
 
+// Continue from a rejected current site to a reached replacement under one placement allowance.
+// Called by case82() to check the same continuation handles the placed and relocated driver.
 void checkCurrentDriverThenRelocate()
 {
     Mesh mesh;
@@ -351,19 +353,19 @@ void checkCurrentDriverThenRelocate()
     require(router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
     require(driver.coord == selected && load.coord == sink,
             "the driver did not relocate after its original input failed to reconnect");
+    // Identify rejection inside the shared placement continuation.
+    // Called by any_of() to inspect the Moving decisions.
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("MOVING_DRIVER_RESUME net=\"" + task.net_name + "\" current_site=true");
     }), "the current driver rejection did not return to the reached-route search");
-    // Identify rejection inside the shared placement continuation.
-    // Called by any_of() to inspect the Moving decisions.
+    // Distinguish a failed input reconnection from failure to reach or install the driver.
+    // Called by any_of() on the saved decisions after the next placement succeeds.
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("MOVING_DRIVER_REJECT net=\"" + task.net_name + "\" site=(2,4)/") &&
                decision.contains("phase=reconnect reason=\"") && !decision.ends_with("reason=\"\"");
     }), "the rejected site must explain why the installed trunk could not keep its inputs");
-    // Distinguish a failed input reconnection from failure to reach or install the driver.
-    // Called by any_of() on the saved decisions after the next placement succeeds.
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(mesh.task(input, input_driver, driver)), expected_input);
     require(!mesh.tile(current).cb.src_busy.nodes.testBit(refused[1].jump) &&
@@ -371,9 +373,9 @@ void checkCurrentDriverThenRelocate()
             "the rejected driver candidate kept its Takeoff or queued an input");
     mesh.audit();
 }
-// Continue from a rejected current site to a reached replacement under one placement allowance.
-// Called by case82() to check the same continuation handles the placed and relocated driver.
 
+// Resume at the next driver site only when the rejected placement left the stage active.
+// Called by case82() to check that rollback leaves the recursive slot search able to advance.
 void checkCachedDriverAfterRollback(bool expire_after_rejection)
 {
     using Router = pnr::RouteDesign;
@@ -396,6 +398,8 @@ void checkCachedDriverAfterRollback(bool expire_after_rejection)
     pnr::MovingRollback::changing(task.net);
     pnr::MovingRollback::rememberStorage(task.to);
     std::vector<Coord> visited;
+    // Restore the original placement when the first relocation cannot keep its inputs.
+    // Called by driverMoving() after each complete trunk installation.
     const auto reconnect = [&](Router::MovedRouteConnections &)
     {
         visited.push_back(driver.coord);
@@ -410,38 +414,36 @@ void checkCachedDriverAfterRollback(bool expire_after_rejection)
         }
         return false;
     };
-    // Restore the original placement when the first relocation cannot keep its inputs.
-    // Called by driverMoving() after each complete trunk installation.
     Router::FinishDriverPlacement finish{reconnect, {}};
     Router::MovedRouteConnections connections;
     std::string reason;
     Route trace;
     std::ostringstream profile;
+    // Trace in the original direction after an earlier pass changed the driver's position.
+    // Called by the placement profile directly on cancellation or through runIsolatedMovingTrace().
     const auto move = [&]
     {
         return router.driverMoving(task, &reason, nullptr, nullptr, nullptr, connections, false,
             Router::DriverPlacementSearch::relocation_allowed, trace, nullptr, &finish,
             nullptr, std::pair{refused, 3});
     };
-    // Trace in the original direction after an earlier pass changed the driver's position.
-    // Called by the placement profile directly on cancellation or through runIsolatedMovingTrace().
+    // Keep the placement trace inside the normal routing deadline.
+    // Called by profileDriverMove() while recording the backward probe count.
     const bool routed = profileDriverMove(task, profile, [&]
     {
         if (expire_after_rejection)
         {
             // The isolated helper throws on stage cancellation, which is the expected result here.
+            // Distinguish an unexpected connection timeout from the injected stage deadline.
+            // Called by the connection budget during the cancelled driver trace.
             const auto connection_timeout = +[](void *) {
                 throw pnr::RouteSearchTimeout("connection expired before the placement was rejected");
             };
-            // Distinguish an unexpected connection timeout from the injected stage deadline.
-            // Called by the connection budget during the cancelled driver trace.
             pnr::RouteSearchBudget::Connection connection(connection_timeout, nullptr);
             return move();
         }
         return runIsolatedMovingTrace(router, task.net_name, move);
     });
-    // Keep the placement trace inside the normal routing deadline.
-    // Called by profileDriverMove() while recording the backward probe count.
     if (expire_after_rejection)
     {
         require(!routed && visited == std::vector<Coord>{refused},
@@ -460,9 +462,9 @@ void checkCachedDriverAfterRollback(bool expire_after_rejection)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Resume at the next driver site only when the rejected placement left the stage active.
-// Called by case82() to check that rollback leaves the recursive slot search able to advance.
 
+// Prove the required occupied Landing while keeping the other input on a free arrival.
+// Called by case82() while checking incident routing for a relocated driver.
 void checkFreeLandingDuringInputPreemption()
 {
     using namespace fpga;
@@ -521,13 +523,13 @@ void checkFreeLandingDuringInputPreemption()
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Prove the required occupied Landing while keeping the other input on a free arrival.
-// Called by case82() while checking incident routing for a relocated driver.
 
 } // namespace
 
 // Finish recursive inputs and connect feedback to an active driver in place.
 // Used by runRoutingEngineRegression() for 8.2_moving_source_fix_inputs.
+// Exercise input reconnection and driver placement rollback.
+// Called by runRoutingEngineRegression() for 8.2_moving_source_fix_inputs.
 void case82()
 {
     checkCachedDriverAfterRollback(false);
@@ -545,7 +547,5 @@ void case82()
     checkPublishedDriverAsSink(false);
     checkPublishedDriverAsSink(true);
 }
-// Exercise input reconnection and driver placement rollback.
-// Called by runRoutingEngineRegression() for 8.2_moving_source_fix_inputs.
 
 } // namespace routing_engines

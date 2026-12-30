@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Reproduce relocation of a driver whose next Fanout has no physical binding yet.
+// Called by runRoutingEngineRegression for 7.5_moving_preserves_deferred_fanout.
 void case75()
 {
     Mesh mesh;
@@ -39,7 +41,5 @@ void case75()
     expectPath(mesh.route(branch), output_path);
     mesh.audit();
 }
-// Reproduce relocation of a driver whose next Fanout has no physical binding yet.
-// Called by runRoutingEngineRegression for 7.5_moving_preserves_deferred_fanout.
 
 } // namespace routing_engines
