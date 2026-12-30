@@ -14177,9 +14177,13 @@ bool RouteDesign::driverMoving(
                 bool allow_input_cuts = false;
                 bool skipped_input_cuts = false;
                 bool skipped_remote_site = false;
-                // Favor sites between the sink and the actual input sources. Their
-                // average is a heading only. The retry permits more distant sites.
+                const bool held_trunk_input = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+                    !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
+                // Keep the feedback preference. For a held Trunk, first try sites
+                // between the original driver and the sink before moving its inputs away.
                 auto preferred_sites = input_bounds;
+                if (held_trunk_input && !fixed_placement && !fixed_driver && !preferred_sites)
+                    preferred_sites.emplace(trace_origin, trace_origin);
                 if (preferred_sites)
                 {
                     const auto at = target_tile->coord;
@@ -14473,8 +14477,6 @@ bool RouteDesign::driverMoving(
                     continue;
                 auto backward_index = backwardResolveIndex(
                     task.to->tile->coord, reverse_radius);
-                const bool held_trunk_input = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
-                    !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
                 const bool held_fanout_input = route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
                 // A nested driver must leave both Moving stages time to try other sink positions.
@@ -16306,7 +16308,7 @@ bool RouteDesign::driverMoving(
     // Called by driverMoving().
     return route_from_sink();
 }
-// Retrace the active binding through its own leases and avoid repeated Landing proofs.
+// Trace driver placements, preferring the original corridor for an input of a held Trunk.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -47,6 +47,37 @@ static void checkHeldPlacementCorridor(fpga::Coord relocated, std::optional<fpga
 // Check the held driver's site bound and the additional relay space in the wider pass.
 // Called by case878() for narrow, wide, and unrestricted relocation.
 
+static void checkHeldTrunkPlacement(bool nearby_available)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord original{1, 5}, sink{1, 3}, remote{7, 8}, nearby{1, 2};
+    auto request = connection(mesh, original, sink);
+    mesh.packable(remote);
+    auto expected = mesh.line({remote, sink});
+    if (nearby_available)
+    {
+        mesh.packable(nearby);
+        expected = mesh.line({nearby, sink});
+    }
+    mesh.finalize();
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_input_cells.insert(request.to);
+    pnr::RouteDesign::MovingConnectionFailure enclosing_move;
+    std::string reason;
+    require(router.routeWithDriverMoving(request, nullptr, &reason, nullptr, nullptr, nullptr, &enclosing_move),
+            "the held Trunk input has a free Takeoff");
+    require(request.from->coord == (nearby_available ? nearby : remote) && request.to->coord == sink,
+            "the held Trunk moved its driver beyond the corridor before trying a nearby site");
+    expectPath(mesh.route(request), expected);
+    mesh.audit();
+}
+// Prefer a nearby driver site on a held Trunk and keep the remote Takeoff as a fallback.
+// Called by case878() with and without an available nearby placement.
+
 void case878()
 {
     using namespace fpga;
@@ -97,13 +128,15 @@ void case878()
     mesh.store(request, route.fragments);
     mesh.audit();
 
+    checkHeldTrunkPlacement(true);
+    checkHeldTrunkPlacement(false);
     checkHeldPlacementCorridor({1, 4}, std::nullopt, pnr::held_route_overshoot_tiles, true, true);
     checkHeldPlacementCorridor({0, 4}, std::nullopt, pnr::held_route_overshoot_tiles, false, true);
     checkHeldPlacementCorridor({0, 4}, std::nullopt, pnr::held_route_overshoot_tiles, true, false);
     checkHeldPlacementCorridor({1, 4}, Coord{0, 4}, pnr::route_overshoot_tiles, true, false);
     checkHeldPlacementCorridor({1, 4}, Coord{0, 4}, pnr::held_route_overshoot_tiles, true, true);
 }
-// Find shallow driver placements and enforce the original corridor when the sink is held.
+// Check shallow driver placements and the placement preferences for both held input searches.
 // Called by runRoutingEngineRegression() for 8.78_moving_checks_shallow_driver_placements_at_each_depth.
 // Each decoy arrival leads to multiple distinct physical SRCs and needs directed Crossbar arcs.
 
