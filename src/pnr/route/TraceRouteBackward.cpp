@@ -42,7 +42,7 @@ void logBackwardDeadend(const fpga::Tile &tile, int dst)
                      tile.coord.x, tile.coord.y, dst);
 }
 
-// Detect when fixed Landing can leave the sink Crossbar through resolved LOCAL links.
+// Detect when a Landing can leave the sink Crossbar through resolved LOCAL links.
 // Called by TraceRouteBackward::run() when choosing the scope of STEP depth ordering.
 bool hasExternalLanding(const RouteEndpoints &endpoints, fpga::Tile &sink, const NodeMask &pins,
                           const NodeMask &reserved_joints, const BackwardResolveIndex &index)
@@ -281,9 +281,11 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     const auto destination = trace.fixed_driver_position.value_or(source_hint);
     const size_t step = fastSearchStep(ingress.tile->coord, destination);
     const size_t landing_depth = route_detail::routeSearchDepth(ingress.suffix);
-    // An external Landing has already spent part of the root STEP getting to this DST.
-    // Its distance to the driver cannot bound the portion already traced from the pin.
-    const size_t depth_limit = std::min(hop_limit, route_depth ? route_depth->limit : 10 * step);
+    // A fixed driver uses the root STEP including its external Landing.
+    // An open placement still has the ingress limit measured toward the old driver.
+    const size_t ingress_hop_limit = route_depth && trace.fixed_driver_position
+        ? hop_limit : std::min(hop_limit, 10 * step);
+    const size_t depth_limit = route_depth ? std::min(ingress_hop_limit, route_depth->limit) : ingress_hop_limit;
     const auto &device = fpga::Device::current();
     const bool scan_placements = trace.engine == RouteSearchEngine::moving_trunk &&
         trace.docking->placement_allowed && !trace.retained_anchors &&
@@ -340,7 +342,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     if (route_depth)
     {
         joined = trace_ingress(depth_limit, remaining_expansions, cutoff);
-        route_depth->cutoff |= !joined && cutoff && depth_limit < hop_limit;
+        route_depth->cutoff |= !joined && cutoff && depth_limit < ingress_hop_limit;
     }
     else
     {
@@ -421,9 +423,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     return stopped;
 }
 
-// Establish one driver or retained-branch trace with the sink's packing reservations.
-// Called by traceBackwardToTakeoff() and the placed Landing and Takeoff proofs in traceMovingConnection().
-// Trace in the requested depth order, sharing one root work allowance across fixed-driver STEP passes.
+// Share one root work allowance across Landing and Takeoff at each requested backward depth.
 // Called by traceBackwardToTakeoff(), traceMovingConnection(), traceFixedConnection(), and the Backward engine fixtures.
 BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              fpga::Coord source_hint,
@@ -441,13 +441,20 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         !docking->hasDriver() && !docking->blocked_driver_probe && fixed_driver_tiles.empty()))
         return result;
     RouteEndpoints::prepareBackwardTrace(index);
-    const bool search_by_length = fixed_driver_position && !landing && !retained_anchors &&
+    // Preserve the heading order during the one-hop work probe. In the full
+    // placement scan, deepen all external Landings together so a long LOCAL
+    // chain cannot select a distant Takeoff ahead of a shallow placement.
+    const bool shallow_placement = prefer_shallow_placement && fixed_driver_tiles.empty() &&
+        engine == RouteSearchEngine::moving_trunk && docking->placement_allowed &&
+        max_expansions > route_detail::full_search_states_per_hop;
+    const bool search_by_length = (fixed_driver_position || shallow_placement) && !landing && !retained_anchors &&
         hasExternalLanding(*docking, target, pins, reserved_terminal_joints, index);
     const auto *caller_accept = accept_route;
     auto *caller_work = moving_work_left;
     const size_t initial_work = caller_work ? std::min(*caller_work, max_expansions) : max_expansions;
-    const size_t step = search_by_length ? fastSearchStep(target.coord, *fixed_driver_position) : 0;
-    RouteSearchBudget depth_budget{"fastSearchBackwardFixedDriver", initial_work};
+    const size_t step = fixed_driver_position ? fastSearchStep(target.coord, *fixed_driver_position) : 1;
+    RouteSearchBudget depth_budget{fixed_driver_position ? "fastSearchBackwardFixedDriver" :
+                                    "fastSearchBackwardPlacement", initial_work};
     auto &depth_work = depth_budget.states_left;
     absl::flat_hash_map<std::pair<const fpga::Tile *, int>, size_t> step_ingress_work;
     absl::flat_hash_map<const fpga::Tile *, size_t> tile_distances;
@@ -604,7 +611,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             {
                 size_t minimum = std::numeric_limits<size_t>::max();
                 // Each mapped input may have a different lower bound.
-                // Called once per pin before deepening the fixed-driver search.
+                // Called once per pin before deepening the backward search.
                 visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
                 {
                     const auto bound = depth.minimum_depth.find({&target, fpga::CB_NODE_LOCAL, pin});
