@@ -169,6 +169,16 @@ reported a cutoff, the caller's maximum has not been reached and the
 search is still allowed to run. An exhausted set of choices ends the
 schedule. Increasing depth grants no extra states or time.
 
+A replacement ending at an input LOCAL can need just a few more
+levels than the first STEP. Before doubling the depth, the Forward
+trace checks one intermediate depth by adding the replacement's
+initial short depth to the first STEP. It does this only when the
+intermediate depth fits strictly between the two limits and fewer
+states have been entered than remain. A cutoff lets the ordinary
+schedule continue with the same budget. Rejoining an exact retained
+DST uses the ordinary schedule. Regression 5.18 checks a choice
+between an eight-JUMP and a ten-JUMP replacement at STEP six.
+
 The limit belongs to the entire pass. Each recursive JUMP uses the
 remaining depth. A JUMP costs one level. Each intermediate JOINT or LOCAL
 costs another level. A direct connection between a mapped pin and its

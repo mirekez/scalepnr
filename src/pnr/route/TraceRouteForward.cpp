@@ -204,7 +204,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     }
     if (!success && !cancelled && deepen)
     {
-        // Reuse the completed two-JUMP check and run each broader depth once.
+        // Check short replacement Landings before doubling the first STEP and run each depth once.
         // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
         const auto trace_deeper = [&](size_t hops, bool &reached_limit)
         {
@@ -212,6 +212,17 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             {
                 reached_limit = true;
                 return false;
+            }
+            // A short detour past the first STEP can reach a replacement Landing
+            // before the doubled depth spends all remaining work on one departure.
+            if (projection && !join_tile && hops <= 2 * hop_step &&
+                hop_step + projection->first_depth < hops && states_entered < budget.states_left)
+            {
+                bool short_cutoff = false;
+                if (trace_root(hop_step + projection->first_depth, short_cutoff))
+                    return true;
+                if (!short_cutoff || cancelled || projection->stopped())
+                    return false;
             }
             const bool found = trace_root(hops, reached_limit);
             if (hop_cutoff && hops == max_hops)
