@@ -152,6 +152,41 @@ void checkExhaustedAnchorDoesNotDeepen()
     mesh.audit();
 }
 
+// Reach a sink through one final JOINT when a deeper pass would exhaust the shared first JUMP.
+// Called by case750() after the two output LOCALs control.
+// Each lane has distinct physical arrivals and the decoy must branch at every depth.
+void checkLandingAfterShortPass()
+{
+    using namespace fpga;
+    Mesh mesh(16, 10);
+    constexpr Coord source{1, 1}, old_sink{5, 1}, fork{2, 1}, selected{2, 6};
+    auto task = connection(mesh, source, old_sink);
+    task.from->outline.fixed = true;
+    mesh.packable(selected);
+    Route expected{mesh.pin(source, output_local, true),
+                   mesh.jump(source, fork, output_local, anchor_node, 0, true)};
+    for (int y = 1; y < selected.y; ++y)
+        expected.push_back(mesh.jump({2, y}, {2, y + 1}, anchor_node));
+    mesh.ground(expected, selected, anchor_node, input_local, 24);
+
+    constexpr int lanes = 3;
+    for (int x = fork.x; x < 14; ++x)
+        for (int entry = 0; entry < (x == fork.x ? 1 : lanes); ++entry)
+            for (int lane = 0; lane < lanes; ++lane)
+                mesh.jump({x, 1}, {x + 1, 1}, x == fork.x ? anchor_node : 90 + entry, 90 + lane, lane);
+    for (int lane = 0; lane < lanes; ++lane)
+        mesh.arc({14, 1}, CB_NODE_DST, 90 + lane, CB_NODE_LOCAL, 181 + lane);
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    std::string reason;
+    const bool complete = mesh.router.moveSinkAndReconnect(task, nullptr, &task, &reason);
+    require(complete, reason);
+    require(task.to->coord == selected, "Missed the free Landing after the shared Takeoff");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
 } // namespace
 
 // Bound the work spent on a first anchor during open placement and fixed sink routing.
@@ -161,6 +196,7 @@ void case750()
     checkOpenPlacement();
     checkFixedPlacement();
     checkExhaustedAnchorDoesNotDeepen();
+    checkLandingAfterShortPass();
 }
 
 } // namespace routing_engines

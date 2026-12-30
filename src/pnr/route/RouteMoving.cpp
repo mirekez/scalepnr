@@ -9474,6 +9474,7 @@ bool RouteDesign::sinkMoving(
                 }};
                 suffix_docking.search_cancel = &takeoff_cancelled;
                 suffix_docking.commit_reached_sink = finish_suffix;
+                suffix_docking.sink_depth = docking.sink_depth;
                 suffix_docking.placement_allowed = docking.placement_allowed;
                 suffix_docking.terminal_tiles = docking.terminal_tiles;
                 suffix_docking.fixed_sink_position = docking.fixed_sink_position;

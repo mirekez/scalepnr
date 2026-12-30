@@ -243,8 +243,12 @@ of ten and the ordinary STEP minus one. If this search still reports a
 cutoff, the ordinary schedule continues towards the original heading.
 
 A first-JUMP work limit can also interrupt a Forward attempt. When the
-caller permits an extension, the trace resumes at the affected depth
-without that per-JUMP limit. It still uses the work left at the root.
+caller permits an extension, the trace removes that per-JUMP limit.
+For a moving sink, it first checks the short depths between the previous
+STEP and the interrupted STEP, up to depth ten. A final JOINT can then
+complete Landing before a deeper branch spends the remaining work.
+If needed, the trace resumes at the interrupted STEP. All these calls
+share the remaining root budget and timer.
 
 **Locations.** `TraceRouteForward.cpp` (`TraceRouteForward::run()`,
 `trace_root`, `trace_steps`), `TraceRouteBackward.cpp`

@@ -245,7 +245,17 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                 *diagnostic->decisions << "FORWARD_TAKEOFF_EXTEND depth=" << first_jumps.limited_depth
                     << " consumed=" << max_expansions - budget.states_left << " limit=" << max_expansions << '\n';
             first_jumps.limit = 0;
-            trace_steps(first_jumps.limited_depth);
+            const size_t resume = first_jumps.limited_depth;
+            const size_t previous = (resume - 1) / hop_step * hop_step;
+            // A Landing one JOINT beyond the previous STEP can disappear behind
+            // a much deeper branch when the first JUMP loses its work limit.
+            // Use the short placement depths still missing from this root.
+            if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
+                previous && previous < 10 && previous + 1 < resume)
+                iterativeFastSearch(tile->coord, tile->coord, resume - 1, trace_deeper,
+                                    stop_depths, previous + 1);
+            if (!success && !stop_depths())
+                trace_steps(resume);
         }
     }
     if (!success && !cancelled && !budget.states_left)
