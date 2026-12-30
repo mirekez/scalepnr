@@ -154,8 +154,15 @@ sources to favor sites from which the inputs can be reconnected. A
 feedback source can take priority. Otherwise the average position of
 the sources supplies a heading, not a required placement. A preferred
 rectangle can guide the short search, with a retry for more distant
-sites. The rectangle alone cannot account for other sinks of a driver
-supplying an enclosing move.
+sites.
+
+When Moving Trunks holds a moved cell while reconnecting its input,
+keep any feedback preference. Otherwise try driver placements between
+the driver's original Tile and the held sink, allowing the usual
+overshoot on each axis. This avoids moving an entire chain of input
+drivers past the sink for a short Takeoff. If that scan skips remote
+sites and fails, the existing second pass can use those sites with
+the remaining work. Regression 8.78 checks both choices.
 
 The existing packing gets priority when the reverse walk reaches its
 Crossbar. Other positions on the same Tile remain useful: changing
