@@ -31,6 +31,27 @@ For an exact join, the caller supplies both the Tile and the DST. No other
 arrival can complete the trace, even if it reaches the same Tile. The trace
 does not search for a sink placement or append a Landing at this join.
 
+**What routing can already exist?** The caller can supply existing wiring
+on either side of the missing connection. In the following examples,
+`══` denotes retained wiring and `──` denotes the part to be traced.
+
+| Existing routing | Connection to trace |
+|---|---|
+| None | `Driver ───────── Sink` |
+| Driver side | `Driver ═══ A ─── Sink` |
+| Sink side | `Driver ─── B ═══ Sink` |
+| Both sides | `Driver ═══ A ─── B ═══ Sink` |
+| Moving sink with a borrowed terminal | `Driver ═══ A ─── B ═══ input LOCAL` |
+
+On the driver side, `A` can be an intermediate branch of a connected
+route, including another fanout of the same physical source (§3.2.2.1).
+On the sink side, `B` can be the exact arrival of a retained downstream
+tail (§3.2.6.1) or the beginning of a shared local terminal (§3.2.6.2).
+
+These are different caller-supplied routing problems. An ordinary Forward
+trace does not automatically discover and preserve arbitrary disconnected
+fragments of the net.
+
 **Locations.** `TraceRouteForward.h`, `RouteEndpoints.h`,
 `RouteEndpoints.cpp` (`canProbeSink()`, `appendTerminal()`),
 `RouteAnchorJoins.cpp` (`searchFreeTakeoffAnchor()`).
@@ -70,6 +91,78 @@ the first-JUMP limit. The general scheduling rules are described in
 **Locations.** `TraceRouteForward.cpp` (`TraceRouteForward::run()`),
 `TraceRouteForward.h` (`ForwardPass`, `ForwardStep`),
 `FastForwardSearch.cpp` (`fastForwardSearch()`).
+
+#### 3.2.2.1. How are retained Forward starting anchors selected?
+
+For a mapped sink, `traceMovingConnection()` examines existing routes
+from the same physical source, including eligible sibling nets.
+`movingConnectedPrefixSize()` determines which part of each route is
+still connected to the driver. `movingBranchAnchorDst()` identifies
+usable branch arrivals within that prefix.
+
+```text
+Driver ═══ A ═══ B ═══ C ═══ Sink 1
+                 │
+                 └────────── Sink 2
+                    Forward →
+```
+
+The search for Sink 2 can start at `B` without retracing the path from
+the driver or disturbing the continuation towards Sink 1.
+
+The caller excludes invalid arrivals, busy unrouted anchors and duplicate
+Tile/DST pairs. It records each remaining arrival with its route and prefix
+length, then orders the candidates by distance to the mapped sink Crossbar,
+preferring the shorter prefix at equal distance. A detached downstream
+fragment cannot supply a starting anchor.
+
+**Locations.** `RouteMoving.cpp:2139–2205,2303–2320`
+(`traceMovingConnection()`).
+
+#### 3.2.2.2. Starting from an unfinished fanout of a moving sink
+
+When the sink placement is not fixed, `sinkMoving()` can continue the
+unfinished fanout that triggered the move.
+
+```text
+Driver ═══ A ═══ B ═══ C ───── new sink placement
+                       Forward →
+```
+
+It gives priority to the last eligible arrival of the triggering route's
+connected prefix. Other eligible starts on that route precede sibling
+branches, with distance to the feedback receiver or previous sink position
+used for ranking. A sibling can also supply an internal JOINT or LOCAL,
+but not its final input. Driver Takeoffs provide a fallback.
+
+**What happens to the selected prefix?** The caller rechecks the live
+binding or branch ownership because nested routing attempts may have
+changed it. An owned prefix can be shortened and extended in place.
+For a borrowed prefix, `forkAfter()` attaches the new branch to the
+existing route without acquiring independent ownership of its wiring.
+
+**Locations.** `RouteMoving.cpp:7956–8115,8153–8239,9156–9186,9691–9745`
+(`sinkMoving()`), `RouteMoving.cpp:5280–5334,10245–10313`
+(prefix validation and installation).
+
+#### 3.2.2.3. Scheduling retained anchors and driver Takeoffs
+
+The caller selects and orders the starting anchors.
+`routeForwardToPlacement()` tries the supplied starts in order, subject
+to preparation checks and the available work. `TraceRouteForward::run()`
+schedules the STEP attempts for one start.
+
+For a mapped sink, the caller can first try same-Tile retained connections
+and short Forward searches, reserve work for driver Takeoffs or try a
+driver output before a deeper retained search. A retained-only request
+does not fall back to the driver.
+
+The caller can divide the remaining work among starts and skip anchors
+that are no longer valid. The first accepted start in a pass wins; the
+trace does not compare every successful route to find the shortest one.
+
+**Locations.** `TraceRouteForward.cpp:350–435`,
+`RouteMoving.cpp:2639–2695,2790–2838,4236–4294,4639–4665`.
 
 ### 3.2.3. Checks at the current Crossbar
 
@@ -191,6 +284,61 @@ callbacks accept it.
 **Locations.** `RouteAnchorJoins.cpp` (`searchFreeTakeoffAnchor()`),
 `FastForwardSearch.cpp` (`fastForwardSearch()`, `finish_join`).
 
+#### 3.2.6.1. What if routing already exists on both sides?
+
+A Landing connects an arrival to an input pin. An exact join instead
+connects to a specified arrival of an existing route. When the downstream
+tail is retained, there is no need to construct another Landing.
+
+```text
+Driver ═════ A ───────────── B ═════ Sink
+       prefix    Forward →     tail
+                 new detour
+```
+
+For an eligible preemption cut, `proveTransitReturn()` identifies the
+retained prefix ending at `A` and the downstream tail beginning at `B`.
+It supplies the two distinct DSTs to the replacement search.
+
+The search uses projected occupancy: it accounts for released resources,
+reservations, the retained prefix and visits made by the retained tail.
+Forward must reach the exact Tile and DST of `B`. The caller then joins
+the original prefix, new detour and original tail in signal order.
+
+Eligible bindings that shared the same physical path through the cut can
+share one detour. Each keeps its own prefix and tail. The combined routes
+and their branch points must validate before publication.
+
+If there is no retained tail, the replacement can instead target the
+mapped input LOCAL. The caller determines which endpoint is required
+before searching.
+
+**Locations.** `RoutePreemption.cpp:4894–5018,5150–5266`
+(`proveTransitReturn()`, `replacePreemptionVictims()`),
+`FastSearchReplacement.cpp:27–114,115–209,388–461`.
+
+#### 3.2.6.2. Borrowing an existing terminal connection
+
+When moving a sink, `sinkMoving()` can reuse a leased input connection
+instead of constructing a new terminal from the reached DST.
+
+```text
+Driver ═══ A ───────── B ═══ optional JOINTs ═══ input LOCAL
+             Forward →       borrowed terminal
+```
+
+`borrowCompleteTerminal()` requires an existing local path from the
+exact reached Tile and DST to the requested input pin. It checks the
+path, its leases and their owners. The owning routes must be complete,
+have the same physical source and have neither endpoint moved.
+
+The caller appends the terminal as shared wiring without transferring
+its resource ownership. This is local terminal reuse, not preservation
+of an arbitrary multi-Tile downstream tail.
+
+**Locations.** `RouteFanouts.cpp:2220–2374` (`borrowCompleteTerminal()`),
+`RouteMoving.cpp:8384–8396,10257–10323`.
+
 ### 3.2.7. Forward routing between anchors
 
 **Problem.** Trace a route between the given anchors by extending the
@@ -237,21 +385,118 @@ the local terminal callback. It checks that the returned wires fit the
 remaining depth before appending them in order. A terminal-only arrival
 cannot use the terminal connection to resume ordinary inter-Tile transit.
 
-For a mapped sink the trace probes the specified terminal Tiles. Within
-the approach window it can also request a reverse Landing from the
-current arrival. `finishApproach()` reports whether the route connected,
-whether Forward transit should continue or whether the attempt failed.
+For a mapped sink the trace can also request a reverse Landing to
+complete the missing connection. For a moving sink the caller must
+accept the reached placement as well as its connection.
 
-A failed Landing normally ends this alternative. When routing from a
-moving placement towards a mapped sink, a DST may still offer a direct
-departure to a mapped anchor. The trace then excludes indirect departures
-and restricts the next JUMP to a terminal Tile. Landing construction is
-described in [3.3. Landing route](routing_3_03-landing_route.md).
+**Locations.** `FastForwardSearch.cpp` (`try_terminal`, `finishApproach()`,
+`tryLocalTerminal()`), `RouteEndpoints.cpp` (`appendTerminal()`),
+`RouteMoving.cpp` (`sinkMoving()`).
+
+#### 3.2.8.1. Switching from Forward to Backward
+
+Forward extends the path from the driver or retained tree towards the
+sink. Once it is close to a mapped input, the router can search Backward
+from that input to the exact node already reached by Forward.
+
+```text
+Driver ═══ A ────────── B ────────── mapped input LOCAL
+             Forward →    ← Backward
+                        ↑
+                   meeting DST
+```
+
+The Forward prefix remains in place. `fastSearchToLandingAnchor()` starts
+the reverse Landing at the mapped input LOCAL and searches for `B`.
+The initial driver LOCAL can also be the meeting node, before the first
+Forward JUMP.
+
+**When?** The ordinary approach window extends five Tiles on each
+coordinate axis (`ROUTE_DIRECTION_SWITCH_DISTANCE`):
+
+```text
+abs(current.x - target.x) <= 5
+             AND
+abs(current.y - target.y) <= 5
+```
+
+For a sink at `(20,20)`, `(15,15)` is inside the window but `(14,20)`
+is outside. This is neither a Manhattan distance nor a JUMP count.
+
+**At what point in the search?** After checking the arrival,
+`fastForwardSearch()` considers completion and transit in this order:
+
+1. Check an exact join.
+2. Try an eligible terminal connection.
+3. Check the approach window and call `finishApproach()` when eligible.
+4. Check transit restrictions and the STEP depth limit.
+5. Search for another departure.
+
+The approach check precedes the STEP cutoff, so even the last permitted
+Forward arrival can finish through a reverse Landing. Entering the window
+alone does not start Backward search: the caller must supply an approach
+callback, the node must qualify and work must remain. A terminal-only
+continuation cannot request another approach.
+
+Landing construction is described in
+[3.3. Landing route](routing_3_03-landing_route.md).
+
+**Locations.** `Wire.h:24`, `FastSearch.cpp:366–374`,
+`FastForwardSearch.cpp:345–555`, `TraceRouteForward.cpp:280–307`,
+`RouteDesign.cpp:2490–2569`, `RouteAnchorJoins.cpp:732–785`.
+
+#### 3.2.8.2. What happens if the reverse Landing fails?
+
+A reverse Landing is an attempt to complete the current path, not a
+permanent change of direction. On success its fragments are appended
+to the Forward prefix. On failure the result depends on the approach
+callback and the remaining work.
+
+- At the initial driver LOCAL, Forward can continue searching for its
+  first departure.
+- At a reached DST, a failed Landing normally ends this alternative.
+- For a moving connection with other eligible mapped targets still
+  outside the window, Forward can continue towards them.
+
+There is a restricted exception when routing from a moving placement
+towards a mapped sink. A plain `failed` result at a DST with mapped
+terminal Tiles can still permit one direct departure:
+
+```text
+current DST → direct SRC → JUMP → mapped terminal Tile
+```
+
+The trace excludes indirect departures through JOINTs or LOCALs.
+The continuation is terminal-only and cannot resume ordinary inter-Tile
+transit. Neither `failed_without_departure` nor work exhaustion enables
+this exception.
+
+**Locations.** `RouteDesign.cpp:2490–2569`, `RouteMoving.cpp:2519–2558`,
+`FastForwardSearch.cpp:520–545,659–698,862,985–1028`.
+
+#### 3.2.8.3. Separate Landing searches from retained routing
+
+`join_retained_landing()` can search Backward from a mapped input to
+selected, still-leased retained DSTs without waiting for a Forward trace
+to approach the sink.
+
+It distinguishes same-Crossbar, nearby and remote retained anchors.
+Its nearby classification uses a radius of **12 Tiles**, independently
+of the ordinary five-Tile approach window. A wider retry can also search
+Forward from eligible nearby retained anchors with a six-hop bound.
+
+**Locations.** `RouteMoving.cpp:3711–3799,3863–3897`
+(`join_retained_landing()`).
+
+#### 3.2.8.4. Accepting or rejecting a reached sink placement
 
 For a moving sink, a successful terminal probe supplies a candidate
-connection. The trace suspends its temporary leases and calls
-`commit_reached_sink` with the route and anchor. The caller checks the
-placement and its other required connections against live resources.
+connection, not an accepted placement. The trace suspends its temporary
+leases and calls `commit_reached_sink` with the route and anchor.
+
+The caller checks the placement and its other required connections
+against live resources. Even if the input is connected, the candidate
+can fail because an existing output branch cannot be reconnected.
 
 If the caller rejects the candidate, the trace removes the terminal wires
 and restores the previous anchor ownership. It can resume only if the
@@ -263,9 +508,8 @@ SRC, the trace can try another placement slot before leaving the arrival.
 It does so only if the preceding probe consumed a placement attempt and
 another attempt remains. Otherwise ordinary departure ordering applies.
 
-**Locations.** `FastForwardSearch.cpp` (`try_terminal`, `finishApproach()`,
-`tryLocalTerminal()`), `RouteEndpoints.cpp` (`appendTerminal()`),
-`RouteMoving.cpp` (`sinkMoving()`).
+**Locations.** `FastForwardSearch.cpp:455–512`,
+`RouteMoving.cpp:10245–10313` (`sinkMoving()`).
 
 ### 3.2.9. Avoiding redundant forward searches
 
@@ -308,7 +552,8 @@ alternative from a cutoff, exhausted work or cancellation.
 Forward path. An accepted exact join leaves the prefix ending at the
 specified DST without appending the adjoining suffix. The trace retains
 the accepted fragments and endpoint information while the temporary
-search leases unwind.
+search leases unwind. When a downstream tail is retained, the caller
+reattaches and validates it as described in §3.2.6.1.
 
 When a terminal begins with a typed edge from the DST of the preceding
 JUMP, the preceding fragment records ownership of the anchor. If a cut
@@ -341,3 +586,60 @@ the states expanded and the budget consumed across the STEP attempts.
 **Locations.** `TraceRouteForward.cpp` (`TraceRouteForward::run()`),
 `TraceRouteForward.h`, `FastForwardSearch.cpp` (`fastForwardSearch()`),
 `RouteEndpoints.cpp` (`appendTerminal()`).
+
+### 3.2.11. What if the net already has routed fragments on the path Forward search tries?
+
+**Problem.** Can Forward follow an existing fragment simply because it
+belongs to the same net?
+
+```text
+Driver ─── A ─── B ═════ C ─── D ─── Sink
+                   busy
+                 fragment
+```
+
+**Solution.** No. If `B → C` remains occupied, membership in the same
+net does not by itself permit ordinary transit through its DSTs and SRCs.
+The search needs a specific reason to use the existing wiring.
+
+| Existing resource | How Forward can use it |
+|---|---|
+| Connected prefix | Start at an eligible retained anchor instead of retracing the prefix (§3.2.2.1). |
+| Occupied destination DST | Finish at the caller's exact Tile and DST (§3.2.6). |
+| Retained downstream tail | Rejoin its boundary and reattach the validated tail (§3.2.6.1). |
+| Leased input connection | Borrow a validated complete terminal as shared wiring (§3.2.6.2). |
+| Disconnected active binding with no connected prefix | During sink relocation, release its unused leases inside the move checkpoint and retrace from a valid start. |
+| Resource released in projected occupancy | Retrace it if the projected state permits its use. |
+
+Starting at `C` with a retained prefix, finishing at `B` with a retained
+tail and searching through `B → C` after its resources become available
+are three different operations. None grants general permission to cross
+a still-busy intermediate fragment.
+
+**Moving a sink.** Suppose the active binding contains only `B → C`
+and there is no routed path from the driver to `B`. The occupied JUMP
+cannot supply the signal at `C`, so `C` is not a retained start.
+Before Forward placement search, `sinkMoving()` removes this disconnected
+binding inside the move checkpoint. `unrouteNetRoute()` releases only
+leases no surviving owner needs. The trace must reach `B` from a valid
+start and traverse `B → C` to use it again. This makes the resources
+available both to the search and when installing the replacement route;
+it does not bypass the busy-node checks.
+
+If a rejected placement restores the original routes, the router prepares
+the trigger again before resuming the search. If the move fails, rollback
+restores the original binding, leases and placement. A sibling binding
+on the same net does not qualify for this release. A trigger with a
+connected prefix instead supplies eligible starts as in §3.2.2.2.
+
+**Regression.** [7.128](../src/tests/routing/7.128_moving_forward_active_route_overlap.md)
+forces the same interior JUMP in a six-JUMP corridor with preemption off.
+It checks the exact route for a free corridor and an exclusively owned
+active fragment, blockage by a sibling's lease, and restoration after
+a failed move. Test 7.125 separately checks which fragments can serve
+as retained starts.
+
+**Locations.** `RouteMoving.cpp:8024–8071,10900–10907` (`sinkMoving()`, `add_trigger_starts`),
+`RoutePreemption.cpp` (`unrouteNetRoute()`),
+`FastForwardSearch.cpp:345–414,647–733`,
+`FastSearchReplacement.cpp:115–209`, `RouteFanouts.cpp:2220–2374`.

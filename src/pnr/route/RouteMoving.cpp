@@ -8047,6 +8047,16 @@ bool RouteDesign::sinkMoving(
                             << " connected_prefix=" << connected
                             << " excluded_tail=" << route->size() - connected
                             << '\n';
+                    // The replacement must be able to lease its path both during
+                    // Forward search and at publication. Drop a disconnected
+                    // trigger inside the move checkpoint, not just in the
+                    // search masks. Other live owners keep their leases.
+                    if (connected == 0)
+                    {
+                        MovingRollback::changing(route_task.net);
+                        fpga::unrouteNetRoute(*route_task.net, i);
+                        continue;
+                    }
                     for (size_t count = connected; count > 0; --count)
                         add_anchor(*route, count, true);
                 }
