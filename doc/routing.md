@@ -577,6 +577,12 @@ selected trunk takes ownership.
         trunk. The last JUMP before that fork identifies the exact Tile and DST
         where the replacement trunk must connect. Other trunks on the same
         output can first try to join a branch already reached by the new driver.
+        When proving a later trunk, make the old approaches of already
+        proved trunks on that output available in the search view.
+        Their new paths remain reserved. If the new path still uses a JUMP,
+        another trunk can branch from its arrival. If it no longer uses
+        the JUMP, another trunk can take it over. Regression 8.210 checks
+        both cases before and after installation.
         For a direct connection, search forward from the new driver's output
         LOCALs to the fork with up to a quarter of the remaining states.
         After a state or depth cutoff, try backward from a distant fork
