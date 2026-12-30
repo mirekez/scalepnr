@@ -205,6 +205,7 @@ set(routing_engine_cases
     7.124_moving_approaches_pending_output
     7.125_moving_skips_disconnected_trigger_jump
     7.126_moving_counts_connected_loads_before_following_a_driver
+    7.127_moving_reconnects_a_fanout_with_three_routed_inputs
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_landing_preemption
@@ -432,6 +433,8 @@ endforeach()
 # The first case waits out one connection and several searches, the second waits out two connections.
 set_tests_properties(2.2_trace_forward_attempt_budget PROPERTIES TIMEOUT 45)
 set_tests_properties(7.13_moving_preserves_deadline_cancellation PROPERTIES TIMEOUT 60)
+# Restore the full second-chunk checkpoint before starting the Fanouts task.
+set_tests_properties(7.127_moving_reconnects_a_fanout_with_three_routed_inputs PROPERTIES TIMEOUT 90)
 set_tests_properties(8.88_moving_replays_recursive_relocation PROPERTIES TIMEOUT 90)
 set_tests_properties(8.89_moving_replays_blocked_sibling_landing PROPERTIES TIMEOUT 90)
 set_tests_properties(8.90_moving_proves_captured_shared_takeoff_replacements PROPERTIES TIMEOUT 90)
