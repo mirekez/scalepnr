@@ -1,4 +1,5 @@
 #include "RoutePreemption.h"
+#include "MovingRollback.h"
 #include "FastSearch.h"
 #include "Tile.h"
 #include "Device.h"
@@ -2971,6 +2972,12 @@ std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, i
                 if (right_side && neighbor_type == ELEMENT_FD) {
                     continue;
                 }
+                // New passthroughs survive a rejected move. Existing ones have a
+                // required type and their placement moves with the packed chain.
+                const int pos = placedPosFromElementBit(neighbor_type, neighbor_bit);
+                if (!required_type && pnr::MovingRollback::needsSlotForRestore(tile, neighbor_type, pos)) {
+                    continue;
+                }
                 // Distributed endpoints retain a typed predecessor even when
                 // Moving must relocate the packed chain before it becomes free.
                 if (!require_free) {
@@ -2978,7 +2985,6 @@ std::optional<NeighborElement> firstFreeNeighbor(Tile& tile, ElementType type, i
                                            std::move(sink_port)};
                 }
                 if ((free[neighbor_type] & bit16(neighbor_bit)) != 0) {
-                    int pos = placedPosFromElementBit(neighbor_type, neighbor_bit);
                     auto [input_port, output_port] = passthroughPorts(neighbor_type);
                     NodeMask route_nodes = right_side
                         ? tile.getOutputPinNodes(passthroughCellType(neighbor_type), output_port, pos)

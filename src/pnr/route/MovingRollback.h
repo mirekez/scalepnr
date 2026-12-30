@@ -307,6 +307,17 @@ class MovingRollback
                 scope->storage_sizes.try_emplace(owner, owner->wires.size());
     }
 
+    // Keep a permanent passthrough out of a slot that a rejected move must restore.
+    // Called by firstFreeNeighbor() before assigning a new generated endpoint.
+    static bool needsSlotForRestore(const fpga::Tile &tile, fpga::ElementType type, int slot)
+    {
+        for (auto *scope = active; scope; scope = scope->parent)
+            for (const auto &[inst, saved] : scope->placements)
+                if (saved.tile == &tile && saved.slot == slot && fpga::elementTypeForInst(*inst) == type)
+                    return true;
+        return false;
+    }
+
     // Remember the original placement before detaching a cluster member.
     // Called by unplaceInst().
     // Each enclosing move can start with the same member in a different slot.
