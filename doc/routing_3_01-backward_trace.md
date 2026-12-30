@@ -1,18 +1,33 @@
 ## 3.1. Backward tracing (test family 1) — to a fixed anchor or moving driver
 
-Backward tracing follows the route against the signal direction. For example,
-the signal travels from `A.DST` through `A.SRC` to `B.DST`. If the trace cannot
-finish at `B.DST`, it follows the incoming JUMP back to `A.SRC`. If it cannot
-finish there either, it searches the Crossbar in A for a predecessor `A.DST` and
-continues from that DST.
+Backward tracing starts at the destination and works towards the source.
+For a mapped input, [Landing](routing_3_03-landing_route.md) supplies a
+possible ingress and the path from that ingress to the input LOCAL.
+The trace extends this path towards the source until it establishes a
+complete connection.
 
-`TraceRouteBackward::run()` schedules the search attempts.
-`fastBackwardSearch()` and `localBackwardSearch()` perform the blocking
-traversal. Routing callbacks decide whether to accept a connection, reject a
-candidate or continue tracing from it. A callback can start another search
-before returning, while the current path is still available. See [Fast
-search](routing_3_11-fast_search.md) for the shared traversal and ordering
-rules.
+At each DST, the trace checks whether an eligible retained route already
+supplies the signal or whether **Takeoff** can connect the driver's output
+LOCAL to the traced path. If further tracing is required and permitted,
+it examines the incoming JUMPs of that DST.
+
+For example, the signal travels from `A.DST` through `A.SRC` to `B.DST`.
+Starting at `B.DST`, the trace follows the incoming JUMP back to `A.SRC`.
+If it cannot complete the connection there, it looks for a predecessor
+`A.DST` that can feed `A.SRC` through the Crossbar in A.
+
+Each predecessor provides a possible continuation towards the source.
+The trace tries these alternatives one at a time. If an attempt fails,
+it returns to the previous choice and tries another alternative without
+losing the path already established towards the destination.
+
+The caller can inspect a complete connection while the traced path is
+still available. The search ends when the caller accepts a connection,
+all eligible alternatives have been exhausted, a search limit prevents
+further attempts or the search is cancelled.
+
+See [Fast search](routing_3_11-fast_search.md) for the shared traversal
+and ordering rules.
 
 ### 3.1.1. When can Backward tracing stop?
 
@@ -25,11 +40,11 @@ What differs is how it connects the path it has found to the source:
 1. **Retained route.** The signal already reaches part of an existing route.
    The trace can stop at an allowed point on that route and reuse the path
    from the driver to that point. Only the new branch needs routing.
-2. **Fixed driver.** The driver is already placed. A Forward search can
-   connect its mapped output to the exact DST reached by the backward trace.
-3. **Moving driver.** The driver's placement is still open. The trace can
-   find a legal placement whose output can drive an upstream SRC through a
-   Takeoff.
+2. **Fixed driver.** The driver's placement and mapped output are known.
+   Takeoff must connect that output to the exact DST reached by the trace.
+3. **Moving driver.** The driver's placement is still open. The trace
+   must find a legal placement from which Takeoff can connect the output
+   to the upstream SRC of an incoming JUMP.
 
 In each case the caller must accept the connection. In case 1, the caller
 identifies the possible attachment points before the search, but the search
@@ -43,19 +58,22 @@ configures the fixed and moving driver cases. Callers reusing a route set
 connects a fixed driver (268–418) and `follow()` probes moving driver
 placements (847–956).
 
-### 3.1.2. Starting and scheduling backward searches
+### 3.1.2. Starting points and search depth
 
 **Problem.** Choose the starting ingress and decide how much depth each attempt
 can use.
 
-**Solution.** `run()` starts directly at a supplied retained ingress. It passes
-any other supplied ingress to `visitLeasedIngress()`. With no supplied ingress,
-`visitLanding()` lends each eligible `FreeLandingIngress` candidate to the visitor. The
-visitor deducts the Landing depth before starting `fastBackwardSearch()`. If the
-Takeoff is still open, at least one hop must remain.
+**Solution.** If the caller supplies a retained ingress, the trace starts
+there. For another supplied ingress, the router temporarily reserves its
+resources. Otherwise, Landing offers each eligible free ingress together
+with its suffix to the input LOCAL. The trace keeps those resources
+reserved while it tries to connect the ingress to the source.
+
+The suffix consumes part of the current depth. If Takeoff is still needed,
+at least one hop must remain after accounting for Landing.
 
 With an external Landing and no supplied ingress or retained anchors,
-`run()` tries eligible Landings at the current route depth before increasing
+the trace tries eligible Landings at the current route depth before increasing
 it for two kinds of searches.
 
 - A fixed driver starts at STEP and initially advances by STEP.
@@ -83,10 +101,13 @@ four-hop limit even on a wider retry. Fanout uses its own Landing visitor to
 check whether a free ingress exists, using the exact branch coordinate as a
 source hint. This check does not establish a connection to the branch.
 
-**Locations.** `TraceRouteBackward.cpp:428–627` schedules attempts in
-`TraceRouteBackward::run()`; `IngressVisitor::operator()` handles each ingress
-at `TraceRouteBackward.cpp:259–422`. `RouteLanding.cpp:527–580, 822–910`
+**Locations.** In `TraceRouteBackward.cpp`, `TraceRouteBackward::run()` (428–627)
+determines the order and depth of search attempts. `IngressVisitor::operator()`
+handles each ingress (259–422). `RouteLanding.cpp:527–580, 822–910`
 implements `visitLeasedIngress()` and the `visitFreeLanding()` resolver.
+`run()` requests free ingresses through `visitLanding()` with
+`FreeLandingIngress` at `TraceRouteBackward.cpp:591–595`. The visitor
+deducts the Landing depth before calling `fastBackwardSearch()` (317–339).
 See `traceFixedConnection()` in `RouteDesign.cpp:2663–2688` for the moved-input
 limit and `routeFanoutConnection()` in `RouteFanouts.cpp:1513–1533` for the
 ingress check and branch ordering.
@@ -97,12 +118,14 @@ ingress check and branch ordering.
 whether another predecessor can still lead to the source or whether to stop
 exploring this path.
 
-**Solution.** `fastBackwardSearch()` tests for an exact retained anchor. A
-match ends the search at this arrival even if the caller rejects the candidate.
-The search does not continue backward through the matched anchor.
+**Solution.** The trace first checks for an exact retained anchor. A match
+ends this branch even if the caller rejects the candidate. The trace does
+not continue through the matched anchor.
 
-For a fixed driver, the current Tile determines whether to switch to Forward
-search or continue tracing backward (see 3.1.3.1).
+For a fixed driver, the trace checks whether the remaining depth permits
+a connection and whether the current DST is in the driver's completion
+window (§3.1.3.1). Inside the window, Takeoff must complete the route at
+this DST. Outside it, the trace can still look for predecessors.
 
 If a free, non-retained predecessor would use the last hop of the STEP, a fixed
 or moving driver would still need one more JUMP. The search reports a depth
@@ -123,46 +146,63 @@ route.
 the current arrival in `FastBackwardSearch.cpp:525–753` and the depth required
 by each predecessor in `FastBackwardSearch.cpp:1005–1062`.
 
-#### 3.1.3.1. Switching from Backward to Forward
+#### 3.1.3.1. Completing the route through Takeoff
 
-**Problem.** Reaching the driver's Tile does not guarantee that its mapped
-output can drive the current DST. When should Backward stop and let Forward
-complete the connection?
+**Problem.** The trace has found a path from `B.DST` to the input LOCAL.
+Even if `B` is the driver's Tile, the mapped output may not be able to
+drive `B.DST`. When should the trace ask Takeoff to supply the missing
+prefix rather than extend the suffix to another predecessor?
 
-**Solution.** When Backward reaches a Tile within five Tiles of a fixed driver
-on both axes (`|Δx| ≤ 5` and `|Δy| ≤ 5`), it stops looking for predecessors
-at that arrival. This is a square search window, not a limit on routing hops.
+**Solution.** For a fixed driver, the completion window extends five Tiles
+from the driver's Tile on each axis (`|Δx| ≤ 5` and `|Δy| ≤ 5`). Inside
+this window, the trace keeps its suffix and asks whether the driver's
+mapped output can reach its exact upstream end.
 
-Forward starts at the driver's mapped output and searches for the exact
-`(Tile, DST)` reached by Backward. The starting point is known before the
-search; the backward trace discovers the join point.
+```text
+Driver output LOCAL ───────── B.DST ───────────── input LOCAL
+                     Takeoff         traced suffix
+```
 
-If the join succeeds, the two paths form a complete route. If the join is
-unavailable or fails, Backward backtracks to try another branch. Outside the
-window, an incoming JUMP from the driver's Tile can trigger a direct Takeoff
-attempt. If that fails, Backward can still explore predecessors at the same
-arrival while work remains.
+The mapped output can drive only certain departures. Extending the
+suffix towards the driver can lead to predecessors that none of those
+departures can reach. Near the driver, Takeoff instead establishes
+whether a legal departure can supply the signal at `B.DST`. Reaching
+a different DST in `B` would leave the suffix disconnected.
 
-**Locations.** `ROUTE_DIRECTION_SWITCH_DISTANCE` in `Wire.h:24` sets the
-threshold. `withinSearchWindow()` in `FastSearch.cpp:370–374` checks both
-axes. See `nearFixedDriver()`, `tryForwardJoin()` and `fastBackwardSearch()`
-in `FastBackwardSearch.cpp:256–263, 268–418, 677–730, 879–893` for the switch and
-direct Takeoff attempt.
+The window measures proximity. It neither guarantees a connection nor
+grants five more hops. If the DST passes the initial connectivity check,
+Takeoff tries to reach it within the remaining depth. On acceptance, the
+new prefix and the traced suffix form the complete route. If the check
+fails or no candidate is accepted, this branch ends. The trace does
+not look for another predecessor at this arrival. With work remaining,
+it can backtrack to an earlier choice and try another suffix.
+
+Outside the window, an incoming JUMP from the driver's Tile can still
+provide a direct Takeoff. If that attempt fails, the trace can explore
+predecessors at the same arrival while work remains.
+
+**Locations.** `ROUTE_DIRECTION_SWITCH_DISTANCE` in `src/fpga/Wire.h:24` sets the
+window; `withinSearchWindow()` in `FastSearch.cpp:370–374` checks both
+axes. In `FastBackwardSearch.cpp`, `nearFixedDriver()` (256–263) and
+`mayFeedTakeoffAnchor()` (65) screen nearby arrivals. `fastBackwardSearch()`
+handles nearby completion (677–730) and the direct opportunity outside
+the window (879–893). `tryForwardJoin()` (268–418) implements Takeoff
+using a bounded Forward search from the mapped output to the exact DST.
 
 ### 3.1.4. Following incoming JUMPs
 
 **Problem.** Given an arrival such as `B.DST`, find the upstream SRCs that can
 drive it through a JUMP.
 
-**Solution.** `incomingJumps()` identifies the incoming connections for this
-exact DST. `visitIncomingJumpsByAngle()` orders them using the search heading
-and calls `follow()` with one resolved source at a time. For example, the JUMP
-from `A.SRC` to `B.DST` gives `follow()` the source `A.SRC`. The callback can
-test a driver connection there before looking for a predecessor inside A. The
-visitor first offers the incoming sources for direct Crossbar transit, then
-visits them again for bridged transit if the search continues. These are two
-ways to reach an SRC inside its Tile, not two kinds of JUMP. Each callback
-finishes before the visitor offers the next source.
+**Solution.** The trace considers the incoming JUMPs of this exact DST
+in heading order. For example, the JUMP `A.SRC → B.DST` identifies
+`A.SRC` as a possible upstream source. If Takeoff can supply the signal
+there, the trace need not find another predecessor inside A.
+
+Otherwise, the trace first considers incoming sources reachable through
+direct Crossbar paths, then revisits the sources for bridged paths if
+necessary. These are two ways to reach an SRC inside its Tile, not two
+kinds of JUMP.
 
 The search can cache a DST as a backward deadend when it has incoming sources
 but none of their Tiles has an unmarked predecessor DST. This test depends on
@@ -184,19 +224,17 @@ which one will the new branch use?
 backward search then tries to reach one of those points from the destination.
 
 For example, suppose the signal already follows `Driver → A → B → C`, and
-both `A` and `B` are usable branch points. The caller puts both arrivals in
-`retained_anchors`. If the trace from the new destination reaches `B` and the
+both `A` and `B` are usable branch points. The caller supplies both as
+eligible anchors. If the trace from the new destination reaches `B` and the
 caller accepts the connection, the route reuses `Driver → A → B`. The trace
 returns only the new suffix from `B` to the destination. It does not need to
 continue to `A` or find a placement for the driver.
 
-**Before the search**, `traceMovingConnection()` scans routes from the same
-physical source, including sibling nets. `movingConnectedPrefixSize()` limits
-the scan to the connected prefix. `movingBranchAnchorDst()` identifies branch
-arrivals. After skipping invalid, busy unrouted and duplicate points, the caller
-pairs each remaining `(Tile, DST)` with its reusable prefix
-(`RouteMoving.cpp:2160–2207`). For a retained fanout return,
-`traceFixedConnection()` allows just one anchor (`RouteDesign.cpp:2645–2661`).
+**Before the search**, the caller can collect branch arrivals from the
+connected prefixes of routes with the same physical source, including
+sibling nets. It excludes invalid, busy unrouted and duplicate points
+and pairs each remaining `(Tile, DST)` with its reusable prefix. For a
+retained fanout return, the caller can instead require one exact anchor.
 
 **During the search**, a different DST in the same Tile does not match. On
 an exact match, the trace builds the suffix in signal order. The retained
@@ -206,7 +244,8 @@ active. Rejection ends this branch at the anchor. The search refreshes its
 projected occupancy before returning, so other branches can still be tried
 with the updated occupancy.
 
-**Locations.** `traceMovingConnectionImpl()` collects anchors in
+**Locations.** `traceMovingConnectionImpl()` collects anchors using
+`movingConnectedPrefixSize()` and `movingBranchAnchorDst()` in
 `RouteMoving.cpp:2160–2207`. See `claim_landing()` in `RouteMoving.cpp:3259–3325`
 and the retained-candidate callbacks in `RouteMoving.cpp:3497–3517, 3590–3617`.
 `traceFixedConnection()` supplies the single-anchor example in
@@ -222,15 +261,15 @@ connected DST only as a guide. `fastBackwardSearch()` in
 **Problem.** If the trace cannot finish at `A.SRC`, find a DST in A that can
 feed this SRC through a usable Crossbar path.
 
-**Solution.** `follow()` searches backward from the SRC. A direct path connects
-`A.DST` to `A.SRC` without an intermediate node. A bridged path passes through
-LOCAL or JOINT nodes. When tracing toward a remote retained anchor, the search
-can try a preferred direct DST before the ordinary traversal and skip it during
-that traversal. `visitBackwardTransit()` offers each predecessor to
-`visit_predecessor()` with its bridge path, or with no path for a direct
-connection. When the endpoint search needs to check dedicated LOCAL links, it
-defers those paths to a separate `localBackwardSearch()` call with the active
-reservations and work budget. Both searches use the same predecessor callback.
+**Solution.** A direct path connects `A.DST` to `A.SRC` without an
+intermediate node. A bridged path passes through LOCAL or JOINT nodes.
+When tracing towards a remote retained anchor, the trace can try a
+preferred direct DST first and skip it during the ordinary traversal.
+
+Each candidate must supply both the predecessor DST and any bridge
+needed to reach the SRC. If the endpoint also allows dedicated LOCAL
+links, the trace checks them separately under the same reservations
+and work allowance.
 
 **Locations.** In `FastBackwardSearch.cpp`, `follow()` starts at line 756,
 `visit_predecessor()` at line 1005 and the preferred, ordinary and dedicated
@@ -240,69 +279,86 @@ in `FastSearch.cpp:268–297` and `localBackwardSearch()` in
 `followToDst()` and `TakeoffViaLocal` to `followViaLocal()` in
 `LocalSearch.cpp:1095–1234, 1350–1448`, respectively.
 
-### 3.1.7. Backward routing between anchors
+### 3.1.7. Trying a predecessor and backtracking
 
-**Problem.** Find a route between the given anchors by tracing backward from the
-destination anchor to the source anchor.
+**Problem.** Having found a predecessor DST that can feed the current SRC,
+how can the trace try this alternative without losing the existing path
+to the destination if the attempt fails?
 
-**Solution.** `fastBackwardSearch()` performs the routing within one depth
-attempt. Each incoming JUMP and Crossbar path to a predecessor DST gives the
-search one possible continuation. For example, after finding that `A.DST` can
-feed `A.SRC` and thus `B.DST`, the search must still connect the source anchor
-to `A.DST`. The predecessor callback records the reverse fragment and
-temporarily leases the nodes used by this choice. While those leases are active,
-`advance()` can call `fastBackwardSearch()` at `A.DST` with the updated depth
-and bounds. The nested call returns before the callback does. The callback then
-removes the temporary fragment and releases its leases, whether the search
-succeeded or failed. If the connection failed and work remains, the visitor can
-try another Crossbar path or incoming JUMP.
+**Solution.** Suppose the trace has already established a path from
+`B.DST` to the destination. One possible continuation is:
+
+```text
+A.DST → A.SRC → B.DST → … → destination
+```
+
+The trace temporarily reserves the resources needed to extend the path
+back to `A.DST`. It then tries to connect the source to `A.DST` within
+the remaining depth and work allowance.
+
+When the attempt ends, the trace releases the temporary reservations
+for this continuation. If no connection was accepted, the original path
+from `B.DST` to the destination is still available. While work remains,
+the trace can try another predecessor, another Crossbar path or another
+incoming JUMP.
 
 **Locations.** In `FastBackwardSearch.cpp:1005–1169`,
 `TraceRouteBackward::fastBackwardSearch()` defines `visit_predecessor()`.
 Its `advance()` callback makes the recursive call and `follow_bridge()` chains
 the temporary leases (`FastBackwardSearch.cpp:1122–1158`).
 
-### 3.1.8. Connecting the driver to the backward path
+### 3.1.8. Takeoff: supplying the missing prefix
 
-**Problem.** Connect the driver to the path already traced from the destination.
+**Problem.** The trace has already found a path to the input LOCAL.
+What must Takeoff establish to connect the driver to that path, and
+how much of the remaining route depth may it use?
 
-**Solution.** For a nearby fixed driver, `tryForwardJoin()` searches for a
-free Takeoff and can also try preemption when the caller permits it. For a
-remote driver, it tests only a direct Takeoff.
+**Solution.** For a fixed driver, Takeoff must connect the mapped output
+LOCAL to the exact DST at the upstream end of the traced path.
 
-The join can use only the depth left in the current STEP and charges its work
-to the backward search. If the join reaches that depth limit, the backward
-search can request a deeper STEP. For a moving driver, `follow()` can instead
-test whether a placement can drive the SRC of the incoming JUMP.
+```text
+Driver output LOCAL ───────── B.DST ───────── input LOCAL
+                     missing prefix   existing suffix
+```
 
-In either case the caller can reject the candidate while the backward path is
-still available. See 3.1.3.1 for when the search switches direction and which
-alternatives remain after a failed join. See [Fast search](routing_3_11-fast_search.md)
-for exact Takeoff ordering, pruning and wider retries.
+Takeoff first looks for a free connection. For a nearby driver, it can
+also consider preemption when the caller permits it. For a remote
+driver, only a direct, one-JUMP connection is eligible. See §3.1.3.1
+for when the trace requests Takeoff and what happens if it fails.
+
+For a moving driver, the trace must also find a legal placement whose
+output can drive the SRC of the incoming JUMP. The caller must accept
+both the placement and its connection.
+
+Takeoff may use only the depth left in the current STEP after accounting
+for the traced path and Landing. Its work counts against the same search
+allowance. The caller can inspect the complete connection while the
+traced suffix is still reserved.
 
 **Locations.** `tryForwardJoin()` in `FastBackwardSearch.cpp:268–418`
 selects `fastSearchToTakeoffAnchor()` for nearby drivers and
-`fastSearchToDirectTakeoffAnchor()` for direct joins to remote drivers
-(lines 350–353). See `FastBackwardSearch.cpp:847–956` for the moving placement
-probe in `follow()` and `FastBackwardSearch.cpp:134–154` for the acceptance
-check in `acceptReachedDriver()`.
+`fastSearchToDirectTakeoffAnchor()` for remote direct connections.
+`searchFreeTakeoffAnchor()` configures the Forward search and its
+one-hop wrapper restricts direct Takeoff in `RouteAnchorJoins.cpp:808–870`.
+See `FastBackwardSearch.cpp:847–956` for the moving placement probe in
+`follow()` and `FastBackwardSearch.cpp:134–154` for `acceptReachedDriver()`.
+See [Fast search](routing_3_11-fast_search.md) for ordering and pruning.
 
 ### 3.1.9. Search completion and failure
 
 **Problem.** Return the accepted connection in signal order and tell the caller
 what was routed, how much work was used and why further attempts stopped.
 
-**Solution.** `writeSuffix()` reverses the collected fragments and appends the
-ingress suffix. For a driver connection, `BackwardTakeoffRoute` identifies the
-source Tile and SRC and includes the Takeoff before this suffix when needed. For
-a retained connection, `completed_from_anchor` and `anchor_id` identify the
-existing prefix. Only the new suffix is returned in `fragments`.
+**Solution.** The caller receives the route in signal order, from the
+source towards the input. For a driver connection, the result identifies
+the source Tile and SRC and includes Takeoff before the traced suffix
+when needed. For a retained connection, the result identifies the
+existing prefix and returns only the new suffix.
 
 The caller can inspect the candidate before the search unwinds. Rejection
-discards the candidate but need not end the whole search. Acceptance sets
-`success` and preserves the assembled `fragments` when the temporary path is
-released. A visitor can also stop without accepting a route, so its return value
-alone does not indicate success.
+discards the candidate but need not end the whole search. Acceptance
+preserves the assembled route when the temporary path is released.
+Stopping the search does not by itself indicate acceptance.
 
 A depth cutoff can justify a deeper STEP while work remains. When searching
 toward a remote retained anchor, the search can limit one branch's work to
@@ -310,52 +366,55 @@ reserve some for sibling predecessors. Exhausting that branch's allowance does
 not prevent the parent from trying another predecessor. Cancellation or
 exhaustion of the shared root allowance stops further attempts.
 
-`expansions_used` counts the expansions performed and `expansion_limit_reached`
-reports whether a work limit was reached. On failure, `retain_failure()` can
-save a longer attempted suffix in `diagnostic_fragments` and record its upstream
-end in `failure_tile` and `failure_dst`. These fragments hold no leases and do
-not form an accepted route.
+The result reports how much work the trace used and whether it reached
+a work limit. On failure, the trace can save a longer attempted suffix
+and its upstream end for diagnosis. These fragments hold no leases and
+do not form an accepted route.
 
-**Locations.** `writeSuffix()` is defined in `TraceRouteBackward.h:138–144`.
-`TraceRouteBackward.cpp:215–228, 428–627` implements `retain_failure()` and
-`TraceRouteBackward::run()`. In `FastBackwardSearch.cpp`, see
+**Locations.** `writeSuffix()` in `TraceRouteBackward.h:138–144` reverses
+the collected fragments and appends the ingress suffix. `BackwardTakeoffRoute`
+records `success`, `fragments`, `completed_from_anchor`, `anchor_id`,
+`expansions_used` and `expansion_limit_reached`. See `retain_failure()`
+and `TraceRouteBackward::run()` in `TraceRouteBackward.cpp:215–228, 428–627`
+for `diagnostic_fragments`, `failure_tile` and `failure_dst`.
+In `FastBackwardSearch.cpp`, see
 `acceptReachedDriver()` (134–154), `tryForwardJoin()` (268–418) and the
 retained-anchor check (630–676). The predecessor callback allocates and
 accounts for branch-local work around `advance()` in
 `FastBackwardSearch.cpp:1109–1168`.
 
-### 3.1.10. Backward tracing for endpoint joins
+### 3.1.10. Landing: supplying the missing suffix
 
-**Problem.** Determine whether the trace can connect an input to a mapped
-output, a retained branch or the end of a Forward path before searching through
-another Crossbar.
+**Problem.** The caller already has a path from the driver to a specified
+anchor. How can it complete the connection to the mapped input LOCAL
+without routing the existing prefix again?
 
-**Solution.** `traceFromLanding()` passes the selected ingress, remaining STEP
-depth and root budget directly to `fastBackwardSearch()`. Endpoint callbacks
-test the current arrival and incoming JUMPs before the search extends the path
-through an upstream Crossbar. For example, a Takeoff probe can recognize the
-mapped output at the source of an incoming JUMP. A retained branch must match
-the exact Tile and DST as in 3.1.5.
+**Solution.** [Landing](routing_3_03-landing_route.md) must connect the
+exact end of the existing prefix to the input LOCAL.
 
-Reverse Landing uses the end of a Forward path as its anchor and returns only
-the suffix from that anchor to the input. When screening nearby sink arrivals,
-it first runs a Forward search to identify free sink DSTs to try. If these do
-not yield a connection, it can examine other eligible entries. Screening is
-optional, and the Forward and backward attempts share the root budget.
+```text
+Driver output LOCAL ───────── B.DST ───────── input LOCAL
+                     existing prefix  missing suffix
+```
 
-A caller that only needs to rule out a connection can use
-`fastSearchCanReachStart()` instead. It returns false only after exhausting the
-reverse component with complete topology. A true result can be inconclusive and
-does not supply a route.
+For example, suppose the prefix ends at `B.DST`. Landing can find a
+usable ingress to the input LOCAL, but that ingress alone does not
+complete the route. It must also establish a path from `B.DST` to the
+ingress. A path from another DST in B would leave a gap between the
+prefix and the suffix.
 
-**Locations.** In `RouteAnchorJoins.cpp`, `routeBackwardToInput()` (1056–1067)
-and `matchRetainedLanding()` (1538–1546) call `routeBackwardToTakeoff()`
-(1072–1520). `traceFromLanding()` starts the traversal at
-`RouteAnchorJoins.cpp:109–127`. `proveExactLanding()` calls
-`reverseFastSearchToAnchor()` at `RouteAnchorJoins.cpp:787–788`. See
-`RouteAnchorJoins.cpp:611–723` for Forward screening and reverse attempts.
-`FastBackwardSearch.cpp:625, 759, 1104, 1229` invokes the endpoint callbacks.
-`FastSearchDevice.cpp:142–212` implements `fastSearchCanReachStart()`.
+The caller keeps its prefix and needs only the new suffix. If several
+retained anchors are eligible instead of one specified anchor, the
+choice of attachment point follows §3.1.5.
+
+**Locations.** In `RouteAnchorJoins.cpp`, `proveExactLanding()` (757–803)
+calls `reverseFastSearchToAnchor()` (284) for a specified anchor.
+`traceFromLanding()` (109–127) passes the selected ingress, remaining
+depth and shared work allowance to `fastBackwardSearch()`. For retained
+anchors, `matchRetainedLanding()` (1538–1546) calls
+`routeBackwardToTakeoff()` (1091). See §§3.3.9–3.3.11 of
+[Landing](routing_3_03-landing_route.md) for arrival screening, exact
+joins and retained anchors.
 
 ### 3.1.11. What if the net already has routed fragments on the path Backward search tries?
 
@@ -363,19 +422,19 @@ and `matchRetainedLanding()` (1538–1546) call `routeBackwardToTakeoff()`
 search follow `C → B` while looking for a new driver placement?
 
 **Solution.** Yes, if the hop is available in the search's temporary occupancy
-view. `driverMoving()` looks up the active fanout's route. For eligible nodes
-on that route, `project_existing_route()` clears the busy bits in a copy of
-the Crossbar state if no other route owns them. The live leases stay in place.
-Backward search can then rediscover `B → C`; it does not start at `B` or
-automatically preserve the fragment.
+view. During driver relocation, the caller makes eligible nodes of the
+active fanout available in that view only if no other route owns them.
+The live leases stay in place. Backward tracing can then rediscover
+`B → C`; it does not start at `B` or automatically preserve the fragment.
 
 **The same net is not enough.** If another route of that net also owns the
 node, it stays busy. Ordinary Backward transit cannot cross a busy SRC or
 continue through a busy non-anchor DST. Joining a retained anchor (§3.1.5)
 and probing a blocked Takeoff are separate cases.
 
-**Locations.** `RouteMoving.cpp:13401–13523, 14684–14704` builds and passes
-the temporary view. `FastBackwardSearch.cpp:768–769, 847–877, 1030–1044, 1122–1127`
+**Locations.** `driverMoving()` uses `project_existing_route()` to build
+and pass the temporary view in `RouteMoving.cpp:13401–13523, 14684–14704`.
+`FastBackwardSearch.cpp:768–769, 847–877, 1030–1044, 1122–1127`
 reads it and checks SRC and DST occupancy.
 
 **Regression.** `fpga.backward_active_route_overlap`
