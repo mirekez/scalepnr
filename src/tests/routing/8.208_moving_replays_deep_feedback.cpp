@@ -75,6 +75,7 @@ void case8208()
                              duration.count(), states, drivers, sinks, peak, complete.size());
     require(connected && router.routeTaskIsComplete(trigger) && !router.routeStageSearchCancelled(),
             "Moving failed to connect 12204/Q to 37577/I4. " + reason);
+    require(states < 2'000'000, std::format("Moving expanded {} states while closing feedback", states));
     for (auto &task : complete)
     {
         router.canonicalizeRouteTaskSource(task);

@@ -274,6 +274,15 @@ transit anchor must be covered by a cut unless the exact Landing has
 already established that it releases the same DST. A temporary trace
 lease is not evidence of an existing route owner.
 
+When a new driver placement in Moving Trunks would displace multiple
+route bindings, require compatible input Landings without cutting
+another transit route. Count the bindings after combining the Takeoff
+and Landing cuts. Both ends of one JUMP can belong to the same binding.
+The input check can still use nodes the trunk will release. This
+heuristic can skip a viable placement when displacing several owners
+would eventually free an input. It leaves the next placement to the
+same recursive search. Regression 8.208 exercises this choice.
+
 An occupied incoming JUMP can require a paired replacement. The
 departure and arrival must be considered together rather than treating
 the occupied DST as an independent free entry. The occupied-entry scan

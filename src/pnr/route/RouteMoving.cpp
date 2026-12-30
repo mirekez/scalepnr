@@ -15654,8 +15654,6 @@ bool RouteDesign::driverMoving(
         };
         // Prefer a different Landing when retrying a refused replacement at the same physical endpoints.
         // Called by the in-place and relocated-driver retries after replacement proof fails.
-        // Lease the selected backward trunk, after proving any required endpoint cuts.
-        // Called by the fixed-placement and relocated-driver branches of driverMoving().
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
         {
             const auto started = profile_source ? scalepnr::ElapsedClock::now()
@@ -15675,6 +15673,7 @@ bool RouteDesign::driverMoving(
                 (selected_local_path && first.type == Wire::WIRE_TILE_PIN))
                 prependSourceEndpoint(backward_route.fragments, *task.from, task.from_port);
             size_t failed_fragment = backward_route.fragments.size();
+            std::vector<fpga::RouteCutNode> planned_cuts;
             const auto preserves_input_landings = [&](std::span<const fpga::RouteCutNode> releases)
             {
                 if (detached_source_cluster.empty())
@@ -15683,8 +15682,14 @@ bool RouteDesign::driverMoving(
                 if (!crossbar)
                     return true;
                 const auto used = trunkRouteNodesOnTile(backward_route.fragments, crossbar->coord);
+                // A single displaced route may own both ends of a JUMP. Only
+                // require cut-free inputs when several routes must be replaced.
+                const bool multiple_victims = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+                    planned_cuts.size() > 1 && fpga::findNetRouteCutVictims(planned_cuts).size() > 1;
+                bool skipped_transit = false;
                 return placementInputsCanGround(*this, *selected_resource, selected_placements,
-                                                *crossbar, &used, nullptr, releases);
+                                                *crossbar, &used, nullptr, releases, {}, {}, false,
+                                                multiple_victims ? &skipped_transit : nullptr);
             };
             // Check the packed driver's inputs with the exact trunk's nodes excluded.
             // Called by lease_trunk() for free and preempting routes before taking ownership.
@@ -15697,7 +15702,6 @@ bool RouteDesign::driverMoving(
             }
 
             const auto &takeoff = backward_route.fragments.front();
-            std::vector<fpga::RouteCutNode> planned_cuts;
             const auto cut_takeoff = [&](std::vector<fpga::RouteCutNode> *releases)
             {
                 if (!backward_route.takeoff_needs_preemption)
@@ -15762,6 +15766,8 @@ bool RouteDesign::driverMoving(
                 return !replacement_rejected;
             }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment, planned_cuts);
         };
+        // Lease a trunk only after checking the driver inputs against the combined endpoint cuts.
+        // Called by driverMoving() for the original site and for each reached driver placement.
 
         // Publish the Takeoff at the live placement and retain incident input work.
         if (placement_unchanged)
