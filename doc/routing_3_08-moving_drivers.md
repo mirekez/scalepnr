@@ -368,6 +368,14 @@ select another Trunk; finding the placement did not reserve the
 discovery path. For an occupied alternative the router tries the lease
 while the retrace still identifies the exact Takeoff and Landing.
 
+Restoring another output can occupy the discovery path's Takeoff.
+For a previously free path, check whether a completed route from
+the same physical output now owns its leading JUMPs. Match each
+JUMP against the connected prefix, including the JOINTs and arrival.
+Start the new branch with a FORK at the last shared DST and lease
+only the suffix. The restored route keeps ownership of that DST.
+Regression 8.182 checks both a direct Landing and a further JUMP.
+
 `lease_trunk()` checks that the route leaves room for the driver's
 inputs. A free route goes through `commitPreparedRoute()`. A route
 requiring cuts goes through `commitPreparedRouteWithPreemption()`

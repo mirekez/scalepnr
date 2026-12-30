@@ -16110,6 +16110,51 @@ bool RouteDesign::driverMoving(
         fpga::invalidateMovedSinkRoutes(input_routes);
         RouteSearchBudget::expired(nullptr);
         route_first_states.clear();
+
+        // Reuse any leading JUMPs that a restored sibling now owns and lease only the new branch.
+        // Called by lease_direct_placement_route() and lease_reached_route() after packing the moved driver.
+        // A busy SRC cannot identify the owner or the exact length of the shared path.
+        const auto lease_placement_path = [&]
+        {
+            auto &path = backward_route.fragments;
+            const auto &first = path.front();
+            auto *tile = fpga->getTile(first.from.x, first.from.y);
+            if (output_trunks.trunks.empty() || !tile->cb.src_busy.nodes.testBit(first.jump))
+                return lease_trunk(cluster);
+
+            for (const auto &owner : fpga::findNetOwnersByNode(*tile, CB_NODE_SRC, first.jump))
+            {
+                auto &binding = owner.net->routes[owner.binding_index];
+                if (!samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port))
+                    continue;
+                const auto *live = fpga::routeBindingStorage(binding);
+                if (!live || !fpga::isRouteComplete(*live) || live->front().type != Wire::WIRE_TILE_PIN)
+                    continue;
+                const size_t connected = movingConnectedPrefixSize(binding);
+                size_t common = 0;
+                while (common + 1 < connected && common + 1 < path.size() &&
+                       path[common].type == Wire::WIRE_CROSSBAR && path[common].jump >= 0 &&
+                       samePhysicalFragment(path[common], (*live)[common + 1]))
+                    ++common;
+                if (!common)
+                    continue;
+                const auto fork = fpga::forkAfter((*live)[common]);
+                path.erase(path.begin(), path.begin() + common);
+                if (path.front().type == Wire::WIRE_CROSSBAR)
+                {
+                    path.front().pos = ROUTE_POS_FORK;
+                    path.front().owns_dst = false;
+                }
+                else
+                    path.front().owns_from = false;
+                if (!lease_trunk(cluster))
+                    return false;
+                path.insert(path.begin(), fork);
+                return true;
+            }
+            return false;
+        };
+
         // Lease a direct JUMP and its compact or typed Landing at the selected placement.
         // Called by driverMoving() before retracing from the selected placement.
         const auto lease_direct_placement_route = [&]
@@ -16118,7 +16163,7 @@ bool RouteDesign::driverMoving(
             if (route.size() < 3 || occupied_landing || backward_route.takeoff_needs_preemption ||
                 routeStageSearchCancelled())
                 return false;
-            const auto &takeoff = route.front();
+            const auto takeoff = route.front();
             const auto &pin = route.back();
             if (takeoff.type != Wire::WIRE_CROSSBAR || takeoff.pos != ROUTE_POS_SOURCE ||
                 takeoff.jump < 0 || takeoff.from == takeoff.to || pin.type != Wire::WIRE_TILE_PIN ||
@@ -16173,7 +16218,7 @@ bool RouteDesign::driverMoving(
 
             fillTilePinEndpoint(backward_route.fragments.back(), *task.to,
                                 task.to_port, fpga::TILE_PIN_INPUT);
-            if (!lease_trunk(cluster))
+            if (!lease_placement_path())
                 return false;
             PNR_LOG1("ROUT", "Moving driver revalidated direct placement route: net='{}', source=({},{})/{}, "
                      "takeoff={} landing={}", task.net_name, selected_resource->coord.x,
@@ -16284,7 +16329,7 @@ bool RouteDesign::driverMoving(
                 backward_route = reached->trunk;
                 occupied_landing.reset();
                 fillTilePinEndpoint(backward_route.fragments.back(), *task.to, task.to_port, fpga::TILE_PIN_INPUT);
-                return lease_trunk(cluster);
+                return lease_placement_path();
             };
             if (!leased)
                 leased = lease_reached_route();
@@ -16303,8 +16348,8 @@ bool RouteDesign::driverMoving(
         // A later trunk succeeded at this site. If reconnecting an input fails,
         // an earlier refusal must not stop the search for other driver sites.
         reached->replacement_refused = false;
-        prependSourceEndpoint(backward_route.fragments, *task.from,
-                              task.from_port);
+        if (backward_route.fragments.front().type != Wire::WIRE_FORK)
+            prependSourceEndpoint(backward_route.fragments, *task.from, task.from_port);
         task.to->wires.emplace_back(std::move(backward_route.fragments));
         size_t route_index = task.to->wires.size() - 1;
         size_t binding_index = fpga::attachNetRoute(
