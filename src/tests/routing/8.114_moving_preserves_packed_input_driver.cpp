@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Reconnect a moved sink to its packed input driver without displacing either member.
+// Called by runRoutingEngineRegression() for 8.114_moving_preserves_packed_input_driver.
 void case8114()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -18,6 +20,8 @@ void case8114()
                 trigger.from_port == "O" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28688") &&
                 trigger.to_port == "I3" && !router.routeTaskIsComplete(trigger),
             "expected the unfinished Fanout from 28490/O to 28688/I3");
+    // Locate one member of the packed driver by its captured instance name.
+    // Called by case8114() for the two cells that drive I2.
     const auto find_member = [&](std::string_view suffix)
     {
         const auto member = std::ranges::find_if(checkpoint.insts, [&](auto *cell)
@@ -27,8 +31,6 @@ void case8114()
         require(member != checkpoint.insts.end() && (*member)->tile.peer, "missing packed input driver");
         return *member;
     };
-    // Locate one member of the packed driver by its captured instance name.
-    // Called by case8114() for the two cells that drive I2.
     auto *output = find_member("$1877");
     auto *driver = find_member("$28689");
     auto *original_tile = driver->tile.peer;
@@ -51,6 +53,4 @@ void case8114()
         return input.to == trigger.to && input.to_port == "I2" && router.routeTaskIsComplete(input);
     }), "Moving left 28688/I2 disconnected");
 }
-// Reconnect a moved sink to its packed input driver without displacing either member.
-// Called by runRoutingEngineRegression() for 8.114_moving_preserves_packed_input_driver.
 } // namespace routing_engines

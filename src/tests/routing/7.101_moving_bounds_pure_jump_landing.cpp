@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Screen an isolated pure JUMP corridor before proving a different occupied Landing.
+// Called by runRoutingEngineRegression() for 7.101_moving_bounds_pure_jump_landing.
 void case7101()
 {
     using namespace fpga;
@@ -70,7 +72,5 @@ void case7101()
     require(router.route_stats.preempt_success == 1, "the router did not replace the single Landing owner");
     mesh.audit();
 }
-// Screen an isolated pure JUMP corridor before proving a different occupied Landing.
-// Called by runRoutingEngineRegression() for 7.101_moving_bounds_pure_jump_landing.
 
 } // namespace routing_engines

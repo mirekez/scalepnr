@@ -367,6 +367,8 @@ struct TracePathLeases
     absl::FunctionRef<bool()> reacquire;
     mutable bool available = true;
 
+    // Suspend trace leases before a real placement attempt and recover the rejected suffix if still free.
+    // Called by both directional traces and recursively by each active hop.
     bool withLiveLeases(absl::FunctionRef<bool()> visit) const
     {
         release();
@@ -375,8 +377,6 @@ struct TracePathLeases
             available = (!parent || parent->available) && reacquire();
         return accepted;
     }
-    // Suspend trace leases before a real placement attempt and recover the rejected suffix if still free.
-    // Called by both directional traces and recursively by each active hop.
 };
 
 // Own endpoint decisions for forward sink docking and backward driver takeoff.

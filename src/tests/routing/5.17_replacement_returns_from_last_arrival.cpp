@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Prove a bypass from the last DST when the final prefix arrives on the sink Crossbar.
+// Called by runRoutingEngineRegression() for 5.17_replacement_returns_from_last_arrival.
 void case517()
 {
     using namespace fpga;
@@ -42,7 +44,5 @@ void case517()
     expectPath(mesh.route(request), requested);
     mesh.audit();
 }
-// Prove a bypass from the last DST when the final prefix arrives on the sink Crossbar.
-// Called by runRoutingEngineRegression() for 5.17_replacement_returns_from_last_arrival.
 
 } // namespace routing_engines

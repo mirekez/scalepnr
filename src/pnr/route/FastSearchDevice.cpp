@@ -22,6 +22,9 @@ namespace pnr
 {
 using namespace fpga;
 
+// Resolve one SRC and offer each JUMP target to the caller before advancing.
+// Called by trace, endpoint, Moving and replacement searches, visitForwardTileNeighbors(), visitClockTreeEdges() and the JUMP table tests.
+// Multiple targets of a single SRC have different occupancy and route continuations.
 bool visitForwardJumpTargets(const Device &device, const Tile &tile, int src,
                              absl::FunctionRef<bool(const TileJumpTarget &)> visit,
                              absl::FunctionRef<bool()> stopped)
@@ -48,10 +51,10 @@ bool visitForwardJumpTargets(const Device &device, const Tile &tile, int src,
             return true;
     return false;
 }
-// Resolve one SRC and offer each JUMP target to the caller before advancing.
-// Called by trace, endpoint, Moving and replacement searches, visitForwardTileNeighbors(), visitClockTreeEdges() and the JUMP table tests.
-// Multiple targets of a single SRC have different occupancy and route continuations.
 
+// Visit exact Tile neighbors through indexed or explicitly resolved physical links.
+// Called by TraceRouteBackward::run() to bound the minimum number of Tile transitions.
+// Different mappings reach distinct Tiles, which a Crossbar node mask cannot identify.
 void visitForwardTileNeighbors(const Device &device, const Tile &tile,
                                absl::FunctionRef<void(const Tile *)> visit)
 {
@@ -78,10 +81,9 @@ void visitForwardTileNeighbors(const Device &device, const Tile &tile,
             return false;
         });
 }
-// Visit exact Tile neighbors through indexed or explicitly resolved physical links.
-// Called by TraceRouteBackward::run() to bound the minimum number of Tile transitions.
-// Different mappings reach distinct Tiles, which a Crossbar node mask cannot identify.
 
+// Offer each outgoing clock arc immediately, preserving the local-first tree order.
+// Called by searchClockTree(), extendTree() and routeTaskTree().
 bool visitClockTreeEdges(const Device &device, const TreeSearchNode &node,
                          absl::FunctionRef<bool(const TreeSearchNode &)> visit)
 {
@@ -102,9 +104,9 @@ bool visitClockTreeEdges(const Device &device, const TreeSearchNode &node,
         return target.tile && target.dst_node >= 0 && visit({target.tile, CB_NODE_DST, target.dst_node});
     }, [] { return false; });
 }
-// Offer each outgoing clock arc immediately, preserving the local-first tree order.
-// Called by searchClockTree(), extendTree() and routeTaskTree().
 
+// Start the forward engine with every existing clock root at distance zero.
+// Called by extendTree() and routeTaskTreeBatch().
 bool searchClockTree(const Device &device, std::span<const TreeSearchNode> roots,
                      absl::FunctionRef<SearchStep(const TreeSearchNode &)> reached,
                      absl::FunctionRef<bool(const TreeSearchNode &, const TreeSearchNode &)> admit)
@@ -112,9 +114,9 @@ bool searchClockTree(const Device &device, std::span<const TreeSearchNode> roots
     const ClockLayer first{device, roots, reached, admit};
     return TraceRouteForward{}.fastForwardSearch(std::cref(first));
 }
-// Start the forward engine with every existing clock root at distance zero.
-// Called by extendTree() and routeTaskTreeBatch().
 
+// Submit compact Takeoffs to the same JUMP engine as unrestricted routes.
+// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection(), fastSearchToTakeoffAnchor() and case42().
 bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,
                        absl::FunctionRef<bool()> stopped,
                        absl::FunctionRef<TakeoffDecision(const Wire &, Tile &)> visit,
@@ -123,9 +125,10 @@ bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,
     return TraceRouteForward{}.fastForwardSearch(TraceRouteForward::Takeoff{
         {&tile, kind, node}, aim, stopped, visit, reserved_joints, overshoot_tiles});
 }
-// Submit compact Takeoffs to the same JUMP engine as unrestricted routes.
-// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection(), fastSearchToTakeoffAnchor() and case42().
 
+// Enter the backward engine with the proof's exact starting node and bounds.
+// Called by traceMovingConnectionImpl(), fastSearchCanReachStart(), fastSearchToTakeoffAnchor(),
+// searchReplacementPath() and RouteEndpoints::visitBackwardTerminals().
 bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode &from,
                              LandingLinks links, VisitComponentNode enter, CheckComponentLink follow,
                              size_t jumps, size_t max_jumps)
@@ -133,10 +136,9 @@ bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode 
     const BackwardComponent root{index, from, links, enter, follow, jumps, max_jumps};
     return TraceRouteBackward{}.fastBackwardSearch(std::cref(root));
 }
-// Enter the backward engine with the proof's exact starting node and bounds.
-// Called by traceMovingConnectionImpl(), fastSearchCanReachStart(), fastSearchToTakeoffAnchor(),
-// searchReplacementPath() and RouteEndpoints::visitBackwardTerminals().
 
+// Rule out a free connection only after exhausting the incoming paths to every target.
+// Called by TraceRouteForward::run(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
                              fpga::CBNodeNameType target_type, const NodeMask &targets,
                              std::span<const RouteStartNode> starts, size_t &work_left,
@@ -166,6 +168,8 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
     absl::flat_hash_set<Node> visited;
     const size_t limit = std::min(work_left, route_detail::full_search_states_per_hop);
     RouteSearchBudget budget{"fastSearchCanReachStart", limit};
+    // Stop on any retained start or when the remaining budget cannot prove disconnection.
+    // Called by searchBackwardComponent() for the reverse connectivity check.
     const auto enter = [&](Tile &tile, CBNodeNameType type, int node, LandingLinks, size_t)
     {
         const Node key{&tile, node, type};
@@ -183,8 +187,8 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
         countRouteSearchExpansion(RouteSearchEngine::backward_join);
         return SearchStep::expand;
     };
-    // Stop on any retained start or when the remaining budget cannot prove disconnection.
-    // Called by searchBackwardComponent() for the reverse connectivity check.
+    // Restrict incoming JUMPs to the widest corridor available to these starts.
+    // Called by searchBackwardComponent() before changing Tiles.
     const auto follow = [&](const LocalSearchNode &from, Coord at, CBNodeNameType before, LandingLinks &)
     {
         const auto to = from.tile->coord;
@@ -199,8 +203,6 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
             return SearchStep::stop;
         return SearchStep::expand;
     };
-    // Restrict incoming JUMPs to the widest corridor available to these starts.
-    // Called by searchBackwardComponent() before changing Tiles.
     const bool possible = targets.for_each_set_bit([&](int node)
     {
         return searchBackwardComponent(index, {&sink, target_type, node}, LandingLinks::jumps, enter, follow);
@@ -208,13 +210,14 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
     work_left -= limit - budget.states_left;
     return possible || cancelled() || RouteSearchBudget::expired(&budget);
 }
-// Rule out a free connection only after exhausting the incoming paths to every target.
-// Called by TraceRouteForward::run(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 
 } // namespace pnr
 
 namespace pnr
 {
+// Exclude reserved inputs from both live and projected transit.
+// Called by searchForwardCrossbar(), the local transit checks, Moving and both traces.
+// Each packed input reserves its own LOCAL by number.
 NodeMask blockedTransitLocals(fpga::Tile &tile, const fpga::CBState *view)
 {
     if (!tile.input_joint_reservations_initialized)
@@ -224,10 +227,9 @@ NodeMask blockedTransitLocals(fpga::Tile &tile, const fpga::CBState *view)
         blocked.setBit(reservation.first);
     return blocked;
 }
-// Exclude reserved inputs from both live and projected transit.
-// Called by searchForwardCrossbar(), the local transit checks, Moving and both traces.
-// Each packed input reserves its own LOCAL by number.
 
+// Exclude live leases and packed inputs from the SRCs reachable at a retained DST.
+// Called by countAvailableForkExits() before ranking Fanout branch points.
 NodeMask freeTransitSources(fpga::Tile &tile, int dst)
 {
     auto &type = *tile.cb_type;
@@ -236,9 +238,11 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst)
     return freeTransitSources(type, dst, blockedTransitLocals(tile), tile.cb.joint_busy.nodes | reserved_joints)
         & ~tile.cb.src_busy.nodes;
 }
-// Exclude live leases and packed inputs from the SRCs reachable at a retained DST.
-// Called by countAvailableForkExits() before ranking Fanout branch points.
 
+// Follow dedicated links back to their exact source LOCALs.
+// Called by searchLinkedCrossbars(), markJointDstDeadend(), buildDepthBounds(), hasExternalLanding(),
+// terminalNodesReachableFromIngress() and visitBackwardPhysicalSources().
+// Different Tiles can use the same LOCAL number and need distinct continuations.
 bool visitIncomingLocalLinks(const BackwardResolveIndex &index, Coord at, CBNodeNameType type, int node,
                              absl::FunctionRef<bool(const LocalSearchNode &)> follow)
 {
@@ -251,11 +255,9 @@ bool visitIncomingLocalLinks(const BackwardResolveIndex &index, Coord at, CBNode
             return true;
     return false;
 }
-// Follow dedicated links back to their exact source LOCALs.
-// Called by searchLinkedCrossbars(), markJointDstDeadend(), buildDepthBounds(), hasExternalLanding(),
-// terminalNodesReachableFromIngress() and visitBackwardPhysicalSources().
-// Different Tiles can use the same LOCAL number and need distinct continuations.
 
+// Mark an exhausted JOINT only after checking its entire local and dedicated input component.
+// Called by searchLinkedCrossbars(), fastBackwardSearch(), TraceRouteBackward and the Landing regressions.
 void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *index,
                          RouteSearchBudget *budget, const NodeMask *reserved_joints,
                          uint8_t typed_visits)
@@ -267,11 +269,15 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
     // A proof must include remote predecessors even outside the current route's radius.
     route_detail::CrossbarVisits first(*tile.cb_type);
     std::unordered_map<Tile *, route_detail::CrossbarVisits> others;
+    // Traverse the predecessor component without consuming the route's Tile entrances.
+    // Called at the failed JOINT and recursively from visitIncomingLocalLinks().
     const auto may_reach_dst = [&](const auto &self, const LocalSearchNode &root) -> bool
     {
         auto &current = *root.tile;
         const bool start_tile = &current == &tile;
         auto &visited = start_tile ? first : others.try_emplace(&current, *current.cb_type).first->second;
+        // A reachable DST or an incomplete proof prevents a persistent mark.
+        // Called by traverseLocalNodes() for each predecessor.
         const auto enter = [&](CBNodeNameType type, int node)
         {
             if (type == CB_NODE_DST || !routeSearchHasStackRoom() || RouteSearchBudget::expired(budget))
@@ -291,25 +297,21 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
             }
             return SearchStep::expand;
         };
-        // A reachable DST or an incomplete proof prevents a persistent mark.
-        // Called by traverseLocalNodes() for each predecessor.
+        // Resume the same proof at a dedicated link's source.
+        // Called by traverseLocalNodes() after exhausting the current node's local arcs.
         const auto links = [&](CBNodeNameType type, int node)
         {
             return visitIncomingLocalLinks(*index, current.coord, type, node,
                 [&](const LocalSearchNode &source) { return self(self, source); });
         };
-        // Resume the same proof at a dedicated link's source.
-        // Called by traverseLocalNodes() after exhausting the current node's local arcs.
         return traverseLocalNodes(*current.cb_type, LocalSearchDirection::input, root.type, root.node, enter, links);
     };
-    // Traverse the predecessor component without consuming the route's Tile entrances.
-    // Called at the failed JOINT and recursively from visitIncomingLocalLinks().
     if (!may_reach_dst(may_reach_dst, {&tile, CB_NODE_JOINT, joint}))
         deadends.setBit(joint);
 }
-// Mark an exhausted JOINT only after checking its entire local and dedicated input component.
-// Called by searchLinkedCrossbars(), fastBackwardSearch(), TraceRouteBackward and the Landing regressions.
 
+// Share one timer, STEP depth and set of visited nodes over all dedicated link crossings.
+// Called by followDedicatedOutputs() and followDedicatedInputs().
 static bool searchLinkedCrossbars(const Device *device, const BackwardResolveIndex *index, int radius,
                                   const LocalPathSearch &search, const LocalNodePath &root,
                                   const NodeMask *reserved_joints, uint8_t unleased_visits,
@@ -325,12 +327,14 @@ static bool searchLinkedCrossbars(const Device *device, const BackwardResolveInd
     {
         route_detail::CrossbarVisits nodes;
         uint8_t entrances;
-        explicit TileVisits(CBType &type, uint8_t unleased = 0) : nodes(type), entrances(unleased) {}
         // Keep the visit count beside this Tile's masks for constant-time deadend checks.
         // Called by searchLinkedCrossbars() on the first visit to each Tile.
+        explicit TileVisits(CBType &type, uint8_t unleased = 0) : nodes(type), entrances(unleased) {}
     };
     TileVisits first{*origin->cb_type, unleased_visits};
     std::unordered_map<Tile *, TileVisits> others;
+    // Keep the Tile visit and local masks live across every nested dedicated link.
+    // Called for the first pin and recursively by the link visitor.
     const auto cross = [&](const auto &self, const LocalNodePath &path, bool &reached_dst) -> bool
     {
         auto *tile = path.node.tile;
@@ -340,19 +344,21 @@ static bool searchLinkedCrossbars(const Device *device, const BackwardResolveInd
             return false;
         auto &active = tile == origin ? first : others.try_emplace(tile, *tile->cb_type).first->second;
         active.entrances += entering;
-        const on_return leave([&] { active.entrances -= entering; });
         // Restore the number of unleased entrances even when a continuation throws.
         // Called on return from this dedicated link.
+        const on_return leave([&] { active.entrances -= entering; });
+        // Follow dedicated links only after all adjacent Crossbar arcs were rejected.
+        // Called synchronously by visitLocalPath() before unwinding its current node.
         const auto extend = [&](const LocalNodePath &at, bool &found_dst)
         {
+            // Finish this link's entire continuation before considering the next source or target.
+            // Called by the forward and backward dedicated link visitors.
             const auto follow = [&](const LocalSearchNode &next)
             {
                 if (!next.tile || !next.tile->cb_type || !withinSearchWindow(next.tile->coord, origin->coord, radius))
                     return false;
                 return self(self, {next, &at}, found_dst);
             };
-            // Finish this link's entire continuation before considering the next source or target.
-            // Called by the forward and backward dedicated link visitors.
             if (device)
                 return at.node.type == CB_NODE_LOCAL &&
                     device->visitLocalTargets(*tile, at.node.node, [&](const TileLocalTarget &target)
@@ -370,8 +376,6 @@ static bool searchLinkedCrossbars(const Device *device, const BackwardResolveInd
             }
             return false;
         };
-        // Follow dedicated links only after all adjacent Crossbar arcs were rejected.
-        // Called synchronously by visitLocalPath() before unwinding its current node.
         auto local = search;
         if (tile != origin)
             local.physical_target_joints = nullptr;
@@ -379,8 +383,6 @@ static bool searchLinkedCrossbars(const Device *device, const BackwardResolveInd
         const LocalPinWalk pin{local, path, &walk};
         return index ? localBackwardSearch(pin) : localForwardSearch(pin);
     };
-    // Keep the Tile visit and local masks live across every nested dedicated link.
-    // Called for the first pin and recursively by the link visitor.
     bool reached_dst = false;
     const bool joined = cross(cross, root, reached_dst);
     const bool expired = RouteSearchBudget::expired(&budget, search.parent_budget);
@@ -388,9 +390,9 @@ static bool searchLinkedCrossbars(const Device *device, const BackwardResolveInd
         *search.interrupted = true;
     return !expired && joined;
 }
-// Share one timer, STEP depth and set of visited nodes over all dedicated link crossings.
-// Called by followDedicatedOutputs() and followDedicatedInputs().
 
+// Follow dedicated inputs from the sink pin to a possible Landing.
+// Called by visitTypedLandingEntries(), TerminalSearch::run(), placementInputsCanGround() and regression 8.118.
 bool followDedicatedInputs(const BackwardResolveIndex &index, int radius,
                         const LocalPathSearch &search, const LocalNodePath &root,
                         const NodeMask *reserved_joints, uint8_t unleased_visits)
@@ -398,15 +400,13 @@ bool followDedicatedInputs(const BackwardResolveIndex &index, int radius,
     RouteSearchBudget budget{"followDedicatedInputs"};
     return searchLinkedCrossbars(nullptr, &index, radius, search, root, reserved_joints, unleased_visits, budget);
 }
-// Follow dedicated inputs from the sink pin to a possible Landing.
-// Called by visitTypedLandingEntries(), TerminalSearch::run(), placementInputsCanGround() and regression 8.118.
 
+// Follow dedicated outputs from a LOCAL, visiting each connected Crossbar on the current stack.
+// Called by TraceRouteForward::fastForwardSearch() and the dedicated link regression.
 bool followDedicatedOutputs(const Device &device, int radius, const LocalPathSearch &search,
                        const LocalNodePath &root, RouteSearchBudget &budget)
 {
     return searchLinkedCrossbars(&device, nullptr, radius, search, root, nullptr, 0, budget);
 }
-// Follow dedicated outputs from a LOCAL, visiting each connected Crossbar on the current stack.
-// Called by TraceRouteForward::fastForwardSearch() and the dedicated link regression.
 
 } // namespace pnr

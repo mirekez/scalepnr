@@ -10,6 +10,9 @@
 namespace pnr
 {
 
+// Visit the input cone and child bunches in their image drawing order.
+// Called by PlaceDesign::drawConnectedPlacement() and RouteDesign::drawConnectedRouting().
+// Each input connection and child bunch leads to a separate instance that a mask cannot enumerate.
 inline void visitDesignImageInstances(technology::Tech& tech, rtl::Inst& root,
                                       RegBunch* root_bunch, uint64_t mark,
                                       const auto& draw_instance)
@@ -41,10 +44,9 @@ inline void visitDesignImageInstances(technology::Tech& tech, rtl::Inst& root,
         }
     }
 }
-// Visit the input cone and child bunches in their image drawing order.
-// Called by PlaceDesign::drawConnectedPlacement() and RouteDesign::drawConnectedRouting().
-// Each input connection and child bunch leads to a separate instance that a mask cannot enumerate.
 
+// Paint the primitive at its outline coordinates using its instance type.
+// Called by PlaceDesign::drawConnectedPlacement() and RouteDesign::drawConnectedRouting().
 inline void drawDesignImageCell(png_draw& image, const rtl::Inst& inst,
                                 float aspect_x, float aspect_y, float zoom)
 {
@@ -61,7 +63,5 @@ inline void drawDesignImageCell(png_draw& image, const rtl::Inst& inst,
         image.set_pixel(x, y, 0, 0, 255, 255);
     }
 }
-// Paint the primitive at its outline coordinates using its instance type.
-// Called by PlaceDesign::drawConnectedPlacement() and RouteDesign::drawConnectedRouting().
 
 } // namespace pnr

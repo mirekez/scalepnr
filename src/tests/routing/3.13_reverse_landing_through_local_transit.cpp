@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Preserve a forward anchor's free LOCAL relay and prove its exact sink arrival.
+// Called by case313() for an immediate and an occupied-Takeoff approach.
 void checkLandingLocalTransit(bool farther_anchor)
 {
     using namespace fpga;
@@ -44,6 +46,8 @@ void checkLandingLocalTransit(bool farther_anchor)
     target.cb.joint_busy.nodes.clearBit(entry_joint);
     require(target.cb.joint_dst_deadend.nodes.testBit(marked_joint),
             "the fixture did not learn a reverse JOINT mark before the lease was released");
+    // Check Landing with the same hop bound, live relay leases and packed reservations.
+    // Called for the occupied and released transit LOCAL.
     const auto ground = [&]
     {
         size_t allowance = 128;
@@ -51,8 +55,6 @@ void checkLandingLocalTransit(bool farther_anchor)
             farther_anchor ? 7 : 5, ROUTE_DIAGNOSTIC_RADIUS, false, reservations, &index,
             false, false, &allowance, false, farther_anchor ? &source : nullptr);
     };
-    // Check Landing with the same hop bound, live relay leases and packed reservations.
-    // Called for the occupied and released transit LOCAL.
 
     auto &anchor_tile = mesh.tile(anchor);
     anchor_tile.cb.local_busy.nodes.setBit(bridge);
@@ -69,17 +71,15 @@ void checkLandingLocalTransit(bool farther_anchor)
     mesh.store(task, std::move(joined));
     mesh.audit();
 }
-// Preserve a forward anchor's free LOCAL relay and prove its exact sink arrival.
-// Called by case313() for an immediate and an occupied-Takeoff approach.
 
 } // namespace
 
+// Check the LOCAL relay and the farther exact arrival from an occupied Takeoff's anchor.
+// Called by runRoutingEngineRegression() for 3.13_reverse_landing_through_local_transit.
 void case313()
 {
     checkLandingLocalTransit(false);
     checkLandingLocalTransit(true);
 }
-// Check the LOCAL relay and the farther exact arrival from an occupied Takeoff's anchor.
-// Called by runRoutingEngineRegression() for 3.13_reverse_landing_through_local_transit.
 
 } // namespace routing_engines

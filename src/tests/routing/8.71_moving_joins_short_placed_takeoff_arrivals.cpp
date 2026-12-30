@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Check that a held input finds the short route to its existing driver within one bounded pass.
+// Called by case871() with a three-JUMP route.
 static void checkShortPlacedArrival()
 {
     using namespace fpga;
@@ -58,17 +60,17 @@ static void checkShortPlacedArrival()
     require(router.pending_route_todo.empty(), "the placed proof left unfinished connections");
     mesh.audit();
 }
-// Check that a held input finds the short route to its existing driver within one bounded pass.
-// Called by case871() with a three-JUMP route.
 
+// Require the placed arrival to connect before relocating the driver.
+// Called by checkLongerPlacedArrival() and checkRemoteLongerSuffix().
 static bool completedRemoteDriverProof(const std::string &event)
 {
     return event.contains("success=true") &&
            event.contains("phase=held_driver_arrivals ");
 }
-// Require the placed arrival to connect before relocating the driver.
-// Called by checkLongerPlacedArrival() and checkRemoteLongerSuffix().
 
+// Connect a held input through a LOCAL relay after its shallow first-arrival proof exhausts.
+// Called by case871() for nearby and remote six-JUMP routes.
 static void checkLongerPlacedArrival(bool remote)
 {
     using namespace fpga;
@@ -108,9 +110,9 @@ static void checkLongerPlacedArrival(bool remote)
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Connect a held input through a LOCAL relay after its shallow first-arrival proof exhausts.
-// Called by case871() for nearby and remote six-JUMP routes.
 
+// Connect a remote held input whose free first Takeoff needs twelve further JUMPs.
+// Called by case871() after the shallow placed proofs.
 static void checkRemoteLongerSuffix()
 {
     using namespace fpga;
@@ -141,9 +143,9 @@ static void checkRemoteLongerSuffix()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Connect a remote held input whose free first Takeoff needs twelve further JUMPs.
-// Called by case871() after the shallow placed proofs.
 
+// Find the six-JUMP route from a nearby driver through its wider first arrival.
+// Called by case871() for the free route around the congested sink Crossbar.
 static void checkNearbyWiderFirstArrival()
 {
     using namespace fpga;
@@ -171,9 +173,9 @@ static void checkNearbyWiderFirstArrival()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Find the six-JUMP route from a nearby driver through its wider first arrival.
-// Called by case871() for the free route around the congested sink Crossbar.
 
+// Check short and longer routes from a placed driver's first arrivals within the held-input corridors.
+// Called by runRoutingEngineRegression() for 8.71_moving_joins_short_placed_takeoff_arrivals.
 void case871()
 {
     checkShortPlacedArrival();
@@ -182,7 +184,5 @@ void case871()
     checkRemoteLongerSuffix();
     checkNearbyWiderFirstArrival();
 }
-// Check short and longer routes from a placed driver's first arrivals within the held-input corridors.
-// Called by runRoutingEngineRegression() for 8.71_moving_joins_short_placed_takeoff_arrivals.
 
 } // namespace routing_engines

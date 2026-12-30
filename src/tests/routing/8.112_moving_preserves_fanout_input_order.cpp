@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Reconnect 28642 and retain the placed driver of its second input within the normal deadline.
+// Called by runRoutingEngineRegression() for 8.112_moving_preserves_fanout_input_order.
+// Each input has its own binding whose current endpoints and completion must be checked.
 void case8112()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -39,7 +42,4 @@ void case8112()
             return input.to == trigger.to && input.to_port == pin && router.routeTaskIsComplete(input);
         }), "incomplete Fanout input after moving 28642/" + std::string(pin));
 }
-// Reconnect 28642 and retain the placed driver of its second input within the normal deadline.
-// Called by runRoutingEngineRegression() for 8.112_moving_preserves_fanout_input_order.
-// Each input has its own binding whose current endpoints and completion must be checked.
 } // namespace routing_engines

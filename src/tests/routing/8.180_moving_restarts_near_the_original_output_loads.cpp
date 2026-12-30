@@ -8,6 +8,9 @@
 
 namespace routing_engines
 {
+// Verify that the second forward trace still favors sites near the original output loads.
+// Called by runRoutingEngineRegression() for 8.180_moving_restarts_near_the_original_output_loads.
+// Each packed output branch and input has an independent route binding.
 void case8180()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -19,12 +22,12 @@ void case8180()
             trigger.from_port == "Q" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$28270") &&
             trigger.to_port == "I2" && !router.routeTaskIsComplete(trigger), "expected 9329/Q to 28270/I2");
     const auto origin = trigger.to->coord;
+    // Measure the distance to the original sink even if it moves several times.
+    // Called by case8180() before the move and after the forward retry.
     const auto distance = [&](Coord at)
     {
         return std::abs(at.x - origin.x) + std::abs(at.y - origin.y);
     };
-    // Measure the distance to the original sink even if it moves several times.
-    // Called by case8180() before the move and after the forward retry.
     const int separation = distance(trigger.from->coord);
     std::vector<Task> branches;
     for (auto &net : checkpoint.module->nets)
@@ -53,7 +56,4 @@ void case8180()
         require(router.routeTaskIsComplete(branch), "lost an output branch of 401/O");
     }
 }
-// Verify that the second forward trace still favors sites near the original output loads.
-// Called by runRoutingEngineRegression() for 8.180_moving_restarts_near_the_original_output_loads.
-// Each packed output branch and input has an independent route binding.
 } // namespace routing_engines

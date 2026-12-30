@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Rebuild every displaced output and keep the previously unreachable second load at its original site.
+// Called by runRoutingEngineRegression() for 8.144_moving_rebuilds_seventy_outputs_from_central_sink.
+// Each physical binding needs its own check because Moving may replace the packed output or relocate a sink.
 void case8144()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -64,7 +67,4 @@ void case8144()
                             route->size(), path.size()));
     }
 }
-// Rebuild every displaced output and keep the previously unreachable second load at its original site.
-// Called by runRoutingEngineRegression() for 8.144_moving_rebuilds_seventy_outputs_from_central_sink.
-// Each physical binding needs its own check because Moving may replace the packed output or relocate a sink.
 } // namespace routing_engines

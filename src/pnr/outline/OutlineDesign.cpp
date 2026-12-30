@@ -313,6 +313,8 @@ void OutlineDesign::preparePackageLookup()
     }
 }
 
+// Fixes package pins while visiting bunches in the same depth-first order.
+// Called by Tech::outlineDesign() and package/placement regressions.
 void OutlineDesign::placeIOBs(std::list<Referable<RegBunch>>& bunch_list, std::map<std::string,std::string>& assignments, int first_depth)
 {
     if (first_depth == 0) {
@@ -372,8 +374,6 @@ void OutlineDesign::placeIOBs(std::list<Referable<RegBunch>>& bunch_list, std::m
             pending.emplace_back(bunch.sub_bunches.begin(), bunch.sub_bunches.end());
     }
 }
-// Fixes package pins while visiting bunches in the same depth-first order.
-// Called by Tech::outlineDesign() and package/placement regressions.
 
 void OutlineDesign::placeInstIOBs(rtl::Inst& inst, std::map<std::string,std::string>& assignments, int depth)
 {
@@ -400,6 +400,8 @@ void OutlineDesign::placeInstIOBs(rtl::Inst& inst, std::map<std::string,std::str
     }
 }
 
+// Propagates a pull across different Outline regions before moving each bunch.
+// Called by secondary links and coarse capacity spreading.
 void OutlineDesign::attractBunch(RegBunch& bunch, int x, int y, int depth,
                                  RegBunch* exclude, bool propagate)
 {
@@ -446,9 +448,9 @@ void OutlineDesign::attractBunch(RegBunch& bunch, int x, int y, int depth,
     };
     walk(walk, bunch, depth, exclude).run();
 }
-// Propagates a pull across different Outline regions before moving each bunch.
-// Called by secondary links and coarse capacity spreading.
 
+// Collects cross-bunch shared logic connections for Outline attraction.
+// Called by optimizeOutline() and shared logic regressions.
 size_t OutlineDesign::prepareSharedCombLinks(std::list<Referable<RegBunch>>& bunch_list)
 {
     shared_comb_links.clear();
@@ -492,8 +494,6 @@ size_t OutlineDesign::prepareSharedCombLinks(std::list<Referable<RegBunch>>& bun
     for (auto& bunch : bunch_list) visit_bunch(visit_bunch, bunch).run();
     return count;
 }
-// Collects cross-bunch shared logic connections for Outline attraction.
-// Called by optimizeOutline() and shared logic regressions.
 
 uint64_t OutlineDesign::recurseSecondaryLinks(RegBunch& bunch, int depth)
 {
@@ -1224,6 +1224,8 @@ avg_comb_in_bunch = 0;
 //    std::print("\n");
 }
 
+// Spreads virtual Outline targets over available physical resource sites.
+// Called by optimizeOutline() and the anchored capacity regressions.
 void OutlineDesign::legalizeOutlineCapacity()
 {
     capacity_history.clear();
@@ -1589,8 +1591,6 @@ void OutlineDesign::legalizeOutlineCapacity()
         assigned.size(), overflow_cells, moved_cells, maximum_move,
         relaxation_passes, relaxation_moves, tile_count);
 }
-// Spreads virtual Outline targets over available physical resource sites.
-// Called by optimizeOutline() and the anchored capacity regressions.
 
 void OutlineDesign::recurseInstAllocation(rtl::Inst& inst, RegBunch* bunch, int depth)
 {

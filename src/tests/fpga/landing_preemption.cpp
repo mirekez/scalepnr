@@ -508,6 +508,8 @@ struct TerminalCutFixture
     fpga::CBType* type;
     static constexpr int local = 80;
 
+    // Set up a physically resolvable Crossbar type and four Tiles for the Landing controls.
+    // Called by the terminal cut and owner protection fixtures.
     TerminalCutFixture()
     {
         auto& device = fpga::Device::current();
@@ -536,8 +538,6 @@ struct TerminalCutFixture
         task.to_port = "INPUT";
         task.net_name = "requesting_route";
     }
-    // Set up a physically resolvable Crossbar type and four Tiles for the Landing controls.
-    // Called by the terminal cut and owner protection fixtures.
 
     Route& occupy(int dst, bool takeoff_at_target = false, int joint = -1, int joint2 = -1)
     {
@@ -623,6 +623,9 @@ struct TerminalCutFixture
 
 
 
+// Keep an ineligible Landing owner in place and check the eligible owner's bypass.
+// Called by the landing_preemption regression executable's aggregate mode.
+// The two variants protect unrelated resources through separate Takeoff and transit rules.
 void landing_skips_takeoff_and_policy_rejections()
 {
     for (bool protected_takeoff : {false, true}) {
@@ -677,9 +680,6 @@ void landing_skips_takeoff_and_policy_rejections()
                 "landing did not publish the valid candidate's exact replacement");
     }
 }
-// Keep an ineligible Landing owner in place and check the eligible owner's bypass.
-// Called by the landing_preemption regression executable's aggregate mode.
-// The two variants protect unrelated resources through separate Takeoff and transit rules.
 
 
 
@@ -1166,6 +1166,8 @@ void distributed_source_routes_to_attached_fixed_resource(bool one)
         "attached distributed route did not replace stale state or retain ownership");
 }
 
+// Check synchronous Const handling for a routable load and an unavailable sibling.
+// Called by main().
 void moving_rebuilds_constants_without_consuming_ordinary_tasks()
 {
     constexpr int root_local = 50;
@@ -1252,8 +1254,6 @@ void moving_rebuilds_constants_without_consuming_ordinary_tasks()
                 fpga::isRouteComplete(constant_sink.wires.back()) && router.moving_stage,
             "failed Const input queued a retry or disturbed the routed sibling");
 }
-// Check synchronous Const handling for a routable load and an unavailable sibling.
-// Called by main().
 
 void complete_source_tree_releases_both_endpoint_sides()
 {

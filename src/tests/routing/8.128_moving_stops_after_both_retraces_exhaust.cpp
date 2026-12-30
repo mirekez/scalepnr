@@ -9,6 +9,9 @@
 
 namespace routing_engines
 {
+// Return to sink placement when both driver retraces have exhausted their search states.
+// Called by runRoutingEngineRegression() for 8.128_moving_stops_after_both_retraces_exhaust.
+// The displaced inputs have distinct net bindings that must each remain complete.
 void case8128()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -22,6 +25,8 @@ void case8128()
             trigger.to_port == "I3" && !router.routeTaskIsComplete(trigger), "expected 15999/Q to 30769/I3");
 
     unsigned first_site_calls = 0;
+    // Count attempts to relocate the I0 driver from the rejected sink position.
+    // Called at each routing operation by the task observer.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (task.to != trigger.to)
@@ -29,8 +34,6 @@ void case8128()
         if (entering && operation == "driverMoving" && task.to_port == "I0" && task.to->coord == Coord{24, 80})
             ++first_site_calls;
     };
-    // Count attempts to relocate the I0 driver from the rejected sink position.
-    // Called at each routing operation by the task observer.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -50,7 +53,4 @@ void case8128()
                             port, trigger.to->coord.x, trigger.to->coord.y, trigger.to->pos, first_site_calls));
     }
 }
-// Return to sink placement when both driver retraces have exhausted their search states.
-// Called by runRoutingEngineRegression() for 8.128_moving_stops_after_both_retraces_exhaust.
-// The displaced inputs have distinct net bindings that must each remain complete.
 } // namespace routing_engines

@@ -356,17 +356,19 @@ size_t fpga::Visualizer::NodeKeyHash::operator()(const NodeKey& key) const
     return hash;
 }
 
+// Set the number of Tile slots per side of the rendered square.
+// Called by the default constructor, RouteDesign::failRouting(), Moving replay and visualizer_test.cpp.
 fpga::Visualizer::Visualizer(Device& device, int tiles_per_side)
     : device(device), tiles_per_side(tiles_per_side)
 {
 }
-// Set the number of Tile slots per side of the rendered square.
-// Called by the default constructor, RouteDesign::failRouting(), Moving replay and visualizer_test.cpp.
 
 fpga::Visualizer::Visualizer() : Visualizer(Device::current())
 {
 }
 
+// Fit the window inside the device where possible, retaining padding for off-device views.
+// Called by inRegion(), tileOrigin(), buildJumpDirections(), drawCB() and drawRoutes().
 Coord fpga::Visualizer::regionOrigin() const
 {
     const int offset = (tiles_per_side - 1) / 2;
@@ -379,26 +381,24 @@ Coord fpga::Visualizer::regionOrigin() const
     };
     return {first_tile(center.x, device.size_width), first_tile(center.y, device.size_height)};
 }
-// Fit the window inside the device where possible, retaining padding for off-device views.
-// Called by inRegion(), tileOrigin(), buildJumpDirections(), drawCB() and drawRoutes().
 
+// Check whether a device coordinate falls inside the rendered square.
+// Called by buildJumpDirections(), drawTile(), drawPhysicalRoute() and drawRoutes().
 bool fpga::Visualizer::inRegion(Coord coord) const
 {
     const auto origin = regionOrigin();
     return coord.x >= origin.x && coord.x < origin.x + tiles_per_side
         && coord.y >= origin.y && coord.y < origin.y + tiles_per_side;
 }
-// Check whether a device coordinate falls inside the rendered square.
-// Called by buildJumpDirections(), drawTile(), drawPhysicalRoute() and drawRoutes().
 
+// Convert a Tile coordinate to the origin of its pixel slot.
+// Called by drawTile().
 fpga::Visualizer::Point fpga::Visualizer::tileOrigin(Coord coord) const
 {
     const auto origin = regionOrigin();
     return {(coord.x - origin.x) * tile_pixels,
             (coord.y - origin.y) * tile_pixels};
 }
-// Convert a Tile coordinate to the origin of its pixel slot.
-// Called by drawTile().
 
 // Use the same ownership resolution as routing, without changing any tile state.
 fpga::Coord fpga::Visualizer::routingCoord(Coord coord) const
@@ -409,6 +409,8 @@ fpga::Coord fpga::Visualizer::routingCoord(Coord coord) const
     return coord;
 }
 
+// Place displayed SRC and DST nodes on edges selected by their JUMP directions.
+// Called by drawCB() before drawing the Crossbars.
 void fpga::Visualizer::buildJumpDirections()
 {
     // Resolve only crossbars drawn in this view. Scanning every source in
@@ -453,9 +455,9 @@ void fpga::Visualizer::buildJumpDirections()
         }
     }
 }
-// Place displayed SRC and DST nodes on edges selected by their JUMP directions.
-// Called by drawCB() before drawing the Crossbars.
 
+// Draw the window background, Crossbars and their leased and free nodes.
+// Called by drawRoutes(), visualize(), RouteDesign::failRouting(), Moving replay and visualizer_test.cpp.
 void fpga::Visualizer::drawCB(int x, int y)
 {
     center = {x, y};
@@ -487,8 +489,6 @@ void fpga::Visualizer::drawCB(int x, int y)
     drawNodeDots();
     drawNodeTitles();
 }
-// Draw the window background, Crossbars and their leased and free nodes.
-// Called by drawRoutes(), visualize(), RouteDesign::failRouting(), Moving replay and visualizer_test.cpp.
 
 void fpga::Visualizer::drawTile(Tile& tile)
 {
@@ -1124,6 +1124,8 @@ fpga::Visualizer::drawPhysicalRoute(const std::vector<Wire>& route,
     return first_visible;
 }
 
+// Draw the routes indexed by Tiles in the current window and highlight the named route.
+// Called by the centered drawRoutes() overload, visualize(), RouteDesign::failRouting(), Moving replay and visualizer_test.cpp.
 void fpga::Visualizer::drawRoutes(const std::string& highlighted_net)
 {
     if (!crossbars_drawn) {
@@ -1230,8 +1232,6 @@ void fpga::Visualizer::drawRoutes(const std::string& highlighted_net)
         drawHighlightedName(highlighted_net, *highlighted_start);
     }
 }
-// Draw the routes indexed by Tiles in the current window and highlight the named route.
-// Called by the centered drawRoutes() overload, visualize(), RouteDesign::failRouting(), Moving replay and visualizer_test.cpp.
 
 // Draw a standalone route with the default or legacy highlighted style.
 // Called by RouteDesign::failRouting() and the Visualizer regression.
@@ -1310,12 +1310,12 @@ void fpga::Visualizer::drawRoutes(int x, int y,
     drawRoutes(highlighted_net);
 }
 
+// Write routing diagnostics with the fast lossless PNG settings.
+// Called by Visualizer::visualize(), RouteDesign::sinkMoving(), RouteDesign::failRouting() and visualizer_test.cpp.
 void fpga::Visualizer::writePNG(const std::string& filename)
 {
     image.write(filename, /*fast_lossless_encoding=*/true);
 }
-// Write routing diagnostics with the fast lossless PNG settings.
-// Called by Visualizer::visualize(), RouteDesign::sinkMoving(), RouteDesign::failRouting() and visualizer_test.cpp.
 
 void fpga::Visualizer::visualize(int x, int y, const std::string& filename)
 {

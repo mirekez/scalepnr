@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Check that different retained bindings sharing the driver's Takeoff need one proof of its LOCAL.
+// Called by runRoutingEngineRegression() for 7.20_moving_validates_retained_prefix_once.
 void case720()
 {
     Mesh mesh;
@@ -56,7 +58,5 @@ void case720()
     expectPath(mesh.route(completed_branch), shared);
     mesh.audit();
 }
-// Check that different retained bindings sharing the driver's Takeoff need one proof of its LOCAL.
-// Called by runRoutingEngineRegression() for 7.20_moving_validates_retained_prefix_once.
 
 } // namespace routing_engines

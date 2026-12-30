@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Protect a placed input's LOCAL on its first transit query and update its reservation after relocation.
+// Called by runRoutingEngineRegression() for 7.108_moving_refreshes_input_local_reservations.
 void case7108()
 {
     Mesh mesh;
@@ -32,7 +34,5 @@ void case7108()
     require(protected_before_move, "an uninitialized Crossbar exposes a packed input LOCAL as transit");
     mesh.audit();
 }
-// Protect a placed input's LOCAL on its first transit query and update its reservation after relocation.
-// Called by runRoutingEngineRegression() for 7.108_moving_refreshes_input_local_reservations.
 
 } // namespace routing_engines

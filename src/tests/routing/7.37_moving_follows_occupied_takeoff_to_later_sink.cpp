@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Check a later sink arrival reached through an eligible or protected Takeoff.
+// Called by case737().
 void checkLaterSink(bool protected_takeoff)
 {
     Mesh mesh;
@@ -48,17 +50,15 @@ void checkLaterSink(bool protected_takeoff)
     }
     mesh.audit();
 }
-// Check a later sink arrival reached through an eligible or protected Takeoff.
-// Called by case737().
 
 } // namespace
 
+// Move a destination after a verified Takeoff with an intermediate anchor.
+// Called by runRoutingEngineRegression() for 7.37_moving_follows_occupied_takeoff_to_later_sink.
 void case737()
 {
     checkLaterSink(false);
     checkLaterSink(true);
 }
-// Move a destination after a verified Takeoff with an intermediate anchor.
-// Called by runRoutingEngineRegression() for 7.37_moving_follows_occupied_takeoff_to_later_sink.
 
 } // namespace routing_engines

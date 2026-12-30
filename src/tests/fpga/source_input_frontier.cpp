@@ -121,6 +121,8 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
 
 // Check whether locally compatible CE arrivals can reach the actual source tree.
 // Used by source_fan_input_frontier in its disconnected and connected modes.
+// Check recursive CE routing from a retained sibling branch to a proposed source placement.
+// Used by the source_fan_input_frontier case in landing_preemption.
 void moving_source_fan_input_frontier_regression() {
   // The last real failure had a fixed generated CE source, five retained
   // sibling anchors, and sixteen CE fan-in alternatives: fourteen blocked,
@@ -188,5 +190,3 @@ void moving_source_fan_input_frontier_regression() {
             "input probing damaged a background transit owner");
   }
 }
-// Check recursive CE routing from a retained sibling branch to a proposed source placement.
-// Used by the source_fan_input_frontier case in landing_preemption.

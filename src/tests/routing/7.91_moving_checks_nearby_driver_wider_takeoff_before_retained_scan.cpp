@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Connect a nearby Fanout through a free wider Takeoff before spending work on the retained tree.
+// Called by runRoutingEngineRegression() for 7.91_moving_checks_nearby_driver_wider_takeoff_before_retained_scan.
 void case791()
 {
     using namespace fpga;
@@ -55,7 +57,5 @@ void case791()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Connect a nearby Fanout through a free wider Takeoff before spending work on the retained tree.
-// Called by runRoutingEngineRegression() for 7.91_moving_checks_nearby_driver_wider_takeoff_before_retained_scan.
 
 } // namespace routing_engines

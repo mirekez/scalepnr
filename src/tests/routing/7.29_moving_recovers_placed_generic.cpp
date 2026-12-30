@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Finish a Generic connection through an occupied Takeoff after Destination Moving exhausts.
+// Called by runRoutingEngineRegression() for 7.29_moving_recovers_placed_generic.
 void case729()
 {
     Mesh mesh;
@@ -28,7 +30,5 @@ void case729()
             "the requester left its transit victim queued");
     mesh.audit();
 }
-// Finish a Generic connection through an occupied Takeoff after Destination Moving exhausts.
-// Called by runRoutingEngineRegression() for 7.29_moving_recovers_placed_generic.
 
 } // namespace routing_engines

@@ -50,6 +50,8 @@ void checkNearbyBranch(bool near_branch_can_ground, bool trunk_stage)
     mesh.audit();
 }
 
+// Finish a nested Fanout through a second Takeoff from its retained driver's LOCAL.
+// Called by case711() after the retained anchor preference checks.
 void checkDriverTakeoffAfterRetainedBranches()
 {
     Mesh mesh;
@@ -85,11 +87,11 @@ void checkDriverTakeoffAfterRetainedBranches()
     expectPath(mesh.route(enclosing), trunk);
     mesh.audit();
 }
-// Finish a nested Fanout through a second Takeoff from its retained driver's LOCAL.
-// Called by case711() after the retained anchor preference checks.
 
 } // namespace
 
+// Prefer retained Landing and retain a second Takeoff for a nested input.
+// Called by runRoutingEngineRegression() for 7.11_moving_prefers_nearby_branch.
 void case711()
 {
     checkNearbyBranch(false, false);
@@ -98,7 +100,5 @@ void case711()
     checkNearbyBranch(true, true);
     checkDriverTakeoffAfterRetainedBranches();
 }
-// Prefer retained Landing and retain a second Takeoff for a nested input.
-// Called by runRoutingEngineRegression() for 7.11_moving_prefers_nearby_branch.
 
 } // namespace routing_engines

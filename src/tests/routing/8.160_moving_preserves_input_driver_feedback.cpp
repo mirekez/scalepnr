@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Keep both ends of an existing feedback path fixed when a different sink site can connect.
+// Called by runRoutingEngineRegression() for 8.160_moving_preserves_input_driver_feedback.
+// Each input on the moved cell must be checked against its own physical route binding.
 void case8160()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -17,6 +20,9 @@ void case8160()
     require(trigger.from && trigger.from->makeName(FULL_NAME_LIMIT).ends_with("$12644") &&
             trigger.from_port == "Q" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$31414") &&
             trigger.to_port == "I1" && !router.routeTaskIsComplete(trigger), "expected 12644/Q to 31414/I1");
+    // Recover one physical input binding from the captured design.
+    // Called by case8160() for the feedback path and its connection to the moved sink.
+    // Port names identify individual connections with separate route bindings.
     const auto input_at = [&](rtl::Inst &cell, std::string_view port)
     {
         const auto inputs = router.movingInputTasks(cell);
@@ -24,9 +30,6 @@ void case8160()
         require(found != inputs.end() && found->from, "missing input on " + std::string(port));
         return *found;
     };
-    // Recover one physical input binding from the captured design.
-    // Called by case8160() for the feedback path and its connection to the moved sink.
-    // Port names identify individual connections with separate route bindings.
     auto *driver = input_at(*trigger.to, "I2").from;
     const auto data = input_at(*driver, "D");
     auto *logic = pnr::route_detail::movingSourcePlacementOwner(data.from);
@@ -51,7 +54,4 @@ void case8160()
     for (const auto &input : inputs)
         require(router.routeTaskIsComplete(input), "unfinished input on " + input.to_port);
 }
-// Keep both ends of an existing feedback path fixed when a different sink site can connect.
-// Called by runRoutingEngineRegression() for 8.160_moving_preserves_input_driver_feedback.
-// Each input on the moved cell must be checked against its own physical route binding.
 } // namespace routing_engines

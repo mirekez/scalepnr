@@ -2,6 +2,9 @@
 
 namespace routing_engines
 {
+// Route a five-JUMP return to the driver's Crossbar within the existing state allowance.
+// Called by runRoutingEngineRegression() for 4.10_same_crossbar_takeoff_uses_distance_guide.
+// Each lane adds physical JUMPs between distinct Tiles, beyond one Crossbar mask.
 void case410()
 {
     using namespace fpga;
@@ -43,7 +46,4 @@ void case410()
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Route a five-JUMP return to the driver's Crossbar within the existing state allowance.
-// Called by runRoutingEngineRegression() for 4.10_same_crossbar_takeoff_uses_distance_guide.
-// Each lane adds physical JUMPs between distinct Tiles, beyond one Crossbar mask.
 }

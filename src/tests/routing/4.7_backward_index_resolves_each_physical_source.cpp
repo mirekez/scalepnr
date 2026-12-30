@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check that loading removes same-Crossbar destinations and resolves the two external subtypes.
+// Called by runRoutingEngineRegression() for 4.7_backward_index_resolves_each_physical_source.
 void case47()
 {
     using namespace fpga;
@@ -61,7 +63,5 @@ void case47()
     require(!wrong_anchor || wrong_anchor->empty(),
             "the shared backward index copied an invalid first-subtype anchor");
 }
-// Check that loading removes same-Crossbar destinations and resolves the two external subtypes.
-// Called by runRoutingEngineRegression() for 4.7_backward_index_resolves_each_physical_source.
 
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Reconnect a held sink through an exact wider first Takeoff even when a nearer first arrival is free.
+// Called by case895() for the shorter and longer physical routes from the 50k failures.
 static void checkWiderFirstArrival(std::initializer_list<Coord> path, Coord decoy_origin)
 {
     using namespace fpga;
@@ -43,9 +45,10 @@ static void checkWiderFirstArrival(std::initializer_list<Coord> path, Coord deco
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Reconnect a held sink through an exact wider first Takeoff even when a nearer first arrival is free.
-// Called by case895() for the shorter and longer physical routes from the 50k failures.
 
+// Prove a four-JUMP return at fixed endpoints before exploring a dense longer corridor.
+// Called by case895() alongside the routes that begin with a wider first JUMP.
+// Each decoy lane requires distinct numeric JUMPs and directed Crossbar arcs.
 static void checkShortReturnFromOrdinaryArrival()
 {
     using namespace fpga;
@@ -93,10 +96,9 @@ static void checkShortReturnFromOrdinaryArrival()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Prove a four-JUMP return at fixed endpoints before exploring a dense longer corridor.
-// Called by case895() alongside the routes that begin with a wider first JUMP.
-// Each decoy lane requires distinct numeric JUMPs and directed Crossbar arcs.
 
+// Find four-, eight-, and twelve-JUMP routes before spending the full placed search allowance.
+// Called by runRoutingEngineRegression() for 8.95_moving_joins_remote_wider_first_arrival.
 void case895()
 {
     checkShortReturnFromOrdinaryArrival();
@@ -106,7 +108,5 @@ void case895()
                             {4, 30}, {4, 24}, {5, 20}, {5, 14}, {5, 8}, {12, 3},
                             {11, 2}}, {11, 3});
 }
-// Find four-, eight-, and twelve-JUMP routes before spending the full placed search allowance.
-// Called by runRoutingEngineRegression() for 8.95_moving_joins_remote_wider_first_arrival.
 
 } // namespace routing_engines

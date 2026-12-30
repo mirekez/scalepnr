@@ -36,17 +36,20 @@ using RouteSearchCounts = std::array<std::uint64_t, route_search_engine_count>;
 inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
     route_search_expansions{};
 
-inline void countRouteSearchExpansion(RouteSearchEngine engine)
-{
-    route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(
-        1, std::memory_order_relaxed);
-}
 // Count one expansion in the routing engine that performed it.
 // Called by fastBackwardSearch(), fastForwardSearch(), fastSearchToTakeoffAnchor(), fastSearchCanReachStart(),
 // traceMovingConnectionImpl(), visitTypedLandingEntries(), searchReplacementPath(), searchLocalEndpoint(),
 // localBackwardSearch(), TerminalSearch::buildDepthBounds(), TerminalSearch::enter(),
 // retainBlockedPhysicalIngress() and localIngressMayReachJump().
+inline void countRouteSearchExpansion(RouteSearchEngine engine)
+{
+    route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(
+        1, std::memory_order_relaxed);
+}
 
+// Sample every engine counter for routing-stage and active-task reports.
+// Called by RouteSearchStageReport, TaskCongestionDiagnostic, Mesh.cpp and moving_input_crossbar_replay.cpp.
+// Each engine has an independent counter to sample.
 inline RouteSearchCounts routeSearchCounts()
 {
     RouteSearchCounts snapshot;
@@ -54,8 +57,5 @@ inline RouteSearchCounts routeSearchCounts()
         snapshot[i] = route_search_expansions[i].load(std::memory_order_relaxed);
     return snapshot;
 }
-// Sample every engine counter for routing-stage and active-task reports.
-// Called by RouteSearchStageReport, TaskCongestionDiagnostic, Mesh.cpp and moving_input_crossbar_replay.cpp.
-// Each engine has an independent counter to sample.
 
 } // namespace pnr

@@ -3,6 +3,9 @@
 
 namespace routing_engines
 {
+// Prove a remote retained suffix past an earlier predecessor's disconnected corridor.
+// Called by runRoutingEngineRegression() for 7.82_retained_landing_checks_later_predecessor.
+// Each lane and Tile adds an independent connection to the branching corridor.
 void case782()
 {
     using namespace fpga;
@@ -53,7 +56,4 @@ void case782()
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Prove a remote retained suffix past an earlier predecessor's disconnected corridor.
-// Called by runRoutingEngineRegression() for 7.82_retained_landing_checks_later_predecessor.
-// Each lane and Tile adds an independent connection to the branching corridor.
 }

@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Reconnect a moved input at its nearby driver before the Landing allowance runs out.
+// Called by runRoutingEngineRegression() for 7.79_moving_reconnects_nearby_input_with_short_landing.
 void case779()
 {
     using namespace fpga;
@@ -65,7 +67,5 @@ void case779()
     expectPath(mesh.route(enclosing), trigger);
     mesh.audit();
 }
-// Reconnect a moved input at its nearby driver before the Landing allowance runs out.
-// Called by runRoutingEngineRegression() for 7.79_moving_reconnects_nearby_input_with_short_landing.
 
 } // namespace routing_engines

@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Check that a lateral detour routes at the existing sites and owns each JUMP.
+// Called by case839() for explicit holds, a parent hold and a relocatable driver.
 void checkRouteOvershoot(int detour, bool expected, bool hold_driver = true, bool held_by_parent = false)
 {
     Mesh mesh;
@@ -42,9 +44,9 @@ void checkRouteOvershoot(int detour, bool expected, bool hold_driver = true, boo
             "routing moved a placed endpoint or deferred the connection");
     mesh.audit();
 }
-// Check that a lateral detour routes at the existing sites and owns each JUMP.
-// Called by case839() for explicit holds, a parent hold and a relocatable driver.
 
+// Finish a held connection through the free seven-Tile detour before disturbing an incumbent.
+// Called by case839() with a replaceable owner on the ordinary Takeoff.
 void checkFreeDetourBeforeOccupiedTakeoff()
 {
     Mesh mesh;
@@ -73,9 +75,10 @@ void checkFreeDetourBeforeOccupiedTakeoff()
             "the free retry moved a held endpoint or deferred routing");
     mesh.audit();
 }
-// Finish a held connection through the free seven-Tile detour before disturbing an incumbent.
-// Called by case839() with a replaceable owner on the ordinary Takeoff.
 
+// Give a seven-Tile route a turn before disconnected Landing spends the scan allowance.
+// Called by case839() with overshoot at Takeoff or a later JUMP, including a movable sink.
+// Each unrelated lane creates a separate backward continuation inside the ordinary bounds.
 void checkHeldTakeoffBeforeDeepLanding(bool detour_after_takeoff, bool movable_sink)
 {
     Mesh mesh(24, 19);
@@ -113,10 +116,9 @@ void checkHeldTakeoffBeforeDeepLanding(bool detour_after_takeoff, bool movable_s
             "the held Takeoff moved an endpoint or deferred the connection");
     mesh.audit();
 }
-// Give a seven-Tile route a turn before disconnected Landing spends the scan allowance.
-// Called by case839() with overshoot at Takeoff or a later JUMP, including a movable sink.
-// Each unrelated lane creates a separate backward continuation inside the ordinary bounds.
 
+// Reach occupied Landing through a seven-Tile detour and prove its owner's bypass.
+// Called by case839() after the corresponding free detour checks.
 void checkOccupiedLandingDetour()
 {
     using namespace fpga;
@@ -158,9 +160,9 @@ void checkOccupiedLandingDetour()
             "the occupied Landing did not keep the incumbent's Takeoff and complete its bypass");
     mesh.audit();
 }
-// Reach occupied Landing through a seven-Tile detour and prove its owner's bypass.
-// Called by case839() after the corresponding free detour checks.
 
+// Claim both ends of a transit JUMP on a seven-Tile Landing and reconnect its owner.
+// Called by case839() after the occupied JOINT fixture.
 void checkOccupiedLandingJumpDetour()
 {
     Mesh mesh;
@@ -184,11 +186,11 @@ void checkOccupiedLandingJumpDetour()
             "taking the transit JUMP left its incumbent unfinished");
     mesh.audit();
 }
-// Claim both ends of a transit JUMP on a seven-Tile Landing and reconnect its owner.
-// Called by case839() after the occupied JOINT fixture.
 
 } // namespace
 
+// Check the seven-Tile retry and its priority over occupied Takeoff.
+// Called by runRoutingEngineRegression() for 8.39_moving_held_route_retries_seven_tile_overshoot.
 void case839()
 {
     checkRouteOvershoot(5, true);
@@ -204,7 +206,5 @@ void case839()
     checkRouteOvershoot(7, true, false);
     checkRouteOvershoot(7, true, true, true);
 }
-// Check the seven-Tile retry and its priority over occupied Takeoff.
-// Called by runRoutingEngineRegression() for 8.39_moving_held_route_retries_seven_tile_overshoot.
 
 } // namespace routing_engines

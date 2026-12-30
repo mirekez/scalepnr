@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check that free or occupied Takeoff selects the expected suffix and leaves the owner routed.
+// Called by case824() and checkOccupiedTakeoffLanding().
 static void checkPlacedTakeoffLanding(bool overshooting_shortcut, bool free_takeoff)
 {
     using namespace fpga;
@@ -104,22 +106,20 @@ static void checkPlacedTakeoffLanding(bool overshooting_shortcut, bool free_take
             "the owner must keep its original route for a free Takeoff or have its bypass installed");
     mesh.audit();
 }
-// Check that free or occupied Takeoff selects the expected suffix and leaves the owner routed.
-// Called by case824() and checkOccupiedTakeoffLanding().
 
+// Test the occupied Takeoff and its synchronous owner replacement.
+// Called by case824() and case825() with distinct competing Landing paths.
 void checkOccupiedTakeoffLanding(bool overshooting_shortcut)
 {
     checkPlacedTakeoffLanding(overshooting_shortcut, false);
 }
-// Test the occupied Takeoff and its synchronous owner replacement.
-// Called by case824() and case825() with distinct competing Landing paths.
 
+// Check compact occupied Landing and prefer a free Backward proof to an occupied Takeoff.
+// Called by runRoutingEngineRegression() for 8.24_moving_grounds_occupied_takeoff_before_typed_chains.
 void case824()
 {
     checkOccupiedTakeoffLanding(false);
     checkPlacedTakeoffLanding(false, true);
 }
-// Check compact occupied Landing and prefer a free Backward proof to an occupied Takeoff.
-// Called by runRoutingEngineRegression() for 8.24_moving_grounds_occupied_takeoff_before_typed_chains.
 
 } // namespace routing_engines

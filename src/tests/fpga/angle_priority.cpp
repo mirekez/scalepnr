@@ -79,6 +79,8 @@ fpga::CBType makeCrossbar(const std::vector<int> &sources, int local)
 
 // Check angle order against reachable SRCs and deliberately remapped anchors.
 // Used by the angle_priority executable.
+// Verify angle order for reachable and remapped physical departures.
+// Called by main().
 void testNodeSpecificPriorityExcludesUnreachableSources()
 {
     constexpr int selected_local = 14;
@@ -122,11 +124,12 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     require(remapped.dst_by_src.get(seen.front()).front().delta == north_anchor,
             "angle selection changed the SRC used to resolve its anchor");
 }
-// Verify angle order for reachable and remapped physical departures.
-// Called by main().
 
 // Exercise direct DST/LOCAL/JOINT masks with the caller's live availability.
 // Used by the angle_priority executable.
+// Verify that changing occupancy during a callback excludes newly blocked departures.
+// Called by main().
+// Each input kind and rejection condition uses a separate search with distinct live masks.
 void testTypedAvailabilityMasks()
 {
     constexpr int entry = 19;
@@ -147,6 +150,8 @@ void testTypedAvailabilityMasks()
                 "typed source mask changed direct connectivity");
         auto available = connected;
         std::vector<int> seen;
+        // Simulate a live dead end appearing during the first refused callback.
+        // Called by the typed source mask test.
         const auto run = [&]
         {
             seen.clear();
@@ -158,8 +163,6 @@ void testTypedAvailabilityMasks()
                 return false;
             }, [] { return false; });
         };
-        // Simulate a live dead end appearing during the first refused callback.
-        // Called by the typed source mask test.
         require(!run() && seen == std::vector<int>{east, west},
                 "live deadend did not yield to the opposite-angle exit");
         for (bool block_by_deadend : {false, true})
@@ -174,12 +177,11 @@ void testTypedAvailabilityMasks()
         require(!run() && seen.empty(), "fully occupied source mask returned an exit");
     }
 }
-// Verify that changing occupancy during a callback excludes newly blocked departures.
-// Called by main().
-// Each input kind and rejection condition uses a separate search with distinct live masks.
 
 // Verify that a free single-bridge SRC competes by angle with a direct SRC.
 // Used by the angle_priority executable for forward Tile-hop selection.
+// Check one attempt per SRC and DST and independent paths on a fresh search.
+// Called by the angle priority regression runner.
 void testForwardBridgePriority()
 {
     constexpr int arrival = 19;
@@ -215,6 +217,9 @@ void testForwardBridgePriority()
     cb.rebuildOutgoingSrcs();
 
     using Choice = std::pair<int, std::vector<int>>;
+    // Collect the selected SRCs and their exact internal paths in traversal order.
+    // Called by each occupancy case in this test.
+    // Each callback supplies one stack path whose node IDs must be copied for comparison.
     const auto collect = [&](NodeMask locals, NodeMask joints, NodeMask sources)
     {
         std::vector<Choice> choices;
@@ -228,9 +233,6 @@ void testForwardBridgePriority()
             }, [] { return false; });
         return choices;
     };
-    // Collect the selected SRCs and their exact internal paths in traversal order.
-    // Called by each occupancy case in this test.
-    // Each callback supplies one stack path whose node IDs must be copied for comparison.
 
     require(collect({}, {}, {}) == std::vector<Choice>{
                 {east, {}}, {west, {west_joint}}, {south_west, {south_local}}},
@@ -300,9 +302,10 @@ void testForwardBridgePriority()
         }, [] { return false; }) && offers == 2,
             "a fresh reverse search lost the alternate LOCAL or repeated its rejected DST");
 }
-// Check one attempt per SRC and DST and independent paths on a fresh search.
-// Called by the angle priority regression runner.
 
+// Reject a JOINT reachable through two predecessors, then accept the remaining node.
+// Called by main().
+// Input and output searches use different Crossbar rows.
 void testRejectedNodes()
 {
     using namespace fpga;
@@ -332,10 +335,9 @@ void testRejectedNodes()
     require(pnr::localInputPaths(cb, local, dst).size() == 3,
             "a rejection changed the list of physical paths");
 }
-// Reject a JOINT reachable through two predecessors, then accept the remaining node.
-// Called by main().
-// Input and output searches use different Crossbar rows.
 
+// Compare each actual SRC with its expected position as the search runs.
+// Called by testDensePriority() and testCompletePriorityOrderWithAndWithoutLoadedBuckets().
 void checkForwardOrder(const fpga::CBType &type, fpga::Coord angle, const NodeMask &sources,
                        const std::vector<uint16_t> &expected)
 {
@@ -348,9 +350,10 @@ void checkForwardOrder(const fpga::CBType &type, fpga::Coord angle, const NodeMa
     }, [] { return false; });
     require(index == expected.size(), "forward search omitted a reachable SRC");
 }
-// Compare each actual SRC with its expected position as the search runs.
-// Called by testDensePriority() and testCompletePriorityOrderWithAndWithoutLoadedBuckets().
 
+// Check length and lane priority for both the full and the LOCAL row.
+// Called by main().
+// Each heading and lane provides an independent ordering case.
 void testDensePriority()
 {
     std::vector<int> sources;
@@ -387,10 +390,9 @@ void testDensePriority()
                     .count());
 }
 
-// Check length and lane priority for both the full and the LOCAL row.
-// Called by main().
-// Each heading and lane provides an independent ordering case.
 
+// Verify encoded SRC priority with complete, empty and partial physical offset tables.
+// Called by main().
 void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 {
     std::mt19937 random(0x31415);
@@ -445,9 +447,10 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
         checkForwardOrder(cb, target, cb.valid_src_nodes, expected);
     }
 }
-// Verify encoded SRC priority with complete, empty and partial physical offset tables.
-// Called by main().
 
+// Compare all SRC lanes and DST directions with the Crossbar order for every heading.
+// Called by main().
+// Masks alone cannot verify the callback sequence or detect duplicate visits.
 void testOrderedDirections()
 {
     fpga::CBType type;
@@ -491,10 +494,10 @@ void testOrderedDirections()
                         actual == expected, "backward search changed the DST direction order");
         }
 }
-// Compare all SRC lanes and DST directions with the Crossbar order for every heading.
-// Called by main().
-// Masks alone cannot verify the callback sequence or detect duplicate visits.
 
+// Verify live lane removal and independent recursive searches for both Crossbar sizes.
+// Called by main().
+// The two searches use different size settings and change availability inside a callback.
 void testForwardIterationAfterRejection()
 {
     const int east = encodeJump(1, 0, 0), west = encodeJump(-1, 0, 0);
@@ -505,6 +508,8 @@ void testForwardIterationAfterRejection()
         NodeMask available = bit(east) | bit(east + 1) | bit(east + 15) | bit(west);
         std::vector<int> visited;
         const auto running = [] { return false; };
+        // Reject the first lane, block a sibling and enter a different heading before resuming.
+        // Called by visitSourcesByAngle() in the outer search.
         const auto resume = [&](int src)
         {
             visited.push_back(src);
@@ -517,8 +522,6 @@ void testForwardIterationAfterRejection()
             }
             return src == east + 15;
         };
-        // Reject the first lane, block a sibling and enter a different heading before resuming.
-        // Called by visitSourcesByAngle() in the outer search.
         require(pnr::visitSourcesByAngle(type, {1, 0}, available, resume, running) &&
                     visited == std::vector<int>{east, east + 15},
                 "resumed search lost its lane, accepted a blocked SRC or continued after success");
@@ -529,10 +532,10 @@ void testForwardIterationAfterRejection()
                 "a cancelled search offered a second lane");
     }
 }
-// Verify live lane removal and independent recursive searches for both Crossbar sizes.
-// Called by main().
-// The two searches use different size settings and change availability inside a callback.
 
+// Check overlapping buckets and live removals across the entire sparse DST mask.
+// Called by main().
+// Each DST belongs to a distinct word or lane whose callback order must be checked.
 void testSparseDestinations()
 {
     fpga::CBType type;
@@ -549,6 +552,8 @@ void testSparseDestinations()
     west.setBit(145);
     west.setBit(4095);
     std::vector<int> visited;
+    // Clear a later lane in this word and the only candidate in a different word.
+    // Called by visitDestinationsByAngle() in testSparseDestinations().
     const auto visit = [&](int dst)
     {
         visited.push_back(dst);
@@ -559,16 +564,13 @@ void testSparseDestinations()
         }
         return false;
     };
-    // Clear a later lane in this word and the only candidate in a different word.
-    // Called by visitDestinationsByAngle() in testSparseDestinations().
     require(!pnr::visitDestinationsByAngle(type, &directions, {1, 0}, available, visit,
                 [] { return false; }) && visited == std::vector<int>{5, 3075, 4095},
             "a cleared or overlapping DST was offered again, or a high DST was lost");
 }
-// Check overlapping buckets and live removals across the entire sparse DST mask.
-// Called by main().
-// Each DST belongs to a distinct word or lane whose callback order must be checked.
 
+// Check direct SRC priority, live occupancy and the handoff to visitForwardRelays().
+// Called by main().
 void testForwardNodeOrder()
 {
     const int east = encodeJump(1, 0, 0), west = encodeJump(-1, 0, 0);
@@ -581,6 +583,8 @@ void testForwardNodeOrder()
     tile.cb_type = &type;
     using Node = std::pair<fpga::CBNodeNameType, int>;
     std::vector<Node> seen;
+    // Block the next lane during a rejected departure and accept the first LOCAL.
+    // Called by visitForwardJoinNodes() and visitForwardRelays() below.
     const auto follow = [&](fpga::CBNodeNameType kind, int node)
     {
         seen.emplace_back(kind, node);
@@ -588,8 +592,6 @@ void testForwardNodeOrder()
             tile.cb.src_busy.nodes.setBit(east + 1);
         return kind == fpga::CB_NODE_LOCAL;
     };
-    // Block the next lane during a rejected departure and accept the first LOCAL.
-    // Called by visitForwardJoinNodes() and visitForwardRelays() below.
     const auto running = [] { return false; };
     const pnr::LocalSearchNode arrival{&tile, fpga::CB_NODE_DST, dst};
     require(pnr::visitForwardJoinNodes(arrival, {1, 0}, follow, running) &&
@@ -606,9 +608,9 @@ void testForwardNodeOrder()
                 seen == std::vector<Node>{{fpga::CB_NODE_JOINT, joint}},
             "starting at a SRC lost the outgoing JOINT");
 }
-// Check direct SRC priority, live occupancy and the handoff to visitForwardRelays().
-// Called by main().
 
+// Check the explicit five-Tile limit and the configured default limit in both directions.
+// Called by main().
 static void testResolvedJumpOvershoot()
 {
     const fpga::Coord target{32, 90};
@@ -635,9 +637,9 @@ static void testResolvedJumpOvershoot()
             pnr::jumpOvershootsTarget({26, 88}, edge + fpga::Coord{0, 1}, target),
             "the default allowance must apply independently on each axis");
 }
-// Check the explicit five-Tile limit and the configured default limit in both directions.
-// Called by main().
 
+// Verify that a sole incoming offset returns every SRC in its loaded mask.
+// Called by main().
 static void testSingleIncomingDirection()
 {
     static fpga::CBType type;
@@ -661,9 +663,10 @@ static void testSingleIncomingDirection()
     require(!found && lanes == std::vector<int>{20, 21},
             "reverse search lost or repeated a lane pointing away from the target");
 }
-// Verify that a sole incoming offset returns every SRC in its loaded mask.
-// Called by main().
 
+// Check physical offset ranking across multiple loaded reverse JUMPs.
+// Called by main().
+// Each source Tile represents a separate JUMP whose SRC must be returned in order.
 static void testLoadedIncomingAngleOrder()
 {
     constexpr fpga::Coord arrival{5, 5};
@@ -687,6 +690,8 @@ static void testLoadedIncomingAngleOrder()
     std::vector<int> seen;
     bool cancelled = false;
     const auto stopped = [&] { return cancelled; };
+    // Reject all direct departures and accept the second bridged callback.
+    // Called by visitIncomingJumpsByAngle() with a nested search at a different angle.
     const auto accept = [&](const pnr::BackwardResolveSource &source, pnr::CrossbarTransit pass)
     {
         const bool direct = pass == pnr::CrossbarTransit::direct;
@@ -702,8 +707,6 @@ static void testLoadedIncomingAngleOrder()
         }
         return !direct && source.src == 5;
     };
-    // Reject all direct departures and accept the second bridged callback.
-    // Called by visitIncomingJumpsByAngle() with a nested search at a different angle.
     require(pnr::visitIncomingJumpsByAngle(incoming, {-6, 0}, accept, stopped, pnr::CrossbarTransit::all) &&
             seen == std::vector<int>{100, 9, 5, 9, -100, -5},
             "nested search lost the original heading, phase or continuation");
@@ -716,12 +719,11 @@ static void testLoadedIncomingAngleOrder()
     }, stopped, pnr::CrossbarTransit::all) && seen == std::vector<int>{100},
             "cancellation allowed another incoming JUMP or transit phase");
 }
-// Check physical offset ranking across multiple loaded reverse JUMPs.
-// Called by main().
-// Each source Tile represents a separate JUMP whose SRC must be returned in order.
 
 } // namespace
 
+// Run the angle priority and live callback regressions.
+// Called by the fpga.angle_priority CTest entry.
 int main()
 {
     try
@@ -756,5 +758,3 @@ int main()
 
     return 0;
 }
-// Run the angle priority and live callback regressions.
-// Called by the fpga.angle_priority CTest entry.

@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Check that a full backward retry emits only its own contiguous retained route.
+// Called by runRoutingEngineRegression() for 1.6_backward_restores_path_before_retry.
 void case16()
 {
     using namespace fpga;
@@ -56,7 +58,5 @@ void case16()
             std::format("the retry returned a disconnected path with {} JUMPs", physical_jumps));
     mesh.audit();
 }
-// Check that a full backward retry emits only its own contiguous retained route.
-// Called by runRoutingEngineRegression() for 1.6_backward_restores_path_before_retry.
 
 } // namespace routing_engines

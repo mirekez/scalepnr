@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Compare physical departure work when one or several JOINT paths reach the first JUMP.
+// Called by case761() with direct exits and with bridged exits.
+// Each lane and JOINT contributes separate physical arcs to the fixture.
 static void checkRetainedDepartureWork(bool use_joints)
 {
     using namespace fpga;
@@ -50,16 +53,13 @@ static void checkRetainedDepartureWork(bool use_joints)
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Compare physical departure work when one or several JOINT paths reach the first JUMP.
-// Called by case761() with direct exits and with bridged exits.
-// Each lane and JOINT contributes separate physical arcs to the fixture.
 
+// Verify that an ordinary placed Moving trace gives a later retained departure its own search work.
+// Called by runRoutingEngineRegression() for 7.61_moving_bounds_placed_retained_departures.
 void case761()
 {
     checkRetainedDepartureWork(false);
     checkRetainedDepartureWork(true);
 }
-// Verify that an ordinary placed Moving trace gives a later retained departure its own search work.
-// Called by runRoutingEngineRegression() for 7.61_moving_bounds_placed_retained_departures.
 
 } // namespace routing_engines

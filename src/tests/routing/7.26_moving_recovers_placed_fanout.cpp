@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Recover a placed Fanout through an occupied Takeoff after the sink move exhausts.
+// Called by runRoutingEngineRegression() for 7.26_moving_recovers_placed_fanout.
 void case726()
 {
     Mesh mesh;
@@ -35,7 +37,5 @@ void case726()
     expectPath(mesh.route(victim.task), victim.bypass);
     mesh.audit();
 }
-// Recover a placed Fanout through an occupied Takeoff after the sink move exhausts.
-// Called by runRoutingEngineRegression() for 7.26_moving_recovers_placed_fanout.
 
 } // namespace routing_engines

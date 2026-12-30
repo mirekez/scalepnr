@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Check the long return with both endpoints fixed and an existing route at the sink.
+// Called by case7113() with the return ending on or beyond the driver column.
 static void checkHeldReturn(int driver_column, int turn_column, bool expected)
 {
     using namespace fpga;
@@ -41,9 +43,9 @@ static void checkHeldReturn(int driver_column, int turn_column, bool expected)
     expectPath(mesh.route(parent), existing);
     mesh.audit();
 }
-// Check the long return with both endpoints fixed and an existing route at the sink.
-// Called by case7113() with the return ending on or beyond the driver column.
 
+// Distinguish an interior return from a JUMP that also goes beyond an endpoint.
+// Called by runRoutingEngineRegression() for 7.113_moving_returns_between_held_endpoints.
 void case7113()
 {
     checkHeldReturn(7, 7, true);
@@ -51,6 +53,4 @@ void case7113()
     checkHeldReturn(2, 2, true);
     checkHeldReturn(2, 1, false);
 }
-// Distinguish an interior return from a JUMP that also goes beyond an endpoint.
-// Called by runRoutingEngineRegression() for 7.113_moving_returns_between_held_endpoints.
 } // namespace routing_engines

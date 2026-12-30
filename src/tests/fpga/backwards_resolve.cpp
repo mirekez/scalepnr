@@ -372,6 +372,8 @@ static void shortHopPriority()
 
 // Verify arrival-time Landing and parent-cursor backtracking on a dead child.
 // Used by the forward_child_retry regression.
+// Verify that a Moving placement probe can continue from a rejected child to another exit.
+// Called by main() for the forward_child_retry regression.
 static void destinationForwardChildRetry()
 {
     resetDevice(6, 5);
@@ -414,14 +416,14 @@ static void destinationForwardChildRetry()
         return true;
     }};
     std::vector<fpga::Coord> approaches;
+    // Record each optional approach probe before allowing the trace to keep looking.
+    // Called by TraceRouteForward::finishApproach() during this test.
     docking.approach = [&](fpga::Tile &tile, fpga::CBNodeNameType, int,
                            std::vector<fpga::Wire> &)
     {
         approaches.push_back(tile.coord);
         return pnr::RouteEndpoints::ApproachResult::continue_trace;
     };
-    // Record each optional approach probe before allowing the trace to keep looking.
-    // Called by TraceRouteForward::finishApproach() during this test.
     auto result = pnr::routeForwardToPlacement(
         {{root, root_dst, fpga::CB_NODE_DST}}, docking,
         {}, &decisions, {}, target->coord);
@@ -456,8 +458,6 @@ static void destinationForwardChildRetry()
 
     std::cout << "destination forward child retry passed\n";
 }
-// Verify that a Moving placement probe can continue from a rejected child to another exit.
-// Called by main() for the forward_child_retry regression.
 
 // Verify the exact terminal LOCAL and reject a longer LOCAL chain.
 // Used by the forward_local_terminal regression.
@@ -589,6 +589,8 @@ static void destinationForwardResolvedLocalSource()
 }
 
 // Direct candidates are tried in angle order before a bridged predecessor is followed.
+// Check the exact probes and state cost of each root STEP, including cancellation and lease cleanup.
+// Called by main() in source_trace mode.
 static void sourceMovingTrace()
 {
     for (int path_kind : {0, 1, 2}) for (bool cancel : {false, true}) {
@@ -748,9 +750,9 @@ static void sourceMovingTrace()
                 "relay trace changed packing reservations");
     }
 }
-// Check the exact probes and state cost of each root STEP, including cancellation and lease cleanup.
-// Called by main() in source_trace mode.
 
+// Check backward Landing through typed terminal arcs and resolved LOCAL links.
+// Called by main() for backward_typed_ingress and moving_source_trace.
 static void typedSourceIngress()
 {
     using LiveState = std::tuple<NodeMask, NodeMask, NodeMask, NodeMask, NodeMask>;
@@ -959,11 +961,11 @@ static void typedSourceIngress()
     }
 
 }
-// Check backward Landing through typed terminal arcs and resolved LOCAL links.
-// Called by main() for backward_typed_ingress and moving_source_trace.
 
 // Compare bridged transit with fixed-driver RouteEndpoints through a two-LOCAL Crossbar.
 // Used by the backward_midtrace_local regression.
+// Verify a two-LOCAL bridge in both the backward trace and its five-Tile direction switch.
+// Called by main() in backward_midtrace_local mode.
 static void backwardMidtraceLocalChain()
 {
     resetDevice(8, 1);
@@ -1057,8 +1059,6 @@ static void backwardMidtraceLocalChain()
                 target.pin_state.leased_nodes.testBit(0),
             "the joined path could not lease the anchor and sink together");
 }
-// Verify a two-LOCAL bridge in both the backward trace and its five-Tile direction switch.
-// Called by main() in backward_midtrace_local mode.
 
 // Verify that a packed input reservation blocks only its own single LOCAL bridge.
 // Used by the backward_remote_local_reservation regression.
@@ -1169,6 +1169,9 @@ static void backwardRemoteLocalReservation()
     }
 }
 
+// Verify a backward child can fail or cancel while retaining its exact suffix and live leases.
+// Called by main() in backward_child_return mode.
+// Each control builds a separate graph because its visited branches and cancellation differ.
 static void backwardChildReturn()
 {
     for (int control : {0, 1, 2}) {
@@ -1249,9 +1252,6 @@ static void backwardChildReturn()
         }
     }
 }
-// Verify a backward child can fail or cancel while retaining its exact suffix and live leases.
-// Called by main() in backward_child_return mode.
-// Each control builds a separate graph because its visited branches and cancellation differ.
 
 static void backwardRejectedPlacementPreservesSource()
 {
@@ -1344,6 +1344,8 @@ static void backwardRejectedPlacementPreservesSource()
 
 // Check that backward recursion resumes the next single LOCAL bridge after a dead DST.
 // Used by the backward_local_successor_return regression.
+// Check that reverse transit resumes the next equally ranked LOCAL bridge after a dead driver probe.
+// Called by main() in backward_local_successor_return mode.
 static void backwardLocalSuccessorReturn()
 {
     for (int control : {0, 1, 2}) {
@@ -1416,8 +1418,6 @@ static void backwardLocalSuccessorReturn()
         }
     }
 }
-// Check that reverse transit resumes the next equally ranked LOCAL bridge after a dead driver probe.
-// Called by main() in backward_local_successor_return mode.
 
 int main(int argc, char** argv)
 {

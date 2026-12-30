@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Verify that a displaced output uses its occupied Takeoff before moving the sink.
+// Called by case727().
 static void checkPlacedOutputRecovery()
 {
     Mesh mesh;
@@ -34,6 +36,8 @@ static void checkPlacedOutputRecovery()
     using pnr::route_detail::RouteTaskObserver;
     unsigned placed_attempts = 0;
     bool tried_move = false;
+    // Count placed searches and detect a recursive move even if it restores the original coordinates.
+    // Called by TaskCongestionDiagnostic during checkPlacedOutputRecovery().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering || task.to != &output_load)
@@ -41,8 +45,6 @@ static void checkPlacedOutputRecovery()
         placed_attempts += operation == "routeNetTask";
         tried_move |= operation == "moveSinkAndReconnect";
     };
-    // Count placed searches and detect a recursive move even if it restores the original coordinates.
-    // Called by TaskCongestionDiagnostic during checkPlacedOutputRecovery().
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -58,9 +60,9 @@ static void checkPlacedOutputRecovery()
     expectPath(mesh.route(victim.task), victim.bypass);
     mesh.audit();
 }
-// Verify that a displaced output uses its occupied Takeoff before moving the sink.
-// Called by case727().
 
+// Establish the moved driver's route at its nearest sink before tracing farther outputs.
+// Called by case727() with the distant sink first in the input vector.
 static void checkNearbyOutputSeedsTree()
 {
     Mesh mesh;
@@ -90,15 +92,13 @@ static void checkNearbyOutputSeedsTree()
             "moving outputs did not finish in the active call");
     mesh.audit();
 }
-// Establish the moved driver's route at its nearest sink before tracing farther outputs.
-// Called by case727() with the distant sink first in the input vector.
 
+// Verify placed recovery and the order of reconnecting outputs on a moved driver.
+// Called by runRoutingEngineRegression() for 7.27_moving_recovers_displaced_output_in_place.
 void case727()
 {
     checkPlacedOutputRecovery();
     checkNearbyOutputSeedsTree();
 }
-// Verify placed recovery and the order of reconnecting outputs on a moved driver.
-// Called by runRoutingEngineRegression() for 7.27_moving_recovers_displaced_output_in_place.
 
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Verify the I/O search radius, the trace handoff and reuse of loaded reverse masks.
+// Called by runRoutingEngineRegression() for 3.4_io_landing.
 void case34()
 {
     Mesh m;
@@ -50,7 +52,5 @@ void case34()
     fpga::releaseRouteLeases(placed_io);
     m.audit();
 }
-// Verify the I/O search radius, the trace handoff and reuse of loaded reverse masks.
-// Called by runRoutingEngineRegression() for 3.4_io_landing.
 
 } // namespace routing_engines

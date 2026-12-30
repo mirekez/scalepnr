@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Exercise the same occupied Takeoff with a spent and an available transit replacement allowance.
+// Called by case792() to check moved and placed completion and the nested trunk probe.
 void checkOccupiedTakeoffAfterLanding(bool replacement_spent, bool nested_trunk_move = false)
 {
     using namespace fpga;
@@ -68,18 +70,16 @@ void checkOccupiedTakeoffAfterLanding(bool replacement_spent, bool nested_trunk_
     expectPath(mesh.route(incumbent), replacement_spent ? occupied : replacement);
     mesh.audit();
 }
-// Exercise the same occupied Takeoff with a spent and an available transit replacement allowance.
-// Called by case792() to check moved and placed completion and the nested trunk probe.
 
 } // namespace
 
+// Check that a spent transit allowance leaves enough work for free destination placement.
+// Called by runRoutingEngineRegression() for 7.92_moving_skips_occupied_takeoff_without_replacement_work.
 void case792()
 {
     checkOccupiedTakeoffAfterLanding(true);
     checkOccupiedTakeoffAfterLanding(true, true);
     checkOccupiedTakeoffAfterLanding(false);
 }
-// Check that a spent transit allowance leaves enough work for free destination placement.
-// Called by runRoutingEngineRegression() for 7.92_moving_skips_occupied_takeoff_without_replacement_work.
 
 } // namespace routing_engines

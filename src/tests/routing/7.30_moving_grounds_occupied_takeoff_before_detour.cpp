@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Ground a placed Generic connection through an occupied direct jump before a remote detour.
+// Called by runRoutingEngineRegression() for 7.30_moving_grounds_occupied_takeoff_before_detour.
 void case730()
 {
     using namespace fpga;
@@ -53,7 +55,5 @@ void case730()
     expectPath(mesh.route(direct_owner.task), direct_owner.bypass);
     mesh.audit();
 }
-// Ground a placed Generic connection through an occupied direct jump before a remote detour.
-// Called by runRoutingEngineRegression() for 7.30_moving_grounds_occupied_takeoff_before_detour.
 
 } // namespace routing_engines

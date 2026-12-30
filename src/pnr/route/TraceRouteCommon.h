@@ -42,6 +42,8 @@ inline size_t routeSearchDepth(std::span<const fpga::Wire> path)
 
 // A movable cell can be placed at the starting Tile. Its former position
 // guides the angle, but the shortest possible placement has STEP one.
+// Try the nearest possible placement first and retain the full range toward the old position.
+// Called by TraceRouteForward::run() and TraceRouteBackward::IngressVisitor::operator().
 inline bool searchPlacementByStep(fpga::Coord from, fpga::Coord heading, size_t limit,
                                   absl::FunctionRef<bool(size_t, bool &)> attempt,
                                   absl::FunctionRef<bool()> stopped, size_t initial_depth = 0,
@@ -51,14 +53,14 @@ inline bool searchPlacementByStep(fpga::Coord from, fpga::Coord heading, size_t 
     if (!initial_depth && step > 1 && limit >= step)
     {
         bool cutoff = false;
+        // Forward the cutoff from the last placement depth to the ordinary heading search.
+        // Called by iterativeFastSearch() while any nearby placement is still possible.
         const auto try_nearby = [&](size_t depth, bool &more)
         {
             const bool found = attempt(depth, more);
             cutoff = more;
             return found;
         };
-        // Forward the cutoff from the last placement depth to the ordinary heading search.
-        // Called by iterativeFastSearch() while any nearby placement is still possible.
         if (iterativeFastSearch(from, from, step - 1, try_nearby, stopped, first_nearby_depth))
             return true;
         if (!cutoff || stopped())
@@ -66,8 +68,6 @@ inline bool searchPlacementByStep(fpga::Coord from, fpga::Coord heading, size_t 
     }
     return iterativeFastSearch(from, heading, limit, attempt, stopped, initial_depth);
 }
-// Try the nearest possible placement first and retain the full range toward the old position.
-// Called by TraceRouteForward::run() and TraceRouteBackward::IngressVisitor::operator().
 
 // Expansion allowance for an angle-guided fixed-position trace.
 inline constexpr std::size_t fixed_trace_budget = 200;
@@ -84,6 +84,8 @@ struct RoutePlacementBounds
     fpga::Coord minimum;
     fpga::Coord maximum;
 
+    // Restrict endpoint placement coordinates to the corridor of the traced JUMP.
+    // Called by TraceRouteForward::run(), TraceRouteForward::fastForwardSearch(), TraceRouteBackward::fastBackwardSearch() and TraceRouteBackward::tryBlockedTakeoff().
     bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to,
                 int overshoot = route_overshoot_tiles)
     {
@@ -99,16 +101,14 @@ struct RoutePlacementBounds
         return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
                narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
     }
-    // Restrict endpoint placement coordinates to the corridor of the traced JUMP.
-    // Called by TraceRouteForward::run(), TraceRouteForward::fastForwardSearch(), TraceRouteBackward::fastBackwardSearch() and TraceRouteBackward::tryBlockedTakeoff().
 
+    // Check whether this endpoint Tile is compatible with the traced path.
+    // Called by forward Landing and backward Takeoff probes.
     bool contains(fpga::Coord tile) const
     {
         return minimum.x <= tile.x && tile.x <= maximum.x &&
                minimum.y <= tile.y && tile.y <= maximum.y;
     }
-    // Check whether this endpoint Tile is compatible with the traced path.
-    // Called by forward Landing and backward Takeoff probes.
 };
 // Carry the possible endpoint coordinates down a recursive placement search.
 // Used by TraceRouteForward and TraceRouteBackward during Moving.
@@ -124,6 +124,9 @@ inline bool inputLocalReserved(fpga::Tile &tile, int node)
     return tile.input_local_reservations.contains(node);
 }
 
+// Detect a mandatory JOINT for a packed input before a transit hop leases it.
+// Called by TraceRouteForward::fastForwardSearch() and TraceRouteBackward::fastBackwardSearch().
+// Multiple packed inputs own separate masks and any one can reserve this JOINT.
 inline bool inputJointReserved(fpga::Tile &tile, int node)
 {
     if (!tile.input_joint_reservations_initialized)
@@ -133,9 +136,6 @@ inline bool inputJointReserved(fpga::Tile &tile, int node)
         return reservation.second.testBit(node);
     });
 }
-// Detect a mandatory JOINT for a packed input before a transit hop leases it.
-// Called by TraceRouteForward::fastForwardSearch() and TraceRouteBackward::fastBackwardSearch().
-// Multiple packed inputs own separate masks and any one can reserve this JOINT.
 
 // Check that the SRC, DST and bridge JOINTs permit this physical jump.
 // Called by TraceRouteBackward::fastBackwardSearch(), canLeaseJump(), reverseFastSearchToAnchor(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
@@ -265,6 +265,9 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
     return {};
 }
 
+// Assign each arrival used by a typed edge to the compact JUMP that supplied it.
+// Called by backward traces, Takeoff joins, Moving and MovedSourceTrunks::planReconnections().
+// Ownership depends on adjacent fragments in route order, which a node mask cannot represent.
 inline void markGraphArrivals(std::vector<fpga::Wire> &route)
 {
     for (size_t i = 1; i < route.size(); ++i)
@@ -282,8 +285,5 @@ inline void markGraphArrivals(std::vector<fpga::Wire> &route)
     }
 
 }
-// Assign each arrival used by a typed edge to the compact JUMP that supplied it.
-// Called by backward traces, Takeoff joins, Moving and MovedSourceTrunks::planReconnections().
-// Ownership depends on adjacent fragments in route order, which a node mask cannot represent.
 
 } // namespace pnr

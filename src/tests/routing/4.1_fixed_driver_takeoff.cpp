@@ -7,6 +7,8 @@ namespace
 
 // Dock forward from the fixed driver to the exact reverse-trace anchor.
 // Used by case41() to exercise typed LOCAL relays in RouteEndpoints.
+// Verify that a five-Tile Takeoff handoff can use a typed relay eight Tiles away.
+// Called by case41().
 void checkTypedRelay()
 {
     using namespace fpga;
@@ -39,9 +41,9 @@ void checkTypedRelay()
     expectPath(result.fragments, proposed);
     m.audit();
 }
-// Verify that a five-Tile Takeoff handoff can use a typed relay eight Tiles away.
-// Called by case41().
 
+// Reach the second Landing entry after the first exact Takeoff spends one hop's allowance.
+// Called by case41() to check forward Takeoff work within the backward trace.
 void checkTakeoffLeavesBudgetForAnotherEntry()
 {
     using namespace fpga;
@@ -74,9 +76,9 @@ void checkTakeoffLeavesBudgetForAnotherEntry()
     expectPath(result.fragments, proposed);
     mesh.audit();
 }
-// Reach the second Landing entry after the first exact Takeoff spends one hop's allowance.
-// Called by case41() to check forward Takeoff work within the backward trace.
 
+// Verify that a fixed Takeoff spends states from the same backward trace root.
+// Called by case41() with a ceiling below and above the cost of the same two-JUMP path.
 void checkTakeoffSharesTraceAllowance(size_t allowance, bool connects)
 {
     using namespace fpga;
@@ -100,13 +102,13 @@ void checkTakeoffSharesTraceAllowance(size_t allowance, bool connects)
         require(result.fragments.empty(), "an exhausted Takeoff retained a partial route");
     mesh.audit();
 }
-// Verify that a fixed Takeoff spends states from the same backward trace root.
-// Called by case41() with a ceiling below and above the cost of the same two-JUMP path.
 
 } // namespace
 
 // Verify fixed-driver Takeoff at a reached anchor and across alternative ingress entries.
 // Used by runRoutingEngineRegression() for 4.1_fixed_driver_takeoff.
+// Verify typed fixed-driver Takeoff and the work cap at each exact anchor.
+// Called by runRoutingEngineRegression() for 4.1_fixed_driver_takeoff.
 void case41()
 {
     checkTypedRelay();
@@ -114,7 +116,5 @@ void case41()
     checkTakeoffSharesTraceAllowance(2, false);
     checkTakeoffSharesTraceAllowance(12, true);
 }
-// Verify typed fixed-driver Takeoff and the work cap at each exact anchor.
-// Called by runRoutingEngineRegression() for 4.1_fixed_driver_takeoff.
 
 } // namespace routing_engines

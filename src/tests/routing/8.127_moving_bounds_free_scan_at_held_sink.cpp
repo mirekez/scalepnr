@@ -3,6 +3,9 @@
 
 namespace routing_engines
 {
+// Exercise the total free placement allowance across several Landings at one held sink.
+// Called by case8127() for movable, active and enclosing-route drivers.
+// Each layer needs actual JUMPs and switch connections to exercise the backward trace.
 static void checkHeldSinkScan(bool hold_driver, bool routed_parent = false)
 {
     using namespace fpga;
@@ -56,16 +59,13 @@ static void checkHeldSinkScan(bool hold_driver, bool routed_parent = false)
     require(router.routeTaskIsComplete(parent), "the search broke the enclosing trunk");
     mesh.audit();
 }
-// Exercise the total free placement allowance across several Landings at one held sink.
-// Called by case8127() for movable, active and enclosing-route drivers.
-// Each layer needs actual JUMPs and switch connections to exercise the backward trace.
 
+// Bound the reverse scan whether or not the caller also holds the driver.
+// Called by runRoutingEngineRegression() for 8.127_moving_bounds_free_scan_at_held_sink.
 void case8127()
 {
     checkHeldSinkScan(false);
     checkHeldSinkScan(true);
     checkHeldSinkScan(false, true);
 }
-// Bound the reverse scan whether or not the caller also holds the driver.
-// Called by runRoutingEngineRegression() for 8.127_moving_bounds_free_scan_at_held_sink.
 } // namespace routing_engines

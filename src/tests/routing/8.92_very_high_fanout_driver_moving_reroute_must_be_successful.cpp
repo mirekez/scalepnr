@@ -66,6 +66,8 @@ size_t checkFanouts(pnr::RouteDesign &router, const std::vector<Task> &fanouts, 
 // Reconnect the seven existing trunks that feed all 147 outputs of 28037.
 // Called by case892() for the complete search and case8163() for the pass allowing child moves.
 // Snapshot distinct sink identities before Moving can reorder bindings or insert a passthrough.
+// Verify that Moving keeps all 147 endpoints and the physical paths of the largest subtree.
+// Called by case892() and case8163() with and without nested placement changes.
 void checkMovedFanoutTree(bool allow_child_moves)
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
@@ -164,13 +166,11 @@ void checkMovedFanoutTree(bool allow_child_moves)
             { return router.routeTaskIsComplete(input); }), "both inputs of 28037 must be connected");
 }
 
-// Verify that Moving keeps all 147 endpoints and the physical paths of the largest subtree.
-// Called by case892() and case8163() with and without nested placement changes.
 
+// Verify that the ordinary placement search can reconnect the full tree.
+// Called by runRoutingEngineRegression() for 8.92_very_high_fanout_driver_moving_reroute_must_be_successful.
 void case892()
 {
     checkMovedFanoutTree(false);
 }
-// Verify that the ordinary placement search can reconnect the full tree.
-// Called by runRoutingEngineRegression() for 8.92_very_high_fanout_driver_moving_reroute_must_be_successful.
 } // namespace routing_engines

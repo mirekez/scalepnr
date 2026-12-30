@@ -9,6 +9,9 @@
 
 namespace routing_engines
 {
+// Verify simultaneous input Landing and completion of both cells within one Moving deadline.
+// Called by runRoutingEngineRegression() for 8.101_moving_limits_input_landing_replacements.
+// Each input has a distinct live route binding that must survive later moves in the recursion.
 void case8101()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -45,6 +48,8 @@ void case8101()
 
     std::array<std::optional<Task>, 5> sink_inputs, driver_inputs;
     rtl::Inst *driver = nullptr;
+    // Remember completed input bindings through slot changes and recursive driver moves.
+    // Called by TaskCongestionDiagnostic at each routing call boundary.
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (task.to == trigger.to && task.to_port == "I0")
@@ -56,8 +61,6 @@ void case8101()
         auto &inputs = task.to == trigger.to ? sink_inputs : driver_inputs;
         inputs[task.to_port[1] - '0'] = task;
     };
-    // Remember completed input bindings through slot changes and recursive driver moves.
-    // Called by TaskCongestionDiagnostic at each routing call boundary.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -76,7 +79,4 @@ void case8101()
         require(input && input->to == driver && router.routeTaskIsComplete(*input),
                 "28672 lost an input during the move");
 }
-// Verify simultaneous input Landing and completion of both cells within one Moving deadline.
-// Called by runRoutingEngineRegression() for 8.101_moving_limits_input_landing_replacements.
-// Each input has a distinct live route binding that must survive later moves in the recursion.
 } // namespace routing_engines

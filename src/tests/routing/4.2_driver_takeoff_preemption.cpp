@@ -19,6 +19,8 @@ enum class TakeoffBlocker
 
 // Give a real transit route the first JOINT, with a separate physical jump and bypass.
 // Used by checkDriverPreemption() to isolate JOINT occupancy from SRC and DST occupancy.
+// Place a JOINT owner with a free bypass from its retained GAP boundary.
+// Called by checkDriverPreemption().
 Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
 {
     const Coord source{0, 0}, departure{1, 0}, anchor{3, 3}, sink{8, 0};
@@ -38,11 +40,11 @@ Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
     const auto binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
-// Place a JOINT owner with a free bypass from its retained GAP boundary.
-// Called by checkDriverPreemption().
 
 // Run Moving Trunks through fixed-driver RouteEndpoints with one blocked first Takeoff.
 // Used by case42() for cut, repair and failure checks.
+// Verify the exact Takeoff and victim replacement, including skipped disconnected joins.
+// Called by case42() for SRC, JOINT and protected controls.
 void checkDriverPreemption(TakeoffBlocker blocker)
 {
     using namespace fpga;
@@ -145,9 +147,9 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 
     mesh.audit();
 }
-// Verify the exact Takeoff and victim replacement, including skipped disconnected joins.
-// Called by case42() for SRC, JOINT and protected controls.
 
+// Require the occupied Takeoff to stay within the driver's overshoot bounds.
+// Called by case42() with a closer angle that would escape those bounds.
 void checkOccupiedTakeoffOvershoot()
 {
     using namespace fpga;
@@ -179,9 +181,9 @@ void checkOccupiedTakeoffOvershoot()
     expectPath(mesh.route(owner.task), owner.original);
     mesh.audit();
 }
-// Require the occupied Takeoff to stay within the driver's overshoot bounds.
-// Called by case42() with a closer angle that would escape those bounds.
 
+// Keep an unrelated JOINT owner out of an occupied JUMP replacement whenever a free arc exists.
+// Called by case42().
 void checkTakeoffJointChoice()
 {
     using namespace fpga;
@@ -196,6 +198,8 @@ void checkTakeoffJointChoice()
     auto &source = mesh.tile(driver);
     source.cb.src_busy.nodes.setBit(jump.jump);
     mesh.tile(target).cb.dst_busy.nodes.setBit(jump.dst);
+    // Read the proposed JOINT for the same occupied SRC and DST without committing a cut.
+    // Called by checkTakeoffJointChoice() for each change in local occupancy.
     const auto chosen_joint = [&]
     {
         int choice = -2;
@@ -211,8 +215,6 @@ void checkTakeoffJointChoice()
         require(found, "the occupied JUMP must remain available for a replacement proof");
         return choice;
     };
-    // Read the proposed JOINT for the same occupied SRC and DST without committing a cut.
-    // Called by checkTakeoffJointChoice() for each change in local occupancy.
     const int original = chosen_joint();
     require(original == first || original == second, "Takeoff skipped both wired JOINTs");
     const int alternate = original == first ? second : first;
@@ -221,9 +223,9 @@ void checkTakeoffJointChoice()
     source.cb.joint_busy.nodes.setBit(alternate);
     require(chosen_joint() == original, "Takeoff lost its occupied fallback when both JOINTs were busy");
 }
-// Keep an unrelated JOINT owner out of an occupied JUMP replacement whenever a free arc exists.
-// Called by case42().
 
+// Reproduce the shared occupied JOINT in the Example 1 search for 31332.A[0].
+// Called by case42().
 void checkSharedTakeoffRejection()
 {
     using namespace fpga;
@@ -243,6 +245,8 @@ void checkSharedTakeoffRejection()
     source.cb.joint_busy.nodes.setBit(alternate);
     // Mesh::jump also connects the LOCAL to the protected background lane.
     const int background = jumpIndexForDelta(1, 0, 15);
+    // Check the second path after rejecting or skipping the first JUMP.
+    // Called by checkSharedTakeoffRejection() with fresh search state each time.
     const auto check = [&](TakeoffDecision first_result, int expected)
     {
         int attempts = 0;
@@ -265,8 +269,6 @@ void checkSharedTakeoffRejection()
         require(accepted && attempts == 2, std::format(
             "expected two SRCs, got {} after first result {}", attempts, int(first_result)));
     };
-    // Check the second path after rejecting or skipping the first JUMP.
-    // Called by checkSharedTakeoffRejection() with fresh search state each time.
     check(TakeoffDecision::reject, alternate);
     check(TakeoffDecision::skip, shared);
     NodeMask reserved;
@@ -281,11 +283,11 @@ void checkSharedTakeoffRejection()
             return TakeoffDecision::accept;
         }, reserved), "excluding the reserved JOINT lost the independent path");
 }
-// Reproduce the shared occupied JOINT in the Example 1 search for 31332.A[0].
-// Called by case42().
 
 } // namespace
 
+// Verify driver Takeoff selection and require a complete route before replacing an incumbent.
+// Called by runRoutingEngineRegression() for 4.2_driver_takeoff_preemption.
 void case42()
 {
     checkTakeoffJointChoice();
@@ -297,7 +299,5 @@ void case42()
     checkDriverPreemption(TakeoffBlocker::disconnected);
     checkDriverPreemption(TakeoffBlocker::no_repair);
 }
-// Verify driver Takeoff selection and require a complete route before replacing an incumbent.
-// Called by runRoutingEngineRegression() for 4.2_driver_takeoff_preemption.
 
 } // namespace routing_engines

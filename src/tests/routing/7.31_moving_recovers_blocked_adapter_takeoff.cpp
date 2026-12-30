@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Create one LUT position with a dedicated output adapter.
+// Called for the old and candidate driver placements by case731().
 void addSourceAdapterSlots(Mesh &mesh, Coord at)
 {
     using namespace fpga;
@@ -17,11 +19,11 @@ void addSourceAdapterSlots(Mesh &mesh, Coord at)
     tile.tile_type->elements = {lut, adapter};
     tile.tile_type->pin_map.output_nodes[tile.getNodeNum("MUXF7", "O", 9)].setBit(output_local);
 }
-// Create one LUT position with a dedicated output adapter.
-// Called for the old and candidate driver placements by case731().
 
 } // namespace
 
+// Move a generated adapter's physical owner when its output has no usable Takeoff.
+// Called by runRoutingEngineRegression() for 7.31_moving_recovers_blocked_adapter_takeoff.
 void case731()
 {
     Mesh mesh;
@@ -53,7 +55,5 @@ void case731()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Move a generated adapter's physical owner when its output has no usable Takeoff.
-// Called by runRoutingEngineRegression() for 7.31_moving_recovers_blocked_adapter_takeoff.
 
 } // namespace routing_engines

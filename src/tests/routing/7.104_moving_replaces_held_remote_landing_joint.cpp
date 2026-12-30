@@ -7,6 +7,8 @@ namespace routing_engines
 namespace
 {
 
+// Prove remote Landing through an occupied transit JOINT and check both committed routes.
+// Called by case7104() for trunks and Fanouts, including protected endpoint probes with and without detours.
 void checkHeldRemoteLanding(bool has_bypass, bool fanout = false, bool protected_source = false)
 {
     using namespace fpga;
@@ -98,11 +100,11 @@ void checkHeldRemoteLanding(bool has_bypass, bool fanout = false, bool protected
         expectPath(mesh.route(*sibling), sibling_route);
     mesh.audit();
 }
-// Prove remote Landing through an occupied transit JOINT and check both committed routes.
-// Called by case7104() for trunks and Fanouts, including protected endpoint probes with and without detours.
 
 } // namespace
 
+// Check that a remote held input uses a typed Landing only when its incumbent can reconnect.
+// Called by runRoutingEngineRegression() for 7.104_moving_replaces_held_remote_landing_joint.
 void case7104()
 {
     checkHeldRemoteLanding(true);
@@ -112,7 +114,5 @@ void case7104()
     checkHeldRemoteLanding(true, true, true);
     checkHeldRemoteLanding(false, true, true);
 }
-// Check that a remote held input uses a typed Landing only when its incumbent can reconnect.
-// Called by runRoutingEngineRegression() for 7.104_moving_replaces_held_remote_landing_joint.
 
 } // namespace routing_engines

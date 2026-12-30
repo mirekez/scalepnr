@@ -132,6 +132,8 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     mesh.audit();
 }
 
+// Retry the sink and restore its output at the placed or newly moved consumer.
+// Called by case83() with newly admitted and previously completed sinks.
 void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = false,
                                     bool move_receiver = false)
 {
@@ -171,6 +173,8 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     std::string reason;
     std::ostringstream profile;
     const bool check_independent = !feedback && !previously_completed && !move_receiver;
+    // Capture candidate Landing decisions for the blocked input case.
+    // Called by checkSinkRetryAfterInputFailure() before auditing the selected paths.
     const auto run = [&]
     {
         if (!check_independent)
@@ -190,8 +194,6 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
         setenv("SCALEPNR_PROFILE_TASK_NET", task.net_name.c_str(), 1);
         return mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     };
-    // Capture candidate Landing decisions for the blocked input case.
-    // Called by checkSinkRetryAfterInputFailure() before auditing the selected paths.
     const bool complete = run();
     require(complete, reason);
     if (check_independent)
@@ -207,9 +209,9 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     require(mesh.router.pending_route_todo.empty(), "sink retry left unresolved work");
     mesh.audit();
 }
-// Retry the sink and restore its output at the placed or newly moved consumer.
-// Called by case83() with newly admitted and previously completed sinks.
 
+// Finish a trunk at a new Landing after a published sink isolates its output.
+// Called by case83() to check that the handoff occurs after incident routing rejects the first sink.
 void checkPublishedSinkOutputRejection(int depth_limit)
 {
     Mesh mesh;
@@ -236,13 +238,13 @@ void checkPublishedSinkOutputRejection(int depth_limit)
     auto &router = mesh.router;
     using pnr::route_detail::RouteTaskObserver;
     bool attempted_isolated_output = false;
+    // Observe the displaced output while the rejected sink still has a complete trunk.
+    // Called by the routing task observer before the output tries to reconnect.
     const auto observe = [&](const Task &active, std::string_view, bool entering)
     {
         if (entering && active.net == &displaced && sink.coord == rejected)
             attempted_isolated_output |= router.routeTaskIsComplete(task);
     };
-    // Observe the displaced output while the rejected sink still has a complete trunk.
-    // Called by the routing task observer before the output tries to reconnect.
     const RouteTaskObserver::Callback observer = observe;
     const auto *previous = std::exchange(RouteTaskObserver::current, &observer);
     const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
@@ -264,12 +266,12 @@ void checkPublishedSinkOutputRejection(int depth_limit)
     require(complete, reason);
     require(sink.coord == selected && driver.coord == source && load.coord == load_site,
             "the failed sink output did not lead to the next Landing");
+    // Count the handoff from the published rejected sink to the selected Landing.
+    // Called by count_if() after the normal Trunk routing entry has completed.
     const auto resumed = std::ranges::count_if(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("MOVING_SINK_RESUME net=\"" + task.net_name + "\"");
     });
-    // Count the handoff from the published rejected sink to the selected Landing.
-    // Called by count_if() after the normal Trunk routing entry has completed.
     require(resumed == 1, "the trunk did not continue from the next published sink exactly once");
     expectPath(mesh.route(task), expected_trigger);
     expectPath(mesh.route(output), expected_output);
@@ -279,9 +281,10 @@ void checkPublishedSinkOutputRejection(int depth_limit)
     require(router.pending_route_todo.empty(), "the trunk continuation queued the displaced output");
     mesh.audit();
 }
-// Finish a trunk at a new Landing after a published sink isolates its output.
-// Called by case83() to check that the handoff occurs after incident routing rejects the first sink.
 
+// Keep the driver available for an early placed Takeoff when Moving Trunks tries another sink site.
+// Called by case83() after the published sink output rejection case.
+// Each legal candidate Tile has a different resolved Takeoff and input Landing.
 static void checkLiveDriverAfterSinkRetry(bool connected_driver)
 {
     Mesh mesh;
@@ -320,21 +323,18 @@ static void checkLiveDriverAfterSinkRetry(bool connected_driver)
         return;
     }
     require(complete && router.routeTaskIsComplete(output), reason);
+    // Verify that the first Landing was published and then rejected.
+    // Called by the decision scan after Moving Trunks has completed both routes.
     const bool retried_sink = std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains("MOVING_SINK_RESUME net=\"" + trunk.net_name + "\"");
     });
-    // Verify that the first Landing was published and then rejected.
-    // Called by the decision scan after Moving Trunks has completed both routes.
     require(retried_sink, "the forward trace did not resume after the first sink failed");
     require(sink.coord == second_sink && driver.coord == working_driver,
             "a sink retry changed the fixed endpoint of the trace");
     expectPath(mesh.route(trunk), expected);
     mesh.audit();
 }
-// Keep the driver available for an early placed Takeoff when Moving Trunks tries another sink site.
-// Called by case83() after the published sink output rejection case.
-// Each legal candidate Tile has a different resolved Takeoff and input Landing.
 
 // Reopen Landing in a later trunk request after moving a previously admitted driver.
 // Used by case83() to exercise placement eligibility after the first request returns.
@@ -385,6 +385,8 @@ void checkPreviouslyAdmittedCellCanMoveAgain()
     mesh.audit();
 }
 
+// Use an occupied Landing after another available ingress fails to reach the driver.
+// Called by case83() with compact, typed, and resolved LOCAL approaches.
 void checkOccupiedLandingWithFreeIngress(bool typed_driver_approach,
                                            bool resolved_decoy = false)
 {
@@ -446,11 +448,11 @@ void checkOccupiedLandingWithFreeIngress(bool typed_driver_approach,
             "the stage did not restore the occupied entry's transit owner");
     mesh.audit();
 }
-// Use an occupied Landing after another available ingress fails to reach the driver.
-// Called by case83() with compact, typed, and resolved LOCAL approaches.
 
 } // namespace
 
+// Exercise Landing preemption at relocated and fixed sink placements.
+// Called by runRoutingEngineRegression() for 8.3_moving_trunks_move_landing_preemption.
 void case83()
 {
     checkRegisterCluster(false);
@@ -471,7 +473,5 @@ void case83()
     checkOccupiedLandingWithFreeIngress(true);
     checkOccupiedLandingWithFreeIngress(true, true);
 }
-// Exercise Landing preemption at relocated and fixed sink placements.
-// Called by runRoutingEngineRegression() for 8.3_moving_trunks_move_landing_preemption.
 
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Require the six-JUMP placed output when relocation loses the input, and allow a legal move otherwise.
+// Called by case8190() for a sink held by either Moving stage.
 static void checkRemoteDriver(bool moving_trunks, bool relay_connected)
 {
     using namespace fpga;
@@ -54,9 +56,9 @@ static void checkRemoteDriver(bool moving_trunks, bool relay_connected)
     expectPath(mesh.route(feed), relay_connected ? feed_path : alternate_feed);
     mesh.audit();
 }
-// Require the six-JUMP placed output when relocation loses the input, and allow a legal move otherwise.
-// Called by case8190() for a sink held by either Moving stage.
 
+// Check remote held inputs with the production overshoot limits and both placement outcomes.
+// Called by runRoutingEngineRegression() for 8.190_moving_keeps_remote_driver_with_routed_input.
 void case8190()
 {
     checkRemoteDriver(true, true);
@@ -64,7 +66,5 @@ void case8190()
     checkRemoteDriver(true, false);
     checkRemoteDriver(false, false);
 }
-// Check remote held inputs with the production overshoot limits and both placement outcomes.
-// Called by runRoutingEngineRegression() for 8.190_moving_keeps_remote_driver_with_routed_input.
 
 } // namespace routing_engines

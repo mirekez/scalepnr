@@ -10,12 +10,12 @@ struct TrunkScanWork
     std::size_t free = allowance;
     std::size_t occupied = allowance;
 
+    // A new driver placement needs an occupied retrace. Existing sites and separate probes use their own work.
+    // Called by the occupied Landing scan in RouteDesign::driverMoving() and by case894().
     bool allowsOccupiedLanding(bool fixed_driver, bool fixed_placement,
                                  const std::size_t *independent_probe) const
     {
         return occupied != 0 || fixed_driver || fixed_placement || independent_probe != nullptr;
     }
-    // A new driver placement needs an occupied retrace. Existing sites and separate probes use their own work.
-    // Called by the occupied Landing scan in RouteDesign::driverMoving() and by case894().
 };
 } // namespace pnr::route_detail

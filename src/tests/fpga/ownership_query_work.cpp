@@ -90,6 +90,9 @@ struct Fixture {
   }
 };
 
+// Check exact single-node victims and bound the work to their Crossbar's registered fragments.
+// Called by ownership_query_work_regression().
+// Indexed and fallback lookups must agree for both departure SRC and incoming DST ownership.
 static void checkSingleCutVictimWork(Fixture &fixture)
 {
     const std::array cuts{
@@ -115,11 +118,10 @@ static void checkSingleCutVictimWork(Fixture &fixture)
         tile.routed_bindings_authoritative = was_authoritative;
     }
 }
-// Check exact single-node victims and bound the work to their Crossbar's registered fragments.
-// Called by ownership_query_work_regression().
-// Indexed and fallback lookups must agree for both departure SRC and incoming DST ownership.
 }
 
+// Verify indexed ownership against exhaustive scans and bound fragment work on registered Tiles.
+// Called by the fpga.ownership_query_work regression.
 void ownership_query_work_regression() {
   Fixture f;
   auto &tile = f.device.tile_grid[64];
@@ -273,5 +275,3 @@ void ownership_query_work_regression() {
                 "terminal/takeoff transit eligibility differs from lease predicate");
       }
 }
-// Verify indexed ownership against exhaustive scans and bound fragment work on registered Tiles.
-// Called by the fpga.ownership_query_work regression.

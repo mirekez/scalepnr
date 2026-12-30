@@ -238,6 +238,8 @@ struct ReplayMesh
         nodes[pin] = locals;
     }
 
+    // Replay one placed connection and verify that all full-search work belongs to Landing.
+    // Called by movingInputCrossbarReplay() for each captured placement.
     void replayPlacement(const Json::Value &sample)
     {
         restoreBeforeProbe(sample["state"]);
@@ -336,8 +338,6 @@ struct ReplayMesh
                     spent(RouteSearchEngine::backward_join) == backward + typed,
                 "forward transit performed full search outside production Landing");
     }
-    // Replay one placed connection and verify that all full-search work belongs to Landing.
-    // Called by movingInputCrossbarReplay() for each captured placement.
 
 };
 }

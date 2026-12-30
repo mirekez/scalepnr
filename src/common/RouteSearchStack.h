@@ -14,6 +14,8 @@
 namespace pnr
 {
 
+// Read the lower bound of the current thread's stack reservation.
+// Called once per thread by routeSearchHasStackRoom().
 inline std::uintptr_t routeSearchStackFloor()
 {
 #if defined(__linux__)
@@ -37,9 +39,9 @@ inline std::uintptr_t routeSearchStackFloor()
 #endif
     return 0;
 }
-// Read the lower bound of the current thread's stack reservation.
-// Called once per thread by routeSearchHasStackRoom().
 
+// Keep stack space for a search callback, its local masks and unwinding.
+// Called by recursive transit, terminal, physical trace and preemption replacement searches.
 inline bool routeSearchHasStackRoom()
 {
     static thread_local const auto floor = routeSearchStackFloor();
@@ -47,7 +49,5 @@ inline bool routeSearchHasStackRoom()
     const char frame = 0;
     return !floor || reinterpret_cast<std::uintptr_t>(&frame) >= floor + headroom;
 }
-// Keep stack space for a search callback, its local masks and unwinding.
-// Called by recursive transit, terminal, physical trace and preemption replacement searches.
 
 } // namespace pnr

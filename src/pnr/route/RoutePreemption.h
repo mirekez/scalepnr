@@ -789,6 +789,9 @@ inline bool landingOwnerProtectsEndpoint(bool binding_targets_tile,
 
 // Landing may preempt only the exact terminal path proven reachable by docking; sharing its destination node is not sufficient.
 // Called by RouteDesign::preemptLandingTerminal() and traceMovingConnection(), with calls in landing_preemption.cpp.
+// Compare the full ordered path, including intermediate LOCALs and JOINTs.
+// Called by RouteDesign::preemptLandingTerminal() and landing_preemption.cpp.
+// Each directed edge must match its counterpart at the same position.
 inline bool sameLandingTerminalPath(const LandingTerminalPath &lhs,
                                       const LandingTerminalPath &rhs)
 {
@@ -801,9 +804,6 @@ inline bool sameLandingTerminalPath(const LandingTerminalPath &lhs,
                           a.to_node_type == b.to_node_type && a.to_node == b.to_node;
                });
 }
-// Compare the full ordered path, including intermediate LOCALs and JOINTs.
-// Called by RouteDesign::preemptLandingTerminal() and landing_preemption.cpp.
-// Each directed edge must match its counterpart at the same position.
 
 // A successful landing preemption must claim the freed terminal path before the displaced victim can be routed again by the outer pass scheduler.
 // Used in landing_preemption.cpp.

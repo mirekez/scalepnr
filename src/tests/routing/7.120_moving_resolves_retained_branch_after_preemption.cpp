@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Verify a Fanout fork survives its sibling's storage growth during a child driver move.
+// Called by runRoutingEngineRegression() for 7.120_moving_resolves_retained_branch_after_preemption.
 void case7120()
 {
     using namespace fpga;
@@ -66,7 +68,5 @@ void case7120()
     expectPath(mesh.route(victim), replacement);
     mesh.audit();
 }
-// Verify a Fanout fork survives its sibling's storage growth during a child driver move.
-// Called by runRoutingEngineRegression() for 7.120_moving_resolves_retained_branch_after_preemption.
 
 } // namespace routing_engines

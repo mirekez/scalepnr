@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check the placed trunk's nine-JUMP Takeoff through the wider corridor within the existing allowance.
+// Called by runRoutingEngineRegression() for 8.73_moving_checks_wider_first_arrival_for_placed_trunk.
 void case873()
 {
     using namespace fpga;
@@ -38,7 +40,5 @@ void case873()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Check the placed trunk's nine-JUMP Takeoff through the wider corridor within the existing allowance.
-// Called by runRoutingEngineRegression() for 8.73_moving_checks_wider_first_arrival_for_placed_trunk.
 
 } // namespace routing_engines

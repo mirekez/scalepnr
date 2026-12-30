@@ -63,15 +63,17 @@ std::vector<Jump> jumps(const Route &route)
 
 } // namespace
 
+// Select production routing limits when constructing an 8.x fixture.
+// Called by runRoutingEngineRegression().
 void runMovingRegression(void (*run)())
 {
     const bool previous = std::exchange(moving_regression, true);
     const on_return restore([&] { moving_regression = previous; });
     run();
 }
-// Select production routing limits when constructing an 8.x fixture.
-// Called by runRoutingEngineRegression().
 
+// Start a fresh stage deadline and watchdog using routeDesign()'s defaults.
+// Called by Mesh::finalize() and the captured Moving replays.
 void startMovingStageTimers(pnr::RouteDesign &router)
 {
     const auto remaining = std::max<size_t>(1, router.movingFanoutWatchdogRemainingTasks());
@@ -80,9 +82,9 @@ void startMovingStageTimers(pnr::RouteDesign &router)
     router.route_stage_deadline = scalepnr::ElapsedClock::now() + std::chrono::minutes(10);
     router.route_stage_deadline_enabled = true;
 }
-// Start a fresh stage deadline and watchdog using routeDesign()'s defaults.
-// Called by Mesh::finalize() and the captured Moving replays.
 
+// Bound the placed Moving trace when the fixture invokes it without task dispatch.
+// Called by the 8.x placed-connection regressions.
 bool tracePlacedMovingFixture(pnr::RouteDesign &router, Task &task, bool allow_complete_victim,
                               pnr::route_detail::MovingForwardProbe probe)
 {
@@ -91,8 +93,6 @@ bool tracePlacedMovingFixture(pnr::RouteDesign &router, Task &task, bool allow_c
         return pnr::route_detail::traceMovingConnection(router, task, allow_complete_victim, probe);
     });
 }
-// Bound the placed Moving trace when the fixture invokes it without task dispatch.
-// Called by the 8.x placed-connection regressions.
 
 void require(bool condition, std::string_view reason)
 {
@@ -100,18 +100,20 @@ void require(bool condition, std::string_view reason)
         throw std::runtime_error(std::string(reason));
 }
 
+// Build the standard-size routing fixture.
+// Used by regressions that exercise short routes and nearby Tiles.
 Mesh::Mesh() : Mesh(10, 10)
 {
 }
-// Build the standard-size routing fixture.
-// Used by regressions that exercise short routes and nearby Tiles.
 
+// Build a synthetic routing mesh with a protected background lane on each Tile.
+// Called by the standard-size constructor and the numbered routing fixtures.
 Mesh::Mesh(int width, int height) : Mesh(width, height, true)
 {
 }
-// Build a synthetic routing mesh with a protected background lane on each Tile.
-// Called by the standard-size constructor and the numbered routing fixtures.
 
+// Initialize the fixture Crossbars and install background lanes when requested.
+// Called by the synthetic mesh constructor and by captured routing fixtures.
 Mesh::Mesh(int width, int height, bool populate_background)
 {
     require(width >= 1 && height >= 1, "the test mesh must have at least one Tile");
@@ -198,17 +200,15 @@ Mesh::Mesh(int width, int height, bool populate_background)
         }
 
 }
-// Initialize the fixture Crossbars and install background lanes when requested.
-// Called by the synthetic mesh constructor and by captured routing fixtures.
 
+// Resolve the fixture Tile identified by the given coordinates.
+// Used by the mesh builders and numbered regressions.
 fpga::Tile &Mesh::tile(Coord at)
 {
     auto *result = device.getTile(at.x, at.y);
     require(result != nullptr, "coordinate outside the fixture mesh");
     return *result;
 }
-// Resolve the fixture Tile identified by the given coordinates.
-// Used by the mesh builders and numbered regressions.
 
 // Provide a single compatible packing position for a movable logic cell.
 // Used by Mesh::cell() and the Moving candidate fixtures.
@@ -485,6 +485,8 @@ const Route &Mesh::route(const Task &task)
 // Rebuild derived search masks after loading all test connections.
 // Used by every numbered test before its production search call.
 // Each Crossbar owns the masks for its loaded connections.
+// Rebuild the fixture's search topology and start the stage timers for Moving.
+// Called by the numbered routing regressions before their search starts.
 void Mesh::finalize(bool populate_reverse_topology)
 {
     for (auto &cb : device.cb_types)
@@ -495,8 +497,6 @@ void Mesh::finalize(bool populate_reverse_topology)
     if (moving_regression)
         startMovingStageTimers(router);
 }
-// Rebuild the fixture's search topology and start the stage timers for Moving.
-// Called by the numbered routing regressions before their search starts.
 
 // Validate every occupied node against its live route owner.
 // Used by the numbered tests after success or a deliberate failure.
@@ -523,9 +523,15 @@ void Mesh::audit()
 
 }
 
+// Expand one path only for independent comparison with the expected physical route.
+// Called by expectPath(), checkFanouts(), checkMovedFanoutTree() and case898().
+// The parent at each fork must be resolved through its own Tile registrations.
 Route traceToDriver(const Route &branch)
 {
     std::unordered_set<const Route *> seen;
+    // Follow registered ownership to the driver and reject cycles and foreign sources.
+    // Called by traceToDriver() recursively once for each parent branch.
+    // Each parent contributes an ordered sequence of physical steps.
     const auto trace = [&](auto &&self, const Route &path, size_t end) -> Route
     {
         require(seen.insert(&path).second, "cycle in the fanout tree");
@@ -586,17 +592,14 @@ Route traceToDriver(const Route &branch)
                 }
         throw std::runtime_error(detail.str());
     };
-    // Follow registered ownership to the driver and reject cycles and foreign sources.
-    // Called by traceToDriver() recursively once for each parent branch.
-    // Each parent contributes an ordered sequence of physical steps.
     return trace(trace, branch, branch.size());
 }
-// Expand one path only for independent comparison with the expected physical route.
-// Called by expectPath(), checkFanouts(), checkMovedFanoutTree() and case898().
-// The parent at each fork must be resolved through its own Tile registrations.
 
 // Compare physical hops and the mapped terminal LOCAL with the proposed route.
 // Used by all numbered regressions to verify their path.
+// Compare the entire connected path, including any steps stored on an earlier branch.
+// Called by the numbered routing regressions.
+// A failure report lists ordered JUMPs on both paths.
 void expectPath(const Route &route, const Route &expected)
 {
     require(!route.empty() && route.back().type == Wire::WIRE_TILE_PIN &&
@@ -618,9 +621,6 @@ void expectPath(const Route &route, const Route &expected)
 
     require(false, detail.str());
 }
-// Compare the entire connected path, including any steps stored on an earlier branch.
-// Called by the numbered routing regressions.
-// A failure report lists ordered JUMPs on both paths.
 
 
 
@@ -643,6 +643,8 @@ Task connection(Mesh &mesh, Coord source, Coord sink)
 
 // Give the contested node a real transit owner with a recoverable bypass.
 // Used by the occupied Takeoff, Landing, and Repair regressions.
+// Lease a transit owner and wire its alternative from the live DST before the contested jump.
+// Called by numbered Basic, Moving and endpoint preemption fixtures that use a transit owner.
 Transit occupyJump(Mesh &mesh, const Wire &jump, bool anchor_only)
 {
     const Coord source{0, 0}, departure{1, 0}, continuation{5, 0}, sink{8, 0};
@@ -664,8 +666,6 @@ Transit occupyJump(Mesh &mesh, const Wire &jump, bool anchor_only)
     const size_t binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
-// Lease a transit owner and wire its alternative from the live DST before the contested jump.
-// Called by numbered Basic, Moving and endpoint preemption fixtures that use a transit owner.
 
 // Run the normal fixed-endpoint trace using a LOCAL or a retained DST.
 // Used by the forward exhaustion and RouteEndpoints boundary regressions.

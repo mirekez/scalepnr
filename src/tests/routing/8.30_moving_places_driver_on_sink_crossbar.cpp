@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check nested driver relocation through a free local path in the held sink's Crossbar.
+// Called by runRoutingEngineRegression() for 8.30_moving_places_driver_on_sink_crossbar.
 void case830()
 {
     using namespace fpga;
@@ -42,7 +44,5 @@ void case830()
             "Moving left unfinished work after the local connection");
     mesh.audit();
 }
-// Check nested driver relocation through a free local path in the held sink's Crossbar.
-// Called by runRoutingEngineRegression() for 8.30_moving_places_driver_on_sink_crossbar.
 
 } // namespace routing_engines

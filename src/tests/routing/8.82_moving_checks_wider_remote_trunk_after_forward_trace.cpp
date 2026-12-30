@@ -9,6 +9,8 @@ namespace routing_engines
 
 enum class RemotePath { short_detour, long_detour, long_with_local_relay };
 
+// Complete a remote trunk within the distance-based JUMP and shared state limits.
+// Called by case882() for Moving Trunks and Moving Destinations.
 static void checkWiderRemoteTrunk(bool displaced_output, RemotePath path = RemotePath::short_detour)
 {
     using namespace fpga;
@@ -99,9 +101,9 @@ static void checkWiderRemoteTrunk(bool displaced_output, RemotePath path = Remot
     expectPath(mesh.route(parent), parent_route);
     mesh.audit();
 }
-// Complete a remote trunk within the distance-based JUMP and shared state limits.
-// Called by case882() for Moving Trunks and Moving Destinations.
 
+// Verify the wider placed proof in both Moving stages, including a long displaced route.
+// Called by runRoutingEngineRegression() for 8.82_moving_checks_wider_remote_trunk_after_forward_trace.
 void case882()
 {
     checkWiderRemoteTrunk(false);
@@ -109,7 +111,5 @@ void case882()
     checkWiderRemoteTrunk(true, RemotePath::long_detour);
     checkWiderRemoteTrunk(true, RemotePath::long_with_local_relay);
 }
-// Verify the wider placed proof in both Moving stages, including a long displaced route.
-// Called by runRoutingEngineRegression() for 8.82_moving_checks_wider_remote_trunk_after_forward_trace.
 
 } // namespace routing_engines

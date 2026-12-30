@@ -8,6 +8,8 @@
 namespace routing_engines
 {
 
+// Verify immediate acceptance and recovery after the first branch exhausts stack space.
+// Called by runRoutingEngineRegression() for 1.4_backward_joint_stack_limit.
 void case14()
 {
     using namespace fpga;
@@ -37,6 +39,8 @@ void case14()
 
     CBState state;
     std::vector<int> arrivals;
+    // Only count arrivals after the real recursive lease check reaches the end of the chain.
+    // Called on the main thread and on the reduced-stack worker in case14().
     auto search = [&]
     {
         pnr::visitBackwardTransit(crossbar, reverse, &directions, {-1, 0}, src, {}, {},
@@ -49,8 +53,6 @@ void case14()
                 });
             }, [] { return false; });
     };
-    // Only count arrivals after the real recursive lease check reaches the end of the chain.
-    // Called on the main thread and on the reduced-stack worker in case14().
     search();
     require(arrivals == std::vector<int>{deep_arrival, short_arrival},
             "both arrival paths must fit on the main thread stack");
@@ -61,13 +63,13 @@ void case14()
     require(pthread_attr_init(&attributes) == 0, "could not initialize worker attributes");
     const int sized = pthread_attr_setstacksize(&attributes, 128 * 1024);
     pthread_t worker;
+    // Run the same reverse search on the smaller stack.
+    // Called by pthread_create() in case14().
     const auto run_on_worker = [](void *data) -> void *
     {
         (*static_cast<decltype(search) *>(data))();
         return nullptr;
     };
-    // Run the same reverse search on the smaller stack.
-    // Called by pthread_create() in case14().
     const int started = sized == 0 ? pthread_create(&worker, &attributes, run_on_worker, &search) : sized;
     pthread_attr_destroy(&attributes);
     require(started == 0, "could not start the reduced-stack worker");
@@ -79,7 +81,5 @@ void case14()
             "the shorter route disappeared after the deep branch reached the stack limit");
 #endif
 }
-// Verify immediate acceptance and recovery after the first branch exhausts stack space.
-// Called by runRoutingEngineRegression() for 1.4_backward_joint_stack_limit.
 
 } // namespace routing_engines

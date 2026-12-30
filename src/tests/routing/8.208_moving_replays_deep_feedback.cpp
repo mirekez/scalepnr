@@ -2,6 +2,8 @@
 
 namespace routing_engines
 {
+// Bound the work of the complete feedback replay from 12204 to 37577.
+// Called by runRoutingEngineRegression() for 8.208_moving_replays_deep_feedback.
 void case8208()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -19,6 +21,4 @@ void case8208()
     const auto states = replayMovingTrunk(checkpoint, "12204/Q -> 37577/I4", 21677);
     require(states < 2'000'000, std::format("Moving expanded {} states while closing feedback", states));
 }
-// Bound the work of the complete feedback replay from 12204 to 37577.
-// Called by runRoutingEngineRegression() for 8.208_moving_replays_deep_feedback.
 } // namespace routing_engines

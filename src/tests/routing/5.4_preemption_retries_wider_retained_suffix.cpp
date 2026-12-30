@@ -6,6 +6,9 @@ namespace routing_engines
 namespace
 {
 
+// Add free, unrelated JUMP paths reachable only from the earlier driver LOCAL.
+// Called by checkReplacementOvershoot() for the retained-origin priority case.
+// Each Tile and lane needs its own typed JUMP arc and physical anchor.
 void addEarlierPrefixAlternatives(Mesh &mesh, Coord driver)
 {
     const std::array tiles{driver, Coord{9, 6}, Coord{9, 5}, Coord{10, 5},
@@ -19,10 +22,9 @@ void addEarlierPrefixAlternatives(Mesh &mesh, Coord driver)
                 mesh.jump(tiles[i - 1], tiles[i], first_dst + previous, first_dst + lane, lane);
     }
 }
-// Add free, unrelated JUMP paths reachable only from the earlier driver LOCAL.
-// Called by checkReplacementOvershoot() for the retained-origin priority case.
-// Each Tile and lane needs its own typed JUMP arc and physical anchor.
 
+// Check the requester and incumbent routes at one replacement overshoot distance.
+// Called by case54() for both widths, a dense guide, and earlier prefix alternatives.
 void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = false,
                                bool earlier_prefix_paths = false)
 {
@@ -80,9 +82,9 @@ void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = 
             "the requesting call must prove the owner before accepting the cut");
     mesh.audit();
 }
-// Check the requester and incumbent routes at one replacement overshoot distance.
-// Called by case54() for both widths, a dense guide, and earlier prefix alternatives.
 
+// Check a Landing JOINT owner whose retained DST and sink LOCAL share a Crossbar.
+// Called by case54() at the allowed overshoot and beyond it.
 void checkSameCrossbarReplacementOvershoot(int overshoot, bool expected)
 {
     using namespace fpga;
@@ -125,11 +127,11 @@ void checkSameCrossbarReplacementOvershoot(int overshoot, bool expected)
             "the held request must prove the Landing owner's return before taking the JOINT");
     mesh.audit();
 }
-// Check a Landing JOINT owner whose retained DST and sink LOCAL share a Crossbar.
-// Called by case54() at the allowed overshoot and beyond it.
 
 } // namespace
 
+// Verify the seven-Tile retry for a retained preemption replacement.
+// Called by runRoutingEngineRegression() for 5.4_preemption_retries_wider_retained_suffix.
 void case54()
 {
     checkReplacementOvershoot(7, true);
@@ -139,7 +141,5 @@ void case54()
     checkSameCrossbarReplacementOvershoot(7, true);
     checkSameCrossbarReplacementOvershoot(8, false);
 }
-// Verify the seven-Tile retry for a retained preemption replacement.
-// Called by runRoutingEngineRegression() for 5.4_preemption_retries_wider_retained_suffix.
 
 } // namespace routing_engines

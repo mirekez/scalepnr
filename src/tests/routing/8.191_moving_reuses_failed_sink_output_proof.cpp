@@ -14,6 +14,8 @@ enum class SinkRestart
 };
 
 
+// Check which sink sites remain available after a direct restart or a failed driver move.
+// Called by case8191().
 static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false, bool crossing = false)
 {
     using namespace fpga;
@@ -112,9 +114,9 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
     const auto previous = limit;
     if (limited)
         limit = mixed ? 2 : 1;
-    const on_return restore([&] { limit = previous; });
     // Restore the production trial allowance when the fixture exits.
     // Called on return from checkSinkOutputRestart().
+    const on_return restore([&] { limit = previous; });
     std::string reason;
     const bool connected = via_driver
         ? router.routeWithDriverMoving(trigger, nullptr, &reason)
@@ -123,6 +125,9 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
     require(driver.coord == source && sink.coord == selected && upstream.coord == alternate,
             "the alternate sink must keep the trigger driver and allow the other input driver to move");
 
+    // Distinguish a first output rejection from a repeated check in the child pass.
+    // Called by checkSinkOutputRestart() after the recursive sink move completes.
+    // The decision history stores independent event strings.
     const auto count_rejects = [&](std::string_view detail)
     {
         return std::ranges::count_if(router.failure_decisions, [&](const auto &decision)
@@ -130,9 +135,6 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
             return decision.contains("MOVING_DESTINATION_REJECT") && decision.contains(detail);
         });
     };
-    // Distinguish a first output rejection from a repeated check in the child pass.
-    // Called by checkSinkOutputRestart() after the recursive sink move completes.
-    // The decision history stores independent event strings.
     require(count_rejects("new sink position could not reach an existing output branch") == 1 &&
             count_rejects("existing output branch already failed at this sink placement") == !limited,
             "only a pass with spare trials should repeat the failed output slot");
@@ -153,9 +155,9 @@ static void checkSinkOutputRestart(SinkRestart scenario, bool via_driver = false
         require(positions.empty(), "the sink restart leaked a tried slot to its caller");
     mesh.audit();
 }
-// Check which sink sites remain available after a direct restart or a failed driver move.
-// Called by case8191().
 
+// Check full and partial sink passes with output failures and blocked inputs.
+// Called by runRoutingEngineRegression() for 8.191_moving_reuses_failed_sink_output_proof.
 void case8191()
 {
     checkSinkOutputRestart(SinkRestart::movable_driver, true);
@@ -167,6 +169,4 @@ void case8191()
     checkSinkOutputRestart(SinkRestart::output_only, false, true);
     checkSinkOutputRestart(SinkRestart::output_only, true, true);
 }
-// Check full and partial sink passes with output failures and blocked inputs.
-// Called by runRoutingEngineRegression() for 8.191_moving_reuses_failed_sink_output_proof.
 }

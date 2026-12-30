@@ -7,6 +7,8 @@ namespace routing_engines
 namespace
 {
 
+// Compare remote occupied Takeoff work with and without an enclosing move and verify sink relocation.
+// Called by case789() for both kinds of Fanout.
 void checkRemoteOccupiedTakeoffWork(bool reconnecting_moved_output)
 {
     using namespace fpga;
@@ -89,17 +91,15 @@ void checkRemoteOccupiedTakeoffWork(bool reconnecting_moved_output)
         expectPath(mesh.route(task), original);
     mesh.audit();
 }
-// Compare remote occupied Takeoff work with and without an enclosing move and verify sink relocation.
-// Called by case789() for both kinds of Fanout.
 
 } // namespace
 
+// Bound occupied Takeoff work for a moved driver and preserve the ordinary placed Fanout allowance.
+// Called by runRoutingEngineRegression() for 7.89_moving_bounds_remote_occupied_takeoffs.
 void case789()
 {
     checkRemoteOccupiedTakeoffWork(true);
     checkRemoteOccupiedTakeoffWork(false);
 }
-// Bound occupied Takeoff work for a moved driver and preserve the ordinary placed Fanout allowance.
-// Called by runRoutingEngineRegression() for 7.89_moving_bounds_remote_occupied_takeoffs.
 
 } // namespace routing_engines

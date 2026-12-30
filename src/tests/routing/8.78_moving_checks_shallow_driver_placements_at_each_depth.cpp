@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Check the held driver's site bound and the additional relay space in the wider pass.
+// Called by case878() for narrow, wide, and unrestricted relocation.
 static void checkHeldPlacementCorridor(fpga::Coord relocated, std::optional<fpga::Coord> relay,
                                        int overshoot_tiles, bool bounded, bool should_connect)
 {
@@ -44,9 +46,9 @@ static void checkHeldPlacementCorridor(fpga::Coord relocated, std::optional<fpga
         mesh.audit();
     }
 }
-// Check the held driver's site bound and the additional relay space in the wider pass.
-// Called by case878() for narrow, wide, and unrestricted relocation.
 
+// Check the nearby site preference, the remote fallback and ordinary angle order for a distant driver.
+// Called by case878() for short and long Trunk inputs.
 static void checkHeldTrunkPlacement(fpga::Coord original, bool nearby_available, fpga::Coord expected_site)
 {
     using namespace fpga;
@@ -77,9 +79,10 @@ static void checkHeldTrunkPlacement(fpga::Coord original, bool nearby_available,
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Check the nearby site preference, the remote fallback and ordinary angle order for a distant driver.
-// Called by case878() for short and long Trunk inputs.
 
+// Check shallow driver placements and the placement preferences for short and long held inputs.
+// Called by runRoutingEngineRegression() for 8.78_moving_checks_shallow_driver_placements_at_each_depth.
+// Each decoy arrival leads to multiple distinct physical SRCs and needs directed Crossbar arcs.
 void case878()
 {
     using namespace fpga;
@@ -139,8 +142,5 @@ void case878()
     checkHeldPlacementCorridor({1, 4}, Coord{0, 4}, pnr::route_overshoot_tiles, true, false);
     checkHeldPlacementCorridor({1, 4}, Coord{0, 4}, pnr::held_route_overshoot_tiles, true, true);
 }
-// Check shallow driver placements and the placement preferences for short and long held inputs.
-// Called by runRoutingEngineRegression() for 8.78_moving_checks_shallow_driver_placements_at_each_depth.
-// Each decoy arrival leads to multiple distinct physical SRCs and needs directed Crossbar arcs.
 
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Route a feedback connection without claiming the enclosing move's pending input.
+// Called by runRoutingEngineRegression() for 8.106_moving_preserves_enclosing_driver_inputs.
 void case8106()
 {
     Mesh mesh(10, 10);
@@ -36,6 +38,4 @@ void case8106()
     expectPath(mesh.route(incumbent.task), incumbent.bypass);
     mesh.audit();
 }
-// Route a feedback connection without claiming the enclosing move's pending input.
-// Called by runRoutingEngineRegression() for 8.106_moving_preserves_enclosing_driver_inputs.
 } // namespace routing_engines

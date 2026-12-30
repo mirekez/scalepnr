@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Route a moved sink's input through a wider Takeoff, including after nearby Landing exhausts.
+// Called by case775() at five and six Tiles from the sink and for a held cluster.
 void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
 {
     using namespace fpga;
@@ -76,21 +78,21 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
     if (remote_driver)
     {
         const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop) + ' ';
+        // Confirm that the disconnected JOINT chains exhaust the nearby Landing work.
+        // Called by any_of() on the held input's decisions.
         require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
         {
             return event.contains("phase=nearby_retained_landing ") && event.contains(spent) &&
                    event.contains("success=false");
         }), "the remote input did not exhaust its nearby Landing work");
-        // Confirm that the disconnected JOINT chains exhaust the nearby Landing work.
-        // Called by any_of() on the held input's decisions.
+        // Detect a deeper Forward trace before the wider proof for the held input.
+        // Called by none_of() on the held input's decisions.
         require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
         {
             return event.contains("held_input_detour") &&
                    (event.contains("CONNECTION_BEGIN phase=retained_tree ") ||
                     event.contains("CONNECTION_BEGIN phase=source_exit "));
         }), "the held remote input started deeper Forward search before the wider proof");
-        // Detect a deeper Forward trace before the wider proof for the held input.
-        // Called by none_of() on the held input's decisions.
     }
     require(enclosing_move.finish(true) && driver.coord == driver_tile && sink.coord == sink_tile,
             "reconnecting the input changed an endpoint of the placed connection");
@@ -99,18 +101,16 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
     expectPath(mesh.route(request), trigger);
     mesh.audit();
 }
-// Route a moved sink's input through a wider Takeoff, including after nearby Landing exhausts.
-// Called by case775() at five and six Tiles from the sink and for a held cluster.
 
 } // namespace
 
+// Exercise the wider Takeoff on both sides of the direction-switch distance.
+// Called by runRoutingEngineRegression() for 7.75_moving_input_probes_driver_at_held_sink.
 void case775()
 {
     checkHeldInputTakeoff({8, 4});
     checkHeldInputTakeoff({8, 3});
     checkHeldInputTakeoff({8, 4}, true);
 }
-// Exercise the wider Takeoff on both sides of the direction-switch distance.
-// Called by runRoutingEngineRegression() for 7.75_moving_input_probes_driver_at_held_sink.
 
 } // namespace routing_engines

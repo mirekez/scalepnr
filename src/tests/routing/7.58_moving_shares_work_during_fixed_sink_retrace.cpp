@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Complete open placement and fixed retrace while giving each retained branch initial work.
+// Called by runRoutingEngineRegression() for 7.58_moving_shares_work_during_fixed_sink_retrace.
 void case758()
 {
     using namespace fpga;
@@ -56,7 +58,5 @@ void case758()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Complete open placement and fixed retrace while giving each retained branch initial work.
-// Called by runRoutingEngineRegression() for 7.58_moving_shares_work_during_fixed_sink_retrace.
 
 } // namespace routing_engines

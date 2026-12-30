@@ -8,6 +8,8 @@
 namespace routing_engines
 {
 
+// Check the disconnected placement scan's expansion limit with a short, explicit allowance.
+// Called by checkTrunkScan() when the fixture has no usable driver placement.
 static void checkDisconnectedScan(Mesh &mesh, const Task &task)
 {
     using namespace fpga;
@@ -34,9 +36,9 @@ static void checkDisconnectedScan(Mesh &mesh, const Task &task)
                 route.expansions_used == work_limit,
             "the disconnected Landing did not stop at its shared placement work limit");
 }
-// Check the disconnected placement scan's expansion limit with a short, explicit allowance.
-// Called by checkTrunkScan() when the fixture has no usable driver placement.
 
+// Check a short placement behind expensive Landing entries and bound a scan with no placement.
+// Called by case823() for the reachable and disconnected variants.
 static void checkTrunkScan(bool has_short_takeoff)
 {
     using namespace fpga;
@@ -97,9 +99,9 @@ static void checkTrunkScan(bool has_short_takeoff)
     require(mesh.router.pending_route_todo.empty(), "the placement scan queued work");
     mesh.audit();
 }
-// Check a short placement behind expensive Landing entries and bound a scan with no placement.
-// Called by case823() for the reachable and disconnected variants.
 
+// Find the legal driver placement after rejecting a suffix containing an overshooting forward JUMP.
+// Called by case823() with both takeoffs physically available.
 static void checkMovingTakeoffOvershoot()
 {
     Mesh mesh;
@@ -123,9 +125,9 @@ static void checkMovingTakeoffOvershoot()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Find the legal driver placement after rejecting a suffix containing an overshooting forward JUMP.
-// Called by case823() with both takeoffs physically available.
 
+// Check a short occupied Landing after an unrelated transit corridor with no Takeoff.
+// Called by case823() to exercise budget ordering in the occupied scan.
 static void checkOccupiedLandingScan()
 {
     using namespace fpga;
@@ -146,6 +148,8 @@ static void checkOccupiedLandingScan()
                    mesh.jump(source, short_relay, output_local, usable, 0, true),
                    mesh.jump(short_relay, sink, usable, usable)};
     mesh.ground(expected, sink, usable);
+    // Build a complete transit owner and a direct bypass from its retained arrival.
+    // Called for each of the two occupied Landing entries in this fixture.
     const auto transit_owner = [&](Coord driver_at, Coord relay, Coord load_at,
                                    int dst, std::string_view name)
     {
@@ -162,8 +166,6 @@ static void checkOccupiedLandingScan()
         mesh.ground(bypass, load_at, input);
         return std::tuple{task, original, bypass};
     };
-    // Build a complete transit owner and a direct bypass from its retained arrival.
-    // Called for each of the two occupied Landing entries in this fixture.
     const auto [early_owner, early_route, early_bypass] = transit_owner({12, 2}, {13, 2}, {14, 1}, decoy, "early");
     const auto [later_owner, later_route, later_bypass] = transit_owner({11, 7}, {12, 7}, {14, 8}, usable, "later");
     mesh.finalize();
@@ -185,9 +187,9 @@ static void checkOccupiedLandingScan()
             "the short occupied Landing left its transit owner unfinished");
     mesh.audit();
 }
-// Check a short occupied Landing after an unrelated transit corridor with no Takeoff.
-// Called by case823() to exercise budget ordering in the occupied scan.
 
+// Run the free and occupied placement scans and the overshoot case.
+// Called by runRoutingEngineRegression() for 8.23_moving_scans_landing_entries_before_deepening.
 void case823()
 {
     checkTrunkScan(true);
@@ -195,7 +197,5 @@ void case823()
     checkMovingTakeoffOvershoot();
     checkOccupiedLandingScan();
 }
-// Run the free and occupied placement scans and the overshoot case.
-// Called by runRoutingEngineRegression() for 8.23_moving_scans_landing_entries_before_deepening.
 
 } // namespace routing_engines

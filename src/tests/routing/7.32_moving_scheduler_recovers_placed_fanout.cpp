@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Recover a placed Fanout from the scheduler after destination relocation runs out of places.
+// Called by case732().
 static void recoversPlacedFanout()
 {
     Mesh mesh;
@@ -37,9 +39,9 @@ static void recoversPlacedFanout()
             "the requester left its transit victim queued");
     mesh.audit();
 }
-// Recover a placed Fanout from the scheduler after destination relocation runs out of places.
-// Called by case732().
 
+// Complete a demoted trunk inside the Fanout batch and restore its dispatch context.
+// Called by case732().
 static void recoversDemotedTrunkInActiveBatch()
 {
     Mesh mesh;
@@ -65,15 +67,13 @@ static void recoversDemotedTrunkInActiveBatch()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Complete a demoted trunk inside the Fanout batch and restore its dispatch context.
-// Called by case732().
 
+// Check placed Fanout recovery and inline Moving for a missing trunk.
+// Called by runRoutingEngineRegression() for 7.32_moving_scheduler_recovers_placed_fanout.
 void case732()
 {
     recoversPlacedFanout();
     recoversDemotedTrunkInActiveBatch();
 }
-// Check placed Fanout recovery and inline Moving for a missing trunk.
-// Called by runRoutingEngineRegression() for 7.32_moving_scheduler_recovers_placed_fanout.
 
 } // namespace routing_engines

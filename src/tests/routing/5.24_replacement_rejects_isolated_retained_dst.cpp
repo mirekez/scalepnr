@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Check a reachable return and an isolated retained DST with a separate sink path.
+// Called by case524().
 static void checkRetainedReturn(bool enter_retained_dst)
 {
     using namespace fpga;
@@ -73,15 +75,13 @@ static void checkRetainedReturn(bool enter_retained_dst)
     require(active.finish(replaced), "the preemption left unfinished work");
     mesh.audit();
 }
-// Check a reachable return and an isolated retained DST with a separate sink path.
-// Called by case524().
 
+// Check that endpoint preemption skips a disconnected retained return and keeps a legal one.
+// Called by runRoutingEngineRegression() for 5.24_replacement_rejects_isolated_retained_dst.
 void case524()
 {
     checkRetainedReturn(false);
     checkRetainedReturn(true);
 }
-// Check that endpoint preemption skips a disconnected retained return and keeps a legal one.
-// Called by runRoutingEngineRegression() for 5.24_replacement_rejects_isolated_retained_dst.
 
 }

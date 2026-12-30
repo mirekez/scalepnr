@@ -434,6 +434,8 @@ void case121();
 
 // Dispatch the named fixture for the routing engines.
 // Called by the landing_preemption executable's routing_engine mode.
+// Run a named regression with production limits and any explicitly requested capture geometry.
+// Called by the landing_preemption executable's routing_engine mode.
 void runRoutingEngineRegression(std::string_view name)
 {
     using namespace routing_engines;
@@ -874,13 +876,13 @@ void runRoutingEngineRegression(std::string_view name)
     require(entry != cases.end(), "unknown routing engine regression");
     const int ordinary = pnr::route_overshoot_tiles;
     const int held = pnr::held_route_overshoot_tiles;
+    // Restore the calling thread's search settings even if the test throws.
+    // Called at scope exit by runRoutingEngineRegression().
     const on_return restore([&]
     {
         pnr::route_overshoot_tiles = ordinary;
         pnr::held_route_overshoot_tiles = held;
     });
-    // Restore the calling thread's search settings even if the test throws.
-    // Called at scope exit by runRoutingEngineRegression().
     if (entry->bounds == Bounds::five_and_seven)
     {
         pnr::route_overshoot_tiles = 5;
@@ -896,5 +898,3 @@ void runRoutingEngineRegression(std::string_view name)
     else
         entry->run();
 }
-// Run a named regression with production limits and any explicitly requested capture geometry.
-// Called by the landing_preemption executable's routing_engine mode.

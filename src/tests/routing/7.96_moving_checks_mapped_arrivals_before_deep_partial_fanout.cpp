@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Route a held partial Fanout from its free mapped output before deep tracing from unusable retained branches.
+// Called by case796() at and immediately above the suffix depth limit.
 static void checkHeldArrivalDepth(bool extra_jump)
 {
     using namespace fpga;
@@ -59,6 +61,8 @@ static void checkHeldArrivalDepth(bool extra_jump)
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected && active.finish(connected), "the held partial Fanout missed its alternate mapped Takeoff");
+    // Match the outcome to its search phase after the whole connection finishes.
+    // Called by checkHeldArrivalDepth() to distinguish the two depth limits.
     const auto recorded = [&](std::string_view phase, bool success)
     {
         return std::ranges::any_of(router.failure_decisions, [&](const auto &event)
@@ -66,8 +70,6 @@ static void checkHeldArrivalDepth(bool extra_jump)
             return event.contains(phase) && event.contains(success ? "success=true" : "success=false");
         });
     };
-    // Match the outcome to its search phase after the whole connection finishes.
-    // Called by checkHeldArrivalDepth() to distinguish the two depth limits.
     require(recorded("phase=source_held_arrivals", !extra_jump),
             "the eight-level suffix pass ignored the intermediate LOCAL");
     if (extra_jump)
@@ -81,8 +83,6 @@ static void checkHeldArrivalDepth(bool extra_jump)
     expectPath(mesh.route(stable), sibling_path);
     mesh.audit();
 }
-// Route a held partial Fanout from its free mapped output before deep tracing from unusable retained branches.
-// Called by case796() at and immediately above the suffix depth limit.
 
 // Include the intermediate LOCAL in the same depth as all the remaining JUMPs.
 // Called by runRoutingEngineRegression() for 7.96_moving_checks_mapped_arrivals_before_deep_partial_fanout.

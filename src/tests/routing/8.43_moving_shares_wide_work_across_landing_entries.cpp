@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Check that a wider placed-driver retry shares its allowance across Landing entries.
+// Called by runRoutingEngineRegression() for 8.43_moving_shares_wide_work_across_landing_entries.
+// The corridor's lanes have separate physical JUMPs at every Crossbar.
 void case843()
 {
     using namespace fpga;
@@ -41,8 +44,5 @@ void case843()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check that a wider placed-driver retry shares its allowance across Landing entries.
-// Called by runRoutingEngineRegression() for 8.43_moving_shares_wide_work_across_landing_entries.
-// The corridor's lanes have separate physical JUMPs at every Crossbar.
 
 } // namespace routing_engines

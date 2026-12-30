@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Finish affected routes and active trunks while preserving queued, untouched Fanouts.
+// Called by case84() before the fixed I/O control.
 static void checkUnboundOutputAfterMove(bool during_moving_destinations)
 {
     Mesh mesh;
@@ -85,9 +87,9 @@ static void checkUnboundOutputAfterMove(bool during_moving_destinations)
     mesh.audit();
 }
 
-// Finish affected routes and active trunks while preserving queued, untouched Fanouts.
-// Called by case84() before the fixed I/O control.
 
+// Route a fixed I/O driver that arrived in the Moving Trunks queue without a binding.
+// Called by case84() to exercise the batch's fixed-position route.
 static void checkFixedInputTrunk()
 {
     Mesh mesh;
@@ -114,16 +116,14 @@ static void checkFixedInputTrunk()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Route a fixed I/O driver that arrived in the Moving Trunks queue without a binding.
-// Called by case84() to exercise the batch's fixed-position route.
 
+// Check the batch preserves independent unbound routes and can finish a fixed input.
+// Called by runRoutingEngineRegression() for 8.4_moving_trunks_keep_unbound_output.
 void case84()
 {
     checkUnboundOutputAfterMove(false);
     checkUnboundOutputAfterMove(true);
     checkFixedInputTrunk();
 }
-// Check the batch preserves independent unbound routes and can finish a fixed input.
-// Called by runRoutingEngineRegression() for 8.4_moving_trunks_keep_unbound_output.
 
 } // namespace routing_engines

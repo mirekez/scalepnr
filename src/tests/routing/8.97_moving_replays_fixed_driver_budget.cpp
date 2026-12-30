@@ -15,6 +15,9 @@ namespace
 {
 namespace numeric = fpga::numeric_window_replay;
 
+// Read the compressed numeric topology and start state of the failed search.
+// Called by case897() before the search timers start.
+// The capture is larger than a single decompression buffer.
 Json::Value readCapture()
 {
     const auto path = std::filesystem::path(__FILE__).replace_extension("json.gz");
@@ -31,11 +34,10 @@ Json::Value readCapture()
     document >> capture;
     return capture;
 }
-// Read the compressed numeric topology and start state of the failed search.
-// Called by case897() before the search timers start.
-// The capture is larger than a single decompression buffer.
 } // namespace
 
+// Replay the real fixed-driver stall and bound the work over all backward depth passes.
+// Called by runRoutingEngineRegression() for 8.97_moving_replays_fixed_driver_budget.
 void case897()
 {
     using namespace fpga;
@@ -114,6 +116,4 @@ void case897()
     require(!sink.cb.local_busy.nodes.testBit(sink_local) && !sink.isPinNodeLeased(sink_local),
             "the exhausted search kept its active lease on the sink LOCAL");
 }
-// Replay the real fixed-driver stall and bound the work over all backward depth passes.
-// Called by runRoutingEngineRegression() for 8.97_moving_replays_fixed_driver_budget.
 } // namespace routing_engines

@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Prove a remote Fanout through a first or later JUMP that needs the wider corridor.
+// Called by case785() for the ordinary and held Fanouts.
 static void checkWiderPlacedTakeoff(bool held_sink)
 {
     using namespace fpga;
@@ -68,15 +70,13 @@ static void checkWiderPlacedTakeoff(bool held_sink)
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Prove a remote Fanout through a first or later JUMP that needs the wider corridor.
-// Called by case785() for the ordinary and held Fanouts.
 
+// Verify that the reserved wider probe can join the mapped output's required first arrival.
+// Called by runRoutingEngineRegression() for 7.85_moving_checks_wider_free_takeoff_arrivals.
 void case785()
 {
     checkWiderPlacedTakeoff(false);
     checkWiderPlacedTakeoff(true);
 }
-// Verify that the reserved wider probe can join the mapped output's required first arrival.
-// Called by runRoutingEngineRegression() for 7.85_moving_checks_wider_free_takeoff_arrivals.
 
 }

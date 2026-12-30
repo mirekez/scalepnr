@@ -6,6 +6,9 @@
 
 namespace fpga::numeric_window_replay
 {
+// Restore and verify the captured visitation order of the physical LOCAL predecessors.
+// Called by the fixed-driver routing replays after populating reverse topology.
+// Each anchor has an ordered list of source Tiles and node IDs that a mask cannot represent.
 inline void restoreLocalPredecessorOrder(Device &device, const Json::Value &rows)
 {
     for (const auto &row : rows)
@@ -27,10 +30,9 @@ inline void restoreLocalPredecessorOrder(Device &device, const Json::Value &rows
         }
     }
 }
-// Restore and verify the captured visitation order of the physical LOCAL predecessors.
-// Called by the fixed-driver routing replays after populating reverse topology.
-// Each anchor has an ordered list of source Tiles and node IDs that a mask cannot represent.
 
+// Restore the numeric Crossbars, leases and resolved links between captured Tiles.
+// Called by case887() and case897() to restore the fixed-driver captures.
 inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord grid_size, Coord offset)
 {
     const auto &tiles = capture["tiles"];
@@ -140,6 +142,4 @@ inline void loadFabricWindow(Device &device, const Json::Value &capture, Coord g
         cb.rebuildOutgoingSrcs();
     }
 }
-// Restore the numeric Crossbars, leases and resolved links between captured Tiles.
-// Called by case887() and case897() to restore the fixed-driver captures.
 } // namespace fpga::numeric_window_replay

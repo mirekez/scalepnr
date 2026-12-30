@@ -668,6 +668,8 @@ double PlaceDesign::inputRoutingCost(
 }
 
 namespace {
+// Checks that Element positions impose no shared clock or mandatory chain constraint.
+// Called by preSmearBunches() when deciding whether to reserve shared calculations.
 bool hasIndependentElements(const fpga::TileType& tile_type)
 {
     auto has_blockers = [](uint16_t mask) { return mask != 0; };
@@ -677,9 +679,9 @@ bool hasIndependentElements(const fpga::TileType& tile_type)
             && std::ranges::none_of(element.right_blockers, has_blockers);
     });
 }
-// Checks that Element positions impose no shared clock or mandatory chain constraint.
-// Called by preSmearBunches() when deciding whether to reserve shared calculations.
 
+// Finds connected calculation owners that can reserve one pre-smear footprint.
+// Called by preSmearBunches() for a run with independent Element resources.
 std::unordered_map<RegBunch*, RegBunch*> sharedPackingBunches(
     const std::vector<rtl::Inst*>& cells, technology::Tech& tech)
 {
@@ -737,10 +739,10 @@ std::unordered_map<RegBunch*, RegBunch*> sharedPackingBunches(
     for (auto& [bunch, representative] : components) representative = root(bunch);
     return components;
 }
-// Finds connected calculation owners that can reserve one pre-smear footprint.
-// Called by preSmearBunches() for a run with independent Element resources.
 }
 
+// Reserves legal Element positions close to Outline, including shared calculation footprints.
+// Called by placeDesign() and focused packing fixtures.
 PlacePreSmearResult PlaceDesign::preSmearBunches(
     const std::vector<rtl::Inst*>& cells,
     std::unordered_map<RegBunch*, RegBunch*>* shared_reservations)
@@ -1601,8 +1603,6 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
             result.reserved_cells, routing_pressure_before, routing_pressure_after);
     return result;
 }
-// Reserves legal Element positions close to Outline, including shared calculation footprints.
-// Called by placeDesign() and focused packing fixtures.
 
 size_t PlaceDesign::commitPreSmearReservations()
 {
@@ -3269,6 +3269,8 @@ void PlaceDesign::recursivePackBunch(rtl::Inst& inst, RegBunch* bunch, int depth
     }
 }
 
+// Packs the admitted design and applies placement-aware timing refinement.
+// Called by Tech::placeDesign() and focused placement fixtures.
 void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list,
                               std::unordered_map<RegBunch*, RegBunch*>* shared_reservations)
 {
@@ -3453,8 +3455,6 @@ void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list,
         image.write("place_output.png");
     }
 }
-// Packs the admitted design and applies placement-aware timing refinement.
-// Called by Tech::placeDesign() and focused placement fixtures.
 
 PlaceTimingRefinement PlaceDesign::refineTiming(
     clk::Timings& timings, size_t max_passes,

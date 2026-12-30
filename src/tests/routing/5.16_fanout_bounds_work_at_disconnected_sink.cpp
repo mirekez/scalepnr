@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Check that a disconnected movable sink leaves work for Moving and preserves both live routes.
+// Called by runRoutingEngineRegression() for 5.16_fanout_bounds_work_at_disconnected_sink.
 void case516()
 {
     using namespace fpga;
@@ -92,7 +94,5 @@ void case516()
     expectPath(mesh.route(foreign), original);
     mesh.audit();
 }
-// Check that a disconnected movable sink leaves work for Moving and preserves both live routes.
-// Called by runRoutingEngineRegression() for 5.16_fanout_bounds_work_at_disconnected_sink.
 
 } // namespace routing_engines

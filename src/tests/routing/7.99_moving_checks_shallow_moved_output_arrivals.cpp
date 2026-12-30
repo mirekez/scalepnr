@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Verify the shallow wider Takeoff after a driver move with preemption enabled.
+// Called by runRoutingEngineRegression() for 7.99_moving_checks_shallow_moved_output_arrivals.
 void case799()
 {
     using namespace fpga;
@@ -63,7 +65,5 @@ void case799()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Verify the shallow wider Takeoff after a driver move with preemption enabled.
-// Called by runRoutingEngineRegression() for 7.99_moving_checks_shallow_moved_output_arrivals.
 
 } // namespace routing_engines

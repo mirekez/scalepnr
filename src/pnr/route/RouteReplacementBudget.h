@@ -11,13 +11,16 @@ class RouteReplacementBudget
 public:
     enum class Limit { inherit, cap };
 
+    // Suspend or resume the caller's replacement allowance around independent searches.
+    // Called by movePreemptedEndpoints() and its existing cleanup callback.
     static size_t *exchangeWork(size_t *work)
     {
         return std::exchange(current, work);
     }
-    // Suspend or resume the caller's replacement allowance around independent searches.
-    // Called by movePreemptedEndpoints() and its existing cleanup callback.
 
+    // Use the current replacement allowance, cap its use for a nested probe, or start a new one.
+    // Called by RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
+    // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
     explicit RouteReplacementBudget(size_t work, Limit limit = Limit::inherit)
         : parent(current), remaining(work)
     {
@@ -29,36 +32,33 @@ public:
             *parent = work;
         }
     }
-    // Use the current replacement allowance, cap its use for a nested probe, or start a new one.
-    // Called by RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
-    // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
 
+    // Return the reserved work after charging the work consumed in a capped probe.
+    // Called on scope exit in RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
+    // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
     ~RouteReplacementBudget()
     {
         if (reserved)
             *parent += reserved;
         current = parent;
     }
-    // Return the reserved work after charging the work consumed in a capped probe.
-    // Called on scope exit in RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
-    // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
 
     RouteReplacementBudget(const RouteReplacementBudget &) = delete;
     RouteReplacementBudget &operator=(const RouteReplacementBudget &) = delete;
 
+    // Use the active scope's remaining work, with a fallback for unscoped proofs.
+    // Called by replacePreemptionVictims().
     static size_t &workLeft(size_t &candidate_work)
     {
         return current ? *current : candidate_work;
     }
-    // Use the active scope's remaining work, with a fallback for unscoped proofs.
-    // Called by replacePreemptionVictims().
 
+    // Report when the active transit replacement allowance has no states left.
+    // Called by the occupied Landing and Takeoff probes in traceMovingConnectionImpl() and by preemptTakeoff().
     static bool exhausted()
     {
         return current && *current == 0;
     }
-    // Report when the active transit replacement allowance has no states left.
-    // Called by the occupied Landing and Takeoff probes in traceMovingConnectionImpl() and by preemptTakeoff().
 
 private:
     inline static thread_local size_t *current = nullptr;

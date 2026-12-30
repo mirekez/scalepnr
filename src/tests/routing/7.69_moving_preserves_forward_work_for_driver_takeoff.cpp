@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Preserve Forward work for the driver's free Takeoff after routing attempts from the retained tree.
+// Called by runRoutingEngineRegression() for 7.69_moving_preserves_forward_work_for_driver_takeoff.
 void case769()
 {
     using namespace fpga;
@@ -60,7 +62,5 @@ void case769()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Preserve Forward work for the driver's free Takeoff after routing attempts from the retained tree.
-// Called by runRoutingEngineRegression() for 7.69_moving_preserves_forward_work_for_driver_takeoff.
 
 } // namespace routing_engines

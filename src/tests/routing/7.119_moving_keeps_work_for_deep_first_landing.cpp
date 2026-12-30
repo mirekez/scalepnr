@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Check the root's remaining allowance when there is one or more physical Takeoffs.
+// Called by case7119() for the single and competing first JUMPs.
+// Each decoy lane requires its own physical JUMP and directed edges from every arrival.
 static void checkDeepMovingPlacement(bool competing_takeoff)
 {
     using namespace fpga;
@@ -82,16 +85,13 @@ static void checkDeepMovingPlacement(bool competing_takeoff)
     expectPath(mesh.route(request), deep_route);
     mesh.audit();
 }
-// Check the root's remaining allowance when there is one or more physical Takeoffs.
-// Called by case7119() for the single and competing first JUMPs.
-// Each decoy lane requires its own physical JUMP and directed edges from every arrival.
 
+// Exercise deep placement and the packed-sink retrace with and without a competing Takeoff.
+// Called by runRoutingEngineRegression() for 7.119_moving_keeps_work_for_deep_first_landing.
 void case7119()
 {
     checkDeepMovingPlacement(false);
     checkDeepMovingPlacement(true);
 }
-// Exercise deep placement and the packed-sink retrace with and without a competing Takeoff.
-// Called by runRoutingEngineRegression() for 7.119_moving_keeps_work_for_deep_first_landing.
 
 } // namespace routing_engines

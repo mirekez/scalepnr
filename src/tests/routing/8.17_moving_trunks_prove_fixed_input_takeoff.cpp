@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Require backward trunk routing to use the mapped Takeoff of an immovable input buffer.
+// Called by runRoutingEngineRegression() for 8.17_moving_trunks_prove_fixed_input_takeoff.
 void case817()
 {
     using namespace fpga;
@@ -33,7 +35,5 @@ void case817()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Require backward trunk routing to use the mapped Takeoff of an immovable input buffer.
-// Called by runRoutingEngineRegression() for 8.17_moving_trunks_prove_fixed_input_takeoff.
 
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Prefer a one-JUMP placement near the old sink to one on an earlier, distant branch.
+// Called by runRoutingEngineRegression() for 7.72_moving_starts_placement_near_old_sink.
 void case772()
 {
     using namespace fpga;
@@ -38,7 +40,5 @@ void case772()
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
 }
-// Prefer a one-JUMP placement near the old sink to one on an earlier, distant branch.
-// Called by runRoutingEngineRegression() for 7.72_moving_starts_placement_near_old_sink.
 
 } // namespace routing_engines

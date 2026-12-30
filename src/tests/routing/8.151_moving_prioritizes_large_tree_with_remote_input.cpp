@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Preserve the downstream driver and all 68 loads when the moved cell has another remote input.
+// Called by runRoutingEngineRegression() for 8.151_moving_prioritizes_large_tree_with_remote_input.
 void case8151()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -41,12 +43,12 @@ void case8151()
     require(connected && router.routeTaskIsComplete(trigger) && !router.routeStageSearchCancelled(),
             "Moving did not finish 12227/Q to 28071/I1. " + reason);
     const auto inputs = router.movingInputTasks(*trigger.to);
+    // Find the remote input that must reconnect after the change of placement.
+    // Called by case8151() once all recursive moves return.
     const auto remote = std::ranges::find_if(inputs, [](const Task &input)
     {
         return input.to_port == "I0" && input.from && input.from->makeName(FULL_NAME_LIMIT).ends_with("$12226");
     });
-    // Find the remote input that must reconnect after the change of placement.
-    // Called by case8151() once all recursive moves return.
     require(remote != inputs.end() && router.routeTaskIsComplete(*remote), "lost 12226/Q to 28071/I0");
     require(initial == std::pair{branches.front().from->tile.peer, branches.front().from->pos},
             "Moving needlessly displaced 28069");
@@ -66,6 +68,4 @@ void case8151()
     for (const auto &task : branches)
         require(router.routeTaskIsComplete(task), "lost a routed branch of 28069");
 }
-// Preserve the downstream driver and all 68 loads when the moved cell has another remote input.
-// Called by runRoutingEngineRegression() for 8.151_moving_prioritizes_large_tree_with_remote_input.
 } // namespace routing_engines

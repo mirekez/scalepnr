@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Route a moved input through a physical JUMP beyond the direction-switch distance.
+// Called by runRoutingEngineRegression() for 8.67_moving_input_checks_long_direct_takeoff.
 void case867()
 {
     using namespace fpga;
@@ -29,7 +31,5 @@ void case867()
             "the placed reconnection changed either endpoint");
     mesh.audit();
 }
-// Route a moved input through a physical JUMP beyond the direction-switch distance.
-// Called by runRoutingEngineRegression() for 8.67_moving_input_checks_long_direct_takeoff.
 
 } // namespace routing_engines

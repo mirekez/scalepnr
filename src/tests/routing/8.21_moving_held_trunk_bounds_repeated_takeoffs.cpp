@@ -6,6 +6,9 @@
 namespace routing_engines
 {
 
+// Exercise the held Takeoff budget after repeated failed continuations are skipped.
+// Called by case821() for the two endpoint fixtures.
+// The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
 static void checkHeldTakeoffAllowance(bool has_later_takeoff)
 {
     using namespace fpga;
@@ -90,10 +93,9 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
             "the failed held proof changed endpoint placements or queued work");
     mesh.audit();
 }
-// Exercise the held Takeoff budget after repeated failed continuations are skipped.
-// Called by case821() for the two endpoint fixtures.
-// The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
 
+// Try the next complete held route after the first Takeoff's owner cannot be rerouted.
+// Called by case821() for two occupied Takeoffs with different replacement results.
 static void checkHeldTakeoffAfterReplacementRejection()
 {
     using namespace fpga;
@@ -146,9 +148,9 @@ static void checkHeldTakeoffAfterReplacementRejection()
             "preemption changed the held placement or queued work");
     mesh.audit();
 }
-// Try the next complete held route after the first Takeoff's owner cannot be rerouted.
-// Called by case821() for two occupied Takeoffs with different replacement results.
 
+// Check another occupied Landing before retrying an approach to the rejected cut.
+// Called by case821() with held endpoints and with free or occupied Takeoff.
 static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
 {
     using namespace fpga;
@@ -210,6 +212,8 @@ static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
     const bool complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr,
         nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
     require(complete, "held endpoints could not try the other occupied Landing: " + reason);
+    // Verify the actual contested nodes and count repeated proofs of the same Landing.
+    // Called by std::ranges::count_if() for both Takeoff variants.
     const auto failed_proofs = std::ranges::count_if(router.failure_decisions, [&](const auto &entry)
     {
         if (!entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") ||
@@ -222,8 +226,6 @@ static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
                     "the refusal omitted the occupied Takeoff JUMP");
         return true;
     });
-    // Verify the actual contested nodes and count repeated proofs of the same Landing.
-    // Called by std::ranges::count_if() for both Takeoff variants.
     require(failed_proofs == 1, "tried " + std::to_string(failed_proofs) +
             " rejected approaches before checking the other occupied Landing");
     expectPath(mesh.route(task), wanted);
@@ -233,9 +235,9 @@ static void checkHeldLandingTriesDifferentCuts(bool occupied_takeoff)
         expectPath(mesh.route(takeoff_owner->task), takeoff_owner->bypass);
     mesh.audit();
 }
-// Check another occupied Landing before retrying an approach to the rejected cut.
-// Called by case821() with held endpoints and with free or occupied Takeoff.
 
+// Run the bounded and reachable held-driver controls.
+// Called by runRoutingEngineRegression() for 8.21_moving_held_trunk_bounds_repeated_takeoffs.
 void case821()
 {
     checkHeldTakeoffAllowance(false);
@@ -244,7 +246,5 @@ void case821()
     checkHeldLandingTriesDifferentCuts(false);
     checkHeldLandingTriesDifferentCuts(true);
 }
-// Run the bounded and reachable held-driver controls.
-// Called by runRoutingEngineRegression() for 8.21_moving_held_trunk_bounds_repeated_takeoffs.
 
 } // namespace routing_engines

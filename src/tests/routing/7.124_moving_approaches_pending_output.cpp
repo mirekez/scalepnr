@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Check that reaching a distant input does not exhaust every placement before a usable output.
+// Called by runRoutingEngineRegression() for 7.124_moving_approaches_pending_output.
 void case7124()
 {
     using namespace fpga;
@@ -52,6 +54,4 @@ void case7124()
     expectPath(mesh.route(pending), expected);
     mesh.audit();
 }
-// Check that reaching a distant input does not exhaust every placement before a usable output.
-// Called by runRoutingEngineRegression() for 7.124_moving_approaches_pending_output.
 } // namespace routing_engines

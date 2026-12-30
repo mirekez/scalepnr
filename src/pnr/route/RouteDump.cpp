@@ -492,6 +492,8 @@ namespace pnr::route_detail
 
 // Return the diagnostic label for a route fragment.
 // Called by RouteDesign::sinkMoving(), dumpFullRoutingState() and dumpRouteFragmentDiagnostics().
+// Distinguish a fork reference from the physical steps in a dump.
+// Called by Moving and route state and failure diagnostics.
 std::string wireTypeForDump(const Wire &wire)
 {
     switch (wire.type)
@@ -509,8 +511,6 @@ std::string wireTypeForDump(const Wire &wire)
     return "unknown";
 }
 
-// Distinguish a fork reference from the physical steps in a dump.
-// Called by Moving and route state and failure diagnostics.
 
 // Return the full name of a typed instance.
 // Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
@@ -1051,6 +1051,8 @@ void dumpRouteTileStateLog(const char *prefix, Tile *tile)
 
 // Log the nodes and ownership of route fragments.
 // Called by RouteDesign::failRouting(), RouteDesign::driverMoving() and dumpBasicUnfinishedDiagnosticsLog().
+// Include the numeric attachment node when reporting a branch.
+// Called by RouteDesign::failRouting() for a failed connection.
 void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
                                   size_t task_index,
                                   const std::vector<Wire> &route)
@@ -1142,8 +1144,6 @@ void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
     }
 
 }
-// Include the numeric attachment node when reporting a branch.
-// Called by RouteDesign::failRouting() for a failed connection.
 
 
 // Log candidate continuations at a retained route frontier.
@@ -2093,6 +2093,8 @@ static std::string routeNodeId(const Coord &coord, const std::string &wire_name,
                        fallback_node);
 }
 
+// Append the ordered diagnostic node identifiers represented by a route fragment.
+// Called by routeTreeNodes().
 static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
                               const Wire &fragment)
 {
@@ -2137,8 +2139,6 @@ static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
     push_unique(routeNodeId(fragment.to, fragment.dst_wire_name, "D",
                             fragment.dst >= 0 ? fragment.dst : fragment.local));
 }
-// Append the ordered diagnostic node identifiers represented by a route fragment.
-// Called by routeTreeNodes().
 
 // Numeric route nodes used by the scheduler's routing diagnostics.
 // Called by RouteDesign::routeTaskBatch(), RouteDesign::unrouteSourceTree() and logMalformedRouteTrees().

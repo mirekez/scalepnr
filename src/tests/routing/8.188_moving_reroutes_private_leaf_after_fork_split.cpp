@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Hold the driver fixed and require sink Moving to reconnect a private leaf and retain its sibling.
+// Called by runRoutingEngineRegression() for 8.188_moving_reroutes_private_leaf_after_fork_split.
 void case8188()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -20,13 +22,13 @@ void case8188()
             "expected pending Basic routing connection 6166/Q to 28908/I3");
 
     auto &output = checkpoint.module->nets.at(1023);
+    // Resolve the two sink connections of the adapter in the captured placement.
+    // Called by case8188() before Moving.
     const auto branch = [&](size_t index)
     {
         auto &binding = output.routes.at(index);
         return Task{binding.from, binding.to, &output, binding.from_port, binding.to_port, binding.route_name};
     };
-    // Resolve the two sink connections of the adapter in the captured placement.
-    // Called by case8188() before Moving.
     const auto leaf = branch(0);
     const auto sibling = branch(1);
     require(leaf.from && leaf.from == sibling.from && leaf.from->makeName(FULL_NAME_LIMIT).ends_with("passthrough$573") &&
@@ -56,6 +58,4 @@ void case8188()
             std::equal(tail.begin(), tail.end(), live->end() - tail.size(), pnr::samePhysicalFragment),
             "rerouting the private leaf discarded the retained path to 12478/D");
 }
-// Hold the driver fixed and require sink Moving to reconnect a private leaf and retain its sibling.
-// Called by runRoutingEngineRegression() for 8.188_moving_reroutes_private_leaf_after_fork_split.
 } // namespace routing_engines

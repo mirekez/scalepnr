@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Preserve the site with both inputs connected when Preemption can reroute the displaced input.
+// Called by runRoutingEngineRegression() for 8.192_moving_prefers_sites_with_connected_inputs.
 void case8192()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -21,14 +23,14 @@ void case8192()
             trigger.to_port == "I3" && trigger.to->coord == Coord{52, 96} && !router.routeTaskIsComplete(trigger),
             "expected pending connection 15895/Q to 28817/I3");
 
+    // Read a complete connection incident on the displaced sink from the checkpoint.
+    // Called by case8192() before Moving.
     const auto captured_route = [&](size_t net_index, size_t binding_index)
     {
         auto &net = checkpoint.module->nets.at(net_index);
         const auto &binding = net.routes.at(binding_index);
         return Task{binding.from, binding.to, &net, binding.from_port, binding.to_port, binding.route_name};
     };
-    // Read a complete connection incident on the displaced sink from the checkpoint.
-    // Called by case8192() before Moving.
     const auto data = captured_route(385, 17);
     const auto displaced = captured_route(4467, 0);
     const auto output = captured_route(1094, 0);
@@ -39,13 +41,13 @@ void case8192()
             "expected both inputs and the output of 28988 to be routed before preemption");
 
     size_t driver_moves = 0;
+    // Count recursive requests to move the driver of 28988/I0 independently of CPU speed.
+    // Called by TaskCongestionDiagnostic during case8192().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && operation == "routeWithDriverMoving" && task.net_name == data.net_name)
             ++driver_moves;
     };
-    // Count recursive requests to move the driver of 28988/I0 independently of CPU speed.
-    // Called by TaskCongestionDiagnostic during case8192().
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -61,6 +63,4 @@ void case8192()
             "28988 moved despite a complete route to its original site");
     require(driver_moves == 0, "the preferred search retried a site that needed the input driver to move");
 }
-// Preserve the site with both inputs connected when Preemption can reroute the displaced input.
-// Called by runRoutingEngineRegression() for 8.192_moving_prefers_sites_with_connected_inputs.
 } // namespace routing_engines

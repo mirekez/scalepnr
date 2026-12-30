@@ -9,6 +9,9 @@
 
 namespace routing_engines
 {
+// Check all six inputs and preserve the shared driver and branches even if the sink stays fixed.
+// Called by runRoutingEngineRegression() for 8.162_moving_restarts_forward_trunk_placement.
+// Connections have separate physical route bindings whose completion must be checked individually.
 void case8162()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -55,7 +58,4 @@ void case8162()
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost a completed output branch of 12524/Q");
 }
-// Check all six inputs and preserve the shared driver and branches even if the sink stays fixed.
-// Called by runRoutingEngineRegression() for 8.162_moving_restarts_forward_trunk_placement.
-// Connections have separate physical route bindings whose completion must be checked individually.
 } // namespace routing_engines

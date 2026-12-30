@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Compare a disconnected replacement with one that has an alternate Landing.
+// Called by case523() for each projected lease configuration.
 static void checkReplacement(bool bypass, bool large_component = false)
 {
     using namespace fpga;
@@ -68,16 +70,14 @@ static void checkReplacement(bool bypass, bool large_component = false)
     }
     mesh.audit();
 }
-// Compare a disconnected replacement with one that has an alternate Landing.
-// Called by case523() for each projected lease configuration.
 
+// Check that replacement avoids disconnected forward transit and preserves a real bypass.
+// Called by runRoutingEngineRegression() for 5.23_replacement_rejects_isolated_sink_component.
 void case523()
 {
     checkReplacement(false);
     checkReplacement(true);
     checkReplacement(true, true);
 }
-// Check that replacement avoids disconnected forward transit and preserves a real bypass.
-// Called by runRoutingEngineRegression() for 5.23_replacement_rejects_isolated_sink_component.
 
 }

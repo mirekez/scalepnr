@@ -135,6 +135,8 @@ void EstimateDesign::sortBunches(std::list<Referable<RegBunch>>* bunch_list, int
 
 namespace {
 
+// Aggregates empty register chains and subtree counts in post-order.
+// Called by EstimateDesign::aggregateRegs() and suspended for each child.
 DepthFirstTask<int> aggregateBunch(Referable<RegBunch>* bunch, int depth, int count_empty)
 {
     if (bunch->size_comb_own == 0 && bunch->sub_bunches.size() == 1) {
@@ -189,8 +191,6 @@ DepthFirstTask<int> aggregateBunch(Referable<RegBunch>* bunch, int depth, int co
         count_empty, aggr_count>0?aggr_count-1:0, bunch->size_regs, bunch->size_comb, bunch->size_comb_own, bunch->sub_bunches.size());
     co_return aggr_count>0?aggr_count-1:0;
 }
-// Aggregates empty register chains and subtree counts in post-order.
-// Called by EstimateDesign::aggregateRegs() and suspended for each child.
 
 DepthFirstTask<bool> estimateReg(EstimateDesign&, Referable<RegBunch>*, rtl::Inst*, int, int);
 DepthFirstTask<bool> estimateComb(EstimateDesign&, Referable<RegBunch>*, rtl::Inst*, rtl::Conn*, int, int, double, bool);
@@ -444,12 +444,12 @@ DepthFirstTask<bool> estimateReg(EstimateDesign& owner, Referable<RegBunch>* bun
 
 } // namespace
 
+// Runs register aggregation without consuming the native call stack per bunch.
+// Called by estimateDesign() and the deep bunch regression.
 int EstimateDesign::aggregateRegs(Referable<RegBunch>* bunch, int depth, int count_empty)
 {
     return aggregateBunch(bunch, depth, count_empty).run();
 }
-// Runs register aggregation without consuming the native call stack per bunch.
-// Called by estimateDesign() and the deep bunch regression.
 
 void EstimateDesign::recurseComb(Referable<RegBunch>* bunch, rtl::Inst* comb,
                                 rtl::Conn* from, int depth, int depth_comb,

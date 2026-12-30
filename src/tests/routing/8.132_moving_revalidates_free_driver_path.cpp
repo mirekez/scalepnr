@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Complete the captured trunk when the fixed search misses the free placement path.
+// Called by runRoutingEngineRegression() for 8.132_moving_revalidates_free_driver_path.
 void case8132()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -29,6 +31,4 @@ void case8132()
                                             task.to_port, task.net_name);
     require(route && fpga::isRouteComplete(*route), "31004/I0 has no committed route");
 }
-// Complete the captured trunk when the fixed search misses the free placement path.
-// Called by runRoutingEngineRegression() for 8.132_moving_revalidates_free_driver_path.
 } // namespace routing_engines

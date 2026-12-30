@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Check an immediate driver Takeoff and a bounded placed probe before sink relocation.
+// Called by case721().
+// The corridor needs two wired departures per Tile to exceed the placed probe allowance.
 static void checkRetainedLimit(bool relocate, bool admitted = false)
 {
     Mesh mesh;
@@ -77,10 +80,10 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Check an immediate driver Takeoff and a bounded placed probe before sink relocation.
-// Called by case721().
-// The corridor needs two wired departures per Tile to exceed the placed probe allowance.
 
+// Verify that failed retained Landing leaves an independent search from the placed driver.
+// Called by case721().
+// Every corridor lane provides physical predecessor choices for the next Tile.
 static void checkRetainedLandingLimit()
 {
     using namespace fpga;
@@ -124,21 +127,20 @@ static void checkRetainedLandingLimit()
     require(pnr::route_detail::traceMovingConnection(router, branch, true,
                 pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
             "retained Landing exhausted its allowance and skipped a free second Takeoff");
+    // Match the event showing that the fallback was needed after the retained Landing limit.
+    // Called by any_of() for each decision recorded during this route.
     require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("CONNECTION_END phase=retained_tree") &&
                decision.contains("docking_left=0") && decision.contains("success=false");
     }), "the retained trace did not exhaust its Landing allowance before the driver probe");
-    // Match the event showing that the fallback was needed after the retained Landing limit.
-    // Called by any_of() for each decision recorded during this route.
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(branch), takeoff);
     mesh.audit();
 }
-// Verify that failed retained Landing leaves an independent search from the placed driver.
-// Called by case721().
-// Every corridor lane provides physical predecessor choices for the next Tile.
 
+// Check that a long placed probe leaves work for Takeoff and for reopening an admitted sink.
+// Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.
 void case721()
 {
     checkRetainedLimit(false);
@@ -146,7 +148,5 @@ void case721()
     checkRetainedLimit(true, true);
     checkRetainedLandingLimit();
 }
-// Check that a long placed probe leaves work for Takeoff and for reopening an admitted sink.
-// Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.
 
 } // namespace routing_engines

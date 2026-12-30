@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Verify that a failed placed Landing returns to the next approach before searching a detour.
+// Called by runRoutingEngineRegression() for 7.45_moving_backtracks_from_failed_landing.
 void case745()
 {
     using namespace fpga;
@@ -57,7 +59,5 @@ void case745()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Verify that a failed placed Landing returns to the next approach before searching a detour.
-// Called by runRoutingEngineRegression() for 7.45_moving_backtracks_from_failed_landing.
 
 } // namespace routing_engines

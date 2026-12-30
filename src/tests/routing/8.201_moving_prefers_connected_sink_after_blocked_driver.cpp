@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Keep the driver when every held sink trial routed the trigger before another input failed.
+// Called by runRoutingEngineRegression() for 8.201_moving_prefers_connected_sink_after_blocked_driver.
 void case8201()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -36,6 +38,8 @@ void case8201()
         }
 
     size_t sink_passes = 0;
+    // Fail when Moving enters the expensive displacement, even if the driver later rolls back.
+    // Called by TaskCongestionDiagnostic during case8201().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering || operation != "moveSinkAndReconnect" || !task.to)
@@ -45,13 +49,11 @@ void case8201()
         require(task.to_port != "I0" || !task.to->makeName(FULL_NAME_LIMIT).ends_with("$30196"),
                 "reconnecting the moved driver displaced 30196/I0 before using a reachable sink site");
     };
-    // Fail when Moving enters the expensive displacement, even if the driver later rolls back.
-    // Called by TaskCongestionDiagnostic during case8201().
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
-    const on_return restore([&] { RouteTaskObserver::current = old; });
     // Restore the enclosing diagnostic observer after the replay.
     // Called when case8201() exits.
+    const on_return restore([&] { RouteTaskObserver::current = old; });
     startMovingStageTimers(router);
     pnr::RouteDesign::ActiveRouteRequest active(router, trigger, true);
     std::string reason;
@@ -71,6 +73,4 @@ void case8201()
         require(router.routeTaskIsComplete(task), "Moving disconnected " + task.net_name);
     }
 }
-// Keep the driver when every held sink trial routed the trigger before another input failed.
-// Called by runRoutingEngineRegression() for 8.201_moving_prefers_connected_sink_after_blocked_driver.
 } // namespace routing_engines

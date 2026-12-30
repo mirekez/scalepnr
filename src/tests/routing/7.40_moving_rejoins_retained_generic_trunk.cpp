@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Compare the Generic Landing path in each enclosing stage.
+// Called by case740() for Moving Trunks and for nested Moving destinations.
 void checkRetainedGenericTrunk(size_t stage)
 {
     using namespace fpga;
@@ -76,8 +78,6 @@ void checkRetainedGenericTrunk(size_t stage)
     require(router.route_stats.preempt_success == 0, "the free proof cut an existing route");
     mesh.audit();
 }
-// Compare the Generic Landing path in each enclosing stage.
-// Called by case740() for Moving Trunks and for nested Moving destinations.
 
 // Ground from an earlier retained arrival before searching from the old tip.
 // Called by case740() through the Moving Trunks input reconnection entry.
@@ -116,6 +116,8 @@ void checkLandingBeforeTipSearch()
     mesh.audit();
 }
 
+// Reconnect a held Generic input whose complete free route must depart its retained prefix.
+// Called by case740() for a mapped driver within five Tiles of the sink.
 static void checkWiderTakeoffForRetainedInput()
 {
     using namespace fpga;
@@ -140,19 +142,19 @@ static void checkWiderTakeoffForRetainedInput()
     router.moving_input_cells.insert(input.to);
     require(router.reconnectPlacedConnection(input, MovingForwardProbe::before_endpoint_relocation),
             "the held input missed a free Takeoff through the wider corridor");
+    // Verify the available source joined after the ordinary bounds excluded its route.
+    // Called by any_of() for the recorded Moving decisions.
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=source_backward ") && event.contains("wider_retry=true ") &&
             event.contains("success=true");
     }), "the held input skipped the free wider Backward proof");
-    // Verify the available source joined after the ordinary bounds excluded its route.
-    // Called by any_of() for the recorded Moving decisions.
+    // Detect a Forward source trace before the free Takeoff proof.
+    // Called by none_of() for the recorded Moving decisions.
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=source_exit ");
     }), "the held input tried the Forward Takeoff before the wider Backward proof");
-    // Detect a Forward source trace before the free Takeoff proof.
-    // Called by none_of() for the recorded Moving decisions.
     require(input.net->routes.size() == binding + 1 && router.route_stats.preempt_success == 0,
             "the wider Takeoff changed the binding or preempted another route");
     require(!mesh.tile(branch).cb.src_busy.nodes.testBit(prefix.back().jump),
@@ -160,11 +162,11 @@ static void checkWiderTakeoffForRetainedInput()
     expectPath(mesh.route(input), expected);
     mesh.audit();
 }
-// Reconnect a held Generic input whose complete free route must depart its retained prefix.
-// Called by case740() for a mapped driver within five Tiles of the sink.
 
 } // namespace
 
+// Complete an incomplete Generic trunk through Landing at its placed sink.
+// Called by runRoutingEngineRegression() for 7.40_moving_rejoins_retained_generic_trunk.
 void case740()
 {
     checkRetainedGenericTrunk(pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX);
@@ -172,7 +174,5 @@ void case740()
     checkLandingBeforeTipSearch();
     checkWiderTakeoffForRetainedInput();
 }
-// Complete an incomplete Generic trunk through Landing at its placed sink.
-// Called by runRoutingEngineRegression() for 7.40_moving_rejoins_retained_generic_trunk.
 
 } // namespace routing_engines

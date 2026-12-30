@@ -145,6 +145,8 @@ struct RecursiveMovingFixture {
 
 // Exercise recursive Moving with complete inputs, retryable positions, and hard failure.
 // Used by the recursive source and destination Moving regressions.
+// Check that recursive source and destination moves finish each incident input or stop on the disconnected grandchild.
+// Used by the six recursive Moving cases in moving_test.
 void recursive_moving_inputs(bool destination, bool binding_only, bool disconnected,
                             bool retry_destination) {
   RecursiveMovingFixture f(destination); auto &router=f.tech.route;
@@ -266,5 +268,3 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   check(router.moving_input_cells.empty(),"recursive movement left an active parent");
   check(!router.moving_trunks_stage,"nested source move leaked its stage to the parent");
 }
-// Check that recursive source and destination moves finish each incident input or stop on the disconnected grandchild.
-// Used by the six recursive Moving cases in moving_test.

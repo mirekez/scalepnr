@@ -4,6 +4,8 @@
 
 namespace routing_engines
 {
+// Test transfer of a JUMP to a different output branch during the same placement proof.
+// Called by case8210() with and without the direct path to the first fork.
 static void checkSiblingJump(bool shortcut)
 {
     using namespace fpga;
@@ -24,6 +26,8 @@ static void checkSiblingJump(bool shortcut)
     auto other = mesh.task(net, driver, pair);
     auto leaf = mesh.task(net, driver, pair, "I1");
 
+    // Keep the shared arrival leased by the owner and register only the private branch.
+    // Called by checkSiblingJump() for both the remote branch and the second local input.
     const auto store_branch = [&](const Task &task, Coord fork, Route tail)
     {
         tail.front().pos = ROUTE_POS_FORK;
@@ -32,8 +36,6 @@ static void checkSiblingJump(bool shortcut)
         auto &path = task.to->wires.back();
         path.insert(path.begin(), routeFork(fork, CB_NODE_DST, anchor_node));
     };
-    // Keep the shared arrival leased by the owner and register only the private branch.
-    // Called by checkSiblingJump() for both the remote branch and the second local input.
 
     const auto original = mesh.line({old, relay, first, left});
     const auto direct = mesh.line({old, second});
@@ -71,14 +73,12 @@ static void checkSiblingJump(bool shortcut)
         require(mesh.router.routeTaskIsComplete(task), "lost a connection during trunk replacement");
     mesh.audit();
 }
-// Test transfer of a JUMP to a different output branch during the same placement proof.
-// Called by case8210() with and without the direct path to the first fork.
 
+// Protect proved trunks while making their superseded approaches available to later trees.
+// Called by runRoutingEngineRegression() for 8.210_moving_reuses_a_released_sibling_jump.
 void case8210()
 {
     checkSiblingJump(false);
     checkSiblingJump(true);
 }
-// Protect proved trunks while making their superseded approaches available to later trees.
-// Called by runRoutingEngineRegression() for 8.210_moving_reuses_a_released_sibling_jump.
 } // namespace routing_engines

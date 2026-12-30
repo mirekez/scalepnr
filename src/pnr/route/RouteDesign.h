@@ -986,8 +986,6 @@ struct RouteDesign
     // Trace a Fanout from a source-connected branch to its placed sink.
     // Called by RouteDesign::routeFanoutTask().
     bool routeFanoutConnection(RouteTask &task, int depth, route_detail::MovingForwardProbe probe);
-    // Apply the caller's victim protection to Landing during a repair.
-    // Called by RouteDesign::repairCutRoute() and RouteDesign::repairTaskGaps().
 
     // Incident connections from one accepted placement are handled by the calling routing task.
     struct MovedRouteConnections

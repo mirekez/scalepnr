@@ -11,6 +11,8 @@
 
 namespace {
 
+// Check that reusing or extending a passthrough preserves the binding restored by a rejected move.
+// Called by moving_retarget_retirement_regression().
 void rollbackRetargetsOriginalBinding(bool extend_chain) {
   using routing_tests::SourceInputFixture;
   using routing_tests::require;
@@ -23,6 +25,8 @@ void rollbackRetargetsOriginalBinding(bool extend_chain) {
   auto &net = *f.signal;
   auto &sink = *f.sink;
   const std::string name = "moved_input";
+  // Install an input route in fresh storage under its current driver.
+  // Called by rollbackRetargetsOriginalBinding() before and after the rejected move.
   auto install = [&](rtl::Inst *driver, int src, int dst) {
     const auto start = driver->coord;
     std::vector<fpga::Wire> path{
@@ -38,8 +42,6 @@ void rollbackRetargetsOriginalBinding(bool extend_chain) {
                                             driver, &sink, "Q", "I0", name);
     fpga::registerNetRouteTiles(net, sink.wires.back(), index);
   };
-  // Install an input route in fresh storage under its current driver.
-  // Called by rollbackRetargetsOriginalBinding() before and after the rejected move.
   install(f.source, 220, 620);
   const auto id = net.routes.front().route_id;
   {
@@ -73,8 +75,6 @@ void rollbackRetargetsOriginalBinding(bool extend_chain) {
           "replacement leaked the old takeoff or arrival");
   f.auditAll();
 }
-// Check that reusing or extending a passthrough preserves the binding restored by a rejected move.
-// Called by moving_retarget_retirement_regression().
 
 void retargetedCompletionRetiresOldTask() {
   using routing_tests::SourceInputFixture;
@@ -224,13 +224,13 @@ void voidCompletionRetiresWithoutRoute() {
 
 } // namespace
 
+// Exercise source changes during both rollback and completion.
+// Called by the moving_retarget_retirement case in landing_preemption.cpp.
 void moving_retarget_retirement_regression() {
   rollbackRetargetsOriginalBinding(true);
   rollbackRetargetsOriginalBinding(false);
   retargetedCompletionRetiresOldTask();
 }
-// Exercise source changes during both rollback and completion.
-// Called by the moving_retarget_retirement case in landing_preemption.cpp.
 
 void moving_void_retirement_regression() {
   voidCompletionRetiresWithoutRoute();

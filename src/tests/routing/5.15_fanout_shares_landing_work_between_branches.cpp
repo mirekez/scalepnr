@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Share placed Fanout Landing across the unsuccessful retained branch and the free driver Takeoff.
+// Called by runRoutingEngineRegression() for 5.15_fanout_shares_landing_work_between_branches.
 void case515()
 {
     using namespace fpga;
@@ -51,7 +53,5 @@ void case515()
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
 }
-// Share placed Fanout Landing across the unsuccessful retained branch and the free driver Takeoff.
-// Called by runRoutingEngineRegression() for 5.15_fanout_shares_landing_work_between_branches.
 
 } // namespace routing_engines

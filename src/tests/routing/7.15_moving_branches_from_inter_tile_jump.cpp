@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Finish from the retained inter-Tile arrival and reject a synthetic self-anchor.
+// Called by case715() for fixed and relocatable sinks with direct and JOINT approaches.
 void checkInterTileAnchor(bool relocate, bool bridged)
 {
     using namespace fpga;
@@ -58,11 +60,11 @@ void checkInterTileAnchor(bool relocate, bool bridged)
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
 }
-// Finish from the retained inter-Tile arrival and reject a synthetic self-anchor.
-// Called by case715() for fixed and relocatable sinks with direct and JOINT approaches.
 
 } // namespace
 
+// Exercise the source-connected inter-Tile branch through both Moving entry points.
+// Called by runRoutingEngineRegression() for 7.15_moving_branches_from_inter_tile_jump.
 void case715()
 {
     checkInterTileAnchor(true, false);
@@ -70,7 +72,5 @@ void case715()
     checkInterTileAnchor(true, true);
     checkInterTileAnchor(false, true);
 }
-// Exercise the source-connected inter-Tile branch through both Moving entry points.
-// Called by runRoutingEngineRegression() for 7.15_moving_branches_from_inter_tile_jump.
 
 } // namespace routing_engines

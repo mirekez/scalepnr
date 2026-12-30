@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Route a held input trunk through a paired Landing and preserve both tails of the shared incumbent.
+// Called by runRoutingEngineRegression() for 8.81_moving_checks_paired_landing_for_held_input_trunk.
 void case881()
 {
     using namespace fpga;
@@ -92,7 +94,5 @@ void case881()
     expectPath(mesh.route(sibling), sibling_bypass);
     mesh.audit();
 }
-// Route a held input trunk through a paired Landing and preserve both tails of the shared incumbent.
-// Called by runRoutingEngineRegression() for 8.81_moving_checks_paired_landing_for_held_input_trunk.
 
 } // namespace routing_engines

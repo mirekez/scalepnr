@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Keep the Landing owner when a free return from the retained DST fits within seven Tiles.
+// Called by runRoutingEngineRegression() for 5.5_fanout_checks_free_return_before_landing_cut.
 void case55()
 {
     using namespace fpga;
@@ -46,7 +48,5 @@ void case55()
     require(mesh.route(incumbent).at(2).joint == occupied_joint, "the owner's Landing lease changed");
     mesh.audit();
 }
-// Keep the Landing owner when a free return from the retained DST fits within seven Tiles.
-// Called by runRoutingEngineRegression() for 5.5_fanout_checks_free_return_before_landing_cut.
 
 } // namespace routing_engines

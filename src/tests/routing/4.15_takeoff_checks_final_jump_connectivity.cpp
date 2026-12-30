@@ -2,6 +2,9 @@
 
 namespace routing_engines
 {
+// Check that a short exact Takeoff skips nearby Tiles without a JUMP to the required departure.
+// Called by case415() for both direct and bridged final departures.
+// Each lane connects different physical arrivals and exits across multiple Tiles.
 static void checkFinalDeparture(int joint)
 {
     using namespace fpga;
@@ -41,15 +44,12 @@ static void checkFinalDeparture(int joint)
     expectPath(prefix, expected);
     mesh.audit();
 }
-// Check that a short exact Takeoff skips nearby Tiles without a JUMP to the required departure.
-// Called by case415() for both direct and bridged final departures.
-// Each lane connects different physical arrivals and exits across multiple Tiles.
 
+// Verify the exact final JUMP and the depth needed for a JOINT on its departure Tile.
+// Called by runRoutingEngineRegression() for 4.15_takeoff_checks_final_jump_connectivity.
 void case415()
 {
     checkFinalDeparture(-1);
     checkFinalDeparture(55);
 }
-// Verify the exact final JUMP and the depth needed for a JOINT on its departure Tile.
-// Called by runRoutingEngineRegression() for 4.15_takeoff_checks_final_jump_connectivity.
 }

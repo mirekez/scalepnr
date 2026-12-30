@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Reconnect a distant input and keep the adjacent output sink and its other three inputs in place.
+// Called by runRoutingEngineRegression() for 8.152_moving_preserves_nearby_output_on_distant_input.
+// Every input has a separate physical binding whose completion cannot be inferred from the Tile masks.
 void case8152()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -23,12 +26,12 @@ void case8152()
             if (binding.from && binding.to && binding.to->makeName(FULL_NAME_LIMIT).ends_with("$31040"))
                 inputs.push_back({binding.from, binding.to, &net, binding.from_port, binding.to_port, binding.route_name});
     require(inputs.size() == 4, "expected four routed inputs at 31040");
+    // Identify the branch that a distant placement would have to reconnect.
+    // Called by case8152() while checking the captured placement.
     require(std::ranges::any_of(inputs, [&](const Task &input)
     {
         return input.from == trigger.to && input.from_port == "O" && input.to_port == "I3";
     }), "missing 31041/O to 31040/I3");
-    // Identify the branch that a distant placement would have to reconnect.
-    // Called by case8152() while checking the captured placement.
     const auto *sink = inputs.front().to;
     const auto initial = std::pair{sink->tile.peer, sink->pos};
     for (const auto &input : inputs)
@@ -46,7 +49,4 @@ void case8152()
         require(router.routeTaskIsComplete(input), "lost a routed input of 31040");
     }
 }
-// Reconnect a distant input and keep the adjacent output sink and its other three inputs in place.
-// Called by runRoutingEngineRegression() for 8.152_moving_preserves_nearby_output_on_distant_input.
-// Every input has a separate physical binding whose completion cannot be inferred from the Tile masks.
 } // namespace routing_engines

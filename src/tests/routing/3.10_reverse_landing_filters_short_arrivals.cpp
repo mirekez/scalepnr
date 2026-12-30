@@ -6,6 +6,9 @@ namespace routing_engines
 namespace
 {
 
+// Find the two-JUMP typed Landing through Tile-relative and Crossbar-relative mappings.
+// Called by case310() for the ordinary and attached Crossbar controls.
+// Each decoy needs its own physical JUMPs and input arc to create a distinct reverse root.
 void checkShortLandingArrivals(bool crossbar_relative)
 {
     using namespace fpga;
@@ -58,10 +61,10 @@ void checkShortLandingArrivals(bool crossbar_relative)
             "reverse Landing spent the short proof on disconnected compact arrivals");
     mesh.audit();
 }
-// Find the two-JUMP typed Landing through Tile-relative and Crossbar-relative mappings.
-// Called by case310() for the ordinary and attached Crossbar controls.
-// Each decoy needs its own physical JUMPs and input arc to create a distinct reverse root.
 
+// Find a deeper compact path after the short arrival screen ruled out shallower compact paths.
+// Called by case310() with a shared allowance for the same reverse search.
+// Each decoy lane contributes its own compact terminal and physical incoming JUMPs.
 void checkDeeperLandingAfterShortScreen()
 {
     using namespace fpga;
@@ -93,10 +96,10 @@ void checkDeeperLandingAfterShortScreen()
     expectPath(joined, expected);
     mesh.audit();
 }
-// Find a deeper compact path after the short arrival screen ruled out shallower compact paths.
-// Called by case310() with a shared allowance for the same reverse search.
-// Each decoy lane contributes its own compact terminal and physical incoming JUMPs.
 
+// Connect the three-JUMP route despite final-depth arrivals from a different Tile.
+// Called by case310() with one allowance for both compatible paths and decoys.
+// Each decoy has its own DST to exercise the physical incoming check independently.
 void checkFinalHopFromExactAnchor()
 {
     using namespace fpga;
@@ -135,10 +138,9 @@ void checkFinalHopFromExactAnchor()
     expectPath(joined, expected);
     mesh.audit();
 }
-// Connect the three-JUMP route despite final-depth arrivals from a different Tile.
-// Called by case310() with one allowance for both compatible paths and decoys.
-// Each decoy has its own DST to exercise the physical incoming check independently.
 
+// End the reverse search at incoming SRCs that have no transit predecessor.
+// Called by case310() with several physically wired but disconnected Landing entries.
 void checkNoDeeperLandingWithoutTransit()
 {
     using namespace fpga;
@@ -165,11 +167,11 @@ void checkNoDeeperLandingWithoutTransit()
             "Landing retried arrivals whose incoming SRCs have no transit DST");
     mesh.audit();
 }
-// End the reverse search at incoming SRCs that have no transit predecessor.
-// Called by case310() with several physically wired but disconnected Landing entries.
 
 } // namespace
 
+// Check exact short arrivals in both coordinate spaces and preserve work for deeper Landing.
+// Called by runRoutingEngineRegression() for 3.10_reverse_landing_filters_short_arrivals.
 void case310()
 {
     checkShortLandingArrivals(false);
@@ -178,7 +180,5 @@ void case310()
     checkFinalHopFromExactAnchor();
     checkNoDeeperLandingWithoutTransit();
 }
-// Check exact short arrivals in both coordinate spaces and preserve work for deeper Landing.
-// Called by runRoutingEngineRegression() for 3.10_reverse_landing_filters_short_arrivals.
 
 } // namespace routing_engines

@@ -107,6 +107,9 @@ static void checkEquivalentBridges()
     mesh.audit();
 }
 
+// Prefer the JUMP that reaches the exact anchor over shorter JUMPs in the same direction.
+// Called by case46() for a fixed Takeoff with branching detours.
+// Each decoy lane is a distinct physical departure with its own arrival.
 static void checkExactJumpBeforeShorterExits()
 {
     using namespace fpga;
@@ -136,10 +139,10 @@ static void checkExactJumpBeforeShorterExits()
     expectPath(prefix, expected);
     mesh.audit();
 }
-// Prefer the JUMP that reaches the exact anchor over shorter JUMPs in the same direction.
-// Called by case46() for a fixed Takeoff with branching detours.
-// Each decoy lane is a distinct physical departure with its own arrival.
 
+// Check the entirely free route after four resolved arrivals with isolated departures.
+// Called by case46() for a held driver reached through LOCAL transit.
+// Each decoy uses a distinct physical lane and arrives at a different DST.
 static void checkDisconnectedIngressSources()
 {
     using namespace fpga;
@@ -180,10 +183,10 @@ static void checkDisconnectedIngressSources()
     expectPath(result.fragments, expected);
     mesh.audit();
 }
-// Check the entirely free route after four resolved arrivals with isolated departures.
-// Called by case46() for a held driver reached through LOCAL transit.
-// Each decoy uses a distinct physical lane and arrives at a different DST.
 
+// Find an exact two-JUMP Takeoff before following a shorter initial departure into a deep detour.
+// Called by case46() with a state allowance shared across both choices.
+// Each decoy JUMP has two physical lanes with distinct anchor nodes.
 static void checkTwoJumpsBeforeDeepDetour()
 {
     using namespace fpga;
@@ -212,10 +215,9 @@ static void checkTwoJumpsBeforeDeepDetour()
     expectPath(prefix, expected);
     mesh.audit();
 }
-// Find an exact two-JUMP Takeoff before following a shorter initial departure into a deep detour.
-// Called by case46() with a state allowance shared across both choices.
-// Each decoy JUMP has two physical lanes with distinct anchor nodes.
 
+// Find an exact three-JUMP Takeoff before an angle-preferred five-JUMP detour.
+// Called by case46() with both bounded and complete incoming indexes.
 static void checkThreeJumpsBeforeDeepTakeoff(bool complete_index)
 {
     using namespace fpga;
@@ -240,9 +242,9 @@ static void checkThreeJumpsBeforeDeepTakeoff(bool complete_index)
             "the exact three-JUMP path needed a deep Takeoff scan");
     mesh.audit();
 }
-// Find an exact three-JUMP Takeoff before an angle-preferred five-JUMP detour.
-// Called by case46() with both bounded and complete incoming indexes.
 
+// Reject an anchor whose only physical predecessor lies beyond the forward search bounds.
+// Called by case46() before joining the adjacent anchor with a viable predecessor.
 static void checkPredecessorOutsideTakeoffBounds()
 {
     using namespace fpga;
@@ -269,9 +271,9 @@ static void checkPredecessorOutsideTakeoffBounds()
     expectPath(result.fragments, expected);
     mesh.audit();
 }
-// Reject an anchor whose only physical predecessor lies beyond the forward search bounds.
-// Called by case46() before joining the adjacent anchor with a viable predecessor.
 
+// Skip an anchor with only a busy transit SRC and keep one released by paired Landing.
+// Called by case46() with a live independent transit owner.
 static void checkOccupiedFinalDeparture()
 {
     using namespace fpga;
@@ -304,14 +306,14 @@ static void checkOccupiedFinalDeparture()
     pnr::BackwardTakeoffStateView projected;
     projected.emplace(&anchor, anchor.cb).first->second.dst_busy.nodes.clearBit(anchor_dst);
 
+    // Prove the exact Landing under the same lease view used for occupied endpoints.
+    // Called before and after making the final departure available in the proof.
     const auto search = [&]
     {
         return pnr::traceBackwardToTakeoff(anchor, inputs, driver, index, {}, {}, &projected,
             nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1},
             [](const Wire &, bool) { return false; }, &landing);
     };
-    // Prove the exact Landing under the same lease view used for occupied endpoints.
-    // Called before and after making the final departure available in the proof.
     const auto before = work(Engine::forward_join);
     const auto blocked = search();
     require(!blocked.success && work(Engine::forward_join) == before,
@@ -324,9 +326,10 @@ static void checkOccupiedFinalDeparture()
     expectPath(mesh.route(incumbent), transit);
     mesh.audit();
 }
-// Skip an anchor with only a busy transit SRC and keep one released by paired Landing.
-// Called by case46() with a live independent transit owner.
 
+// Share one Takeoff allowance across multiple JOINT chains leading to the same exact DST.
+// Called by case46() before checking the existing exact-anchor controls.
+// Several disjoint typed paths and independent physical lanes must be wired to reproduce the repeated work.
 static void checkBridgeTakeoffAllowance()
 {
     using namespace fpga;
@@ -389,10 +392,10 @@ static void checkBridgeTakeoffAllowance()
     expectPath(result.fragments, expected);
     mesh.audit();
 }
-// Share one Takeoff allowance across multiple JOINT chains leading to the same exact DST.
-// Called by case46() before checking the existing exact-anchor controls.
-// Several disjoint typed paths and independent physical lanes must be wired to reproduce the repeated work.
 
+// Find the exact DST without repeatedly exploring branches with no connection to it.
+// Called by case46() for adjacent and distant anchors with a free five-JUMP route.
+// The decoy's physical lanes arrive at different nodes with their own onward arcs.
 static void checkExactTakeoffPrunesUnreachableArrivals(bool adjacent)
 {
     using namespace fpga;
@@ -426,10 +429,10 @@ static void checkExactTakeoffPrunesUnreachableArrivals(bool adjacent)
     expectPath(result.fragments, expected);
     mesh.audit();
 }
-// Find the exact DST without repeatedly exploring branches with no connection to it.
-// Called by case46() for adjacent and distant anchors with a free five-JUMP route.
-// The decoy's physical lanes arrive at different nodes with their own onward arcs.
 
+// Check an exact arrival whose closed reverse component excludes the driver.
+// Called by case46() with an isolated arrival and with a real three-JUMP route.
+// Each decoy lane uses a separate physical JUMP and can be reached from every arriving lane.
 static void checkClosedExactArrival(bool connected)
 {
     using namespace fpga;
@@ -477,10 +480,10 @@ static void checkClosedExactArrival(bool connected)
                     " states on forward decoys");
     mesh.audit();
 }
-// Check an exact arrival whose closed reverse component excludes the driver.
-// Called by case46() with an isolated arrival and with a real three-JUMP route.
-// Each decoy lane uses a separate physical JUMP and can be reached from every arriving lane.
 
+// Verify that disconnected reverse anchors leave enough work to reach the real Takeoff.
+// Called by runRoutingEngineRegression() for 4.6_fixed_takeoff_skips_disconnected_anchors.
+// Each synthetic jump and JOINT arc belongs to a distinct Crossbar row and resolves independently.
 void case46()
 {
     checkClosedExactArrival(false);
@@ -534,8 +537,5 @@ void case46()
     checkEquivalentBridges();
     checkDisconnectedIngressSources();
 }
-// Verify that disconnected reverse anchors leave enough work to reach the real Takeoff.
-// Called by runRoutingEngineRegression() for 4.6_fixed_takeoff_skips_disconnected_anchors.
-// Each synthetic jump and JOINT arc belongs to a distinct Crossbar row and resolves independently.
 
 } // namespace routing_engines

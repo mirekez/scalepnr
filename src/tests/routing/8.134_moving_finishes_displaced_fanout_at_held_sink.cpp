@@ -8,6 +8,8 @@
 
 namespace routing_engines
 {
+// Require the held input and every displaced Fanout to survive the enclosing move.
+// Called by runRoutingEngineRegression() for 8.134_moving_finishes_displaced_fanout_at_held_sink.
 void case8134()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -21,24 +23,26 @@ void case8134()
             trigger.to_port == "I3" && router.moving_trunks_stage && !router.routeTaskIsComplete(trigger),
             "expected the unfinished Moving Trunk from 2276/O to 37329/I3");
 
+    // Locate the cell that an early move of the shared driver can displace.
+    // Called by case8134() before routing starts.
     const auto sibling = std::ranges::find_if(checkpoint.insts, [](auto *cell)
     {
         return cell && cell->makeName(FULL_NAME_LIMIT).ends_with("$37327");
     });
-    // Locate the cell that an early move of the shared driver can displace.
-    // Called by case8134() before routing starts.
     require(sibling != checkpoint.insts.end() && (*sibling)->tile.peer, "missing placed 37327");
     const auto original = std::pair{(*sibling)->tile.peer, (*sibling)->pos};
     const auto inputs = router.movingInputTasks(**sibling);
+    // Identify any existing I2 binding that Moving must keep connected.
+    // Called by case8134() before the enclosing request.
     const auto complete_input = std::ranges::find_if(inputs, [&](const Task &task)
     {
         return task.to_port == "I2" && router.routeTaskIsComplete(task);
     });
-    // Identify any existing I2 binding that Moving must keep connected.
-    // Called by case8134() before the enclosing request.
 
     std::optional<Task> held_input, displaced_input;
     bool moved = false;
+    // Observe placement changes and the two input bindings affected by the shared source.
+    // Called by TaskCongestionDiagnostic during the captured driver move.
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         moved |= original != std::pair{(*sibling)->tile.peer, (*sibling)->pos};
@@ -50,8 +54,6 @@ void case8134()
         if (task.to_port == "I2" && task.to == *sibling)
             displaced_input = task;
     };
-    // Observe placement changes and the two input bindings affected by the shared source.
-    // Called by TaskCongestionDiagnostic during the captured driver move.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -68,6 +70,4 @@ void case8134()
     else if (complete_input != inputs.end())
         require(router.routeTaskIsComplete(*complete_input), "Moving discarded the original 37327/I2 binding");
 }
-// Require the held input and every displaced Fanout to survive the enclosing move.
-// Called by runRoutingEngineRegression() for 8.134_moving_finishes_displaced_fanout_at_held_sink.
 } // namespace routing_engines

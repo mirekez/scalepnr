@@ -9,6 +9,9 @@
 
 namespace routing_engines
 {
+// Reconnect a moved sink when its input driver has a surviving prefix and no complete exit.
+// Called by runRoutingEngineRegression() for 8.102_moving_retries_driver_with_retained_input.
+// Each of the five input bindings needs a separate live completion check.
 void case8102()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -24,6 +27,8 @@ void case8102()
     bool saw_prefix = false, tried_driver_move = false;
     std::array<std::optional<Task>, 5> inputs;
     std::optional<Task> output;
+    // Observe the retained prefix at placed routing entry and the bindings that must survive the move.
+    // Called by TaskCongestionDiagnostic on entry to and return from routing calls.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && task.to == trigger.to && task.to_port == "I0")
@@ -45,8 +50,6 @@ void case8102()
         if (task.from == trigger.to && task.to_port == "I0" && task.to->makeName(FULL_NAME_LIMIT).ends_with("$28621"))
             output = task;
     };
-    // Observe the retained prefix at placed routing entry and the bindings that must survive the move.
-    // Called by TaskCongestionDiagnostic on entry to and return from routing calls.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -63,7 +66,4 @@ void case8102()
                 driver.pos == 135, "Moving displaced 28591 despite a route from its original slot");
     require(output && router.routeTaskIsComplete(*output), "28606 lost its output to 28621/I0");
 }
-// Reconnect a moved sink when its input driver has a surviving prefix and no complete exit.
-// Called by runRoutingEngineRegression() for 8.102_moving_retries_driver_with_retained_input.
-// Each of the five input bindings needs a separate live completion check.
 } // namespace routing_engines

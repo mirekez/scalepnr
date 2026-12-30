@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Verify that a short VCC branch leaves the only GND connection available.
+// Called by runRoutingEngineRegression for 10.1_const_competing_local_paths.
 void case101()
 {
     using namespace fpga;
@@ -40,7 +42,5 @@ void case101()
             "one of the Const loads lost its completed route");
     mesh.audit();
 }
-// Verify that a short VCC branch leaves the only GND connection available.
-// Called by runRoutingEngineRegression for 10.1_const_competing_local_paths.
 
 } // namespace routing_engines

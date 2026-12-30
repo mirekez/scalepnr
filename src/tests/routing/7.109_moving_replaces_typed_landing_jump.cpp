@@ -7,6 +7,8 @@ namespace routing_engines
 {
 namespace
 {
+// Exercise an occupied final JUMP whose arrival reaches a held pin through a typed local input mux.
+// Called by case7109() for a replaceable, trapped and protected incumbent.
 void checkHeldLandingJump(bool bypass_available, bool owner_held)
 {
     using namespace fpga;
@@ -83,16 +85,14 @@ void checkHeldLandingJump(bool bypass_available, bool owner_held)
         require(enclosing->finish(true), "the held incumbent route did not remain complete");
     mesh.audit();
 }
-// Exercise an occupied final JUMP whose arrival reaches a held pin through a typed local input mux.
-// Called by case7109() for a replaceable, trapped and protected incumbent.
 }
 
+// Check that transferring a Landing JUMP requires a complete replacement for its owner.
+// Called by runRoutingEngineRegression() for 7.109_moving_replaces_typed_landing_jump.
 void case7109()
 {
     checkHeldLandingJump(true, false);
     checkHeldLandingJump(false, false);
     checkHeldLandingJump(true, true);
 }
-// Check that transferring a Landing JUMP requires a complete replacement for its owner.
-// Called by runRoutingEngineRegression() for 7.109_moving_replaces_typed_landing_jump.
 }

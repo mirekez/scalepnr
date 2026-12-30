@@ -503,6 +503,8 @@ struct CBState
     const rtl::Net *last_route_net = nullptr;
     uint8_t route_visits = 0;
 
+    // Restore leases and combine learned deadends without changing the active net's visits.
+    // Called by Moving, preemption, route diagnostics, RouteEndpoints::DriverStateScope and the Tile visit regression.
     void restoreLeases(const CBState& saved) {
         src_busy = saved.src_busy;
         local_busy = saved.local_busy;
@@ -513,8 +515,6 @@ struct CBState
         joint_dst_deadend.nodes |= saved.joint_dst_deadend.nodes;
         type = saved.type;
     }
-    // Restore leases and combine learned deadends without changing the active net's visits.
-    // Called by Moving, preemption, route diagnostics, RouteEndpoints::DriverStateScope and the Tile visit regression.
 
     // Check direct and joint-assisted free exits for placement takeoff checks.
     bool hasFreeOut(int pos);

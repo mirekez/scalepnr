@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Check an exact two-JUMP Landing with the intermediate Tile inside the sink window.
+// Called by runRoutingEngineRegression() for 3.12_reverse_landing_checks_both_short_windows.
+// Each decoy needs its own physical JUMPs and terminal arc to compete for the same budget.
 void case312()
 {
     using namespace fpga;
@@ -41,8 +44,5 @@ void case312()
             "short Landing returned a different relay or sink entry");
     mesh.audit();
 }
-// Check an exact two-JUMP Landing with the intermediate Tile inside the sink window.
-// Called by runRoutingEngineRegression() for 3.12_reverse_landing_checks_both_short_windows.
-// Each decoy needs its own physical JUMPs and terminal arc to compete for the same budget.
 
 } // namespace routing_engines

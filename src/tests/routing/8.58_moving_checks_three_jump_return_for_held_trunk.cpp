@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Rejoin a held input trunk through a three-JUMP return after a wider anchor is seen.
+// Called by runRoutingEngineRegression() for 8.58_moving_checks_three_jump_return_for_held_trunk.
 void case858()
 {
     using namespace pnr::route_detail;
@@ -45,7 +47,5 @@ void case858()
     require(router.pending_route_todo.empty(), "Moving deferred the held trunk");
     mesh.audit();
 }
-// Rejoin a held input trunk through a three-JUMP return after a wider anchor is seen.
-// Called by runRoutingEngineRegression() for 8.58_moving_checks_three_jump_return_for_held_trunk.
 
 } // namespace routing_engines

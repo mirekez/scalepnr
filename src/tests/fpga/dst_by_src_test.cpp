@@ -143,6 +143,9 @@ void runPrefixedWireFamilyRegression()
         "unrelated route family matched the source family");
 }
 
+// Check that sparse resolution preserves the only reachable SRC without adding map entries.
+// Called by main().
+// Each missing ID and each angle exercises a separate lookup or search.
 void runSparseRoutingLookupsRegression()
 {
     fpga::Device device;
@@ -200,10 +203,9 @@ void runSparseRoutingLookupsRegression()
     require(target.size() == 1 && target[0].tile == &device.tile_grid[1] && target[0].dst_node == dst,
         "sparse lookup changed the resolved destination");
 }
-// Check that sparse resolution preserves the only reachable SRC without adding map entries.
-// Called by main().
-// Each missing ID and each angle exercises a separate lookup or search.
 
+// Verify exact forward rows for two source Tiles attached to one Crossbar.
+// Called by main() for the fpga.dst_by_src regression.
 void checkResolvedForwardRows()
 {
     using namespace fpga;
@@ -245,10 +247,14 @@ void checkResolvedForwardRows()
     device.populateReverseRoutingTopology();
     require(device.hasResolvedJumpTables() && physical.cb_type != attached.cb_type,
             "the attached view needs distinct Tile-relative offsets");
+    // Compare complete traversal and cancellation for one source Tile.
+    // Called by checkResolvedForwardRows() for both views of the same Crossbar.
     const auto check = [&](const Tile& from, const std::vector<TileJumpTarget>& expected) {
         const auto& row = from.cb_type->dst_by_src.get(12);
         require(row.size() == expected.size(), "invalid or duplicate destination survived population");
         size_t visited = 0;
+        // Compare a forward continuation against the original Crossbar-relative lookup.
+        // Called by visitForwardJumpTargets() for each destination in check().
         const auto visit = [&](const TileJumpTarget& jump) {
             require(visited < expected.size(), "forward search repeated a destination");
             const auto& original = expected[visited];
@@ -259,24 +265,20 @@ void checkResolvedForwardRows()
                     "forward search changed a resolved Tile, DST, wire or traversal order");
             return false;
         };
-        // Compare a forward continuation against the original Crossbar-relative lookup.
-        // Called by visitForwardJumpTargets() for each destination in check().
         require(!pnr::visitForwardJumpTargets(device, from, 12, visit, [] { return false; }) &&
                 visited == expected.size(), "forward search skipped a resolved destination");
         visited = 0;
         require(!pnr::visitForwardJumpTargets(device, from, 12, visit, [&] { return visited == 1; }) &&
                 visited == 1, "forward search ignored cancellation between destinations");
     };
-    // Compare complete traversal and cancellation for one source Tile.
-    // Called by checkResolvedForwardRows() for both views of the same Crossbar.
     check(physical, physical_targets);
     check(attached, attached_targets);
     require(device.populateReverseRoutingTopology() == 0, "reloading the same topology split more types");
     check(attached, attached_targets);
 }
-// Verify exact forward rows for two source Tiles attached to one Crossbar.
-// Called by main() for the fpga.dst_by_src regression.
 
+// Verify that an internal wire remains usable as a JOINT at a boundary Tile.
+// Called by main for the fpga.dst_by_src regression.
 void runInternalWireBecomesJointRegression()
 {
     fpga::Device device;
@@ -324,11 +326,11 @@ void runInternalWireBecomesJointRegression()
     const auto directed = device.resolveJumpToward(tile, 17, {1, 0});
     require(!directed.tile, "direction-driven jump lookup returned an internal wire");
 }
-// Verify that an internal wire remains usable as a JOINT at a boundary Tile.
-// Called by main for the fpga.dst_by_src regression.
 
 }
 
+// Run the jump import and lookup regressions.
+// Called by the fpga.dst_by_src CTest entry.
 int main()
 {
     runSegmentWireDoesNotResolveBeforeSwitchableEndpointRegression();
@@ -340,5 +342,3 @@ int main()
     runInternalWireBecomesJointRegression();
     return 0;
 }
-// Run the jump import and lookup regressions.
-// Called by the fpga.dst_by_src CTest entry.

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Reject a packed sink whose two remaining inputs compete for one arrival.
+// Called by case7102().
 static void chooseCompatibleLandings()
 {
     using namespace fpga;
@@ -60,9 +62,9 @@ static void chooseCompatibleLandings()
     expectPath(mesh.route(second_task), second_route);
     mesh.audit();
 }
-// Reject a packed sink whose two remaining inputs compete for one arrival.
-// Called by case7102().
 
+// Require the same held input to recover its reservation after a nested placement fails.
+// Called by case7102().
 static void reconnectReservedInputFromNestedMove(bool reject_first_site)
 {
     using namespace fpga;
@@ -178,16 +180,14 @@ static void reconnectReservedInputFromNestedMove(bool reject_first_site)
     require(handoffs >= (reject_first_site ? 2 : 1),
             "the nested output did not regain the enclosing input's Landing reservation");
 }
-// Require the same held input to recover its reservation after a nested placement fails.
-// Called by case7102().
 
+// Check simultaneous Landing, nested use of a reservation and rollback after a rejected placement.
+// Called by runRoutingEngineRegression() for 7.102_moving_checks_joint_input_landing.
 void case7102()
 {
     chooseCompatibleLandings();
     reconnectReservedInputFromNestedMove(false);
     reconnectReservedInputFromNestedMove(true);
 }
-// Check simultaneous Landing, nested use of a reservation and rollback after a rejected placement.
-// Called by runRoutingEngineRegression() for 7.102_moving_checks_joint_input_landing.
 
 } // namespace routing_engines

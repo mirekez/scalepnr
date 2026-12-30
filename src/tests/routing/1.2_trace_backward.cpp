@@ -6,6 +6,9 @@
 namespace routing_engines
 {
 
+// Pass a leased DST with several equivalent internal paths and route through a free arrival.
+// Called by case12() after checking the ordinary direct and typed reverse transit.
+// Each test JOINT requires a pair of directed arcs to the common departure SRC.
 static void checkOccupiedReverseArrival()
 {
     using namespace fpga;
@@ -54,10 +57,9 @@ static void checkOccupiedReverseArrival()
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Pass a leased DST with several equivalent internal paths and route through a free arrival.
-// Called by case12() after checking the ordinary direct and typed reverse transit.
-// Each test JOINT requires a pair of directed arcs to the common departure SRC.
 
+// Report incomplete work when an early ingress hits its limit and a later ingress exhausts naturally.
+// Called by case12().
 static void checkEarlierIngressLimit()
 {
     using namespace fpga;
@@ -75,6 +77,8 @@ static void checkEarlierIngressLimit()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     constexpr size_t ingress_limit = 6;
     size_t scan_work = 64;
+    // Accept Takeoff only at the exact original driver.
+    // Passed by checkEarlierIngressLimit() to traceBackwardToTakeoff().
     const auto result = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
@@ -82,17 +86,15 @@ static void checkEarlierIngressLimit()
             return tile.coord == source && src == long_path[1].jump;
         }, {}, nullptr, nullptr, ingress_limit, {}, Engine::trace_backward, {}, {}, {},
         nullptr, {}, nullptr, {}, &scan_work);
-    // Accept Takeoff only at the exact original driver.
-    // Passed by checkEarlierIngressLimit() to traceBackwardToTakeoff().
     require(!result.success && scan_work > 0 && result.expanded > ingress_limit,
             "the trace did not spend one ingress limit and try the later ingress");
     require(result.expansion_limit_reached,
             "the later ingress hid the earlier unfinished reverse search");
     mesh.audit();
 }
-// Report incomplete work when an early ingress hits its limit and a later ingress exhausts naturally.
-// Called by case12().
 
+// Keep the mapped driver after refusal and offer each Takeoff once during either search.
+// Called by case12() after the reverse transit cases.
 static void checkRejectedTakeoffKeepsFixedDriver()
 {
     using namespace fpga;
@@ -183,12 +185,12 @@ static void checkRejectedTakeoffKeepsFixedDriver()
             "rejecting the fixed driver's replacement discarded its placement and corridor");
 
     unsigned placement_attempts = 0;
+    // A duplicate offer of this same Takeoff would turn rejection into success.
+    // Called by acceptReachedDriver() through the open Takeoff callback.
     const auto accept_second_offer = [&](const pnr::BackwardTakeoffRoute &)
     {
         return ++placement_attempts == 2;
     };
-    // A duplicate offer of this same Takeoff would turn rejection into success.
-    // Called by acceptReachedDriver() through the open Takeoff callback.
     const pnr::TraceRouteBackward::ReachedDriver open_driver{accept_second_offer};
     trace.fixed_driver_retrace = false;
     trace.try_reached_driver = &open_driver;
@@ -199,8 +201,6 @@ static void checkRejectedTakeoffKeepsFixedDriver()
     expectPath(mesh.route(owner), owner_route);
     mesh.audit();
 }
-// Keep the mapped driver after refusal and offer each Takeoff once during either search.
-// Called by case12() after the reverse transit cases.
 
 // Verify angle-ranked ingress and bounded handling of busy reverse arrivals.
 // Used by 1.2_trace_backward.

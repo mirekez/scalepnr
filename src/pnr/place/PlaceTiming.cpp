@@ -356,6 +356,8 @@ double PlaceTiming::placementNetWeight(const rtl::Inst& inst,
         ? weight : weight + peer_weight->second;
 }
 
+// Rebuilds the placement guide from a projected Outline timing analysis.
+// Called by OutlineDesign::optimizeOutline() and timing regressions.
 PlaceTimingAnalysis PlaceTiming::prepareOutlinePlacementGuide(
     clk::Timings& timings, int width, int height, double strength)
 {
@@ -385,8 +387,6 @@ PlaceTimingAnalysis PlaceTiming::prepareOutlinePlacementGuide(
         scalepnr::ElapsedClock::now()-started).count();
     return analysis;
 }
-// Rebuilds the placement guide from a projected Outline timing analysis.
-// Called by OutlineDesign::optimizeOutline() and timing regressions.
 
 // Resolve a placed Tile coordinate or the Outline target of a pending cell.
 // Called by AnalysisContext::positionOf(), PlaceTimingPrepared::Impl::wireDelay(), estimateWireDelay() and PlaceSorting::run().
@@ -427,13 +427,16 @@ double PlaceTiming::estimateWireDelay(const rtl::Conn& sink_input,
     return calibratedWireDelay(calibration, dx, dy, fanout);
 }
 
+// Evaluates setup timing with the current committed and pending geometry.
+// Called by placement stages and timing tests.
 PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings)
 {
     return analyze(timings, 0, 0);
 }
-// Evaluates setup timing with the current committed and pending geometry.
-// Called by placement stages and timing tests.
 
+// Evaluates setup timing from placed coordinates or projected Outline targets.
+// Called by placement stages, prepareOutlinePlacementGuide(), and timing tests.
+// Each constrained endpoint needs its own path and slack evaluation.
 PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings,
                                          int outline_width, int outline_height)
 {
@@ -451,9 +454,6 @@ PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings,
 
     return context.finish(started);
 }
-// Evaluates setup timing from placed coordinates or projected Outline targets.
-// Called by placement stages, prepareOutlinePlacementGuide(), and timing tests.
-// Each constrained endpoint needs its own path and slack evaluation.
 
 void PlaceTiming::correctSetupTiming(PlaceTimingEndpoint& endpoint) const
 {

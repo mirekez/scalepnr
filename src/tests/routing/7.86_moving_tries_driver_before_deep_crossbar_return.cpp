@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Route a placed Fanout before deepening a return to a retained DST on its sink Crossbar.
+// Called by runRoutingEngineRegression() for 7.86_moving_tries_driver_before_deep_crossbar_return.
 void case786()
 {
     using namespace fpga;
@@ -51,7 +53,5 @@ void case786()
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
 }
-// Route a placed Fanout before deepening a return to a retained DST on its sink Crossbar.
-// Called by runRoutingEngineRegression() for 7.86_moving_tries_driver_before_deep_crossbar_return.
 
 } // namespace routing_engines

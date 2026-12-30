@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Trace from the held sink with the supplied driver hint and audit the route at the only legal placement.
+// Called by the short relay and deep placement checks in case837().
 size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected,
                             fpga::Coord source_hint, size_t allowance = 32768)
 {
@@ -34,9 +36,10 @@ size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected,
     mesh.audit();
     return routed.expanded;
 }
-// Trace from the held sink with the supplied driver hint and audit the route at the only legal placement.
-// Called by the short relay and deep placement checks in case837().
 
+// Find the three-JUMP LOCAL relay from both a distant hint and a previously rejected nearby position.
+// Called by case837() to exercise the placed sink and movable driver.
+// Each corridor layer needs its own physical JUMPs and the DST that feeds each outgoing lane.
 void checkShortRelayBeforeDeepCorridor(bool rejected_placement_near_sink)
 {
     using namespace fpga;
@@ -69,10 +72,9 @@ void checkShortRelayBeforeDeepCorridor(bool rejected_placement_near_sink)
     require(traceDriverPlacement(mesh, task, expected, source_hint, allowance) < 32,
             "the short reverse scan spent its work in a corridor without a legal Takeoff");
 }
-// Find the three-JUMP LOCAL relay from both a distant hint and a previously rejected nearby position.
-// Called by case837() to exercise the placed sink and movable driver.
-// Each corridor layer needs its own physical JUMPs and the DST that feeds each outgoing lane.
 
+// Route a legal placement that needs more JUMPs than the first pass permits.
+// Called by case837() to verify the shared-budget fallback.
 void checkDeepPlacementRemainsAvailable()
 {
     Mesh mesh(16, 10);
@@ -84,9 +86,10 @@ void checkDeepPlacementRemainsAvailable()
     require(traceDriverPlacement(mesh, task, expected, source) > 12,
             "the scan did not deepen after reaching the initial hop limit");
 }
-// Route a legal placement that needs more JUMPs than the first pass permits.
-// Called by case837() to verify the shared-budget fallback.
 
+// Keep the two-JUMP pass available for a later Takeoff after an early decoy.
+// Called by case837() to reproduce the occupied Landing placement scan.
+// The decoy needs distinct DST-to-SRC arcs so they can exhaust the same budget independently.
 void checkTakeoffBeforeChargingBeyondHopLimit()
 {
     using namespace fpga;
@@ -106,13 +109,13 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
         mesh.arc(decoy, CB_NODE_DST, dst, CB_NODE_SRC, decoy_jump.jump);
     mesh.finalize();
 
+    // Accept the exact Takeoff at the only legal position.
+    // Called by TraceRouteBackward through RouteEndpoints.
     const pnr::BackwardTakeoffProbe probe = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == new_driver && src == first.jump;
     };
-    // Accept the exact Takeoff at the only legal position.
-    // Called by TraceRouteBackward through RouteEndpoints.
     pnr::RouteEndpoints endpoints;
     endpoints.driver_probe = &probe;
     endpoints.placement_allowed = [&](Tile &tile) { return tile.coord == new_driver; };
@@ -139,12 +142,11 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
     mesh.store(task, std::move(route.fragments));
     mesh.audit();
 }
-// Keep the two-JUMP pass available for a later Takeoff after an early decoy.
-// Called by case837() to reproduce the occupied Landing placement scan.
-// The decoy needs distinct DST-to-SRC arcs so they can exhaust the same budget independently.
 
 } // namespace
 
+// Verify the short reverse placement scan, its hop limit and its deeper fallback.
+// Called by runRoutingEngineRegression() for 8.37_moving_trunks_check_short_reverse_placement.
 void case837()
 {
     checkShortRelayBeforeDeepCorridor(false);
@@ -152,7 +154,5 @@ void case837()
     checkDeepPlacementRemainsAvailable();
     checkTakeoffBeforeChargingBeyondHopLimit();
 }
-// Verify the short reverse placement scan, its hop limit and its deeper fallback.
-// Called by runRoutingEngineRegression() for 8.37_moving_trunks_check_short_reverse_placement.
 
 } // namespace routing_engines

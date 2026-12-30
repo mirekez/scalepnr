@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Keep a free wider trunk by limiting the first reverse pass to nearby arrivals.
+// Called by runRoutingEngineRegression() for 8.46_moving_checks_short_wide_takeoff_first.
+// Each lane supplies distinct physical JUMPs in the expensive Takeoff searches.
 void case846()
 {
     using namespace fpga;
@@ -49,8 +52,5 @@ void case846()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep a free wider trunk by limiting the first reverse pass to nearby arrivals.
-// Called by runRoutingEngineRegression() for 8.46_moving_checks_short_wide_takeoff_first.
-// Each lane supplies distinct physical JUMPs in the expensive Takeoff searches.
 
 } // namespace routing_engines

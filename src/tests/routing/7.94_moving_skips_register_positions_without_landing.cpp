@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Check that a reached DST skips unrelated register pins and still uses a reachable typed JOINT chain.
+// Called by runRoutingEngineRegression() for 7.94_moving_skips_register_positions_without_landing.
 void case794()
 {
     using namespace fpga;
@@ -54,7 +56,5 @@ void case794()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Check that a reached DST skips unrelated register pins and still uses a reachable typed JOINT chain.
-// Called by runRoutingEngineRegression() for 7.94_moving_skips_register_positions_without_landing.
 
 } // namespace routing_engines

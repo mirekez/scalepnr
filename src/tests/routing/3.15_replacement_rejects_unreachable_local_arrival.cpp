@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Reject replacements through a reserved JOINT at the sink or in the decoy corridor.
+// Called by case315().
 static void rejectUnreachableReplacement(bool reserve_transit)
 {
     using namespace fpga;
@@ -65,15 +67,13 @@ static void rejectUnreachableReplacement(bool reserve_transit)
     expectPath(mesh.route(owner), original);
     mesh.audit();
 }
-// Reject replacements through a reserved JOINT at the sink or in the decoy corridor.
-// Called by case315().
 
+// Verify that the reverse guide treats packed JOINTs as unavailable for transit.
+// Called by runRoutingEngineRegression() for 3.15_replacement_rejects_unreachable_local_arrival.
 void case315()
 {
     rejectUnreachableReplacement(false);
     rejectUnreachableReplacement(true);
 }
-// Verify that the reverse guide treats packed JOINTs as unavailable for transit.
-// Called by runRoutingEngineRegression() for 3.15_replacement_rejects_unreachable_local_arrival.
 
 } // namespace routing_engines

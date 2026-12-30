@@ -7,6 +7,8 @@ namespace
 {
 enum class Owner { none, sibling, active };
 
+// Vary the owner of the second JUMP in the unique corridor. For the rollback
+// check, leave the terminal connected but make the only new site unpackable.
 void checkForwardOverlap(Owner owner, bool allow_target = true)
 {
     Mesh mesh(16, 6);
@@ -76,10 +78,10 @@ void checkForwardOverlap(Owner owner, bool allow_target = true)
             "the surviving route lost a lease on the interior JUMP");
     mesh.audit();
 }
-// Vary the owner of the second JUMP in the unique corridor. For the rollback
-// check, leave the terminal connected but make the only new site unpackable.
 } // namespace
 
+// Exercise Forward transit rather than a retained start or a retained tail join.
+// Called by runRoutingEngineRegression() for 7.128_moving_forward_active_route_overlap.
 void case7128()
 {
     checkForwardOverlap(Owner::none);
@@ -87,6 +89,4 @@ void case7128()
     checkForwardOverlap(Owner::active, false);
     checkForwardOverlap(Owner::active);
 }
-// Exercise Forward transit rather than a retained start or a retained tail join.
-// Called by runRoutingEngineRegression() for 7.128_moving_forward_active_route_overlap.
 } // namespace routing_engines

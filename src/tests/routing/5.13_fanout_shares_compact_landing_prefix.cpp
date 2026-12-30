@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Reuse the first JOINT of a compact Landing and preserve both branches through teardown.
+// Called by runRoutingEngineRegression() for 5.13_fanout_shares_compact_landing_prefix.
 void case513()
 {
     using namespace fpga;
@@ -80,7 +82,5 @@ void case513()
             "removing the shorter branch changed the longer branch's leases");
     mesh.audit();
 }
-// Reuse the first JOINT of a compact Landing and preserve both branches through teardown.
-// Called by runRoutingEngineRegression() for 5.13_fanout_shares_compact_landing_prefix.
 
 } // namespace routing_engines

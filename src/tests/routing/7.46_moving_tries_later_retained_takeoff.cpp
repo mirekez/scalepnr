@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Route a Fanout by trying the next exit from a retained DST after a large dead branch.
+// Called by runRoutingEngineRegression() for 7.46_moving_tries_later_retained_takeoff.
 void case746()
 {
     using namespace fpga;
@@ -57,7 +59,5 @@ void case746()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Route a Fanout by trying the next exit from a retained DST after a large dead branch.
-// Called by runRoutingEngineRegression() for 7.46_moving_tries_later_retained_takeoff.
 
 } // namespace routing_engines

@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Skip an otherwise usable Landing when its LOCAL would block the moved sink's Const path.
+// Called by case728().
 static void checkMovedSinkConst()
 {
     using namespace fpga;
@@ -83,9 +85,9 @@ static void checkMovedSinkConst()
                 router.routeTaskIsComplete(remote_reset) && mesh.route(remote_reset).front().from == remote, "Moving released a Const load after Landing");
     mesh.audit();
 }
-// Skip an otherwise usable Landing when its LOCAL would block the moved sink's Const path.
-// Called by case728().
 
+// Reject Landing that blocks a Const input on a rehomed passthrough.
+// Called by case728().
 static void checkRehomedEndpointConst()
 {
     using namespace fpga;
@@ -155,15 +157,13 @@ static void checkRehomedEndpointConst()
             "the moved generated Const load is incomplete");
     mesh.audit();
 }
-// Reject Landing that blocks a Const input on a rehomed passthrough.
-// Called by case728().
 
+// Check Const Landing for both the moved sink and an attached generated endpoint.
+// Called by runRoutingEngineRegression() for 7.28_moving_preserves_candidate_const_landing.
 void case728()
 {
     checkMovedSinkConst();
     checkRehomedEndpointConst();
 }
-// Check Const Landing for both the moved sink and an attached generated endpoint.
-// Called by runRoutingEngineRegression() for 7.28_moving_preserves_candidate_const_landing.
 
 } // namespace routing_engines

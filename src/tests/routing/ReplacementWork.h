@@ -4,6 +4,9 @@
 
 namespace routing_engines
 {
+// Exercise the replacement work limit with distinct paths whose only exit exceeds the overshoot limit.
+// Called by checkPlacedReplacementBudget(), case510(), both case511() checks, case512() and case850().
+// Each lane needs separate physical JUMPs and distinct arrival nodes at every intermediate Crossbar.
 inline void addReplacementWork(Mesh &mesh, fpga::Coord origin, int arrival, fpga::Coord sink, int lanes = 8)
 {
     using namespace fpga;
@@ -23,7 +26,4 @@ inline void addReplacementWork(Mesh &mesh, fpga::Coord origin, int arrival, fpga
     mesh.jump(return_tile, sink, anchor_node, bypass_dst);
     mesh.arc(sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
 }
-// Exercise the replacement work limit with distinct paths whose only exit exceeds the overshoot limit.
-// Called by checkPlacedReplacementBudget(), case510(), both case511() checks, case512() and case850().
-// Each lane needs separate physical JUMPs and distinct arrival nodes at every intermediate Crossbar.
 } // namespace routing_engines

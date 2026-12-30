@@ -7,6 +7,9 @@ namespace routing_engines
 namespace
 {
 
+// Try a later Takeoff after the first open-placement anchor enters an unplaceable corridor.
+// Called by case750() before the fixed sink control.
+// Two distinct lanes at each hop exercise many routes across the same sequence of Tiles.
 void checkOpenPlacement()
 {
     using namespace fpga;
@@ -45,22 +48,22 @@ void checkOpenPlacement()
             "the placement scan spent more than one anchor's allowance before trying the usable Takeoff");
     require(driver.coord == source && sink.coord == selected && router.routeTaskIsComplete(task),
             "the placement scan missed the sink reached by the later Takeoff");
+    // Read the packing work of the successful open placement scan.
+    // Called for each recorded decision by find_if().
     const auto scan = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("SCAN phase=source_exit") && decision.contains("success=true");
     });
-    // Read the packing work of the successful open placement scan.
-    // Called for each recorded decision by find_if().
     require(scan != router.failure_decisions.end() && scan->contains("packing_previews=1 "),
             scan == router.failure_decisions.end() ? "no successful source scan" : *scan);
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Try a later Takeoff after the first open-placement anchor enters an unplaceable corridor.
-// Called by case750() before the fixed sink control.
-// Two distinct lanes at each hop exercise many routes across the same sequence of Tiles.
 
 
+// Keep the fixed sink retrace free to try its later Takeoff.
+// Called by case750() after the open placement control.
+// Each decoy Tile has four distinct physical lanes before an unrelated LOCAL.
 void checkFixedPlacement()
 {
     using namespace fpga;
@@ -103,10 +106,10 @@ void checkFixedPlacement()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep the fixed sink retrace free to try its later Takeoff.
-// Called by case750() after the open placement control.
-// Each decoy Tile has four distinct physical lanes before an unrelated LOCAL.
 
+// Advance to a second output LOCAL after the first one's only anchor spends its allowance.
+// Called by case750() after the fixed sink retrace control.
+// Six distinct JUMP lanes reach the first depth boundary before spending the anchor's allowance.
 void checkExhaustedAnchorDoesNotDeepen()
 {
     using namespace fpga;
@@ -148,19 +151,16 @@ void checkExhaustedAnchorDoesNotDeepen()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Advance to a second output LOCAL after the first one's only anchor spends its allowance.
-// Called by case750() after the fixed sink retrace control.
-// Six distinct JUMP lanes reach the first depth boundary before spending the anchor's allowance.
 
 } // namespace
 
+// Bound the work spent on a first anchor during open placement and fixed sink routing.
+// Called by runRoutingEngineRegression() for 7.50_moving_placement_tries_later_takeoff.
 void case750()
 {
     checkOpenPlacement();
     checkFixedPlacement();
     checkExhaustedAnchorDoesNotDeepen();
 }
-// Bound the work spent on a first anchor during open placement and fixed sink routing.
-// Called by runRoutingEngineRegression() for 7.50_moving_placement_tries_later_takeoff.
 
 } // namespace routing_engines

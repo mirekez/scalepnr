@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Reconnect a moved input through a free wider route before attempting an occupied Takeoff.
+// Called by runRoutingEngineRegression() for 8.61_moving_input_checks_free_wider_takeoff.
 void case861()
 {
     using namespace fpga;
@@ -35,7 +37,5 @@ void case861()
             "the placed input moved an endpoint or deferred a connection");
     mesh.audit();
 }
-// Reconnect a moved input through a free wider route before attempting an occupied Takeoff.
-// Called by runRoutingEngineRegression() for 8.61_moving_input_checks_free_wider_takeoff.
 
 } // namespace routing_engines

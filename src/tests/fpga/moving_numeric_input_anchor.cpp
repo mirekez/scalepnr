@@ -3,6 +3,8 @@
 
 #include <iostream>
 
+// Verify that recursive CE routing reaches the same retained anchor in both wire encodings.
+// Used by landing_preemption's moving_numeric_input_anchor case.
 void moving_numeric_input_anchor_regression() {
   using fpga::Wire;
   using routing_tests::require;
@@ -113,5 +115,3 @@ void moving_numeric_input_anchor_regression() {
       f.auditAll();
     }
 }
-// Verify that recursive CE routing reaches the same retained anchor in both wire encodings.
-// Used by landing_preemption's moving_numeric_input_anchor case.

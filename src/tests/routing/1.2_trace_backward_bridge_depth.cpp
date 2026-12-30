@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// A relay reached with too little STEP depth may still work through a shorter approach.
+// Called by case12BridgeDepth().
 static void checkShorterApproach()
 {
     using namespace fpga;
@@ -32,9 +34,9 @@ static void checkShorterApproach()
         [] { return false; }, pnr::CrossbarTransit::bridged, {4, &cutoff});
     require(found && calls == 1, "a deeper approach to JOINT 3 hid the four-relay path via JOINT 9");
 }
-// A relay reached with too little STEP depth may still work through a shorter approach.
-// Called by case12BridgeDepth().
 
+// Check that a skipped arc at JOINT 4 remains available via the shorter JOINT 9 approach.
+// Called by case12BridgeDepth() for a parent shortcut and for a cycle.
 static void checkSkippedPredecessor(bool cycle)
 {
     using namespace fpga;
@@ -66,29 +68,29 @@ static void checkSkippedPredecessor(bool cycle)
     const std::vector<int> expected = cycle ? std::vector{7, 6, 5, 3, 4, 9} : std::vector{7, 6, 5, 4, 9};
     std::vector<int> chain;
     bool cutoff = false;
+    // Collect the exact chain in signal order, including any unwanted extra callbacks.
+    // Called by visitBackwardTransit() for the two depth limits below.
+    // The ordered predecessor links cannot be recovered from a membership mask.
     const auto accept = [&](int reached, const pnr::CrossbarPath *path)
     {
         for (; path; path = path->previous)
             chain.push_back(path->bridge.node);
         return reached == dst;
     };
-    // Collect the exact chain in signal order, including any unwanted extra callbacks.
-    // Called by visitBackwardTransit() for the two depth limits below.
-    // The ordered predecessor links cannot be recovered from a membership mask.
+    // Trace the same graph with only the available STEP depth changed.
+    // Called by checkSkippedPredecessor() before and at the first feasible depth.
     const auto search = [&](size_t limit)
     {
         return pnr::visitBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
             [] { return false; }, pnr::CrossbarTransit::bridged, {limit, &cutoff});
     };
-    // Trace the same graph with only the available STEP depth changed.
-    // Called by checkSkippedPredecessor() before and at the first feasible depth.
     require(!search(expected.size() - 1) && cutoff && chain.empty(), "over-depth chain reached the DST");
     require(search(expected.size()) && chain == expected,
             cycle ? "an active ancestor hid the short route" : "a parent shortcut hid the short route");
 }
-// Check that a skipped arc at JOINT 4 remains available via the shorter JOINT 9 approach.
-// Called by case12BridgeDepth() for a parent shortcut and for a cycle.
 
+// Preserve the JUMP heading across relay depths and try the shorter path to the selected DST.
+// Called by case12BridgeDepth().
 static void checkReverseRelayOrder()
 {
     using namespace fpga;
@@ -121,9 +123,10 @@ static void checkReverseRelayOrder()
                 [] { return false; }, pnr::CrossbarTransit::bridged, {3, nullptr}) && calls == 2,
             "a rejected DST was retried through another relay or hid the next direction");
 }
-// Preserve the JUMP heading across relay depths and try the shorter path to the selected DST.
-// Called by case12BridgeDepth().
 
+// Check converging reverse paths and deepen the trace after a bridge reaches its hop limit.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_bridge_depth.
+// Each directed JOINT hop contributes a distinct arc to the relay topology.
 void case12BridgeDepth()
 {
     using namespace fpga;
@@ -155,11 +158,15 @@ void case12BridgeDepth()
     mesh.ground(landing, sink, anchor_node);
     mesh.finalize();
     const auto reverse = pnr::CrossbarTraversal::backwardMasks(*tile.cb_type);
+    // Count attempts and bound traversal work independently for each direction.
+    // Called by case12BridgeDepth() before the full reverse trace.
     const auto reject_exit = [&](bool backward)
     {
         int calls = 0, checks = 0;
         constexpr int check_limit = 2 * layers * lanes + 16;
         const auto stopped = [&] { return ++checks > check_limit; };
+        // Reject the only exit regardless of which of the six lanes reaches it.
+        // Called by both directions of the relay scan.
         const auto reject = [&](int exit, const pnr::CrossbarPath *path)
         {
             ++calls;
@@ -167,8 +174,6 @@ void case12BridgeDepth()
                     "the relay did not offer its shortest JOINT chain");
             return false;
         };
-        // Reject the only exit regardless of which of the six lanes reaches it.
-        // Called by both directions of the relay scan.
         const bool accepted = backward
             ? pnr::visitBackwardTransit(*tile.cb_type, reverse, nullptr, {-2, 0}, onward.jump,
                                         {}, {}, reject, stopped)
@@ -177,8 +182,6 @@ void case12BridgeDepth()
         require(!accepted && calls == 1 && checks <= check_limit,
                 "a rejected exit caused repeated visits in the same Crossbar scan");
     };
-    // Count attempts and bound traversal work independently for each direction.
-    // Called by case12BridgeDepth() before the full reverse trace.
     reject_exit(false);
     reject_exit(true);
     // Another branch already requested a deeper STEP. Only this pass can use our exits.
@@ -192,6 +195,9 @@ void case12BridgeDepth()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     std::vector<int> reached;
     const auto before = tile.cb.joint_busy.nodes;
+    // Reject the first driver lane and check the parent's live chain during both visits.
+    // Called by the backward Takeoff probe while the relay's localBackwardSearch() is active.
+    // Each layer occupies a distinct JOINT in the six-level chain.
     const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         sink, index, [&](Tile &candidate, int src, pnr::BackwardTakeoffChoice &choice)
         {
@@ -207,9 +213,6 @@ void case12BridgeDepth()
             choice.local = output_local;
             return reached.size() == 2;
         }, {}, nullptr, nullptr, 32768, {}, Engine::moving_trunk);
-    // Reject the first driver lane and check the parent's live chain during both visits.
-    // Called by the backward Takeoff probe while the relay's localBackwardSearch() is active.
-    // Each layer occupies a distinct JOINT in the six-level chain.
     require(reached.size() == 2 && reached[0] != reached[1] &&
             std::ranges::find(reached, takeoff.jump) != reached.end() &&
             std::ranges::find(reached, alternate.jump) != reached.end() &&
@@ -226,8 +229,5 @@ void case12BridgeDepth()
             "the reverse trace did not finish through the two physical JUMPs");
     mesh.audit();
 }
-// Check converging reverse paths and deepen the trace after a bridge reaches its hop limit.
-// Called by runRoutingEngineRegression() for 1.2_trace_backward_bridge_depth.
-// Each directed JOINT hop contributes a distinct arc to the relay topology.
 
 } // namespace routing_engines

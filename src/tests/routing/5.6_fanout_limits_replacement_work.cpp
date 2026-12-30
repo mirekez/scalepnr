@@ -8,6 +8,8 @@
 namespace routing_engines
 {
 
+// Verify that replacement proofs use the caller's budget and can finish without a stage cap.
+// Called by case56() and case848().
 void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
 {
     using namespace fpga;
@@ -81,13 +83,13 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
         require(expanded > allowance, "the preview used only " + std::to_string(expanded) + " states");
         expectPath(mesh.route(owner), original);
     }
+    // Try the same occupied JUMP with and without a caller-supplied replacement budget.
+    // Called by checkPlacedReplacementBudget().
     const auto takeoff = [&]
     {
         return pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
                                                 nullptr, false, false, requested);
     };
-    // Try the same occupied JUMP with and without a caller-supplied replacement budget.
-    // Called by checkPlacedReplacementBudget().
     {
         const pnr::route_detail::RouteReplacementBudget budget(allowance);
         const auto before = work(Engine::preemption_replacement);
@@ -120,9 +122,9 @@ void checkPlacedReplacementBudget(bool moving_trunk, bool input_landing)
     require(!scope.finish(false), "the Takeoff alone reported a completed connection");
     mesh.audit();
 }
-// Verify that replacement proofs use the caller's budget and can finish without a stage cap.
-// Called by case56() and case848().
 
+// Exercise the deadline before the first expansion and verify a new root starts with a fresh timer.
+// Called by case56() after the unscoped replacement limit.
 static void checkReplacementDeadline()
 {
     using namespace fpga;
@@ -135,6 +137,8 @@ static void checkReplacementDeadline()
                                       .from_port = task.from_port, .to_port = task.to_port};
     size_t work_left = 2 * pnr::RouteSearchBudget::default_state_limit;
     Route route{path.front()};
+    // Keep the first cancellation callback inside the search timer even on an early return.
+    // Called by checkReplacementDeadline() for the expired root and the fresh control.
     const auto search = [&](bool delay)
     {
         return pnr::fastSearchReplacement({start, CB_NODE_LOCAL, output_local}, {sink, CB_NODE_LOCAL, input_local},
@@ -145,8 +149,6 @@ static void checkReplacementDeadline()
                 return delay;
             }, 10, nullptr, {});
     };
-    // Keep the first cancellation callback inside the search timer even on an early return.
-    // Called by checkReplacementDeadline() for the expired root and the fresh control.
     bool expired = false;
     try
     {
@@ -161,15 +163,13 @@ static void checkReplacementDeadline()
     require(search(false) && route.size() > 1 && work_left < 2 * pnr::RouteSearchBudget::default_state_limit,
             "a new replacement root inherited the expired clock or skipped state accounting");
 }
-// Exercise the deadline before the first expansion and verify a new root starts with a fresh timer.
-// Called by case56() after the unscoped replacement limit.
 
+// Check the replacement cutoff in ordinary Fanouts.
+// Called by runRoutingEngineRegression() for 5.6_fanout_limits_replacement_work.
 void case56()
 {
     checkReplacementDeadline();
     checkPlacedReplacementBudget(false, false);
 }
-// Check the replacement cutoff in ordinary Fanouts.
-// Called by runRoutingEngineRegression() for 5.6_fanout_limits_replacement_work.
 
 } // namespace routing_engines

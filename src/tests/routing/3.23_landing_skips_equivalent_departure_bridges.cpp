@@ -5,6 +5,9 @@ namespace routing_engines
 namespace
 {
 
+// Measure the reverse work after a Forward JUMP with one or more equivalent bridges.
+// Called by case323() for both bridge counts.
+// Each alternate JOINT needs its own pair of directed arcs to the shared SRC.
 size_t rejectedBridgeWork(int bridge_count)
 {
     using namespace fpga;
@@ -33,10 +36,9 @@ size_t rejectedBridgeWork(int bridge_count)
     mesh.audit();
     return work(Engine::backward_join) - before;
 }
-// Measure the reverse work after a Forward JUMP with one or more equivalent bridges.
-// Called by case323() for both bridge counts.
-// Each alternate JOINT needs its own pair of directed arcs to the shared SRC.
 
+// Require a second JOINT chain when Landing needs the first JOINT on a return hop.
+// Called by case323() after checking a disconnected suffix that never returns.
 void checkReturningLanding()
 {
     using namespace fpga;
@@ -81,11 +83,11 @@ void checkReturningLanding()
     expectPath(route, expected);
     mesh.audit();
 }
-// Require a second JOINT chain when Landing needs the first JOINT on a return hop.
-// Called by case323() after checking a disconnected suffix that never returns.
 
 } // namespace
 
+// Skip equivalent Forward bridges while preserving a bridge that changes the Landing result.
+// Called by runRoutingEngineRegression() for 3.23_landing_skips_equivalent_departure_bridges.
 void case323()
 {
     const auto single_bridge = rejectedBridgeWork(1);
@@ -93,7 +95,5 @@ void case323()
             "Landing repeated after changing an internal bridge in an unvisited Crossbar");
     checkReturningLanding();
 }
-// Skip equivalent Forward bridges while preserving a bridge that changes the Landing result.
-// Called by runRoutingEngineRegression() for 3.23_landing_skips_equivalent_departure_bridges.
 
 } // namespace routing_engines

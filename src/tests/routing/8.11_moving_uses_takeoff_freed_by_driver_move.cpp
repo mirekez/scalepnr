@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Keep a proved Takeoff that the driver's relocation frees before the remaining Landing cut.
+// Called by runRoutingEngineRegression() for 8.11_moving_uses_takeoff_freed_by_driver_move.
 void case811()
 {
     using namespace fpga;
@@ -53,7 +55,5 @@ void case811()
     expectPath(mesh.route(displaced), new_output);
     mesh.audit();
 }
-// Keep a proved Takeoff that the driver's relocation frees before the remaining Landing cut.
-// Called by runRoutingEngineRegression() for 8.11_moving_uses_takeoff_freed_by_driver_move.
 
 } // namespace routing_engines

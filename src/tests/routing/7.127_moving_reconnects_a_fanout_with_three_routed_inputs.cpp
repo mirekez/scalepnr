@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Route the pending fanout and verify that moving its sink keeps all earlier connections.
+// Called by runRoutingEngineRegression() for 7.127_moving_reconnects_a_fanout_with_three_routed_inputs.
 void case7127()
 {
     moving_checkpoint::MovingCheckpoint checkpoint;
@@ -85,6 +87,4 @@ void case7127()
             route->back().local == 112, "expected a direct Landing from the sibling branch at (15,150)");
     require(branches == 6 && fragments <= 47, "expected five inputs and the output within 47 stored fragments");
 }
-// Route the pending fanout and verify that moving its sink keeps all earlier connections.
-// Called by runRoutingEngineRegression() for 7.127_moving_reconnects_a_fanout_with_three_routed_inputs.
 } // namespace routing_engines

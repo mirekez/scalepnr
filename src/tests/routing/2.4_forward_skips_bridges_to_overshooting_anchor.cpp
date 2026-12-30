@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Exercise the production limit with the only available path just inside or outside it.
+// Called by case24() at 22 and 23 Tiles past the target.
 static void checkProductionOvershoot(int distance, bool reachable)
 {
     using namespace fpga;
@@ -13,6 +15,8 @@ static void checkProductionOvershoot(int distance, bool reachable)
     const auto expected = mesh.line({driver, {11, 4}, {17, 4}, {23, 4},
                                      {sink.x + distance, 4}, {23, 5}, {17, 5}, {11, 5}, sink});
     mesh.finalize();
+    // Accept only the dedicated sink arrival at the end of the eight JUMPs.
+    // Called from TraceRouteForward::fastForwardSearch().
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -20,8 +24,6 @@ static void checkProductionOvershoot(int distance, bool reachable)
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
-    // Accept only the dedicated sink arrival at the end of the eight JUMPs.
-    // Called from TraceRouteForward::fastForwardSearch().
     Tile *mapped[] = {&mesh.tile(sink)};
     endpoint.terminal_tiles = mapped;
     pnr::TraceRouteForward trace;
@@ -39,9 +41,10 @@ static void checkProductionOvershoot(int distance, bool reachable)
     }
     mesh.audit();
 }
-// Exercise the production limit with the only available path just inside or outside it.
-// Called by case24() at 22 and 23 Tiles past the target.
 
+// Check that alternate JOINT chains cannot keep an overshooting SRC ahead of a usable Takeoff.
+// Called by runRoutingEngineRegression() for 2.4_forward_skips_bridges_to_overshooting_anchor.
+// Each JOINT needs two directed arcs to the same SRC, which a single reachability mask cannot encode.
 void case24()
 {
     checkProductionOvershoot(22, true);
@@ -64,6 +67,8 @@ void case24()
     mesh.ground(expected, sink, anchor_node);
     mesh.finalize();
 
+    // Accept the final JUMP only when it reaches the expected sink DST.
+    // Called by TraceRouteForward::fastForwardSearch() in the five-Tile fixture.
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -71,8 +76,6 @@ void case24()
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
-    // Accept the final JUMP only when it reaches the expected sink DST.
-    // Called by TraceRouteForward::fastForwardSearch() in the five-Tile fixture.
     Tile *mapped[] = {&mesh.tile(sink)};
     endpoint.terminal_tiles = mapped;
     pnr::TraceRouteForward trace;
@@ -89,8 +92,5 @@ void case24()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Check that alternate JOINT chains cannot keep an overshooting SRC ahead of a usable Takeoff.
-// Called by runRoutingEngineRegression() for 2.4_forward_skips_bridges_to_overshooting_anchor.
-// Each JOINT needs two directed arcs to the same SRC, which a single reachability mask cannot encode.
 
 } // namespace routing_engines

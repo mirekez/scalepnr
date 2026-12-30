@@ -7,6 +7,8 @@ namespace routing_engines
 namespace
 {
 
+// Distinguish an isolated placed sink from a reachable Takeoff through either mapped output LOCAL.
+// Called by case744() for the disconnected and source-only paths.
 void checkPlacedFanoutSource(bool source_reachable, int takeoff_local = output_local)
 {
     using namespace fpga;
@@ -43,18 +45,18 @@ void checkPlacedFanoutSource(bool source_reachable, int takeoff_local = output_l
     router.moving_stage = router.moving_trunks_stage = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request));
+    // Record whether Moving searched from the fixed driver after testing Landing.
+    // Called by any_of() for the request's recorded connection events.
     const bool source_traced_forward = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=source_exit");
     });
-    // Record whether Moving searched from the fixed driver after testing Landing.
+    // Check whether the bounded backward proof connected the exact placed endpoints.
     // Called by any_of() for the request's recorded connection events.
     const bool source_traced_backward = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_END phase=source_backward") && event.contains("success=true");
     });
-    // Check whether the bounded backward proof connected the exact placed endpoints.
-    // Called by any_of() for the request's recorded connection events.
     require(routed == source_reachable,
             "the placed Fanout did not agree with the available route");
     require(!source_traced_forward && source_traced_backward == source_reachable,
@@ -70,18 +72,16 @@ void checkPlacedFanoutSource(bool source_reachable, int takeoff_local = output_l
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Distinguish an isolated placed sink from a reachable Takeoff through either mapped output LOCAL.
-// Called by case744() for the disconnected and source-only paths.
 
 } // namespace
 
+// Verify that placed Fanout reconnection proves the available Takeoff or free disconnection before a deep trace.
+// Called by runRoutingEngineRegression() for 7.44_moving_checks_placed_fanout_source.
 void case744()
 {
     checkPlacedFanoutSource(false);
     checkPlacedFanoutSource(true);
     checkPlacedFanoutSource(true, secondary_local);
 }
-// Verify that placed Fanout reconnection proves the available Takeoff or free disconnection before a deep trace.
-// Called by runRoutingEngineRegression() for 7.44_moving_checks_placed_fanout_source.
 
 } // namespace routing_engines

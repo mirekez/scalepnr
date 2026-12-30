@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Verify direct input choices and the exact bypass that frees a sibling's Landing.
+// Called by case8206().
 static void checkLandingChoice(bool shared_direct, bool shared_bypass = false)
 {
     using namespace fpga;
@@ -103,15 +105,13 @@ static void checkLandingChoice(bool shared_direct, bool shared_bypass = false)
         expectPath(mesh.route(inputs[3]), fourth_route);
     mesh.audit();
 }
-// Verify direct input choices and the exact bypass that frees a sibling's Landing.
-// Called by case8206().
 
+// Keep scarce input arrivals available to sibling inputs and transit replacements.
+// Called by runRoutingEngineRegression() for 8.206.
 void case8206()
 {
     checkLandingChoice(false);
     checkLandingChoice(true);
     checkLandingChoice(false, true);
 }
-// Keep scarce input arrivals available to sibling inputs and transit replacements.
-// Called by runRoutingEngineRegression() for 8.206.
 }

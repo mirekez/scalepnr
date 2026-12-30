@@ -9,6 +9,8 @@
 
 namespace routing_engines
 {
+// Verify the checked output survives the merge of incident tasks and reconnects the held register.
+// Called by runRoutingEngineRegression() for 8.99_moving_preserves_checked_feedback_source.
 void case899()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -25,6 +27,8 @@ void case899()
     std::array<std::optional<Task>, 4> inputs;
     inputs[3] = trigger;
     std::optional<Task> feedback;
+    // Observe the physical feedback driver and the input bindings completed in this move.
+    // Called by TaskCongestionDiagnostic at each recursive routing call boundary.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && operation == "routeNetTask" && task.to == trigger.from && task.to_port == "D")
@@ -38,8 +42,6 @@ void case899()
         if (task.to == trigger.from && task.to_port == "D")
             feedback = task;
     };
-    // Observe the physical feedback driver and the input bindings completed in this move.
-    // Called by TaskCongestionDiagnostic at each recursive routing call boundary.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -52,6 +54,4 @@ void case899()
     for (const auto &input : inputs)
         require(input && router.routeTaskIsComplete(*input), "37407 lost an input while closing feedback");
 }
-// Verify the checked output survives the merge of incident tasks and reconnects the held register.
-// Called by runRoutingEngineRegression() for 8.99_moving_preserves_checked_feedback_source.
 } // namespace routing_engines

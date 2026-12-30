@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Check both reconnected inputs and preserve any unstarted Fanouts at an unchanged driver.
+// Called by runRoutingEngineRegression() for 8.165_moving_keeps_driver_near_its_inputs.
+// The six physical input bindings need separate completion checks after nested moves.
 void case8165()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -19,12 +22,12 @@ void case8165()
             trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$31372") &&
             trigger.to_port == "I1" && trigger.to->coord == Coord{30, 70} &&
             !router.routeTaskIsComplete(trigger), "expected the unfinished trunk from 31356/O to 31372/I1");
+    // Locate the other sink of the physical source that reconnects I4.
+    // Called by case8165() before the trigger can change any placements.
     const auto sibling = std::ranges::find_if(checkpoint.insts, [](auto *cell)
     {
         return cell && cell->makeName(FULL_NAME_LIMIT).ends_with("$31350");
     });
-    // Locate the other sink of the physical source that reconnects I4.
-    // Called by case8165() before the trigger can change any placements.
     require(sibling != checkpoint.insts.end() && (*sibling)->coord == Coord{33, 98}, "missing the other sink 31350");
     const auto slot = (*sibling)->pos;
     const auto sink = std::pair{trigger.to->tile.peer, trigger.to->pos};
@@ -53,7 +56,4 @@ void case8165()
     const auto branch = std::ranges::find(branches, "I1", &Task::to_port);
     require(branch != branches.end() && router.routeTaskIsComplete(*branch), "lost the route to 31350/I1");
 }
-// Check both reconnected inputs and preserve any unstarted Fanouts at an unchanged driver.
-// Called by runRoutingEngineRegression() for 8.165_moving_keeps_driver_near_its_inputs.
-// The six physical input bindings need separate completion checks after nested moves.
 } // namespace routing_engines

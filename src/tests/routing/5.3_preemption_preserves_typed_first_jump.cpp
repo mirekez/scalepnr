@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Preserve the typed first JUMP while replacing the incumbent's later occupied SRC and DST.
+// Called by runRoutingEngineRegression() for 5.3_preemption_preserves_typed_first_jump.
 void case53()
 {
     using namespace fpga;
@@ -74,7 +76,5 @@ void case53()
     expectPath(mesh.route(requester), expected);
     mesh.audit();
 }
-// Preserve the typed first JUMP while replacing the incumbent's later occupied SRC and DST.
-// Called by runRoutingEngineRegression() for 5.3_preemption_preserves_typed_first_jump.
 
 } // namespace routing_engines

@@ -16,20 +16,23 @@ namespace
 using namespace fpga;
 namespace numeric = fpga::numeric_window_replay;
 
+// Compare the loaded Tile graph with the original physical JUMP and LOCAL enumeration.
+// Called by case887() after populating reverse topology.
+// Each mapped link must be resolved to verify its exact Tile and traversal order.
 void checkTileNeighbors(Device &device)
 {
     for (const Tile &source : device.tile_grid)
     {
         std::unordered_set<const Tile *> visited;
         std::vector<const Tile *> expected;
+        // Keep the first occurrence of each exact Tile in physical link order.
+        // Called while streaming JUMP and dedicated LOCAL destinations.
         const auto remember = [&](const Tile *target)
         {
             if (visited.insert(target).second)
                 expected.push_back(target);
             return false;
         };
-        // Keep the first occurrence of each exact Tile in physical link order.
-        // Called while streaming JUMP and dedicated LOCAL destinations.
         if (source.cb_type)
         {
             for (const auto &[src, links] : source.cb_type->dst_by_src.values)
@@ -54,12 +57,11 @@ void checkTileNeighbors(Device &device)
                 "indexed Tile neighbors differ from ordered physical links");
     }
 }
-// Compare the loaded Tile graph with the original physical JUMP and LOCAL enumeration.
-// Called by case887() after populating reverse topology.
-// Each mapped link must be resolved to verify its exact Tile and traversal order.
 
 } // namespace
 
+// Replay the fixed-driver backward search from the numeric Example 1 snapshot.
+// Called by runRoutingEngineRegression() for 8.87_moving_replays_fixed_driver_retrace.
 void case887()
 {
     std::ifstream input(std::filesystem::path(__FILE__).replace_extension("json"));
@@ -103,9 +105,9 @@ void case887()
     { return false; };
     const pnr::FixedTakeoffPreemptionProbe preemption = [](const Wire &, bool)
     { return false; };
-    const auto fixed_site = [&](Tile &tile) { return &tile == fixed.front().tile; };
     // Keep the fixed-driver search's callback configuration while rejecting occupied Takeoffs.
     // Passed to traceBackwardToTakeoff() to verify the recorded free route.
+    const auto fixed_site = [&](Tile &tile) { return &tile == fixed.front().tile; };
     startMovingStageTimers(router);
     auto result = runIsolatedMovingTrace(router, "Example 1 fixed-driver replay", [&]
     {
@@ -137,6 +139,4 @@ void case887()
     std::cout << "fixed-driver Example 1 replay found " << fragments
               << " fragments within " << search["work"].asUInt64() - work << " search states\n";
 }
-// Replay the fixed-driver backward search from the numeric Example 1 snapshot.
-// Called by runRoutingEngineRegression() for 8.87_moving_replays_fixed_driver_retrace.
 } // namespace routing_engines

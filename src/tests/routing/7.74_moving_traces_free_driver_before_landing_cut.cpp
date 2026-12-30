@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Compare a free driver path with an occupied retained Landing and its provable replacement.
+// Called by case774() in Moving Fanouts and nested Moving Trunks, with and without a free Takeoff.
 void checkFreeDriverBeforeLanding(bool free_route, bool nested_trunk = false)
 {
     using namespace fpga;
@@ -62,11 +64,11 @@ void checkFreeDriverBeforeLanding(bool free_route, bool nested_trunk = false)
     expectPath(mesh.route(transit.task), free_route ? transit.original : transit.bypass);
     mesh.audit();
 }
-// Compare a free driver path with an occupied retained Landing and its provable replacement.
-// Called by case774() in Moving Fanouts and nested Moving Trunks, with and without a free Takeoff.
 
 } // namespace
 
+// Prefer a free driver path and preserve preemption when that path is absent.
+// Called by runRoutingEngineRegression() for 7.74_moving_traces_free_driver_before_landing_cut.
 void case774()
 {
     checkFreeDriverBeforeLanding(true);
@@ -74,7 +76,5 @@ void case774()
     checkFreeDriverBeforeLanding(true, true);
     checkFreeDriverBeforeLanding(false, true);
 }
-// Prefer a free driver path and preserve preemption when that path is absent.
-// Called by runRoutingEngineRegression() for 7.74_moving_traces_free_driver_before_landing_cut.
 
 } // namespace routing_engines

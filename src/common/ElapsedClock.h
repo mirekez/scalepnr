@@ -44,6 +44,8 @@ public:
     using time_point = std::chrono::time_point<ElapsedClock, duration>;
     static constexpr bool is_steady = false;
 
+    // Read elapsed nanoseconds in the common process time domain.
+    // Called by routing deadlines, placement timers, diagnostics and regressions.
     static time_point now() noexcept
     {
         const auto &parameters = calibration();
@@ -60,15 +62,13 @@ public:
         last = std::max(last, wallTimeMicroseconds() - parameters.wall_origin);
         return time_point{duration{1} + std::chrono::microseconds(last)};
     }
-    // Read elapsed nanoseconds in the common process time domain.
-    // Called by routing deadlines, placement timers, diagnostics and regressions.
 
+    // Report which clock the process selected.
+    // Called by timer diagnostics and the clock check.
     static bool usesTimestampCounter() noexcept
     {
         return calibration().nanoseconds_per_tick != 0;
     }
-    // Report which clock the process selected.
-    // Called by timer diagnostics and the clock check.
 
 private:
     static constexpr unsigned fractional_bits = 32;
@@ -80,13 +80,16 @@ private:
     };
 
 #if defined(__x86_64__)
+    // Read the x86 timestamp counter.
+    // Called by now() and frequency calibration.
     static std::uint64_t readTicks() noexcept
     {
         return __builtin_ia32_rdtsc();
     }
-    // Read the x86 timestamp counter.
-    // Called by now() and frequency calibration.
 
+    // Find the invariant counter frequency using CPUID or a one-time wall-time calibration.
+    // Called during the first elapsed-clock read.
+    // Three independent intervals let the median discard an isolated clock adjustment.
     static std::uint64_t ticksPerSecond() noexcept
     {
         unsigned a, b, c, d;
@@ -116,11 +119,10 @@ private:
         std::ranges::sort(frequencies);
         return frequencies[1];
     }
-    // Find the invariant counter frequency using CPUID or a one-time wall-time calibration.
-    // Called during the first elapsed-clock read.
-    // Three independent intervals let the median discard an isolated clock adjustment.
 #endif
 
+    // Select and calibrate the clock once for the process.
+    // Called by now() and usesTimestampCounter().
     static const Calibration &calibration() noexcept
     {
         static const Calibration parameters = []
@@ -136,10 +138,10 @@ private:
         }();
         return parameters;
     }
-    // Select and calibrate the clock once for the process.
-    // Called by now() and usesTimestampCounter().
 };
 
+// Read scheduled process CPU time for diagnostics and benchmark output.
+// Called by route failure diagnostics and the Moving replay benchmarks.
 inline std::int64_t processCpuMicroseconds() noexcept
 {
 #ifdef _WIN32
@@ -159,7 +161,5 @@ inline std::int64_t processCpuMicroseconds() noexcept
            usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
 #endif
 }
-// Read scheduled process CPU time for diagnostics and benchmark output.
-// Called by route failure diagnostics and the Moving replay benchmarks.
 
 } // namespace scalepnr

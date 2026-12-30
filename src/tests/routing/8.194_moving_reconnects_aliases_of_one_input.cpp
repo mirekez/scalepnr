@@ -6,6 +6,8 @@
 
 namespace routing_engines
 {
+// Verify a shared arrival with only one destination can move to a different Landing.
+// Called by runRoutingEngineRegression() for 8.194_moving_reconnects_aliases_of_one_input.
 void case8194()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -59,6 +61,4 @@ void case8194()
         require(router.routeTaskIsComplete(task), std::format("Moving disconnected {}", task.net_name));
     }
 }
-// Verify a shared arrival with only one destination can move to a different Landing.
-// Called by runRoutingEngineRegression() for 8.194_moving_reconnects_aliases_of_one_input.
 } // namespace routing_engines

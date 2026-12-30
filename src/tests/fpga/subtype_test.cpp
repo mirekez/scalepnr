@@ -775,6 +775,8 @@ void checkProgrammableBreakTransit(fpga::Device& device)
               << middle_in << " -> " << middle_out << " -> (12,51)/" << end << '\n';
 }
 
+// Verify that an incoming physical jump can keep a wire's roles on one Tile without affecting its sibling subtype.
+// Called by main for the fpga.subtypes regression.
 void checkInternalWireRoles()
 {
     using namespace fpga;
@@ -852,9 +854,9 @@ void checkInternalWireRoles()
                 departure.dst_by_src[internal_src][0].delta == Coord{-2, 0},
             "a physical departure lost its jump or retained a local anchor");
 }
-// Verify that an incoming physical jump can keep a wire's roles on one Tile without affecting its sibling subtype.
-// Called by main for the fpga.subtypes regression.
 
+// Verify that fixed-wire imports expose only inter-Tile anchors in either search direction.
+// Called by main for the fpga.subtypes regression.
 void checkFixedWireHasOnlyInterTileAnchors()
 {
     using namespace fpga;
@@ -931,8 +933,6 @@ void checkFixedWireHasOnlyInterTileAnchors()
                 && has_predecessor(first_anchor, 0),
             "reverse search lost the inter-Tile jump or exposed an intra-Tile predecessor");
 }
-// Verify that fixed-wire imports expose only inter-Tile anchors in either search direction.
-// Called by main for the fpga.subtypes regression.
 
 // Compare the loaded reverse tables with physical JUMPs and typed LOCAL links.
 // Called by runA7SubtypeReverseTest() for the populated Artix-7 grid.
@@ -987,6 +987,8 @@ void checkReverseJumpTables(fpga::Device& device)
             "reverse JUMP tables have a different edge count from the resolved fabric");
 }
 
+// Verify the Artix-7 device's subtype connectivity and packed register endpoints.
+// Called by main for the fpga.subtypes regression.
 void runA7SubtypeReverseTest()
 {
     const std::filesystem::path db =
@@ -1135,11 +1137,11 @@ void runA7SubtypeReverseTest()
     require(construction_seconds <= 300.0,
         "subtype construction took " + std::to_string(construction_seconds) + " seconds");
 }
-// Verify the Artix-7 device's subtype connectivity and packed register endpoints.
-// Called by main for the fpga.subtypes regression.
 
 }
 
+// Run the synthetic wire-role and return-tap cases and the installed database topology audit.
+// Called by the fpga.subtypes CTest entry.
 int main()
 {
     try {
@@ -1153,5 +1155,3 @@ int main()
     }
     return 0;
 }
-// Run the synthetic wire-role and return-tap cases and the installed database topology audit.
-// Called by the fpga.subtypes CTest entry.

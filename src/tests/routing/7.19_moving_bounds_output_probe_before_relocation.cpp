@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Check that a cut output can relocate an admitted or new sink after a bounded placed probe.
+// Called by case719().
+// The corridor needs separate jumps at each Tile and each anchor DST to branch in the router.
 static void checkOutputProbeBeforeSinkRelocation(bool admitted, bool preemption)
 {
     Mesh mesh;
@@ -62,10 +65,9 @@ static void checkOutputProbeBeforeSinkRelocation(bool admitted, bool preemption)
     expectPath(mesh.route(output_task), output_path);
     mesh.audit();
 }
-// Check that a cut output can relocate an admitted or new sink after a bounded placed probe.
-// Called by case719().
-// The corridor needs separate jumps at each Tile and each anchor DST to branch in the router.
 
+// Reconnect an output into the driver protected by an enclosing repair.
+// Called by case719() with a free detour and with a disconnected branching corridor.
 static void checkOutputIntoProtectedDriver(bool connected)
 {
     Mesh mesh;
@@ -134,9 +136,9 @@ static void checkOutputIntoProtectedDriver(bool connected)
         expectPath(mesh.route(incident_task), incident_path);
     mesh.audit();
 }
-// Reconnect an output into the driver protected by an enclosing repair.
-// Called by case719() with a free detour and with a disconnected branching corridor.
 
+// Exercise movable and protected sinks during displaced output routing.
+// Called by runRoutingEngineRegression() for 7.19_moving_bounds_output_probe_before_relocation.
 void case719()
 {
     checkOutputProbeBeforeSinkRelocation(false, false);
@@ -146,7 +148,5 @@ void case719()
     checkOutputIntoProtectedDriver(true);
     checkOutputIntoProtectedDriver(false);
 }
-// Exercise movable and protected sinks during displaced output routing.
-// Called by runRoutingEngineRegression() for 7.19_moving_bounds_output_probe_before_relocation.
 
 } // namespace routing_engines

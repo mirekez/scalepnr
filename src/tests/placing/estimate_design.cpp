@@ -389,6 +389,9 @@ void deep_estimation_preserves_postorder_results()
     require(owned == depth, "deep fixture did not exercise the requested depth");
 }
 
+// Reproduces the deep register-bunch traversal seen in the 100k spider mesh.
+// Called by CTest for the deep_bunches regression.
+// Each nested list node must be built and removed along the hierarchy.
 void deep_bunch_aggregation()
 {
     constexpr int depth = 60000;
@@ -415,12 +418,11 @@ void deep_bunch_aggregation()
         leaf = parent;
     }
 }
-// Reproduces the deep register-bunch traversal seen in the 100k spider mesh.
-// Called by CTest for the deep_bunches regression.
-// Each nested list node must be built and removed along the hierarchy.
 
 }
 
+// Selects the estimation regression requested by CTest.
+// Called by the estimate_design_test executable.
 int main(int argc, char** argv)
 {
     try {
@@ -440,5 +442,3 @@ int main(int argc, char** argv)
     std::cout << "estimate_design_test passed\n";
     return 0;
 }
-// Selects the estimation regression requested by CTest.
-// Called by the estimate_design_test executable.

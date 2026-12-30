@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Preserve a packed driver when its feedback receiver has fewer other inputs.
+// Called by runRoutingEngineRegression() for 8.178_moving_detects_unrouted_feedback_on_a_packed_driver.
+// The control pins have separate bindings that must both survive the move.
 void case8178()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -17,6 +20,9 @@ void case8178()
     require(router.moving_trunks_stage && trigger.from && trigger.from->makeName(FULL_NAME_LIMIT).ends_with("$2366") &&
             trigger.from_port == "O" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$13606") &&
             trigger.to_port == "D" && !router.routeTaskIsComplete(trigger), "expected 2366/O to 13606/D");
+    // Resolve an input through its current physical binding, including packed outputs.
+    // Called by case8178() for the packed driver, receiver and existing load.
+    // Each port has a different binding.
     const auto input = [&](rtl::Inst &cell, std::string_view port)
     {
         const auto inputs = router.movingInputTasks(cell);
@@ -24,9 +30,6 @@ void case8178()
         require(found != inputs.end() && found->from, "missing input on " + std::string(port));
         return *found;
     };
-    // Resolve an input through its current physical binding, including packed outputs.
-    // Called by case8178() for the packed driver, receiver and existing load.
-    // Each port has a different binding.
 
     auto *driver = pnr::route_detail::movingSourcePlacementOwner(trigger.from);
     require(driver && driver->makeName(FULL_NAME_LIMIT).ends_with("$31367"), "expected packed driver 31367");
@@ -55,7 +58,4 @@ void case8178()
     for (const auto port : {"CE", "R"})
         require(router.routeTaskIsComplete(input(*trigger.to, port)), "lost control " + std::string(port));
 }
-// Preserve a packed driver when its feedback receiver has fewer other inputs.
-// Called by runRoutingEngineRegression() for 8.178_moving_detects_unrouted_feedback_on_a_packed_driver.
-// The control pins have separate bindings that must both survive the move.
 } // namespace routing_engines

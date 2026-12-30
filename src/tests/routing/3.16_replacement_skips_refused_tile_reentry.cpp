@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Check the replacement with the three existing visits in either the retained prefix or the suffix.
+// Called by case316().
 void checkReplacementTileReentry(bool retain_turns)
 {
     using namespace fpga;
@@ -72,17 +74,15 @@ void checkReplacementTileReentry(bool retain_turns)
     require(mesh.router.route_stats.preempt_success == 1, "requester did not use the proved cut");
     mesh.audit();
 }
-// Check the replacement with the three existing visits in either the retained prefix or the suffix.
-// Called by case316().
 
 } // namespace
 
+// Check that a refused fourth Tile visit cannot trigger equivalent JOINT-chain retries.
+// Called by runRoutingEngineRegression() for 3.16_replacement_skips_refused_tile_reentry.
 void case316()
 {
     checkReplacementTileReentry(false);
     checkReplacementTileReentry(true);
 }
-// Check that a refused fourth Tile visit cannot trigger equivalent JOINT-chain retries.
-// Called by runRoutingEngineRegression() for 3.16_replacement_skips_refused_tile_reentry.
 
 } // namespace routing_engines

@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Verify that a sibling cannot supply the origin even if it has a free path to the pin.
+// Called by case317() with a competing original prefix and with an outward sibling detour.
 static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven_tiles = false)
 {
     using namespace fpga;
@@ -83,9 +85,10 @@ static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven
     expectPath(mesh.route(victim), original);
     mesh.audit();
 }
-// Verify that a sibling cannot supply the origin even if it has a free path to the pin.
-// Called by case317() with a competing original prefix and with an outward sibling detour.
 
+// Check that a wider proof ignores a decoy outside its own starting point's bounds.
+// Called by case317().
+// The decoy uses distinct JUMP lanes, each with a separate physical destination.
 static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
 {
     using namespace fpga;
@@ -165,10 +168,10 @@ static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
     mesh.audit();
     return expanded;
 }
-// Check that a wider proof ignores a decoy outside its own starting point's bounds.
-// Called by case317().
-// The decoy uses distinct JUMP lanes, each with a separate physical destination.
 
+// Check that preemption reconnects the first downstream fork without using a detached child.
+// Called by case317() with and without the sibling detour.
+// Each borrowed fragment carries its own lease flags, including the terminal pin.
 static void checkDownstreamFork(bool connected)
 {
     using namespace fpga;
@@ -182,14 +185,14 @@ static void checkDownstreamFork(bool connected)
     auto &sink = mesh.cell(load, "sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", sink, "I0", "tree");
     auto owner = mesh.task(net, driver, sink);
+    // Create another sink of the displaced driver.
+    // Called by checkDownstreamFork() for each dependent branch and the independent sibling.
     const auto branch = [&](Coord at, const char *name)
     {
         auto &cell = mesh.cell(at, name, {{"I0", false}});
         mesh.net(driver, "O", cell, "I0", "tree");
         return mesh.task(net, driver, cell);
     };
-    // Create another sink of the displaced driver.
-    // Called by checkDownstreamFork() for each dependent branch and the independent sibling.
     auto early = branch(child_end, "early");
     auto late = branch(other_end, "late");
     auto sibling = branch(sibling_end, "sibling");
@@ -227,6 +230,8 @@ static void checkDownstreamFork(bool connected)
     }
     mesh.finalize();
     mesh.store(owner, original);
+    // Install one separately owned branch at its exact parent arrival.
+    // Called by checkDownstreamFork() before preemption.
     const auto store_branch = [&](const Task &task, Route path, size_t parent)
     {
         path.front().pos = ROUTE_POS_FORK;
@@ -238,8 +243,6 @@ static void checkDownstreamFork(bool connected)
         auto index = attachNetRoute(net, *task.to, 0, &driver, task.to, "O", "I0", task.net_name);
         registerNetRouteTiles(net, task.to->wires.front(), index);
     };
-    // Install one separately owned branch at its exact parent arrival.
-    // Called by checkDownstreamFork() before preemption.
     store_branch(late, late_branch, 5);
     store_branch(early, early_branch, 4);
     store_branch(sibling, upstream_branch, 1);
@@ -291,10 +294,9 @@ static void checkDownstreamFork(bool connected)
     require(router.pending_route_todo.empty(), "preemption deferred an affected branch");
     mesh.audit();
 }
-// Check that preemption reconnects the first downstream fork without using a detached child.
-// Called by case317() with and without the sibling detour.
-// Each borrowed fragment carries its own lease flags, including the terminal pin.
 
+// Check downstream fork preservation, sibling exclusion and work on an unreachable origin.
+// Called by runRoutingEngineRegression() for 3.17_replacement_preserves_siblings.
 void case317()
 {
     checkDownstreamFork(false);
@@ -308,7 +310,5 @@ void case317()
             "six siblings spent " + std::to_string(six_siblings) + " states after one spent " +
                 std::to_string(one_sibling));
 }
-// Check downstream fork preservation, sibling exclusion and work on an unreachable origin.
-// Called by runRoutingEngineRegression() for 3.17_replacement_preserves_siblings.
 
 } // namespace routing_engines

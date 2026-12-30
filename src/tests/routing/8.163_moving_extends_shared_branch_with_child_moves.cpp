@@ -4,6 +4,8 @@ namespace routing_engines
 {
 void checkMovedFanoutTree(bool allow_child_moves);
 
+// Force visitLocalPinPaths() to extend the shared prefix even when Moving retained both remote branches.
+// Called by case8163() independently of the placement selected by the full replay.
 static void checkLocalFanouts()
 {
     using namespace fpga;
@@ -24,6 +26,8 @@ static void checkLocalFanouts()
     tile.cb_type->local_output_nodes.setBit(163);
     tile.cb_type->local_input_nodes.setBit(84);
     tile.cb_type->local_input_nodes.setBit(113);
+    // Build one leased typed edge from the shared output.
+    // Called by checkLocalFanouts() for the original connection.
     const auto arc = [&](CBNodeNameType from_type, int from, CBNodeNameType to_type, int to)
     {
         mesh.arc(at, from_type, from, to_type, to);
@@ -36,8 +40,6 @@ static void checkLocalFanouts()
         wire.to_node = to;
         return wire;
     };
-    // Build one leased typed edge from the shared output.
-    // Called by checkLocalFanouts() for the original connection.
     Route path{mesh.pin(at, 163, true), arc(CB_NODE_LOCAL, 163, CB_NODE_JOINT, 14),
                arc(CB_NODE_JOINT, 14, CB_NODE_JOINT, 0), arc(CB_NODE_JOINT, 0, CB_NODE_LOCAL, 84),
                mesh.pin(at, 84, false)};
@@ -80,14 +82,12 @@ static void checkLocalFanouts()
     require(new_joints > 2, "the shared branch must extend beyond the compact two-JOINT path");
     mesh.audit();
 }
-// Force visitLocalPinPaths() to extend the shared prefix even when Moving retained both remote branches.
-// Called by case8163() independently of the placement selected by the full replay.
 
+// Check preserved branches with child moves and the separate local extension.
+// Called by runRoutingEngineRegression() for 8.163_moving_extends_shared_branch_with_child_moves.
 void case8163()
 {
     checkMovedFanoutTree(true);
     checkLocalFanouts();
 }
-// Check preserved branches with child moves and the separate local extension.
-// Called by runRoutingEngineRegression() for 8.163_moving_extends_shared_branch_with_child_moves.
 } // namespace routing_engines

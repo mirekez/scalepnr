@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Verify that Moving reuses declined Takeoff previews and completes an eligible Landing replacement.
+// Called by runRoutingEngineRegression() for 8.79_moving_reuses_declined_takeoff_previews.
 void case879()
 {
     using namespace fpga;
@@ -77,7 +79,5 @@ void case879()
         return entry.contains("MOVING_TRUNK_TAKEOFF_PREVIEWS") && entry.contains("reused=");
     }), "the fixed driver queried the protected Takeoff again for each Landing");
 }
-// Verify that Moving reuses declined Takeoff previews and completes an eligible Landing replacement.
-// Called by runRoutingEngineRegression() for 8.79_moving_reuses_declined_takeoff_previews.
 
 } // namespace routing_engines

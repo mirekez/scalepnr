@@ -9,28 +9,31 @@
 
 namespace fpga::numeric_window_replay
 {
+// Stop the replay at the first inconsistent input or result.
+// Called by capture decoding and replay verification.
 inline void require(bool condition, const char *message)
 {
     if (!condition)
         throw std::runtime_error(message);
 }
-// Stop the replay at the first inconsistent input or result.
-// Called by capture decoding and replay verification.
 
+// Read a numeric field from a captured row.
+// Called by the shape and route decoders.
 inline int number(const Json::Value &row, unsigned i)
 {
     return row[i].asInt();
 }
-// Read a numeric field from a captured row.
-// Called by the shape and route decoders.
 
+// Decode two adjacent grid coordinates.
+// Called by topology, endpoint and wire decoding.
 inline Coord coord(const Json::Value &row, unsigned i = 0)
 {
     return {number(row, i), number(row, i + 1)};
 }
-// Decode two adjacent grid coordinates.
-// Called by topology, endpoint and wire decoding.
 
+// Restore the recorded node IDs as a bitmap.
+// Called by topology, lease and endpoint decoding.
+// Each recorded ID contributes one bit at its original position.
 inline NodeMask mask(const Json::Value &nodes)
 {
     NodeMask result;
@@ -41,10 +44,10 @@ inline NodeMask mask(const Json::Value &nodes)
     }
     return result;
 }
-// Restore the recorded node IDs as a bitmap.
-// Called by topology, lease and endpoint decoding.
-// Each recorded ID contributes one bit at its original position.
 
+// Load a Crossbar's original numeric arcs and generate its node labels.
+// Called by the numeric routing window loaders.
+// Each row selects a sparse matrix, and its insertion order can affect backward traversal.
 inline void loadType(CBType &type, const Json::Value &snapshot)
 {
     type.size = snapshot.get("size", 0).asUInt();
@@ -85,10 +88,9 @@ inline void loadType(CBType &type, const Json::Value &snapshot)
     type.valid_src_nodes = mask(ports[2]);
     type.valid_dst_nodes = mask(ports[3]);
 }
-// Load a Crossbar's original numeric arcs and generate its node labels.
-// Called by the numeric routing window loaders.
-// Each row selects a sparse matrix, and its insertion order can affect backward traversal.
 
+// Restore the numeric route fragment and its ownership flags.
+// Called by the GAP and Fanout retained route loaders.
 inline Wire wire(const Json::Value &row, Coord offset = {0, 0})
 {
     Wire result;
@@ -116,9 +118,9 @@ inline Wire wire(const Json::Value &row, Coord offset = {0, 0})
                             .pin_dir = number(row, 24)});
     return result;
 }
-// Restore the numeric route fragment and its ownership flags.
-// Called by the GAP and Fanout retained route loaders.
 
+// Restore the recorded ownership masks, deadends and incoming DSTs.
+// Called by the GAP and Fanout window loaders.
 inline void loadCrossbarState(Tile &tile, const Json::Value &state)
 {
     tile.cb.local_busy.nodes = mask(state["local_busy"]);
@@ -131,7 +133,5 @@ inline void loadCrossbarState(Tile &tile, const Json::Value &state)
     tile.cb.joint_dst_deadend.nodes = mask(state["joint_dst_deadend"]);
     tile.incoming_dst_nodes = mask(state["incoming_dst"]);
 }
-// Restore the recorded ownership masks, deadends and incoming DSTs.
-// Called by the GAP and Fanout window loaders.
 
 } // namespace fpga::numeric_window_replay

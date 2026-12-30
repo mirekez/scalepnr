@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Keep the physical Takeoff when nested Moving reconstructs a held driver's input task.
+// Called by runRoutingEngineRegression() for 7.111_moving_input_preserves_held_takeoff.
 void case7111()
 {
     using namespace fpga;
@@ -51,7 +53,5 @@ void case7111()
     expectPath(mesh.route(trigger), trigger_path);
     mesh.audit();
 }
-// Keep the physical Takeoff when nested Moving reconstructs a held driver's input task.
-// Called by runRoutingEngineRegression() for 7.111_moving_input_preserves_held_takeoff.
 
 }

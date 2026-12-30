@@ -23,6 +23,8 @@ public:
     // Only bounded pin walks need a depth for each admitted node on this Tile.
     std::unordered_map<int, size_t> shortest_prefix;
 
+    // Allocate the wide banks only for a large Crossbar.
+    // Called by localBackwardSearch() and localForwardSearch() and the fast search when it first enters a Tile.
     explicit CrossbarVisits(fpga::CBType &type)
     {
         if (!type.node_banks_valid)
@@ -30,9 +32,9 @@ public:
         if (type.size)
             large = std::make_unique<std::array<NodeMask1024, 2>>();
     }
-    // Allocate the wide banks only for a large Crossbar.
-    // Called by localBackwardSearch() and localForwardSearch() and the fast search when it first enters a Tile.
 
+    // Keep a node marked during descent and, for a completed scan, across sibling paths.
+    // Called by localBackwardSearch() and localForwardSearch(), visitLocalPath(), searchLinkedCrossbars() and markJointDstDeadend().
     template<typename Visit>
     bool visit(const LocalSearchNode &node, Visit &&then, const bool *keep = nullptr)
     {
@@ -59,8 +61,6 @@ public:
             word &= ~bit;
         return found;
     }
-    // Keep a node marked during descent and, for a completed scan, across sibling paths.
-    // Called by localBackwardSearch() and localForwardSearch(), visitLocalPath(), searchLinkedCrossbars() and markJointDstDeadend().
 };
 
 // Fast search may extend a path after local arcs fail. It owns the next

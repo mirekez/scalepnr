@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Preserve a usable occupied driver exit after the free Landing probes spend their allowance.
+// Called by runRoutingEngineRegression() for 7.70_moving_keeps_occupied_takeoff_after_landing_limit.
 void case770()
 {
     using namespace fpga;
@@ -57,7 +59,5 @@ void case770()
     expectPath(mesh.route(owner), bypass);
     mesh.audit();
 }
-// Preserve a usable occupied driver exit after the free Landing probes spend their allowance.
-// Called by runRoutingEngineRegression() for 7.70_moving_keeps_occupied_takeoff_after_landing_limit.
 
 } // namespace routing_engines

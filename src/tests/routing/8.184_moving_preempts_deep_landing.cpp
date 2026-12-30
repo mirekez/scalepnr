@@ -2,6 +2,8 @@
 
 namespace routing_engines
 {
+// Check occupied Landing discovery, replacement and installation through three JOINTs.
+// Called by case8184() for a contested intermediate node.
 static void preemptDeepJoint()
 {
     using namespace fpga;
@@ -48,9 +50,9 @@ static void preemptDeepJoint()
     expectPath(mesh.route(owner), replacement);
     mesh.audit();
 }
-// Check occupied Landing discovery, replacement and installation through three JOINTs.
-// Called by case8184() for a contested intermediate node.
 
+// Check that a busy incoming JUMP can be replaced beyond a mixed LOCAL and JOINT chain.
+// Called by case8184() for a contested DST.
 static void preemptDeepArrival()
 {
     using namespace fpga;
@@ -83,14 +85,12 @@ static void preemptDeepArrival()
     expectPath(mesh.route(owner.task), owner.bypass);
     mesh.audit();
 }
-// Check that a busy incoming JUMP can be replaced beyond a mixed LOCAL and JOINT chain.
-// Called by case8184() for a contested DST.
 
+// Exercise both kinds of contention beyond the compact Landing representation.
+// Called by runRoutingEngineRegression() for 8.184_moving_preempts_deep_landing.
 void case8184()
 {
     preemptDeepJoint();
     preemptDeepArrival();
 }
-// Exercise both kinds of contention beyond the compact Landing representation.
-// Called by runRoutingEngineRegression() for 8.184_moving_preempts_deep_landing.
 } // namespace routing_engines

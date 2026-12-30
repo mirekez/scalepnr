@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Verify that resolving an existing source adapter keeps the completed trunk and its Fanout fork.
+// Called by runRoutingEngineRegression() for 7.118_fanout_keeps_resolved_source_tree.
 void case7118()
 {
     Mesh mesh(10, 10);
@@ -47,7 +49,5 @@ void case7118()
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Verify that resolving an existing source adapter keeps the completed trunk and its Fanout fork.
-// Called by runRoutingEngineRegression() for 7.118_fanout_keeps_resolved_source_tree.
 
 } // namespace routing_engines

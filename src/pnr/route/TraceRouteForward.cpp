@@ -33,6 +33,8 @@
 
 namespace pnr
 {
+// Share the forward deadline and state allowance across short Takeoffs, STEP passes and placement continuations.
+// Called by searchReplacementPath(), searchFreeTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
                             bool share_arrival_visit, size_t first_jump_work,
@@ -94,6 +96,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     const size_t limit = std::min(max_hops, 10 * hop_step);
     assert(!share_arrival_visit || RouteTileVisit::visits(*tile) != 0);
     std::optional<ForwardPruning> pruning;
+    // Start a forward pass with the same root budget and active arrival.
+    // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
     const auto trace_root = [&](size_t depth_limit, bool &reached_limit, size_t expansion_end = 0)
     {
         const ForwardPass pass{forward_origin ? *forward_origin : tile->coord, aim, depth_target,
@@ -105,8 +109,6 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                                .placement_bounds = placement_bounds};
         return fastForwardSearch(ForwardRoute{pass, {tile, type, node}, root});
     };
-    // Start a forward pass with the same root budget and active arrival.
-    // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
     constexpr size_t short_takeoff_hops = 2;
     // Keep the held-sink bounds when guiding adjacent exact joins in the wider corridor.
     const bool short_takeoff = !projection && join_tile && limit > short_takeoff_hops &&
@@ -202,6 +204,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     }
     if (!success && !cancelled && deepen)
     {
+        // Reuse the completed two-JUMP check and run each broader depth once.
+        // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
         const auto trace_deeper = [&](size_t hops, bool &reached_limit)
         {
             if (short_takeoff && hops <= short_takeoff_hops)
@@ -214,17 +218,17 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                 *hop_cutoff |= reached_limit;
             return found;
         };
-        // Reuse the completed two-JUMP check and run each broader depth once.
-        // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
+        // Keep one timer across all STEP passes for this start.
+        // Called by both placement and fixed endpoint searches in run().
         const auto stop_depths = [&]
         {
             return cancelled || RouteSearchBudget::expired(&budget) || (projection && projection->stopped());
         };
-        // Keep one timer across all STEP passes for this start.
-        // Called by both placement and fixed endpoint searches in run().
         const bool check_nearby_placements = placement_bounds && engine == RouteSearchEngine::moving_destination &&
             max_expansions > route_detail::initial_moving_placement_states &&
             !withinSearchWindow(tile->coord, depth_target, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        // Start or resume STEP while preserving the nearby depths available to Moving.
+        // Called for the bounded first-JUMP pass and its continuation within this root.
         const auto trace_steps = [&](size_t depth)
         {
             if (check_nearby_placements)
@@ -233,8 +237,6 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             else
                 iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths, depth);
         };
-        // Start or resume STEP while preserving the nearby depths available to Moving.
-        // Called for the bounded first-JUMP pass and its continuation within this root.
         trace_steps(0);
         if (extend_first_jump_work && first_jumps.limited_depth && !success &&
             budget.states_left && !stop_depths())
@@ -272,10 +274,10 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(states_entered, *this);
     return success;
 }
-// Share the forward deadline and state allowance across short Takeoffs, STEP passes and placement continuations.
-// Called by searchReplacementPath(), searchFreeTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 
 // Ask the caller for bounded Landing from a reached endpoint-window candidate.
+// Called by TraceRouteForward::fastForwardSearch().
+// Accept the endpoint-window Landing only while the root search has time.
 // Called by TraceRouteForward::fastForwardSearch().
 RouteEndpoints::ApproachResult TraceRouteForward::finishApproach(
     fpga::Tile &tile, fpga::CBNodeNameType type, int node,
@@ -304,8 +306,6 @@ RouteEndpoints::ApproachResult TraceRouteForward::finishApproach(
     }
     return result;
 }
-// Accept the endpoint-window Landing only while the root search has time.
-// Called by TraceRouteForward::fastForwardSearch().
 
 // Try this one LOCAL as an endpoint, leaving combinatorial completion to RouteEndpoints.
 // Called by TraceRouteForward::fastForwardSearch().
@@ -356,6 +356,8 @@ void TraceRouteForward::blocked(
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
 //
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
+// Divide the connection's Forward work among its starts and apply each start's own limit.
+// Called by RouteDesign::sinkMoving(), traceMovingConnectionImpl(), try_held_cut() and Forward routing fixtures.
 TraceRouteForward
 routeForwardToPlacement(const RouteStartNodes &starts,
                         const RouteEndpoints &docking, size_t max_expansions,
@@ -446,7 +448,5 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     trace.blocked_jump = nullptr;
     return trace;
 }
-// Divide the connection's Forward work among its starts and apply each start's own limit.
-// Called by RouteDesign::sinkMoving(), traceMovingConnectionImpl(), try_held_cut() and Forward routing fixtures.
 
 } // namespace pnr

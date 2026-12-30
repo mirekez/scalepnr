@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Recover a displaced Fanout through a multi-jump driver Takeoff while its sink is held.
+// Called by runRoutingEngineRegression() for 7.33_moving_traces_driver_to_held_sink.
 void case733()
 {
     Mesh mesh;
@@ -63,7 +65,5 @@ void case733()
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Recover a displaced Fanout through a multi-jump driver Takeoff while its sink is held.
-// Called by runRoutingEngineRegression() for 7.33_moving_traces_driver_to_held_sink.
 
 } // namespace routing_engines

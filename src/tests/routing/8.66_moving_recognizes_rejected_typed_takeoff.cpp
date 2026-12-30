@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Replay Moving Trunks' rejected-path filter around a real typed Takeoff and backward join.
+// Called by runRoutingEngineRegression() for 8.66_moving_recognizes_rejected_typed_takeoff.
 void case866()
 {
     using namespace fpga;
@@ -22,6 +24,8 @@ void case866()
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
+    // Trace from the held input to the mapped output and apply the caller's route filter.
+    // Called before and after recording a refused path in case866().
     const auto search = [&](const pnr::TakeoffPathAccept &accept)
     {
         return runIsolatedMovingTrace(mesh.router, "typed Takeoff replay", [&]
@@ -33,8 +37,6 @@ void case866()
                 nullptr, {}, nullptr, accept, nullptr, driver);
         });
     };
-    // Trace from the held input to the mapped output and apply the caller's route filter.
-    // Called before and after recording a refused path in case866().
 
     auto refused = search({});
     require(refused.success && refused.used_fixed_takeoff && !refused.fragments.empty(),
@@ -44,19 +46,21 @@ void case866()
     require(first.type == Wire::WIRE_ROUTE_EDGE && first.from_node == output_local &&
             first.to_node == takeoff_joint, "the first fragment does not identify the typed Takeoff");
     first.local = first.local == output_local ? -1 : output_local;
+    // Locate the typed physical JUMP after the intermediate driver Crossbar arcs.
+    // Called by case866() for each fragment of the returned path.
     auto jump = std::ranges::find_if(refused.fragments, [](const Wire &wire)
     {
         return wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == CB_NODE_SRC &&
                wire.to_node_type == CB_NODE_DST;
     });
-    // Locate the typed physical JUMP after the intermediate driver Crossbar arcs.
-    // Called by case866() for each fragment of the returned path.
     require(jump != refused.fragments.end(), "the typed Takeoff lacked its physical JUMP");
     jump->local = jump->local == output_local ? -1 : output_local;
     jump->jump = jump->jump == jump->from_node ? -1 : jump->from_node;
     jump->dst = jump->dst == jump->to_node ? -1 : jump->to_node;
 
     size_t same_path_refusals = 0;
+    // Reject the same complete path after preemption refused to replace its incumbent.
+    // Called by the backward trace when it joins a candidate Takeoff to its suffix.
     const auto retry = search([&](std::span<const Wire> path)
     {
         if (!pnr::samePhysicalPath(path, refused.fragments))
@@ -64,8 +68,6 @@ void case866()
         ++same_path_refusals;
         return false;
     });
-    // Reject the same complete path after preemption refused to replace its incumbent.
-    // Called by the backward trace when it joins a candidate Takeoff to its suffix.
     require(!retry.success && same_path_refusals > 0,
             "the retry accepted the same typed path with different compact fragment fields");
 
@@ -105,7 +107,5 @@ void case866()
     require(!pnr::samePhysicalPath(expected, expanded), "the retry filter ignored a different transit DST");
     mesh.audit();
 }
-// Replay Moving Trunks' rejected-path filter around a real typed Takeoff and backward join.
-// Called by runRoutingEngineRegression() for 8.66_moving_recognizes_rejected_typed_takeoff.
 
 } // namespace routing_engines

@@ -4,6 +4,8 @@
 namespace routing_engines
 {
 
+// Route a moved input directly when its retained prefix needs a longer continuation.
+// Called by runRoutingEngineRegression() for 8.51_moving_checks_direct_takeoff_for_nearby_input.
 void case851()
 {
     using namespace fpga;
@@ -29,7 +31,5 @@ void case851()
             "the placed reconnection changed either endpoint");
     mesh.audit();
 }
-// Route a moved input directly when its retained prefix needs a longer continuation.
-// Called by runRoutingEngineRegression() for 8.51_moving_checks_direct_takeoff_for_nearby_input.
 
 } // namespace routing_engines

@@ -10,6 +10,8 @@ namespace routing_engines
 namespace
 {
 
+// Keep the Forward root budget while Moving checks a legal anchor placement.
+// Called by case23AnchorPlacementTimer() with marked and ordinary SRCs.
 void checkPlacementTimer(bool marked, bool log_decisions)
 {
     using namespace fpga;
@@ -24,6 +26,8 @@ void checkPlacementTimer(bool marked, bool log_decisions)
     if (marked)
         driver.cb.src_deadend.nodes.setBit(departure);
 
+    // Finish at the exact available input LOCAL on the candidate Crossbar.
+    // Passed to RouteEndpoints as the Moving Landing callback.
     pnr::RouteEndpoints endpoints{[&](Tile &tile, int dst, bool reuse_dst, Route &terminal)
     {
         if (tile.coord != sink || !pnr::targetDstCanEnterPin(tile, dst, NodeMask{0, 1} << input_local, reuse_dst))
@@ -31,11 +35,11 @@ void checkPlacementTimer(bool marked, bool log_decisions)
         terminal.assign(expected.end() - 2, expected.end());
         return true;
     }};
-    // Finish at the exact available input LOCAL on the candidate Crossbar.
-    // Passed to RouteEndpoints as the Moving Landing callback.
     endpoints.sink_probe_mode = pnr::RouteEndpoints::SinkProbeMode::nested;
     endpoints.inspect_ineligible_arrivals = marked;
     bool delayed = false;
+    // Simulate a packing check that lasts longer than one routing root.
+    // Passed to RouteEndpoints as the anchor eligibility callback.
     endpoints.placement_allowed = [&](Tile &tile)
     {
         if (tile.coord != sink)
@@ -47,8 +51,6 @@ void checkPlacementTimer(bool marked, bool log_decisions)
         }
         return true;
     };
-    // Simulate a packing check that lasts longer than one routing root.
-    // Passed to RouteEndpoints as the anchor eligibility callback.
 
     std::ostringstream decisions;
     auto traced = pnr::routeForwardToPlacement(
@@ -62,18 +64,16 @@ void checkPlacementTimer(bool marked, bool log_decisions)
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep the Forward root budget while Moving checks a legal anchor placement.
-// Called by case23AnchorPlacementTimer() with marked and ordinary SRCs.
 
 } // namespace
 
+// Check placement time at a marked JUMP and during terminal admission.
+// Called by runRoutingEngineRegression() for 2.3_trace_forward_anchor_placement_timer.
 void case23AnchorPlacementTimer()
 {
     checkPlacementTimer(true, false);
     checkPlacementTimer(false, false);
     checkPlacementTimer(false, true);
 }
-// Check placement time at a marked JUMP and during terminal admission.
-// Called by runRoutingEngineRegression() for 2.3_trace_forward_anchor_placement_timer.
 
 } // namespace routing_engines

@@ -360,6 +360,9 @@ fpga::TileType makePuzzleTileType()
     return type;
 }
 
+// Build the puzzle Tiles and their forward and reverse routing topology.
+// Called by GeneratedPuzzle's constructor before generating the reference routes.
+// Each Tile needs its own coordinates and fabric connections at the mesh boundary.
 std::vector<fpga::Tile*> resetPuzzleDevice(const PuzzleParameters& parameters)
 {
     fpga::Device& device = fpga::Device::current();
@@ -405,9 +408,6 @@ std::vector<fpga::Tile*> resetPuzzleDevice(const PuzzleParameters& parameters)
         std::chrono::duration<double>(scalepnr::ElapsedClock::now() - connectivity_started).count());
     return tiles;
 }
-// Build the puzzle Tiles and their forward and reverse routing topology.
-// Called by GeneratedPuzzle's constructor before generating the reference routes.
-// Each Tile needs its own coordinates and fabric connections at the mesh boundary.
 
 struct PuzzleCell
 {
@@ -1814,6 +1814,8 @@ void checkRoutingPass(const char *stage, const pnr::RouteDesign::RouteBatchResul
                                   tasks.size())};
 }
 
+// Route the generated trunks and Fanouts through the synchronous production dispatcher.
+// Called by routes_puzzle_case() before the final binding and occupancy audit.
 void reroutePuzzle(GeneratedPuzzle& puzzle)
 {
     pnr::RouteDesign router;
@@ -1837,6 +1839,8 @@ void reroutePuzzle(GeneratedPuzzle& puzzle)
             && basic.size() + fanouts.size() == puzzle.design.tasks.size(),
         "routing-puzzle source scheduling did not split trunks and fanouts");
 
+    // Finish a production batch, including any Moving fallback within each connection.
+    // Called by reroutePuzzle() for Basic trunks and then for their Fanout branches.
     const auto run_stage = [&](pnr::RouteDesign::RouteTaskMode mode, int stage_index,
                                const char* stage, std::vector<pnr::RouteDesign::RouteTask>& tasks)
     {
@@ -1858,16 +1862,12 @@ void reroutePuzzle(GeneratedPuzzle& puzzle)
                 router.moving_destination_todo.empty(),
                 std::format("{} left a connection for later dispatch", stage));
     };
-    // Finish a production batch, including any Moving fallback within each connection.
-    // Called by reroutePuzzle() for Basic trunks and then for their Fanout branches.
 
     run_stage(pnr::RouteDesign::RouteTaskMode::Generic, pnr::route_detail::BASIC_STAGE_INDEX,
               "Basic", basic);
     run_stage(pnr::RouteDesign::RouteTaskMode::Fanout, pnr::route_detail::FANOUT_STAGE_INDEX,
               "Fanout", fanouts);
 }
-// Route the generated trunks and Fanouts through the synchronous production dispatcher.
-// Called by routes_puzzle_case() before the final binding and occupancy audit.
 
 void auditReroutedPuzzle(const GeneratedPuzzle& puzzle)
 {
@@ -1881,6 +1881,8 @@ void auditReroutedPuzzle(const GeneratedPuzzle& puzzle)
         "routing-puzzle completion audit counted the wrong number of routes");
 }
 
+// Generate, route, and audit one deterministic numeric mesh.
+// Called by main() for the requested puzzle parameters.
 void routes_puzzle_case(PuzzleParameters parameters)
 {
     std::fprintf(stdout,
@@ -1921,8 +1923,6 @@ void routes_puzzle_case(PuzzleParameters parameters)
         puzzle.fanout_trees.size(), puzzle.merged_net_count,
         puzzle.fanout_suffix_count, seconds);
 }
-// Generate, route, and audit one deterministic numeric mesh.
-// Called by main() for the requested puzzle parameters.
 
 } // namespace
 

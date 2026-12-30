@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Move a trunk sink past a rejected replacement proof at the placed driver's first Landing.
+// Called by case819().
 static void checkRejectedLanding()
 {
     using namespace fpga;
@@ -52,9 +54,9 @@ static void checkRejectedLanding()
     require(router.pending_route_todo.empty(), "a rejected Landing queued its owner");
     mesh.audit();
 }
-// Move a trunk sink past a rejected replacement proof at the placed driver's first Landing.
-// Called by case819().
 
+// Prove the reachable nearby sink before expending the deep driver search.
+// Called by case819() with a dense reverse component and an unconnected sink candidate.
 static void checkNearbySinkBeforeDeepDriverSearch()
 {
     using namespace fpga;
@@ -101,9 +103,9 @@ static void checkNearbySinkBeforeDeepDriverSearch()
     require(mesh.router.pending_route_todo.empty(), "Moving left unfinished routing");
     mesh.audit();
 }
-// Prove the reachable nearby sink before expending the deep driver search.
-// Called by case819() with a dense reverse component and an unconnected sink candidate.
 
+// Check that a second input can use a DST whose transit route has a proved replacement.
+// Called by case819() to check the sink placement preview and final allocation together.
 static void checkSinkInputTransit(bool free_alternative, bool move_other = false)
 {
     using namespace fpga;
@@ -167,9 +169,9 @@ static void checkSinkInputTransit(bool free_alternative, bool move_other = false
     require(mesh.router.pending_route_todo.empty(), "sink input preemption left unfinished work");
     mesh.audit();
 }
-// Check that a second input can use a DST whose transit route has a proved replacement.
-// Called by case819() to check the sink placement preview and final allocation together.
 
+// Reject a reachable trial site when its second input cannot reconnect, then check the outer request.
+// Called by case819() to verify placement, route and displacement rollback together.
 static void checkRejectedSinkRollback(bool earlier_cut)
 {
     using namespace fpga;
@@ -210,9 +212,9 @@ static void checkRejectedSinkRollback(bool earlier_cut)
             "rollback changed the enclosing request's previous cuts");
     mesh.audit();
 }
-// Reject a reachable trial site when its second input cannot reconnect, then check the outer request.
-// Called by case819() to verify placement, route and displacement rollback together.
 
+// Check nearby sink placement and preemption of transit routes for its inputs.
+// Called by runRoutingEngineRegression() for 8.19_moving_trunks_move_sink_after_rejected_landing.
 void case819()
 {
     checkRejectedSinkRollback(false);
@@ -223,7 +225,5 @@ void case819()
     checkSinkInputTransit(true);
     checkSinkInputTransit(true, true);
 }
-// Check nearby sink placement and preemption of transit routes for its inputs.
-// Called by runRoutingEngineRegression() for 8.19_moving_trunks_move_sink_after_rejected_landing.
 
 } // namespace routing_engines

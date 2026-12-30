@@ -27,6 +27,8 @@ static void checkLandingDepth(bool blocked)
     LocalSearchDepth remaining;
     RouteEndpoints endpoints;
     endpoints.sink_depth = &remaining;
+    // Use the same depth passed to Moving when the Forward trace reaches the sink.
+    // Called by RouteEndpoints::appendTerminal() for each eligible DST.
     endpoints.sink = [&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -45,8 +47,6 @@ static void checkLandingDepth(bool blocked)
                 return SearchStep::done;
             }, remaining);
     };
-    // Use the same depth passed to Moving when the Forward trace reaches the sink.
-    // Called by RouteEndpoints::appendTerminal() for each eligible DST.
     const size_t needed = blocked ? 5 : 3;
     TraceRouteForward trace;
     trace.docking = &endpoints;
@@ -78,6 +78,8 @@ static void checkReverseDepth()
     mesh.ground(landing, sink, anchor_node, input_local, 42);
     mesh.finalize();
     auto index = buildBackwardResolveIndex(mesh.device, sink, 8);
+    // Offer the required Takeoff on the only physical connection.
+    // Called twice by checkReverseDepth() with different maximum depths.
     const auto attempt = [&](size_t limit)
     {
         return traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
@@ -89,8 +91,6 @@ static void checkReverseDepth()
             }, {}, nullptr, nullptr, 256, {}, Engine::moving_trunk, {}, {}, {}, nullptr,
             {}, nullptr, {}, nullptr, std::nullopt, {}, 256, limit);
     };
-    // Offer the required Takeoff on the only physical connection.
-    // Called twice by checkReverseDepth() with different maximum depths.
     require(!attempt(2).success, "reverse Takeoff ignored the Landing JOINT");
     auto result = attempt(3);
     require(result.success && route_detail::routeSearchDepth(result.fragments) == 3,
@@ -100,6 +100,8 @@ static void checkReverseDepth()
     mesh.audit();
 }
 
+// Reach one shared LOCAL through two prefixes and check the typed relay leases.
+// Called by case324() below, at and above the shortest Takeoff depth.
 static void checkLocalTakeoff(size_t limit, bool cancel = false)
 {
     using namespace fpga;
@@ -122,6 +124,8 @@ static void checkLocalTakeoff(size_t limit, bool cancel = false)
     RouteSearchBudget budget{"localBackwardSearch", 32};
     int calls = 0;
     bool cutoff = false;
+    // Verify the relay types while the actual Takeoff chain is leased.
+    // Called by localBackwardSearch() when the DST can be reached within STEP.
     const auto verify = [&](int reached, const CrossbarPath *path)
     {
         ++calls;
@@ -134,8 +138,6 @@ static void checkLocalTakeoff(size_t limit, bool cancel = false)
             return !cancel;
         });
     };
-    // Verify the relay types while the actual Takeoff chain is leased.
-    // Called by localBackwardSearch() when the DST can be reached within STEP.
     const bool found = localBackwardSearch(TakeoffViaLocal{tile, src, tile.cb, reverse, {}, {}, budget,
         [&] { return cancel && calls != 0; }, [](int) {}, verify, {limit, &cutoff}});
     require(limit < 5 ? !found && cutoff && !calls : found == !cancel && calls == 1,
@@ -143,9 +145,9 @@ static void checkLocalTakeoff(size_t limit, bool cancel = false)
     require(tile.cb.src_busy.nodes == NodeMask{} && tile.cb.joint_busy.nodes == NodeMask{} &&
             tile.cb.local_busy.nodes == NodeMask{}, "Takeoff left relay leases behind");
 }
-// Reach one shared LOCAL through two prefixes and check the typed relay leases.
-// Called by case324() below, at and above the shortest Takeoff depth.
 
+// A bounded pin walk must resume at the direct LOCAL arc after a longer path runs out of STEP.
+// Called by case324() in both directions.
 static void checkPinShortcut(bool backward)
 {
     using namespace fpga;
@@ -160,6 +162,8 @@ static void checkPinShortcut(bool backward)
     cb.local_local[1].nodes.setBit(4);
     cb.local_local[4].nodes.setBit(5);
     bool cutoff = false;
+    // Accept only the far pin reached through the shortcut.
+    // Called by both directions of the local pin walk.
     const auto enter = [&](const LocalNodePath &path)
     {
         if (path.node.type != CB_NODE_LOCAL || path.node.node != (backward ? 0 : 5))
@@ -167,8 +171,6 @@ static void checkPinShortcut(bool backward)
         require(path.size == 4, "pin shortcut retained the two-JOINT detour");
         return SearchStep::done;
     };
-    // Accept only the far pin reached through the shortcut.
-    // Called by both directions of the local pin walk.
     const LocalPathSearch search{.enter = enter,
         .available = [](const LocalNodePath &, const LocalSearchNode &) { return true; },
         .exhausted = [](const LocalNodePath &) {}, .depth = {4, &cutoff}};
@@ -177,9 +179,10 @@ static void checkPinShortcut(bool backward)
     const bool reached = backward ? localBackwardSearch(walk) : localForwardSearch(walk);
     require(cutoff && reached, "a depth-limited JOINT detour hid the direct LOCAL arc");
 }
-// A bounded pin walk must resume at the direct LOCAL arc after a longer path runs out of STEP.
-// Called by case324() in both directions.
 
+// Find the three-LOCAL shortcut when the first path spends an extra JOINT.
+// Called by case324() for the typed reverse Landing and linked forward trace.
+// The failing and succeeding limits require separate traces with their own leases.
 static void checkLinkedShortcut()
 {
     using namespace fpga;
@@ -207,6 +210,8 @@ static void checkLinkedShortcut()
     RouteEndpoints endpoints;
     Tile *targets[]{&sink};
     endpoints.terminal_tiles = targets;
+    // Accept only the mapped LOCAL beyond the dedicated link.
+    // Called by the forward trace when it reaches the neighboring Tile.
     endpoints.local_terminal = [&](Tile &target, int local, Route &terminal)
     {
         if (&target != &sink || local != input_local)
@@ -214,8 +219,6 @@ static void checkLinkedShortcut()
         terminal.push_back(mesh.pin(remote, local, false));
         return true;
     };
-    // Accept only the mapped LOCAL beyond the dedicated link.
-    // Called by the forward trace when it reaches the neighboring Tile.
     for (int limit : {2, 3})
     {
         const auto landing = fastSearchToLandingAnchor(tile, anchor_node, {}, tile, pins, limit);
@@ -230,10 +233,9 @@ static void checkLinkedShortcut()
     }
     mesh.audit();
 }
-// Find the three-LOCAL shortcut when the first path spends an extra JOINT.
-// Called by case324() for the typed reverse Landing and linked forward trace.
-// The failing and succeeding limits require separate traces with their own leases.
 
+// Verify shared STEP depth and typed leases for forward and reverse local paths.
+// Called by runRoutingEngineRegression() for 3.24_local_search_shares_step_depth.
 void case324()
 {
     checkLandingDepth(false);
@@ -247,7 +249,5 @@ void case324()
     checkPinShortcut(true);
     checkLinkedShortcut();
 }
-// Verify shared STEP depth and typed leases for forward and reverse local paths.
-// Called by runRoutingEngineRegression() for 3.24_local_search_shares_step_depth.
 
 } // namespace routing_engines

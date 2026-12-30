@@ -2,6 +2,8 @@
 
 namespace routing_engines
 {
+// Keep a sink on the driver's side of a wide area that offers no intermediate placement.
+// Called by runRoutingEngineRegression() for 7.115_moving_returns_across_unplaceable_columns.
 void case7115()
 {
     Mesh mesh(26, 12);
@@ -25,7 +27,5 @@ void case7115()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep a sink on the driver's side of a wide area that offers no intermediate placement.
-// Called by runRoutingEngineRegression() for 7.115_moving_returns_across_unplaceable_columns.
 
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Recover a longer JOINT path from a physical Landing arrival in both direction-switch cases.
+// Called by runRoutingEngineRegression() for 3.6_landing_rechecks_exact_arrival.
 void case36()
 {
     using namespace fpga;
@@ -26,6 +28,8 @@ void case36()
     pnr::RouteEndpoints::prepareBackwardTrace(index);
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const NodeMask reservations = packedInputJointReservations(target, task.to, task.to_port);
+    // Check full Landing from the physical anchor using the same one-hop allowance.
+    // Called for the live lease, packed reservation and released predecessor.
     const auto ground = [&](const NodeMask &reserved)
     {
         size_t allowance = 2000;
@@ -33,16 +37,14 @@ void case36()
                                   4, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, &index,
                                   false, false, &allowance);
     };
-    // Check full Landing from the physical anchor using the same one-hop allowance.
-    // Called for the live lease, packed reservation and released predecessor.
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
+    // Start Backward at the same sink LOCAL and prove the mapped driver Takeoff.
+    // Called before and after the predecessor lease is released, and with a packed reservation.
     const auto trace = [&](const NodeMask &reserved)
     {
         return pnr::traceBackwardToTakeoff(target, pins, source, index, {}, {},
             nullptr, nullptr, 256, {}, Engine::trace_backward, {}, {&fixed, 1}, {}, nullptr, reserved);
     };
-    // Start Backward at the same sink LOCAL and prove the mapped driver Takeoff.
-    // Called before and after the predecessor lease is released, and with a packed reservation.
 
     const auto before = target.cb;
     target.cb.joint_busy.nodes.setBit(first_joint);
@@ -70,17 +72,15 @@ void case36()
         }), "the selected proof did not cross the marked JOINT");
     const auto backward = trace(reservations);
     require(backward.success, "the marked JOINT hid a free physical ingress from Backward");
+    // Verify the free physical arrival was used in the restored Backward route.
+    // Called by any_of() to check each fragment.
     require(std::ranges::any_of(backward.fragments, [&](const Wire &wire)
         {
             return wire.to == sink && wire.dst == sink_dst;
         }), "Backward did not use the exact physical arrival");
-    // Verify the free physical arrival was used in the restored Backward route.
-    // Called by any_of() to check each fragment.
     require(target.cb.joint_dst_deadend.nodes.testBit(marked_joint),
             "the exact proof removed the learned JOINT mark");
     mesh.audit();
 }
-// Recover a longer JOINT path from a physical Landing arrival in both direction-switch cases.
-// Called by runRoutingEngineRegression() for 3.6_landing_rechecks_exact_arrival.
 
 } // namespace routing_engines

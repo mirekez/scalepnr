@@ -6,6 +6,9 @@
 
 namespace rtl {
 
+// Visit the upstream pins of generated source helpers, stopping at a requested pin.
+// Called by routeSourceEndpoint() and attachNetRoute().
+// Each input connection identifies the next instance and port in the chain.
 template <typename Stop>
 inline std::pair<const Inst*, std::string> walkRouteSource(
     const Inst* inst, std::string port, Stop stop)
@@ -34,17 +37,14 @@ inline std::pair<const Inst*, std::string> walkRouteSource(
     }
     return {current, std::move(port)};
 }
-// Visit the upstream pins of generated source helpers, stopping at a requested pin.
-// Called by routeSourceEndpoint() and attachNetRoute().
-// Each input connection identifies the next instance and port in the chain.
 
+// Resolve the original driver through the entire generated source chain.
+// Called by sameRouteSource(), sourceRouteKey(), sinkMoving(), Moving protection and diagnostics.
 inline std::pair<const Inst*, std::string> routeSourceEndpoint(
     const Inst* inst, std::string port)
 {
     return walkRouteSource(inst, std::move(port), [](const Inst*, const std::string&) { return false; });
 }
-// Resolve the original driver through the entire generated source chain.
-// Called by sameRouteSource(), sourceRouteKey(), sinkMoving(), Moving protection and diagnostics.
 
 // Equal names or designators are insufficient: require the same resolved pin.
 inline bool sameRouteSource(const Inst* left, const std::string& left_port,

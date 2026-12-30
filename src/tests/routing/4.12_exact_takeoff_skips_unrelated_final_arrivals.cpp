@@ -5,6 +5,9 @@
 
 namespace routing_engines
 {
+// Reach a distant exact arrival before spending the allowance in an unrelated corridor.
+// Called by case412() for an ordinary Takeoff and a moved output with a checked component.
+// Each pair of lanes creates a distinct path through the preferred corridor.
 static void checkDistantTakeoff(bool moved_output)
 {
     using namespace fpga;
@@ -48,10 +51,10 @@ static void checkDistantTakeoff(bool moved_output)
         mesh.audit();
     }
 }
-// Reach a distant exact arrival before spending the allowance in an unrelated corridor.
-// Called by case412() for an ordinary Takeoff and a moved output with a checked component.
-// Each pair of lanes creates a distinct path through the preferred corridor.
 
+// Check exact Takeoffs across unrelated final arrivals at three different depths.
+// Called by runRoutingEngineRegression() for 4.12_exact_takeoff_skips_unrelated_final_arrivals.
+// Each pair of lanes adds a physical two-JUMP path across independent fabric resources.
 void case412()
 {
     checkDistantTakeoff(false);
@@ -101,7 +104,4 @@ void case412()
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Check exact Takeoffs across unrelated final arrivals at three different depths.
-// Called by runRoutingEngineRegression() for 4.12_exact_takeoff_skips_unrelated_final_arrivals.
-// Each pair of lanes adds a physical two-JUMP path across independent fabric resources.
 }

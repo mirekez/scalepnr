@@ -22,6 +22,8 @@ struct RestartFixture {
     SourceInputFixture f{false, 0, boundaries + 4};
     std::vector<rtl::Net*> victims;
 
+    // Build owned boundaries with either a retained-DST bypass or a separate Takeoff.
+    // Called by run_source_boundary_restarts().
     RestartFixture(bool repeated_packable, bool repeated_input, bool growing_input,
                    bool bypass_requires_restart) {
         f.tile({1,0}).cb_type->local_src[141].nodes.clearBit(300);
@@ -145,8 +147,6 @@ struct RestartFixture {
         router.iteration_limit = router.route_suffix_depth_limit = 200;
         f.sink->pnr_completed = true;
     }
-    // Build owned boundaries with either a retained-DST bypass or a separate Takeoff.
-    // Called by run_source_boundary_restarts().
 };
 
 struct ReuseCounter : std::streambuf {

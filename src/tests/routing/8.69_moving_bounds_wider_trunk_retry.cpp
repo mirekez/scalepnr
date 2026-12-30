@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Complete a placed trunk after the initial seven-Tile probes exhaust their states.
+// Called by case869() with and without a one-JUMP relocation.
+// The disconnected corridors need a directed arc from every lane to each successor.
 static void checkWiderTrunkOptions(bool add_nearby_placement)
 {
     using namespace fpga;
@@ -67,16 +70,13 @@ static void checkWiderTrunkOptions(bool add_nearby_placement)
             "Moving chose a different endpoint placement");
     mesh.audit();
 }
-// Complete a placed trunk after the initial seven-Tile probes exhaust their states.
-// Called by case869() with and without a one-JUMP relocation.
-// The disconnected corridors need a directed arc from every lane to each successor.
 
+// Check the bounded placed retry and the short relocation preferred ahead of it.
+// Called by runRoutingEngineRegression() for 8.69_moving_bounds_wider_trunk_retry.
 void case869()
 {
     checkWiderTrunkOptions(false);
     checkWiderTrunkOptions(true);
 }
-// Check the bounded placed retry and the short relocation preferred ahead of it.
-// Called by runRoutingEngineRegression() for 8.69_moving_bounds_wider_trunk_retry.
 
 }

@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Preserve four nearby inputs while moving the other endpoint and restoring its displaced output.
+// Called by runRoutingEngineRegression() for 8.161_moving_preserves_larger_nearby_input_group.
+// Each input has an independent route binding and the output sink is identified by its design name.
 void case8161()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -43,7 +46,4 @@ void case8161()
         }
     require(false, "missing output sink 9339");
 }
-// Preserve four nearby inputs while moving the other endpoint and restoring its displaced output.
-// Called by runRoutingEngineRegression() for 8.161_moving_preserves_larger_nearby_input_group.
-// Each input has an independent route binding and the output sink is identified by its design name.
 } // namespace routing_engines

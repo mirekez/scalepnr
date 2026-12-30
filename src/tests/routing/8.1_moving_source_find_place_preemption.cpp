@@ -179,6 +179,8 @@ void checkAlternateDriverLane()
     mesh.audit();
 }
 
+// Reject a new driver lane whose input needs a JOINT shared by a stationary sink.
+// Called by case81() to check live packing of another input on the original Tile.
 void checkDriverLaneWithSharedLanding()
 {
     using namespace fpga;
@@ -262,8 +264,6 @@ void checkDriverLaneWithSharedLanding()
     expectPath(mesh.route(d_task), data_route);
     mesh.audit();
 }
-// Reject a new driver lane whose input needs a JOINT shared by a stationary sink.
-// Called by case81() to check live packing of another input on the original Tile.
 
 // Keep the current driver and free its exact Takeoff from a transit route.
 // Used by case81() to exercise transit preemption during the placement check.
@@ -325,6 +325,8 @@ void checkRetryAfterTakeoffCut(bool move_sink)
     mesh.audit();
 }
 
+// Keep the driver when its occupied Takeoff JOINT can be freed by a local Const bypass.
+// Used by case81() for the Const Takeoff acceptance and rejection cases.
 void checkConstTakeoff(bool alternate)
 {
     using namespace fpga;
@@ -377,9 +379,9 @@ void checkConstTakeoff(bool alternate)
     mesh.audit();
 }
 
-// Keep the driver when its occupied Takeoff JOINT can be freed by a local Const bypass.
-// Used by case81() for the Const Takeoff acceptance and rejection cases.
 
+// Move a driver with a Const input and measure which physical roots are snapshotted.
+// Called by case81() for neighboring and remote Const loads on one logical net.
 void checkDistributedConstMoveScope()
 {
     using namespace fpga;
@@ -397,14 +399,14 @@ void checkDistributedConstMoveScope()
     mesh.net(literal, "O", neighbor, "I0", "neighbor_const");
     mesh.net(literal, "O", remote, "I0", "remote_const");
     constant.distributed_source = constant.distributed_one = constant.route_protected = true;
+    // Install each independent Const root and its mapped input arc.
+    // Called by checkDistributedConstMoveScope() for the initial and moved loads.
     const auto add_const_path = [&](Coord at, int pin)
     {
         mesh.tile(at).cb_type->constant_one_nodes.setBit(root);
         mesh.arc(at, CB_NODE_LOCAL, root, CB_NODE_JOINT, bridge);
         mesh.arc(at, CB_NODE_JOINT, bridge, CB_NODE_LOCAL, pin);
     };
-    // Install each independent Const root and its mapped input arc.
-    // Called by checkDistributedConstMoveScope() for the initial and moved loads.
     add_const_path(old, input_local);
     add_const_path(old, secondary_local);
     add_const_path(selected, input_local);
@@ -445,9 +447,9 @@ void checkDistributedConstMoveScope()
     expectPath(mesh.route(output), proposed);
     mesh.audit();
 }
-// Move a driver with a Const input and measure which physical roots are snapshotted.
-// Called by case81() for neighboring and remote Const loads on one logical net.
 
+// Keep the driver found by the placement search and rebuild the trunk within its fixed Takeoff radius.
+// Called by case81().
 void checkPlacedDriverReroutesTrunk()
 {
     Mesh mesh;
@@ -470,9 +472,10 @@ void checkPlacedDriverReroutesTrunk()
             "the driver placement trace kept its detour leased");
     mesh.audit();
 }
-// Keep the driver found by the placement search and rebuild the trunk within its fixed Takeoff radius.
-// Called by case81().
 
+// Reach the placed driver with its original heading before exploring disconnected Takeoffs further.
+// Called by case81() after the control for shortening a placement detour.
+// Independent approach DSTs and four physical lanes create the earlier search work.
 void checkShallowFixedDriverHeadings()
 {
     using namespace fpga;
@@ -517,10 +520,10 @@ void checkShallowFixedDriverHeadings()
     require(mesh.router.pending_route_todo.empty(), "Moving queued an unfinished trunk");
     mesh.audit();
 }
-// Reach the placed driver with its original heading before exploring disconnected Takeoffs further.
-// Called by case81() after the control for shortening a placement detour.
-// Independent approach DSTs and four physical lanes create the earlier search work.
 
+// Keep the selected driver while finding the free or occupied Landing on the original heading.
+// Called by case81() to verify the exact route and synchronous transit replacement.
+// Each directed hop connects the individual lanes at two distinct Tiles.
 void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_landing)
 {
     Mesh mesh;
@@ -561,12 +564,11 @@ void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_landing)
     }
     mesh.audit();
 }
-// Keep the selected driver while finding the free or occupied Landing on the original heading.
-// Called by case81() to verify the exact route and synchronous transit replacement.
-// Each directed hop connects the individual lanes at two distinct Tiles.
 
 } // namespace
 
+// Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
+// Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
 void case81()
 {
     checkDriverPlacement(false);
@@ -584,7 +586,5 @@ void case81()
     checkConstTakeoff(false);
     checkDistributedConstMoveScope();
 }
-// Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
-// Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
 
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Verify that the placed driver can reach occupied Landing while preserving its separate sibling route.
+// Called by case773().
 static void checkPlacedDriverToOccupiedLanding()
 {
     using namespace fpga;
@@ -51,9 +53,9 @@ static void checkPlacedDriverToOccupiedLanding()
             "the placed proof did not finish its single replacement in the active call");
     mesh.audit();
 }
-// Verify that the placed driver can reach occupied Landing while preserving its separate sibling route.
-// Called by case773().
 
+// Route a placed Fanout from the driver before deeply searching backward toward distant branches.
+// Called by case773() with one retained arrival and again with two.
 static void checkRemoteBranches(bool two_branches)
 {
     using namespace fpga;
@@ -100,16 +102,14 @@ static void checkRemoteBranches(bool two_branches)
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
 }
-// Route a placed Fanout from the driver before deeply searching backward toward distant branches.
-// Called by case773() with one retained arrival and again with two.
 
+// Check the placed driver's priority across remote free and occupied Landing choices.
+// Called by runRoutingEngineRegression() for 7.73_moving_tries_driver_before_single_remote_reverse.
 void case773()
 {
     checkRemoteBranches(false);
     checkRemoteBranches(true);
     checkPlacedDriverToOccupiedLanding();
 }
-// Check the placed driver's priority across remote free and occupied Landing choices.
-// Called by runRoutingEngineRegression() for 7.73_moving_tries_driver_before_single_remote_reverse.
 
 } // namespace routing_engines

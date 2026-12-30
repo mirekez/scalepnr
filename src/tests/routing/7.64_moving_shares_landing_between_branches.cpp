@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Give a farther retained branch a Landing attempt after a close branch tries several unproductive approaches.
+// Called by runRoutingEngineRegression() for 7.64_moving_shares_landing_between_branches.
+// Each lane and each JOINT contributes distinct arcs to the fixture's physical graph.
 void case764()
 {
     using namespace fpga;
@@ -51,8 +54,5 @@ void case764()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Give a farther retained branch a Landing attempt after a close branch tries several unproductive approaches.
-// Called by runRoutingEngineRegression() for 7.64_moving_shares_landing_between_branches.
-// Each lane and each JOINT contributes distinct arcs to the fixture's physical graph.
 
 } // namespace routing_engines

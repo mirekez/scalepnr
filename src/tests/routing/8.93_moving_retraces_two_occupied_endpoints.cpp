@@ -21,6 +21,8 @@ struct IncumbentRoute
 };
 }
 
+// Check both incumbent routes while reconnecting the held I3 input from its captured placement.
+// Called by runRoutingEngineRegression() for 8.93_moving_retraces_two_occupied_endpoints.
 void case893()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -49,6 +51,8 @@ void case893()
         {landing.coord, fpga::CB_NODE_JOINT, 39},
         {landing.coord, fpga::CB_NODE_JOINT, 54},
     };
+    // Observe the committed driver retrace and stop before its enclosing move starts another connection.
+    // Called by TaskCongestionDiagnostic when a routing call enters or exits.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (observed && entering)
@@ -77,15 +81,18 @@ void case893()
         const auto *route = pnr::findBoundRoute(task.net, task.from, task.to, task.from_port,
                                                task.to_port, task.net_name);
         const auto requester = route ? traceToDriver(*route) : std::vector<Wire>{};
+        // Resolve one actual departure or arrival on a complete route.
+        // Called by the observer for the requester and both incumbent paths.
         const auto uses = [&](const auto &path, const fpga::RouteCutNode &node)
         {
             return fpga::routeUsesNode(path, *checkpoint.device.getTile(node.tile.x, node.tile.y),
                                        node.type, node.node, false, false);
         };
-        // Resolve one actual departure or arrival on a complete route.
-        // Called by the observer for the requester and both incumbent paths.
         const bool took_occupied_source = uses(requester, cuts[0]) || uses(requester, cuts[1]);
         const bool took_occupied_landing = uses(requester, cuts[2]) || uses(requester, cuts[3]);
+        // Check each incumbent's original path or its completed replacement at the same endpoints.
+        // Called by the observer after the selected driver route becomes live.
+        // Each endpoint can have a different owner and an independent replacement.
         const auto verify_incumbent = [&](const auto &owner)
         {
             const auto position = owner.net->findRouteBindingById(owner.id);
@@ -115,9 +122,6 @@ void case893()
                         pnr::numericRouteEdgeExists(fragment);
                 });
         };
-        // Check each incumbent's original path or its completed replacement at the same endpoints.
-        // Called by the observer after the selected driver route becomes live.
-        // Each endpoint can have a different owner and an independent replacement.
         const bool both_owners_complete =
             incumbents.size() == 2 && std::ranges::all_of(incumbents, verify_incumbent);
         const bool paired = took_occupied_source && took_occupied_landing;
@@ -132,8 +136,6 @@ void case893()
             took_occupied_source, took_occupied_landing, incumbents.size(), both_owners_complete);
         observed = true;
     };
-    // Observe the committed driver retrace and stop before its enclosing move starts another connection.
-    // Called by TaskCongestionDiagnostic when a routing call enters or exits.
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
@@ -149,13 +151,13 @@ void case893()
     }
 
     require(occupied, "the original Takeoff and both Landing JOINTs must be occupied");
+    // Check that the fixture reached the paired replacement proof before using the fallback.
+    // Called by case893() on the recorded routing decisions.
     const bool refused_both_cuts = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
             event.contains("28682.A[3]") && event.contains("occupied_landing=true occupied_takeoff=true");
     });
-    // Check that the fixture reached the paired replacement proof before using the fallback.
-    // Called by case893() on the recorded routing decisions.
     require(observed && !router.routeStageSearchCancelled(),
             "Moving must finish the 28682/I3 connection. Observed " + observed_route);
     if (replacement_blocked)
@@ -165,6 +167,4 @@ void case893()
         require(incumbents_kept || incumbents_replaced,
                 "Each occupied node needs a complete replacement for its owner. " + observed_route);
 }
-// Check both incumbent routes while reconnecting the held I3 input from its captured placement.
-// Called by runRoutingEngineRegression() for 8.93_moving_retraces_two_occupied_endpoints.
 } // namespace routing_engines

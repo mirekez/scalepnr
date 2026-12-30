@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Exercise the free backward Takeoff of a distant input after its placed Forward trace fails.
+// Called by runRoutingEngineRegression() for 8.155_moving_tries_free_backward_for_distant_input.
 void case8155()
 {
     using namespace fpga;
@@ -60,6 +62,4 @@ void case8155()
     expectPath(mesh.route(transit), transit_path);
     mesh.audit();
 }
-// Exercise the free backward Takeoff of a distant input after its placed Forward trace fails.
-// Called by runRoutingEngineRegression() for 8.155_moving_tries_free_backward_for_distant_input.
 } // namespace routing_engines

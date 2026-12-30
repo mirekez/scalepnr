@@ -5,6 +5,9 @@
 namespace routing_engines
 {
 
+// Stop the reverse distance measurement once it reaches the mapped driver LOCAL.
+// Called by runRoutingEngineRegression() for 4.13_takeoff_stops_distance_guide_at_driver.
+// Each lane adds distinct physical predecessors beyond the driver.
 void case413()
 {
     using namespace fpga;
@@ -38,8 +41,5 @@ void case413()
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Stop the reverse distance measurement once it reaches the mapped driver LOCAL.
-// Called by runRoutingEngineRegression() for 4.13_takeoff_stops_distance_guide_at_driver.
-// Each lane adds distinct physical predecessors beyond the driver.
 
 } // namespace routing_engines

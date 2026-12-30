@@ -237,6 +237,8 @@ void source_passthrough_cases()
     }
 }
 
+// Reject a duplicate mux on the wrong lane and rehome the original beside an independent LUT.
+// Called by main() for fpga.passthrough_rehome_unused_mux_lane.
 void source_passthrough_rehomes_beside_unused_mux_input()
 {
     auto type = makePassthroughTileType();
@@ -272,6 +274,8 @@ void source_passthrough_rehomes_beside_unused_mux_input()
             "fixture did not insert a source endpoint on the lower mux input");
 
     const auto net_count = fixture.parent_module.nets.size();
+    // Verify that an unavailable source mux cannot be replaced by another mux in the same column.
+    // Called below with a remote mux and a detached mux on the opposite data lane.
     const auto check_unavailable_mux = [&](fpga::Tile& trial, int position) {
         // Load an intermediate placement directly, before validating its local link.
         driver->pos = position;
@@ -285,8 +289,6 @@ void source_passthrough_rehomes_beside_unused_mux_input()
                 "the unavailable mux changed the original source endpoint or its signal");
         require(trial.unassign(driver), "could not release the trial LUT lane");
     };
-    // Verify that an unavailable source mux cannot be replaced by another mux in the same column.
-    // Called below with a remote mux and a detached mux on the opposite data lane.
     require(original.unassign(driver), "could not detach the source LUT");
     check_unavailable_mux(destination, 3);
     require(original.unassign(from), "could not detach the source mux");
@@ -303,8 +305,6 @@ void source_passthrough_rehomes_beside_unused_mux_input()
     require(destination.unassign(independent) && destination.tryAddAt(independent, 7) == 7,
             "an independent LUT should also pack after the mux is placed");
 }
-// Reject a duplicate mux on the wrong lane and rehome the original beside an independent LUT.
-// Called by main() for fpga.passthrough_rehome_unused_mux_lane.
 
 void source_passthrough_invalidates_sink_joint_reservations()
 {
@@ -892,6 +892,8 @@ void distributed_passthrough_preserves_global_control(bool one, bool blocked)
         "committed packing ignored the preserved global constant input");
 }
 
+// Check the required LUT predecessor before packing a tied dedicated mux input.
+// Called by the grounded_predecessor test mode to replay a live-lease packing conflict.
 void groundedMuxPredecessorPacking()
 {
     auto type = makePassthroughTileType();
@@ -955,9 +957,9 @@ void groundedMuxPredecessorPacking()
     require(sink != mux && sink->tile.peer == &tile && sink->pos == 7,
         "endpoint preparation did not use the checked predecessor slot");
 }
-// Check the required LUT predecessor before packing a tied dedicated mux input.
-// Called by the grounded_predecessor test mode to replay a live-lease packing conflict.
 
+// Verify that a tied mux and its generated predecessor share the sparse quota in either packing order.
+// Called by the grounded_predecessor test mode.
 void sparseMuxPredecessorPacking(bool pack_other_lut_first)
 {
     auto type = makePassthroughTileType();
@@ -1031,10 +1033,10 @@ void sparseMuxPredecessorPacking(bool pack_other_lut_first)
     require(sink != mux && sink->tile.peer == &tile && sink->pos == 7,
             "the generated LUT did not use the reserved sparse allowance");
 }
-// Verify that a tied mux and its generated predecessor share the sparse quota in either packing order.
-// Called by the grounded_predecessor test mode.
 
 
+// Check that a dedicated mux predecessor can coexist with a register's mapped fabric output.
+// Called by the dedicated_output_alias test mode.
 void dedicatedTargetOutputAlias()
 {
     auto type = makePassthroughTileType();
@@ -1114,11 +1116,12 @@ void dedicatedTargetOutputAlias()
     require(owner->tile.peer == &tile && owner->pos == register_position,
             "packing the dedicated helper disturbed the register");
 }
-// Check that a dedicated mux predecessor can coexist with a register's mapped fabric output.
-// Called by the dedicated_output_alias test mode.
 
 }
 
+// Run all passthrough checks or dispatch one named packing regression.
+// Invoked by the fpga.passthrough CTests.
+// Each constant polarity and placement state needs a separate packing and wiring check.
 int main(int argc, char** argv)
 {
     if (argc == 2 && std::string(argv[1]) == "dedicated_output_alias")
@@ -1157,6 +1160,3 @@ int main(int argc, char** argv)
     equal_neighbor_bits_do_not_alias_element_types();
     return 0;
 }
-// Run all passthrough checks or dispatch one named packing regression.
-// Invoked by the fpga.passthrough CTests.
-// Each constant polarity and placement state needs a separate packing and wiring check.

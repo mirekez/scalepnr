@@ -6,6 +6,9 @@
 
 namespace routing_engines
 {
+// Keep the large downstream tree in place and recover all displaced outputs within the connection limit.
+// Called by runRoutingEngineRegression() for 8.147_moving_changes_site_before_displacing_high_fanout_sink.
+// Route completion and source retargeting belong to individual bindings and cannot be checked with Tile masks.
 void case8147()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -56,7 +59,4 @@ void case8147()
     for (const auto &task : downstream)
         require(router.routeTaskIsComplete(task), "lost an output of 28037");
 }
-// Keep the large downstream tree in place and recover all displaced outputs within the connection limit.
-// Called by runRoutingEngineRegression() for 8.147_moving_changes_site_before_displacing_high_fanout_sink.
-// Route completion and source retargeting belong to individual bindings and cannot be checked with Tile masks.
 } // namespace routing_engines

@@ -8,6 +8,8 @@
 
 namespace routing_engines
 {
+// Check nearby feedback placement and preserve any existing branch without a second driver search.
+// Called by case7114() with a direct or adapted output and optional nearby capacity.
 static void checkNearbyFeedback(bool near_available, bool occupied = false, bool adapted = false,
                                 bool branched = false)
 {
@@ -79,13 +81,13 @@ static void checkNearbyFeedback(bool near_available, bool occupied = false, bool
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     startMovingStageTimers(router);
     unsigned driver_searches = 0;
+    // Count driver searches for the trigger while leaving placements untouched.
+    // Called by RouteTaskObserver when a search starts or returns.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (entering && task.to == &sink && operation == "driverMoving")
             ++driver_searches;
     };
-    // Count driver searches for the trigger while leaving placements untouched.
-    // Called by RouteTaskObserver when a search starts or returns.
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -109,9 +111,9 @@ static void checkNearbyFeedback(bool near_available, bool occupied = false, bool
         expectPath(mesh.route(incumbent->task), incumbent->bypass);
     mesh.audit();
 }
-// Check nearby feedback placement and preserve any existing branch without a second driver search.
-// Called by case7114() with a direct or adapted output and optional nearby capacity.
 
+// Compare direct and generated outputs with fixed and movable feedback receivers.
+// Called by runRoutingEngineRegression() for 7.114_moving_prefers_nearby_feedback.
 void case7114()
 {
     checkNearbyFeedback(true);
@@ -123,6 +125,4 @@ void case7114()
     checkNearbyFeedback(true, false, false, true);
     checkNearbyFeedback(true, false, true, true);
 }
-// Compare direct and generated outputs with fixed and movable feedback receivers.
-// Called by runRoutingEngineRegression() for 7.114_moving_prefers_nearby_feedback.
 } // namespace routing_engines

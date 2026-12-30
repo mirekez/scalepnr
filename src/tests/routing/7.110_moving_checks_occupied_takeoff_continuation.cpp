@@ -4,6 +4,8 @@
 
 namespace routing_engines
 {
+// Exercise a contested Takeoff with one exit required by the displaced route.
+// Called by runRoutingEngineRegression() for 7.110_moving_checks_occupied_takeoff_continuation.
 void case7110OccupiedTakeoff()
 {
     Mesh mesh;
@@ -53,6 +55,4 @@ void case7110OccupiedTakeoff()
             "Moving must replace the incumbent and complete in the same call");
     mesh.audit();
 }
-// Exercise a contested Takeoff with one exit required by the displaced route.
-// Called by runRoutingEngineRegression() for 7.110_moving_checks_occupied_takeoff_continuation.
 } // namespace routing_engines

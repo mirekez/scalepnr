@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Keep enough work in the five-Tile probe to reach a later Landing after repacking a sink.
+// Called by runRoutingEngineRegression() for 8.55_moving_keeps_narrow_work_for_repacked_sink.
 void case855()
 {
     using namespace fpga;
@@ -61,7 +63,5 @@ void case855()
     require(router.pending_route_todo.empty(), "the rejected route queued its incumbent");
     mesh.audit();
 }
-// Keep enough work in the five-Tile probe to reach a later Landing after repacking a sink.
-// Called by runRoutingEngineRegression() for 8.55_moving_keeps_narrow_work_for_repacked_sink.
 
 } // namespace routing_engines

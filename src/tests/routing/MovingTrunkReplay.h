@@ -11,6 +11,8 @@
 
 namespace routing_engines
 {
+// Run one outer Moving Trunks request and verify all previously completed connections.
+// Called by case8208() and case8209().
 inline size_t replayMovingTrunk(moving_checkpoint::MovingCheckpoint &checkpoint,
                                 std::string_view connection, size_t prior_connections)
 {
@@ -32,6 +34,8 @@ inline size_t replayMovingTrunk(moving_checkpoint::MovingCheckpoint &checkpoint,
     require(complete.size() == prior_connections,
             std::format("Expected {} earlier connections, loaded {}", prior_connections, complete.size()));
     size_t depth = 0, peak = 0, drivers = 0, sinks = 0;
+    // Count nested Moving calls, including work discarded when a placement fails.
+    // Called by TaskCongestionDiagnostic during replayMovingTrunk().
     const auto observe = [&](const Task &, std::string_view operation, bool entering)
     {
         if (operation != "routeWithDriverMoving" && operation != "moveSinkAndReconnect")
@@ -47,8 +51,6 @@ inline size_t replayMovingTrunk(moving_checkpoint::MovingCheckpoint &checkpoint,
         else
             --depth;
     };
-    // Count nested Moving calls, including work discarded when a placement fails.
-    // Called by TaskCongestionDiagnostic during replayMovingTrunk().
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -76,6 +78,4 @@ inline size_t replayMovingTrunk(moving_checkpoint::MovingCheckpoint &checkpoint,
     }
     return states;
 }
-// Run one outer Moving Trunks request and verify all previously completed connections.
-// Called by case8208() and case8209().
 } // namespace routing_engines

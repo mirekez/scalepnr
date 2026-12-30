@@ -115,6 +115,8 @@ size_t verifyRecursiveMove(const MovingCheckpoint &checkpoint,
 
 } // namespace
 
+// Measure recursive Moving and check that every previously complete connection survives.
+// Called by runRoutingEngineRegression() for 8.88_moving_replays_recursive_relocation.
 void case888()
 {
     MovingCheckpoint checkpoint;
@@ -205,7 +207,5 @@ void case888()
         completions.size(), fragments, checkpoint.expected_positions.size(), (stopped_cpu - start_cpu) / 1000.0,
         std::chrono::duration<double, std::milli>(stopped_wall - start_wall).count());
 }
-// Measure recursive Moving and check that every previously complete connection survives.
-// Called by runRoutingEngineRegression() for 8.88_moving_replays_recursive_relocation.
 
 } // namespace routing_engines

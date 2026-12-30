@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Resume through the freed Landing and finish both driver connections without losing either transit route.
+// Called by runRoutingEngineRegression() for 8.129.
 void case8129()
 {
     using namespace fpga;
@@ -71,13 +73,13 @@ void case8129()
     router.moving_stage = router.moving_trunks_stage = true;
     startMovingStageTimers(router);
     bool tried_crowded_site = false;
+    // Record the first driver position reached through the occupied sink Landing.
+    // Called on return from driverMoving() by RouteTaskObserver.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         tried_crowded_site |= !entering && operation == "driverMoving" &&
                               task.from == &driver && driver.coord == crowded;
     };
-    // Record the first driver position reached through the occupied sink Landing.
-    // Called on return from driverMoving() by RouteTaskObserver.
     const RouteTaskObserver::Callback callback(observe);
     const auto previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
@@ -95,6 +97,4 @@ void case8129()
     expectPath(mesh.route(input_transit), input_transit_path);
     mesh.audit();
 }
-// Resume through the freed Landing and finish both driver connections without losing either transit route.
-// Called by runRoutingEngineRegression() for 8.129.
 }

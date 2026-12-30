@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Reject a driver candidate and audit registration work and leases for both physical signals on one RTL net.
+// Called by runRoutingEngineRegression() for 8.38_moving_keeps_other_bit_tile_registrations.
 void case838()
 {
     using namespace fpga;
@@ -90,7 +92,5 @@ void case838()
     require(router.pending_route_todo.empty(), "a rejected move queued an existing owner");
     mesh.audit();
 }
-// Reject a driver candidate and audit registration work and leases for both physical signals on one RTL net.
-// Called by runRoutingEngineRegression() for 8.38_moving_keeps_other_bit_tile_registrations.
 
 } // namespace routing_engines

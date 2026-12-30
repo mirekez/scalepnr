@@ -7,6 +7,8 @@
 namespace routing_engines
 {
 
+// Verify a real LOCAL relay and a second visit to the driver Tile after a long first JUMP.
+// Called by runRoutingEngineRegression() for 8.15_moving_trunks_check_typed_takeoff_return.
 void case815()
 {
     using namespace fpga;
@@ -54,7 +56,5 @@ void case815()
             }), "Moving Trunks omitted the exact LOCAL bridge");
     mesh.audit();
 }
-// Verify a real LOCAL relay and a second visit to the driver Tile after a long first JUMP.
-// Called by runRoutingEngineRegression() for 8.15_moving_trunks_check_typed_takeoff_return.
 
 } // namespace routing_engines

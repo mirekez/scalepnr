@@ -3,6 +3,8 @@
 
 namespace routing_engines
 {
+// Preserve an enclosing input when a displaced input can reconnect from a different driver position.
+// Called by runRoutingEngineRegression() for 8.120_moving_preserves_completed_output_to_held_sink.
 void case8120()
 {
     Mesh mesh(12, 10);
@@ -46,6 +48,4 @@ void case8120()
     router.moving_input_cells.erase(&receiver);
     mesh.audit();
 }
-// Preserve an enclosing input when a displaced input can reconnect from a different driver position.
-// Called by runRoutingEngineRegression() for 8.120_moving_preserves_completed_output_to_held_sink.
 } // namespace routing_engines

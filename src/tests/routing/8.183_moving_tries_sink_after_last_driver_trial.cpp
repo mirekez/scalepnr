@@ -7,6 +7,8 @@
 
 namespace routing_engines
 {
+// Exercise independent sink placement after the driver has spent its last trial.
+// Called by runRoutingEngineRegression() for 8.183_moving_tries_sink_after_last_driver_trial.
 void case8183()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -15,17 +17,17 @@ void case8183()
                     "8.165_moving_keeps_driver_near_its_inputs.jsonl.gz");
     auto &router = checkpoint.tech.route;
     auto &trigger = checkpoint.trigger;
+    // Locate the second sink served by the source of I4.
+    // Called by case8183() before routing the captured request.
     auto sibling = std::ranges::find_if(checkpoint.insts, [](auto *cell)
     {
         return cell && cell->makeName(FULL_NAME_LIMIT).ends_with("$31350");
     });
-    // Locate the second sink served by the source of I4.
-    // Called by case8183() before routing the captured request.
     require(sibling != checkpoint.insts.end() && trigger.from && trigger.to &&
             !router.routeTaskIsComplete(trigger), "missing original shared driver fixture");
-    const auto at = [](const rtl::Inst &cell) { return std::pair{cell.coord, cell.pos}; };
     // Compare the original resource Tile and slot even when a source gains a passthrough.
     // Called by case8183() when saving and checking endpoints.
+    const auto at = [](const rtl::Inst &cell) { return std::pair{cell.coord, cell.pos}; };
     const auto sink = at(*trigger.to);
     const auto driver = at(*trigger.from);
     const auto other = at(**sibling);
@@ -37,6 +39,9 @@ void case8183()
         std::pair<Coord, int> source;
     };
     std::vector<Pending> pending;
+    // Remember the unstarted requests for the driver and its shared input's sibling.
+    // Called by case8183() for the original Trunks and Fanouts.
+    // The connection and queue position are specific to each input.
     const auto save = [&](const auto &tasks, bool fanout)
     {
         for (size_t i = 0; i < tasks.size(); ++i)
@@ -50,9 +55,6 @@ void case8183()
             }
         }
     };
-    // Remember the unstarted requests for the driver and its shared input's sibling.
-    // Called by case8183() for the original Trunks and Fanouts.
-    // The connection and queue position are specific to each input.
     save(router.route_todo, false);
     save(router.fanout_route_todo, true);
     require(pending.size() == 7, "expected six driver inputs and one sibling input");
@@ -82,6 +84,4 @@ void case8183()
         require(!route || route->empty(), "left a partial route on " + prior.to_port);
     }
 }
-// Exercise independent sink placement after the driver has spent its last trial.
-// Called by runRoutingEngineRegression() for 8.183_moving_tries_sink_after_last_driver_trial.
 } // namespace routing_engines

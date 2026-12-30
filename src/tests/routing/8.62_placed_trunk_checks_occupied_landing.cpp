@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Ground a distant placed Trunk through one occupied JOINT after proving its owner's bypass.
+// Called by runRoutingEngineRegression() for 8.62_placed_trunk_checks_occupied_landing.
 void case862()
 {
     using namespace fpga;
@@ -56,7 +58,5 @@ void case862()
             "the placed proof moved an endpoint or left a connection unfinished");
     mesh.audit();
 }
-// Ground a distant placed Trunk through one occupied JOINT after proving its owner's bypass.
-// Called by runRoutingEngineRegression() for 8.62_placed_trunk_checks_occupied_landing.
 
 } // namespace routing_engines

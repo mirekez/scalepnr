@@ -241,6 +241,9 @@ struct JumpOrder
     CBType::OrderedJumpIds ids;
 };
 
+// Derive the forward offsets, inverse ranks and backward directions from one sort per heading.
+// Called once by jumpOrder().
+// Each heading has a distinct permutation that a connectivity mask cannot express.
 std::array<JumpOrder, 225> buildJumpOrders()
 {
     std::array<JumpOrder, 225> orders{};
@@ -273,17 +276,14 @@ std::array<JumpOrder, 225> buildJumpOrders()
     }
     return orders;
 }
-// Derive the forward offsets, inverse ranks and backward directions from one sort per heading.
-// Called once by jumpOrder().
-// Each heading has a distinct permutation that a connectivity mask cannot express.
 
+// Share one immutable order across all Crossbars and searches with the same heading.
+// Called by CBType::angleOrder() and CBType::orderedJumpIds().
 const JumpOrder& jumpOrder(Coord angle)
 {
     static const auto orders = buildJumpOrders();
     return orders[CBType::directionIndex(angle)];
 }
-// Share one immutable order across all Crossbars and searches with the same heading.
-// Called by CBType::angleOrder() and CBType::orderedJumpIds().
 
 // Translate a parsed length code while parseNode builds jump IDs.
 // Used by parseNode for the indexed technology-map length list.
@@ -444,6 +444,8 @@ void rememberConnName(CBType& type, CBNodeNameType from_type, int from_value,
 
 }
 
+// Look up the rank of a normalized hop using the same order as forward routing.
+// Provided for callers comparing two normalized directions.
 uint16_t CBType::anglePriorityRank(Coord target_delta, Coord hop_delta)
 {
     if (hop_delta == Coord{0, 0})
@@ -452,8 +454,6 @@ uint16_t CBType::anglePriorityRank(Coord target_delta, Coord hop_delta)
     jumpTargetBucket(hop_delta, dx, dy);
     return orderedJumpIds(target_delta).src_ranks[jumpIndexForDelta(dx, dy, 0) >> 4];
 }
-// Look up the rank of a normalized hop using the same order as forward routing.
-// Provided for callers comparing two normalized directions.
 
 namespace {
 
@@ -473,21 +473,24 @@ void rememberOutgoingSrc(CBType& type, CBNodeNameType from_type, int from_value,
 
 } // namespace
 
+// Check whether two endpoints share the same Tile mapping.
+// Called by ResolvedJumpTable::insert(), ResolvedJump::operator==() and mappedJumpTarget().
 bool CBType::ResolvedJump::sameMapping(const ResolvedJump& other) const
 {
     return delta == other.delta && target_cb_type_id == other.target_cb_type_id
         && target_tile_coord == other.target_tile_coord;
 }
-// Check whether two endpoints share the same Tile mapping.
-// Called by ResolvedJumpTable::insert(), ResolvedJump::operator==() and mappedJumpTarget().
 
+// Compare exact endpoint mappings and wire annotations.
+// Called while sharing loaded jump tables and comparing Crossbar subtypes.
 bool CBType::ResolvedJump::operator==(const ResolvedJump& other) const
 {
     return sameMapping(other) && node == other.node && wire == other.wire;
 }
-// Compare exact endpoint mappings and wire annotations.
-// Called while sharing loaded jump tables and comparing Crossbar subtypes.
 
+// Store one endpoint, preserving mapping order and ascending node order within each mapping.
+// Called by Crossbar loading and Device forward and reverse topology population.
+// Each existing mapping has its own coordinates and endpoint order to preserve.
 void CBType::ResolvedJumpTable::insert(std::vector<ResolvedJump>& entries, ResolvedJump entry)
 {
     if (entry.target_cb_type_id == CB_INVALID_TYPE_ID || entry.node >= CB_MAX_NODES) return;
@@ -502,9 +505,6 @@ void CBType::ResolvedJumpTable::insert(std::vector<ResolvedJump>& entries, Resol
     }
     entries.insert(position, std::move(entry));
 }
-// Store one endpoint, preserving mapping order and ascending node order within each mapping.
-// Called by Crossbar loading and Device forward and reverse topology population.
-// Each existing mapping has its own coordinates and endpoint order to preserve.
 
 // Compare dedicated anchors when SharedMap::Pool::share checks
 // local_by_local equality from CBType::shareCommonData.
@@ -773,6 +773,9 @@ void CBType::rebuildPrioritySrcsByDelta()
 
 }
 
+// Identify same-wire SRC-to-DST continuations for subsequent JOINT classification.
+// Called by CBType::loadFromSpec(), Device::applyTileConnSubtypes() and the subtype regression.
+// Each wire name has to resolve to a DST with a switchable connection.
 NodeMask CBType::materializeIntraCbContinuations()
 {
     NodeMask sources;
@@ -792,10 +795,10 @@ NodeMask CBType::materializeIntraCbContinuations()
     if (sources != NodeMask{}) derived_masks_valid = false;
     return sources;
 }
-// Identify same-wire SRC-to-DST continuations for subsequent JOINT classification.
-// Called by CBType::loadFromSpec(), Device::applyTileConnSubtypes() and the subtype regression.
-// Each wire name has to resolve to a DST with a switchable connection.
 
+// Find SRC/DST pairs whose only outgoing anchor is their same-wire continuation.
+// Called by Device::rebuildIncomingDstMasks().
+// Wire-name matches and each SRC's resolved anchor entries must be compared before selecting the numeric pair.
 std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() const
 {
     std::map<uint16_t, uint16_t> pairs;
@@ -817,10 +820,9 @@ std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() cons
     std::erase_if(pairs, [&](const auto& pair) { return shared_dsts.testBit(pair.second); });
     return {pairs.begin(), pairs.end()};
 }
-// Find SRC/DST pairs whose only outgoing anchor is their same-wire continuation.
-// Called by Device::rebuildIncomingDstMasks().
-// Wire-name matches and each SRC's resolved anchor entries must be compared before selecting the numeric pair.
 
+// Replace each selected same-wire continuation with a JOINT and preserve its PIP annotations.
+// Called by Device during final Crossbar subtype population.
 void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_t>> pairs)
 {
     NodeMask used_joints;
@@ -913,11 +915,11 @@ void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_
     }
     rebuildOutgoingSrcs();
 }
-// Replace each selected same-wire continuation with a JOINT and preserve its PIP annotations.
-// Called by Device during final Crossbar subtype population.
 
 // Build reachability and angle indexes for CBType::loadFromSpec and
 // Device::applyTileConnSubtypes; ensureDerivedMasks calls it when stale.
+// Populate numeric routing indexes including all potential DSTs feeding each SRC.
+// Called by Crossbar loading, subtype population, ensureDerivedMasks() and numeric fixtures.
 void CBType::rebuildOutgoingSrcs()
 {
     outgoing_srcs.clear();
@@ -944,6 +946,9 @@ void CBType::rebuildOutgoingSrcs()
     for (const auto &[node, row] : dst_by_src.values)
         valid_src_nodes.setBit(node);
 
+    // Enumerate the existing rows once in numeric order, skipping empty IDs.
+    // Called by rebuildOutgoingSrcs() for each typed source namespace.
+    // Sparse tables can contain the same row ID in several destination namespaces.
     const auto populated = [](auto const &...tables)
     {
         NodeMask result;
@@ -956,9 +961,6 @@ void CBType::rebuildOutgoingSrcs()
         (collect(tables), ...);
         return result;
     };
-    // Enumerate the existing rows once in numeric order, skipping empty IDs.
-    // Called by rebuildOutgoingSrcs() for each typed source namespace.
-    // Sparse tables can contain the same row ID in several destination namespaces.
     const NodeMask joint_rows = populated(joint_src, joint_local, joint_joint);
     const NodeMask source_rows = populated(src_joint);
     const NodeMask local_rows = populated(local_src, local_joint);
@@ -1011,6 +1013,9 @@ void CBType::rebuildOutgoingSrcs()
         });
     };
 
+    // Include all LOCAL and JOINT chains in the existing per-SRC predecessor table.
+    // Called by rebuildOutgoingSrcs() once per DST during topology population.
+    // Every newly reached relay has a different row and cycles must stop at seen nodes.
     const auto index_transit = [&](int dst) {
         NodeMask pending_locals = self.dst_local[dst].nodes;
         NodeMask pending_joints = self.dst_joint[dst].nodes;
@@ -1035,9 +1040,6 @@ void CBType::rebuildOutgoingSrcs()
             pending_joints |= self.joint_joint[joint].nodes & ~seen_joints;
         }
     };
-    // Include all LOCAL and JOINT chains in the existing per-SRC predecessor table.
-    // Called by rebuildOutgoingSrcs() once per DST during topology population.
-    // Every newly reached relay has a different row and cycles must stop at seen nodes.
 
     valid_dst_nodes = destination_rows;
     destination_rows.for_each_set_bit([&](int dst) {
@@ -1099,8 +1101,6 @@ void CBType::rebuildOutgoingSrcs()
     rebuildNodeBanks();
     derived_masks_valid = true;
 }
-// Populate numeric routing indexes including all potential DSTs feeding each SRC.
-// Called by Crossbar loading, subtype population, ensureDerivedMasks() and numeric fixtures.
 
 // Assign dense IDs within the LOCAL/JOINT and DST/SRC banks without changing saved node numbers.
 // Called by rebuildOutgoingSrcs() and typed path search when a dedicated LOCAL was added.
@@ -1216,6 +1216,9 @@ void CBType::ensureDerivedMasks()
     }
 }
 
+// Collect the numeric destination nodes of a SRC in a mask.
+// Called by Device topology loading, Device::resolveJump() diagnostics and topology tests.
+// Each mapping stores a single endpoint, so each endpoint contributes its own bit.
 NodeMask CBType::dstMaskForSrc(int src) const
 {
     NodeMask mask;
@@ -1227,10 +1230,10 @@ NodeMask CBType::dstMaskForSrc(int src) const
     }
     return mask;
 }
-// Collect the numeric destination nodes of a SRC in a mask.
-// Called by Device topology loading, Device::resolveJump() diagnostics and topology tests.
-// Each mapping stores a single endpoint, so each endpoint contributes its own bit.
 
+// Compare the ordered destinations and annotations of each nonempty SRC.
+// Called by CBType::sameRoutingSubtype() and the Crossbar subtype regression.
+// Sparse SRC rows can include empty entries and each endpoint has its own mapping.
 bool CBType::sameDstBySrc(const CBType& other) const
 {
     size_t lhs_nonempty = 0;
@@ -1252,9 +1255,6 @@ bool CBType::sameDstBySrc(const CBType& other) const
     }
     return lhs_nonempty == rhs_nonempty;
 }
-// Compare the ordered destinations and annotations of each nonempty SRC.
-// Called by CBType::sameRoutingSubtype() and the Crossbar subtype regression.
-// Sparse SRC rows can include empty entries and each endpoint has its own mapping.
 
 // Compare numeric topology and names in Device::applyTileConnSubtypes
 // before shareCommonData.
@@ -1912,6 +1912,9 @@ Coord CBState::makeJump(const Coord& src, int curr, int orig_curr)
 CBType::BackwardMasks CBType::buildBackwardMasks() const
 {
     BackwardMasks result;
+    // Reverse each forward table in the order used by the typed predecessor walk.
+    // Called once per table by buildBackwardMasks().
+    // A destination bit contributes a typed predecessor to its own ordered list.
     const auto invert = [&](const StateTable &forward, StateTable &reverse,
                             CBNodeNameType from, CBNodeNameType to)
     {
@@ -1924,9 +1927,6 @@ CBType::BackwardMasks CBType::buildBackwardMasks() const
                 return false;
             });
     };
-    // Reverse each forward table in the order used by the typed predecessor walk.
-    // Called once per table by buildBackwardMasks().
-    // A destination bit contributes a typed predecessor to its own ordered list.
     invert(dst_src, result.source_dsts, CB_NODE_DST, CB_NODE_SRC);
     invert(local_src, result.source_locals, CB_NODE_LOCAL, CB_NODE_SRC);
     invert(joint_src, result.source_joints, CB_NODE_JOINT, CB_NODE_SRC);
@@ -1956,19 +1956,19 @@ uint16_t CBType::hopDirectionIndex(Coord delta)
     return static_cast<uint16_t>((delta.x + 7) * 15 + delta.y + 7);
 }
 
+// Return the offset geometry in search order.
+// Called by the angle priority regression and the 8.86 fanout replay.
 const std::array<CBType::AngleBucket, 224>& CBType::angleOrder(Coord angle)
 {
     return jumpOrder(angle).buckets;
 }
-// Return the offset geometry in search order.
-// Called by the angle priority regression and the 8.86 fanout replay.
 
+// Return the numeric lookup tables for the requested heading.
+// Called by anglePriorityRank(), visitSourcesByAngle(), visitForwardJoinNodes(), visitRankedDstRow() and orderBackwardIncoming().
 const CBType::OrderedJumpIds& CBType::orderedJumpIds(Coord angle)
 {
     return jumpOrder(angle).ids;
 }
-// Return the numeric lookup tables for the requested heading.
-// Called by anglePriorityRank(), visitSourcesByAngle(), visitForwardJoinNodes(), visitRankedDstRow() and orderBackwardIncoming().
 
 // Read direct typed connectivity for the trace's single LOCAL/JOINT choice.
 NodeMask CBType::sourceMask(CBNodeNameType from_type, int from_value) const

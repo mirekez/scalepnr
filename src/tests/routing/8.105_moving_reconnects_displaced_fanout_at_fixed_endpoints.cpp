@@ -10,6 +10,9 @@
 
 namespace routing_engines
 {
+// Verify the original Fanout stays connected or is reconnected if its driver moves.
+// Called by runRoutingEngineRegression() for 8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints.
+// Each input needs a live binding check after the last nested move has returned.
 void case8105()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -40,6 +43,8 @@ void case8105()
     const auto *driver_tile = fanout->from->tile.peer;
     const auto driver_slot = fanout->from->pos;
     bool reconnected = false;
+    // Record which inputs actually finished while moving this sink.
+    // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
     const auto observe = [&](const Task &task, std::string_view, bool entering)
     {
         if (entering || !task.to || task.to_port.size() != 2 || task.to_port[0] != 'I' ||
@@ -51,8 +56,6 @@ void case8105()
         else if (task.to == *sibling && task.to_port == "I1")
             reconnected = task.from == fanout->from && task.from_port == fanout->from_port;
     };
-    // Record which inputs actually finished while moving this sink.
-    // Called by TaskCongestionDiagnostic on entry to and return from each routing call.
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -69,7 +72,4 @@ void case8105()
         require(sink_inputs[pin] && router.routeTaskIsComplete(*sink_inputs[pin]),
                 "28708 lost a routed input after Moving");
 }
-// Verify the original Fanout stays connected or is reconnected if its driver moves.
-// Called by runRoutingEngineRegression() for 8.105_moving_reconnects_displaced_fanout_at_fixed_endpoints.
-// Each input needs a live binding check after the last nested move has returned.
 } // namespace routing_engines

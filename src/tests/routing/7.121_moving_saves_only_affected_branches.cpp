@@ -4,6 +4,8 @@
 
 namespace routing_engines
 {
+// Detach a moved sink and verify the enclosing move protects only the affected signal tree.
+// Called by case7121() with an independent crossing and an optional surviving fork.
 static void checkPrefixTransfer(bool with_fork)
 {
     using namespace fpga;
@@ -72,15 +74,13 @@ static void checkPrefixTransfer(bool with_fork)
                 "rejecting the parent left the sibling owning a second copy of the trunk");
     mesh.audit();
 }
-// Detach a moved sink and verify the enclosing move protects only the affected signal tree.
-// Called by case7121() with an independent crossing and an optional surviving fork.
 
+// Exercise both legacy prefix checks and promotion of a separate binding for the same output.
+// Called by runRoutingEngineRegression() for 7.121_moving_saves_only_affected_branches.
 void case7121()
 {
     checkPrefixTransfer(false);
     checkPrefixTransfer(true);
 }
-// Exercise both legacy prefix checks and promotion of a separate binding for the same output.
-// Called by runRoutingEngineRegression() for 7.121_moving_saves_only_affected_branches.
 
 } // namespace routing_engines

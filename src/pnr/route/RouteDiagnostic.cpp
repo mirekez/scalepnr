@@ -54,6 +54,8 @@ void RouteDiagnostic::begin_anchor(fpga::Tile *tile,
     *decisions << '\n';
 }
 
+// Report the outcome and counters for this forward root.
+// Called by TraceRouteForward::run().
 void RouteDiagnostic::finish_anchor(size_t queued,
                                            const TraceRouteForward &trace)
 {
@@ -75,8 +77,6 @@ void RouteDiagnostic::finish_anchor(size_t queued,
                << " cancelled=" << trace.cancelled
                << " timed_out=" << trace.timed_out << '\n';
 }
-// Report the outcome and counters for this forward root.
-// Called by TraceRouteForward::run().
 
 // Save the Tile's original Crossbar state on its first visit by this diagnostic scope.
 // Called by TraceRouteForward::LeaseScope::LeaseScope().

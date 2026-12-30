@@ -11,12 +11,12 @@ namespace pnr
 using RouteNodeMasks = std::array<NodeMask, fpga::CB_NODE_DST + 1>;
 struct RouteCoordLess
 {
+    // Order projected leases by Tile coordinates.
+    // Called by RouteMasksByTile while planning a replacement.
     bool operator()(fpga::Coord a, fpga::Coord b) const
     {
         return std::tie(a.x, a.y) < std::tie(b.x, b.y);
     }
-    // Order projected leases by Tile coordinates.
-    // Called by RouteMasksByTile while planning a replacement.
 };
 using RouteMasksByTile = std::map<fpga::Coord, RouteNodeMasks, RouteCoordLess>;
 

@@ -10,6 +10,8 @@
 
 namespace routing_engines
 {
+// Reconnect the fanout and preserve the input driver's routes across sink placement retries.
+// Called by runRoutingEngineRegression() for 8.181_moving_reconnects_driver_inputs_after_sink_retry.
 void case8181()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -46,28 +48,30 @@ void case8181()
                 branches.push_back({binding.from, binding.to, &net, binding.from_port, binding.to_port, binding.route_name});
     require(std::ranges::count(branches, sink, &Task::from) == 2 && branches.size() == 11,
             "expected two branches of 31325/O and nine of 12603/Q");
+    // Check the input driver and the branches affected by moving either endpoint.
+    // Called by case8181() before and after Moving.
+    // Each connection has a separate binding and route owner.
     const auto check_routes = [&]
     {
+        // Follow a source that Moving may have repacked behind a passthrough.
+        // Called by check_routes() for each original route.
         const auto check = [&](Task task)
         {
             router.canonicalizeRouteTaskSource(task);
             require(router.routeTaskIsComplete(task), "incomplete route to " +
                     task.to->makeName(FULL_NAME_LIMIT) + "/" + task.to_port);
         };
-        // Follow a source that Moving may have repacked behind a passthrough.
-        // Called by check_routes() for each original route.
         check(*existing);
         for (const auto &input : upstream)
             check(input);
         for (const auto &branch : branches)
             check(branch);
     };
-    // Check the input driver and the branches affected by moving either endpoint.
-    // Called by case8181() before and after Moving.
-    // Each connection has a separate binding and route owner.
     check_routes();
 
     auto previous = std::pair{sink->coord, driver->coord};
+    // Record the placement sequence without requiring a fixed router to repeat rejected sites.
+    // Called by TaskCongestionDiagnostic at routing call boundaries during case8181().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         const auto position = std::pair{sink->coord, driver->coord};
@@ -80,8 +84,6 @@ void case8181()
                   << driver->coord.x << ',' << driver->coord.y << ')'
                   << (reconnect ? " reconnecting 31317/I1" : "") << '\n';
     };
-    // Record the placement sequence without requiring a fixed router to repeat rejected sites.
-    // Called by TaskCongestionDiagnostic at routing call boundaries during case8181().
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = old; });
@@ -92,6 +94,4 @@ void case8181()
             "Moving did not finish 31322/O to 31325/I5. " + reason);
     check_routes();
 }
-// Reconnect the fanout and preserve the input driver's routes across sink placement retries.
-// Called by runRoutingEngineRegression() for 8.181_moving_reconnects_driver_inputs_after_sink_retry.
 } // namespace routing_engines

@@ -5,6 +5,8 @@
 
 namespace routing_engines
 {
+// Check that a failed driver reconnection still permits a sink trace with child moves.
+// Called by case7116() with the production limit and one placement per search.
 static void checkSinkAfterDriverFailure()
 {
     using namespace fpga;
@@ -51,9 +53,9 @@ static void checkSinkAfterDriverFailure()
     expectPath(mesh.route(other), secondary);
     mesh.audit();
 }
-// Check that a failed driver reconnection still permits a sink trace with child moves.
-// Called by case7116() with the production limit and one placement per search.
 
+// Verify that the driver's last placement cannot prevent an independent sink search.
+// Called by runRoutingEngineRegression() for 7.116_moving_retries_sink_after_driver_input_failure.
 void case7116()
 {
     checkSinkAfterDriverFailure();
@@ -63,6 +65,4 @@ void case7116()
     limit = 1;
     checkSinkAfterDriverFailure();
 }
-// Verify that the driver's last placement cannot prevent an independent sink search.
-// Called by runRoutingEngineRegression() for 7.116_moving_retries_sink_after_driver_input_failure.
 } // namespace routing_engines

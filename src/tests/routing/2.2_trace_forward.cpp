@@ -8,6 +8,8 @@ namespace routing_engines
 namespace
 {
 
+// Ground a placed driver LOCAL through a JOINT before exploring inter-Tile hops.
+// Called by case22() for Basic and Moving Trunks.
 void checkLocalLandingFromOutput(bool moving)
 {
     using namespace fpga;
@@ -39,9 +41,9 @@ void checkLocalLandingFromOutput(bool moving)
     require(mesh.tile(at).cb.joint_busy.nodes.testBit(joint), "the terminal JOINT was not leased");
     mesh.audit();
 }
-// Ground a placed driver LOCAL through a JOINT before exploring inter-Tile hops.
-// Called by case22() for Basic and Moving Trunks.
 
+// Ground a local fanout through four JOINTs while the remote sibling keeps the output.
+// Called by case22() with a connected chain and with a cycle having no LOCAL predecessor.
 void checkLocalFanoutChain(bool connected)
 {
     using namespace fpga;
@@ -82,8 +84,6 @@ void checkLocalFanoutChain(bool connected)
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Ground a local fanout through four JOINTs while the remote sibling keeps the output.
-// Called by case22() with a connected chain and with a cycle having no LOCAL predecessor.
 
 // Complete a retained trace and branch a new Fanout from its connected DST.
 // Used by case22() for the successful trace and Fanout.
@@ -163,6 +163,8 @@ void checkMultiLocalTrace(bool fanout, bool connected)
     mesh.audit();
 }
 
+// Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
+// Called by case22().
 void checkLandingFromLaterSibling()
 {
     using namespace fpga;
@@ -213,11 +215,11 @@ void checkLandingFromLaterSibling()
             "Landing omitted one of the two JOINT leases");
     mesh.audit();
 }
-// Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
-// Called by case22().
 
 enum class FanoutLanding { occupied_anchor, leased_joint, free_anchor, typed_anchor };
 
+// Try an occupied one-hop Fanout before tracing other branches when its anchor can Ground.
+// Called by case22() for an eligible cut, a leased Landing JOINT and free compact or typed anchors.
 void checkOccupiedFanoutTakeoffAnchor(FanoutLanding landing)
 {
     Mesh mesh;
@@ -299,9 +301,10 @@ void checkOccupiedFanoutTakeoffAnchor(FanoutLanding landing)
             "Fanout traced other branches before the exact first hop");
     mesh.audit();
 }
-// Try an occupied one-hop Fanout before tracing other branches when its anchor can Ground.
-// Called by case22() for an eligible cut, a leased Landing JOINT and free compact or typed anchors.
 
+// Try each distinct anchor once and reach the later anchor within the root's allowance.
+// Called by case22().
+// Each decoy Tile needs both lanes to generate independent continuations.
 void checkOtherAnchorsWithinExpansionLimit()
 {
     using namespace fpga;
@@ -331,6 +334,8 @@ void checkOtherAnchorsWithinExpansionLimit()
     mesh.finalize();
 
     pnr::RouteEndpoints docking;
+    // Ground only on the exact DST reached by the second physical jump.
+    // Called by the forward trace at each reached Tile.
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -338,8 +343,6 @@ void checkOtherAnchorsWithinExpansionLimit()
         input.assign(expected.end() - 2, expected.end());
         return true;
     };
-    // Ground only on the exact DST reached by the second physical jump.
-    // Called by the forward trace at each reached Tile.
 
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
@@ -367,13 +370,12 @@ void checkOtherAnchorsWithinExpansionLimit()
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Try each distinct anchor once and reach the later anchor within the root's allowance.
-// Called by case22().
-// Each decoy Tile needs both lanes to generate independent continuations.
 
 // Test distance priority and the attempt cap against a long retained tree.
 // Called by case22() for the closest and farthest usable fork.
 // The rows build distinct physical branches, which each need one real exit.
+// Check the nearest fork and keep a distant fork search in the same connection.
+// Called by case22().
 void checkScheduledFanoutBranchLimit(bool closest_fork)
 {
     using namespace fpga;
@@ -438,11 +440,11 @@ void checkScheduledFanoutBranchLimit(bool closest_fork)
     expectPath(mesh.route(trunk), trunk_route);
     mesh.audit();
 }
-// Check the nearest fork and keep a distant fork search in the same connection.
-// Called by case22().
 
 } // namespace
 
+// Exercise continuation, local and occupied Fanout Landing, and distinct physical anchors.
+// Called by runRoutingEngineRegression() for 2.2_trace_forward.
 void case22()
 {
     checkLocalLandingFromOutput(false);
@@ -463,7 +465,5 @@ void case22()
     checkScheduledFanoutBranchLimit(true);
     checkScheduledFanoutBranchLimit(false);
 }
-// Exercise continuation, local and occupied Fanout Landing, and distinct physical anchors.
-// Called by runRoutingEngineRegression() for 2.2_trace_forward.
 
 } // namespace routing_engines

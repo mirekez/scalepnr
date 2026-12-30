@@ -11,6 +11,8 @@ namespace
 
 enum class RemoteApproach { none, jump, local, local_with_jump };
 
+// Check disconnected Landing and keep remote LOCAL ingress available to the backward search.
+// Called by case741() for typed and compact disconnections and a Landing preemption.
 void checkRetainedLanding(bool occupied_approach, bool compact_component = false,
                             RemoteApproach remote = RemoteApproach::none)
 {
@@ -158,9 +160,9 @@ void checkRetainedLanding(bool occupied_approach, bool compact_component = false
             "Moving did not preserve the expected Landing and Repair ownership");
     mesh.audit();
 }
-// Check disconnected Landing and keep remote LOCAL ingress available to the backward search.
-// Called by case741() for typed and compact disconnections and a Landing preemption.
 
+// Compare a free typed Landing to the same path with a packed reservation on its first JOINT.
+// Called by case741() for both reservation states.
 void checkPackedLandingReservation(bool reserve_joint)
 {
     using namespace fpga;
@@ -216,9 +218,10 @@ void checkPackedLandingReservation(bool reserve_joint)
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Compare a free typed Landing to the same path with a packed reservation on its first JOINT.
-// Called by case741() for both reservation states.
 
+// Check an input that can see a retained DST without having any free path to its driver LOCAL.
+// Called by case741() with a free and an occupied driver exit to the disconnected corridor.
+// The loops form distinct physical visits and multi-lane detours through Tiles.
 void checkSeparateDriverLanding(bool occupied_exit = false)
 {
     Mesh mesh(10, 10);
@@ -283,10 +286,9 @@ void checkSeparateDriverLanding(bool occupied_exit = false)
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Check an input that can see a retained DST without having any free path to its driver LOCAL.
-// Called by case741() with a free and an occupied driver exit to the disconnected corridor.
-// The loops form distinct physical visits and multi-lane detours through Tiles.
 
+// Exclude a six-Tile overshoot from the placed Forward component and keep its wider backward route.
+// Called by case741() for the separate driver Takeoff.
 static void checkSeparateDriverWiderLanding()
 {
     using namespace pnr::route_detail;
@@ -315,9 +317,9 @@ static void checkSeparateDriverWiderLanding()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Exclude a six-Tile overshoot from the placed Forward component and keep its wider backward route.
-// Called by case741() for the separate driver Takeoff.
 
+// Check a JUMP away from the sink while it stays inside the overall branch rectangle.
+// Called by case741() with both an excessive and a permitted turn.
 void checkRetainedLandingJumpBounds(int turn_x, bool expect_connection)
 {
     Mesh mesh(10, 10);
@@ -353,9 +355,9 @@ void checkRetainedLandingJumpBounds(int turn_x, bool expect_connection)
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Check a JUMP away from the sink while it stays inside the overall branch rectangle.
-// Called by case741() with both an excessive and a permitted turn.
 
+// Check the wider occupied Landing with a dense disconnected corridor and its connected control.
+// Called by case741().
 void checkWiderOccupiedLanding(bool connected)
 {
     using namespace fpga;
@@ -420,9 +422,9 @@ void checkWiderOccupiedLanding(bool connected)
     expectPath(mesh.route(sibling_task), trunk);
     mesh.audit();
 }
-// Check the wider occupied Landing with a dense disconnected corridor and its connected control.
-// Called by case741().
 
+// Reach the later occupied DST after an early disconnected or protected Landing entry.
+// Called by case741() with both owner policies.
 void checkLaterOccupiedLanding(bool protected_first)
 {
     using namespace fpga;
@@ -501,11 +503,11 @@ void checkLaterOccupiedLanding(bool protected_first)
         expectPath(mesh.route(*protected_owner), protected_route);
     mesh.audit();
 }
-// Reach the later occupied DST after an early disconnected or protected Landing entry.
-// Called by case741() with both owner policies.
 
 } // namespace
 
+// Limit occupied Takeoffs to the sink Crossbar when all its free Landing stays local.
+// Called by case741() with a blocked final DST and with a free JUMP from the occupied approach.
 void checkOccupiedTakeoffLandingComponent(bool direct_landing_required)
 {
     using namespace fpga;
@@ -552,9 +554,9 @@ void checkOccupiedTakeoffLandingComponent(bool direct_landing_required)
     expectPath(mesh.route(sibling_task), trunk);
     mesh.audit();
 }
-// Limit occupied Takeoffs to the sink Crossbar when all its free Landing stays local.
-// Called by case741() with a blocked final DST and with a free JUMP from the occupied approach.
 
+// Reject a Fanout component whose only connection shares a reserved packed-input JOINT.
+// Called by case741() for the placed Moving Landing check.
 static void checkPackedLandingComponent()
 {
     using namespace fpga;
@@ -596,9 +598,9 @@ static void checkPackedLandingComponent()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Reject a Fanout component whose only connection shares a reserved packed-input JOINT.
-// Called by case741() for the placed Moving Landing check.
 
+// Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
+// Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_landing.
 void case741()
 {
     checkRetainedLanding(false);
@@ -622,7 +624,5 @@ void case741()
     checkOccupiedTakeoffLandingComponent(false);
     checkPackedLandingComponent();
 }
-// Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
-// Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_landing.
 
 } // namespace routing_engines

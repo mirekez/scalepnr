@@ -2,6 +2,8 @@
 
 namespace routing_engines
 {
+// Exercise an alternate Takeoff on the original Tile under each placement constraint.
+// Called by case8119() for a completed, reopened and permanently fixed driver.
 static void checkDriverLane(bool completed, bool reopened)
 {
     using namespace fpga;
@@ -42,15 +44,13 @@ static void checkDriverLane(bool completed, bool reopened)
                 "Moving changed a fixed driver without a prior admission");
     mesh.audit();
 }
-// Exercise an alternate Takeoff on the original Tile under each placement constraint.
-// Called by case8119() for a completed, reopened and permanently fixed driver.
 
+// Require the alternate lane only when Moving may reopen the previous placement.
+// Called by runRoutingEngineRegression() for 8.119.
 void case8119()
 {
     checkDriverLane(true, false);
     checkDriverLane(false, true);
     checkDriverLane(false, false);
 }
-// Require the alternate lane only when Moving may reopen the previous placement.
-// Called by runRoutingEngineRegression() for 8.119.
 }

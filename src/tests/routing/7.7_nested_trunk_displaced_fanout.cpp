@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Verify that a recursive trunk move reconnects its displaced fanout before returning.
+// Called by runRoutingEngineRegression for 7.7_nested_trunk_displaced_fanout.
 void case77()
 {
     Mesh mesh;
@@ -36,7 +38,5 @@ void case77()
     expectPath(mesh.route(displaced), branch_path);
     mesh.audit();
 }
-// Verify that a recursive trunk move reconnects its displaced fanout before returning.
-// Called by runRoutingEngineRegression for 7.7_nested_trunk_displaced_fanout.
 
 } // namespace routing_engines

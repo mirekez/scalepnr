@@ -13,6 +13,8 @@
 
 namespace {
 
+// Check peer protection and an eligible foreign transit owner's complete replacement.
+// Called by moving_input_peer_scope_regression() in both peer orders and the foreign control.
 void peerInputBridge(bool peer_required, bool reverse_order = false)
 {
   using routing_tests::SourceInputFixture;
@@ -161,8 +163,6 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
   }
   f.auditAll();
 }
-// Check peer protection and an eligible foreign transit owner's complete replacement.
-// Called by moving_input_peer_scope_regression() in both peer orders and the foreign control.
 
 } // namespace
 

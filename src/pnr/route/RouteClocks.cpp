@@ -515,6 +515,8 @@ void releaseNode(const RouteNode &node)
 
 // Extend the existing clock tree to a reachable target and record its parent edges.
 // Called by routeTaskTree().
+// Commit the shortest clock extension selected by the blocking tree search.
+// Called by routeTaskTree() for a new root and for each remaining endpoint.
 std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
                                     const std::vector<Endpoint> &targets,
                                     size_t &visited_count,
@@ -570,6 +572,8 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
     }
 
     std::optional<RouteNode> target;
+    // Stop at the first reachable clock endpoint.
+    // Called by searchClockTree() for each node in distance order.
     const auto reached = [&](const RouteNode &current)
     {
         if (deadend(current))
@@ -580,8 +584,8 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
         target = current;
         return pnr::SearchStep::done;
     };
-    // Stop at the first reachable clock endpoint.
-    // Called by searchClockTree() for each node in distance order.
+    // Retain one admissible clock predecessor with its Tile visit history.
+    // Called by searchClockTree() for each outgoing edge.
     const auto admit = [&](const RouteNode &current, const RouteNode &next)
     {
         const auto key = nodeKey(next);
@@ -596,8 +600,6 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
         search_parent.emplace(key, ParentEdge{current, true, visit_root});
         return true;
     };
-    // Retain one admissible clock predecessor with its Tile visit history.
-    // Called by searchClockTree() for each outgoing edge.
     if (pnr::searchClockTree(device, starts, reached, admit))
     {
         RouteNode cursor = *target;
@@ -884,8 +886,6 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
 
     return std::nullopt;
 }
-// Commit the shortest clock extension selected by the blocking tree search.
-// Called by routeTaskTree() for a new root and for each remaining endpoint.
 
 // Reconstruct the clock branch by following parent links from the sink to the root.
 // Called by materializePath().
@@ -993,6 +993,8 @@ struct ClockTask
 
 // Find a compatible free site for an unplaced clock buffer.
 // Called by RouteClocks::routeDesign().
+// Select every reachable clock endpoint during one shared search per root.
+// Called by routeTaskTree() for a batch of clock sinks.
 bool placeClockBuffer(fpga::Device &device, rtl::Inst &buffer,
                       const std::vector<ClockTask> &fanout,
                       pnr::RouteClocks::Stats &stats)
@@ -1173,8 +1175,6 @@ bool placeClockBuffer(fpga::Device &device, rtl::Inst &buffer,
     ++stats.buffers_placed;
     return true;
 }
-// Select every reachable clock endpoint during one shared search per root.
-// Called by routeTaskTree() for a batch of clock sinks.
 
 // Seed the next clock search with retained routes.
 // Called by routeTaskTree() and routeTaskTreeBatch().
@@ -1185,6 +1185,8 @@ bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
 
 // Build a shared clock tree and publish the paths to its sinks.
 // Called by routeTaskTree().
+// Select every reachable clock endpoint during one shared search per root.
+// Called by routeTaskTree() for a batch of clock sinks.
 bool routeTaskTreeBatch(fpga::Device &device,
                         const std::vector<ClockTask> &tasks,
                         pnr::RouteClocks::Stats &stats,
@@ -1328,6 +1330,9 @@ bool routeTaskTreeBatch(fpga::Device &device,
             leaseNode(root_node);
         }
 
+        // Select the first reachable endpoint for each unconnected clock sink.
+        // Called by searchClockTree() in routeTaskTreeBatch().
+        // One node may serve several tasks whose endpoint indices differ.
         const auto reached = [&](const RouteNode &current)
         {
             ++stats.graph_nodes;
@@ -1350,9 +1355,8 @@ bool routeTaskTreeBatch(fpga::Device &device,
 
             return candidate_count == targetable_tasks ? pnr::SearchStep::done : pnr::SearchStep::expand;
         };
-        // Select the first reachable endpoint for each unconnected clock sink.
-        // Called by searchClockTree() in routeTaskTreeBatch().
-        // One node may serve several tasks whose endpoint indices differ.
+        // Record the first free path to each new node of the shared clock tree.
+        // Called by searchClockTree() for each outgoing edge.
         const auto admit = [&](const RouteNode &current, const RouteNode &next)
         {
             const auto key = nodeKey(next);
@@ -1367,8 +1371,6 @@ bool routeTaskTreeBatch(fpga::Device &device,
             candidate_parents.emplace(key, ParentEdge{current, true, visit_root});
             return true;
         };
-        // Record the first free path to each new node of the shared clock tree.
-        // Called by searchClockTree() for each outgoing edge.
         if (candidate_count < targetable_tasks)
             pnr::searchClockTree(device, starts, reached, admit);
 
@@ -1525,8 +1527,6 @@ bool routeTaskTreeBatch(fpga::Device &device,
             search_parents.size());
     return all_routed;
 }
-// Select every reachable clock endpoint during one shared search per root.
-// Called by routeTaskTree() for a batch of clock sinks.
 
 // Seed the next clock search with retained routes.
 // Called by routeTaskTree() and routeTaskTreeBatch().
@@ -1597,6 +1597,8 @@ bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
 }
 
 // Connect clock sinks to a single driver's tree and publish their paths.
+// Called by RouteClocks::routeDesign().
+// Select a driver root and route each clock sink from the existing tree.
 // Called by RouteClocks::routeDesign().
 bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
                    pnr::RouteClocks::Stats &stats,
@@ -1751,13 +1753,13 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
 
     tree.root_endpoint.resource_tile->pin_state.lease(tree.root_endpoint.local);
     size_t outgoing_count = 0;
+    // Count outgoing arcs without constructing a second tree.
+    // Called by visitClockTreeEdges() for the selected root diagnostic.
     pnr::visitClockTreeEdges(device, tree.root, [&](const RouteNode &)
     {
         ++outgoing_count;
         return false;
     });
-    // Count outgoing arcs without constructing a second tree.
-    // Called by visitClockTreeEdges() for the selected root diagnostic.
     PNR_LOG("CLKS", "clock tree '{}' roots={} selected={} outgoing={}",
             first.net_name, roots.size(), describeNode(tree.root),
             outgoing_count);
@@ -1858,8 +1860,6 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
 
     return all_routed;
 }
-// Select a driver root and route each clock sink from the existing tree.
-// Called by RouteClocks::routeDesign().
 
 } // namespace
 

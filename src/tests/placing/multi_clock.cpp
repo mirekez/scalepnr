@@ -655,6 +655,8 @@ void repairTest(Fixture& f, bool swapping, bool crossing=false) {
             "repair reassigned a clock domain");
 }
 
+// Route ordinary data and an asynchronous crossing in a two-clock design.
+// Used by multi_clock.data_routing.
 void dataRoutingTest(Fixture& f)
 {
     f.clocks();
@@ -757,8 +759,6 @@ void dataRoutingTest(Fixture& f)
     }
     require(bindings == 5, "data routing lost a physical connection across clock domains");
 }
-// Route ordinary data and an asynchronous crossing in a two-clock design.
-// Used by multi_clock.data_routing.
 }
 
 int main(int argc, char** argv) {

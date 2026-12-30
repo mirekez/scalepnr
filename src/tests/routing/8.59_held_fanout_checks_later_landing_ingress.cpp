@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Route a held Fanout through the later Landing entry after a dense dead end.
+// Called by runRoutingEngineRegression() for 8.59_held_fanout_checks_later_landing_ingress.
 void case859()
 {
     using namespace fpga;
@@ -66,7 +68,5 @@ void case859()
     expectPath(mesh.route(request), branch);
     mesh.audit();
 }
-// Route a held Fanout through the later Landing entry after a dense dead end.
-// Called by runRoutingEngineRegression() for 8.59_held_fanout_checks_later_landing_ingress.
 
 } // namespace routing_engines

@@ -8,6 +8,9 @@
 namespace routing_engines
 {
 
+// Preserve work for the legal wider Takeoff after a costly direction switch at another arrival.
+// Called by runRoutingEngineRegression() for 8.44_moving_limits_nearby_takeoff_attempts.
+// The corridor has distinct JUMPs per lane, and each probe reports its numerical work.
 void case844()
 {
     using namespace fpga;
@@ -88,8 +91,5 @@ void case844()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Preserve work for the legal wider Takeoff after a costly direction switch at another arrival.
-// Called by runRoutingEngineRegression() for 8.44_moving_limits_nearby_takeoff_attempts.
-// The corridor has distinct JUMPs per lane, and each probe reports its numerical work.
 
 } // namespace routing_engines

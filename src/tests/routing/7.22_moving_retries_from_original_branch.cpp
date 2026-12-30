@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Try the original branch after a destination's published Landing fails its other input.
+// Called by runRoutingEngineRegression() for 7.22_moving_retries_from_original_branch.
 void case722()
 {
     using namespace fpga;
@@ -61,7 +63,5 @@ void case722()
             "the rejected trigger left its private leases behind");
     mesh.audit();
 }
-// Try the original branch after a destination's published Landing fails its other input.
-// Called by runRoutingEngineRegression() for 7.22_moving_retries_from_original_branch.
 
 } // namespace routing_engines

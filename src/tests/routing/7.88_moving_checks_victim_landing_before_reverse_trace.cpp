@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Exercise a same-Crossbar occupied Landing with and without a surviving entry to the victim's input.
+// Called by case788().
 void checkVictimLanding(bool alternative)
 {
     using namespace fpga;
@@ -86,17 +88,15 @@ void checkVictimLanding(bool alternative)
     }
     mesh.audit();
 }
-// Exercise a same-Crossbar occupied Landing with and without a surviving entry to the victim's input.
-// Called by case788().
 
 } // namespace
 
+// Reject a disconnected victim early and preserve a replacement from its retained DST.
+// Called by runRoutingEngineRegression() for 7.88_moving_checks_victim_landing_before_reverse_trace.
 void case788()
 {
     checkVictimLanding(false);
     checkVictimLanding(true);
 }
-// Reject a disconnected victim early and preserve a replacement from its retained DST.
-// Called by runRoutingEngineRegression() for 7.88_moving_checks_victim_landing_before_reverse_trace.
 
 } // namespace routing_engines

@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Leave Landing work for a later first JUMP and finish its typed route at the placed endpoints.
+// Called by case836() for the two variants of the first anchor.
 static void checkLaterTakeoff(bool direct_corridor)
 {
     using namespace fpga;
@@ -65,26 +67,24 @@ static void checkLaterTakeoff(bool direct_corridor)
             "a direct corridor consumed the placed driver's short Forward probe");
     const auto &route = mesh.route(task);
     expectPath(route, expected);
+    // Locate the typed relay belonging to the exact completed path.
+    // Called by any_of() for each fragment in checkLaterTakeoff().
     require(std::ranges::any_of(route, [&](const Wire &fragment)
     {
         return fragment.from == first_anchor &&
                fragment.to_node_type == CB_NODE_LOCAL && fragment.to_node == relay_local;
     }), "the later Takeoff did not use the required LOCAL relay");
-    // Locate the typed relay belonging to the exact completed path.
-    // Called by any_of() for each fragment in checkLaterTakeoff().
     require(task.from->coord == source && task.to->coord == sink,
             "the placed Forward probe changed the endpoints");
     mesh.audit();
 }
-// Leave Landing work for a later first JUMP and finish its typed route at the placed endpoints.
-// Called by case836() for the two variants of the first anchor.
 
+// Check the shared Landing allowance and the short LOCAL return before deeper direct detours.
+// Called by runRoutingEngineRegression() for 8.36_moving_trunks_reserve_landing_for_later_takeoffs.
 void case836()
 {
     checkLaterTakeoff(false);
     checkLaterTakeoff(true);
 }
-// Check the shared Landing allowance and the short LOCAL return before deeper direct detours.
-// Called by runRoutingEngineRegression() for 8.36_moving_trunks_reserve_landing_for_later_takeoffs.
 
 } // namespace routing_engines

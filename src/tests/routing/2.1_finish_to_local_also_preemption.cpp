@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Route a Basic trunk through an occupied Landing and verify the transit owner's replacement.
+// Called by the numbered routing regression runner for 2.1_finish_to_local_also_preemption.
 void case21()
 {
     Mesh m;
@@ -19,7 +21,5 @@ void case21()
     require(m.router.route_stats.preempt_success == 1, "Basic never preempted the exact Landing");
     m.audit();
 }
-// Route a Basic trunk through an occupied Landing and verify the transit owner's replacement.
-// Called by the numbered routing regression runner for 2.1_finish_to_local_also_preemption.
 
 } // namespace routing_engines

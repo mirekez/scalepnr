@@ -8,6 +8,9 @@
 
 namespace routing_engines
 {
+// Connect a feedback pair while keeping the receiver and its original branches in place.
+// Called by runRoutingEngineRegression() for 8.176_moving_ranks_branches_for_unrouted_feedback.
+// The original branches and each input have distinct physical bindings to check.
 void case8176()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -18,6 +21,9 @@ void case8176()
     require(router.moving_trunks_stage && trigger.from && trigger.from->makeName(FULL_NAME_LIMIT).ends_with("$13617") &&
             trigger.from_port == "Q" && trigger.to && trigger.to->makeName(FULL_NAME_LIMIT).ends_with("$37369") &&
             trigger.to_port == "I0" && !router.routeTaskIsComplete(trigger), "expected 13617/Q to 37369/I0");
+    // Resolve an input through its current physical binding, including packed outputs.
+    // Called by case8176() for the feedback driver and the relocated sink.
+    // Each port has a different binding.
     const auto input = [&](rtl::Inst &cell, std::string_view port)
     {
         const auto inputs = router.movingInputTasks(cell);
@@ -25,9 +31,6 @@ void case8176()
         require(found != inputs.end() && found->from, "missing input on " + std::string(port));
         return *found;
     };
-    // Resolve an input through its current physical binding, including packed outputs.
-    // Called by case8176() for the feedback driver and the relocated sink.
-    // Each port has a different binding.
 
     const auto site = std::pair{trigger.from->tile.peer, trigger.from->pos};
     const auto original_sink = std::pair{trigger.to->tile.peer, trigger.to->pos};
@@ -60,7 +63,4 @@ void case8176()
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost an existing branch of 13617/Q");
 }
-// Connect a feedback pair while keeping the receiver and its original branches in place.
-// Called by runRoutingEngineRegression() for 8.176_moving_ranks_branches_for_unrouted_feedback.
-// The original branches and each input have distinct physical bindings to check.
 } // namespace routing_engines

@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Check the four-JUMP return from the forward DST with the relay inside or outside the sink window.
+// Called by case320() for the free route and the overshoot control.
 void checkSinkWindow(int relay_y, bool reachable)
 {
     using namespace fpga;
@@ -35,9 +37,9 @@ void checkSinkWindow(int relay_y, bool reachable)
     mesh.store(task, std::move(route));
     mesh.audit();
 }
-// Check the four-JUMP return from the forward DST with the relay inside or outside the sink window.
-// Called by case320() for the free route and the overshoot control.
 
+// Check fixed and Moving traces when a shorter Landing would leave the Forward bounds.
+// Called by case320().
 void checkPlacedTakeoffKeepsForwardBounds(bool moving)
 {
     using namespace fpga;
@@ -70,11 +72,11 @@ void checkPlacedTakeoffKeepsForwardBounds(bool moving)
     }
     mesh.audit();
 }
-// Check fixed and Moving traces when a shorter Landing would leave the Forward bounds.
-// Called by case320().
 
 } // namespace
 
+// Verify that a direction switch rebuilds Landing within the applicable Forward and sink bounds.
+// Called by runRoutingEngineRegression() for 3.20_reverse_landing_keeps_sink_window.
 void case320()
 {
     checkSinkWindow(12, true);
@@ -82,7 +84,5 @@ void case320()
     checkPlacedTakeoffKeepsForwardBounds(false);
     checkPlacedTakeoffKeepsForwardBounds(true);
 }
-// Verify that a direction switch rebuilds Landing within the applicable Forward and sink bounds.
-// Called by runRoutingEngineRegression() for 3.20_reverse_landing_keeps_sink_window.
 
 } // namespace routing_engines

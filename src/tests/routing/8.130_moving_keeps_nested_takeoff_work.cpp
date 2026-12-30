@@ -3,6 +3,9 @@
 namespace routing_engines
 {
 
+// Reach a free turn inside a remote Landing branch with nested direct predecessors.
+// Called by runRoutingEngineRegression() for 8.130_moving_keeps_nested_takeoff_work.
+// Each lane contributes a different physical JUMP whose arrival has no onward route.
 void case8130()
 {
     using namespace fpga;
@@ -58,8 +61,5 @@ void case8130()
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Reach a free turn inside a remote Landing branch with nested direct predecessors.
-// Called by runRoutingEngineRegression() for 8.130_moving_keeps_nested_takeoff_work.
-// Each lane contributes a different physical JUMP whose arrival has no onward route.
 
 }

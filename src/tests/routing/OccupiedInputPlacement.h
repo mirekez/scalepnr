@@ -16,6 +16,9 @@ namespace routing_engines
 {
 enum class InputPlacementCase { protect_landing, replace_landing, keep_siblings, retry_with_siblings };
 
+// Verify driver and sink placement, the eight sibling routes and replacement of the occupied Landing.
+// Called by case894(), case8141(), case8186() and case8200().
+// The input and sibling routes have independent bindings that require live completion checks.
 inline void checkOccupiedPlacement(InputPlacementCase scenario)
 {
     const bool retry_sink = scenario == InputPlacementCase::retry_with_siblings;
@@ -68,6 +71,8 @@ inline void checkOccupiedPlacement(InputPlacementCase scenario)
     bool reached_first_site = false;
     std::optional<std::uint64_t> i2_start;
     std::uint64_t i2_work = 0;
+    // Distinguish driver relocation from a fixed-site probe and record placement retries.
+    // Called by TaskCongestionDiagnostic during checkOccupiedPlacement().
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
         if (!entering && task.from == trigger.to && task.from_port == "O" && task.to &&
@@ -101,8 +106,6 @@ inline void checkOccupiedPlacement(InputPlacementCase scenario)
         if (!entering && router.routeTaskIsComplete(task))
             inputs[task.to_port[1] - '0'] = task;
     };
-    // Distinguish driver relocation from a fixed-site probe and record placement retries.
-    // Called by TaskCongestionDiagnostic during checkOccupiedPlacement().
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback callback(observe);
     const auto old = std::exchange(RouteTaskObserver::current, &callback);
@@ -184,7 +187,4 @@ inline void checkOccupiedPlacement(InputPlacementCase scenario)
                 route->size() <= (preserve_tree ? 26u : 13u),
             "the route from the original driver to 28547/I2 exceeded the captured length. " + result);
 }
-// Verify driver and sink placement, the eight sibling routes and replacement of the occupied Landing.
-// Called by case894(), case8141(), case8186() and case8200().
-// The input and sibling routes have independent bindings that require live completion checks.
 } // namespace routing_engines

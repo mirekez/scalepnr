@@ -3,6 +3,8 @@
 namespace routing_engines
 {
 
+// Preserve a requesting input's JOINT during a failed retained Landing proof.
+// Called by runRoutingEngineRegression() for 7.42_moving_preserves_requester_landing_joint.
 void case742()
 {
     using namespace fpga;
@@ -40,6 +42,8 @@ void case742()
     pnr::RouteDesign::ActiveRouteRequest repair(router, branch, true);
     const auto cut = RouteCutNode{relay_at, CB_NODE_SRC, incoming.jump};
     const pnr::LandingTerminalPath path{arrival, joint, -1};
+    // Check the eligibility of the exact occupied Landing arrival.
+    // Called by case742() before and after the retained-branch proof.
     const auto can_release_arrival = [&]
     {
         const auto reserved = packedInputJointReservations(target_tile, &target, "I0");
@@ -48,8 +52,6 @@ void case742()
             pnr::incomingDstMaskForRouteTile(target_tile), reserved, branch, path,
             &releases, true, terminal, &cut).dst == arrival;
     };
-    // Check the eligibility of the exact occupied Landing arrival.
-    // Called by case742() before and after the retained-branch proof.
     require(can_release_arrival(), "the transit owner should allow the paired Landing cut");
     require(!pnr::route_detail::traceMovingConnection(router, branch, true),
             "the disconnected retained branch unexpectedly reached the sink");
@@ -60,7 +62,5 @@ void case742()
     expectPath(mesh.route(transit.task), transit.original);
     mesh.audit();
 }
-// Preserve a requesting input's JOINT during a failed retained Landing proof.
-// Called by runRoutingEngineRegression() for 7.42_moving_preserves_requester_landing_joint.
 
 } // namespace routing_engines

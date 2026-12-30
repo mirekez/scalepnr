@@ -15,6 +15,9 @@ namespace routing_engines
 {
 namespace
 {
+// Require the sibling to stay connected to the same driver across the move.
+// Called by case8100() before and after routeWithDriverMoving().
+// Each binding identifies its sink by instance and port, which cannot be selected by a routing mask.
 Route siblingRoute(const Task &input)
 {
     for (const auto &binding : input.net->routes)
@@ -29,10 +32,10 @@ Route siblingRoute(const Task &input)
     }
     throw std::runtime_error("missing 28920/I5 binding on the captured driver");
 }
-// Require the sibling to stay connected to the same driver across the move.
-// Called by case8100() before and after routeWithDriverMoving().
-// Each binding identifies its sink by instance and port, which cannot be selected by a routing mask.
 
+// Recreate the source protections held by moveInputSources() when it called the driver search.
+// Called by case8100() after restoring the physical input bindings.
+// Each protected source needs the restored instance address and port, which a node mask cannot encode.
 Task restoreInputProtections(pnr::RouteDesign &router, rtl::Inst &sink)
 {
     const auto inputs = router.movingInputTasks(sink);
@@ -43,11 +46,11 @@ Task restoreInputProtections(pnr::RouteDesign &router, rtl::Inst &sink)
         router.preemption_protected_source_keys.insert(pnr::sourceRouteKey(task.from, task.from_port));
     return *trigger;
 }
-// Recreate the source protections held by moveInputSources() when it called the driver search.
-// Called by case8100() after restoring the physical input bindings.
-// Each protected source needs the restored instance address and port, which a node mask cannot encode.
 } // namespace
 
+// Replay the held input search and check its final route and replacement rejections.
+// Called by runRoutingEngineRegression() for 8.100_moving_replays_rejected_input_preemptions.
+// The ordered decisions distinguish repeated attempts at the same site that a node mask would merge.
 void case8100()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -58,12 +61,12 @@ void case8100()
     require(input.from->makeName(FULL_NAME_LIMIT).ends_with("$15778") && input.from_port == "Q" &&
                 input.to->makeName(FULL_NAME_LIMIT).ends_with("$37529") && input.to_port == "I0",
             "expected the first driver search for 15778/Q to 37529/I0");
+    // Check that the caller still holds 37529 at its first attempted placement.
+    // Called by case8100() at the boundaries of the timed search.
     const auto held_sink = [&]
     {
         return input.to->coord == Coord{59, 87} && input.to->pos == 139;
     };
-    // Check that the caller still holds 37529 at its first attempted placement.
-    // Called by case8100() at the boundaries of the timed search.
     require(input.from->coord == Coord{61, 87} && input.from->pos == 132 &&
                 held_sink() && router.moving_input_cells.contains(input.to) &&
                 !router.routeTaskIsComplete(input), "expected 37529 held at the first placement with I0 unfinished");
@@ -75,6 +78,9 @@ void case8100()
     std::string reason;
     size_t rejected = 0, occupied_takeoffs = 0;
     auto counted = router.failure_decision_sequence;
+    // Count replacement rejections before the bounded decision history overwrites them.
+    // Called by RouteTaskObserver at task boundaries and by case8100() on return.
+    // Each new decision has its own sequence, connection name and rejection reason.
     const auto count_decisions = [&](const Task &, std::string_view, bool)
     {
         const auto end = router.failure_decision_sequence;
@@ -90,9 +96,6 @@ void case8100()
             occupied_takeoffs += event.contains("occupied_takeoff=true");
         }
     };
-    // Count replacement rejections before the bounded decision history overwrites them.
-    // Called by RouteTaskObserver at task boundaries and by case8100() on return.
-    // Each new decision has its own sequence, connection name and rejection reason.
     using pnr::route_detail::RouteTaskObserver;
     const RouteTaskObserver::Callback observer(count_decisions);
     const auto *old = std::exchange(RouteTaskObserver::current, &observer);
@@ -126,7 +129,4 @@ void case8100()
             "Moving must connect I0 without losing I4 or moving the held sink");
     siblingRoute(input);
 }
-// Replay the held input search and check its final route and replacement rejections.
-// Called by runRoutingEngineRegression() for 8.100_moving_replays_rejected_input_preemptions.
-// The ordered decisions distinguish repeated attempts at the same site that a node mask would merge.
 } // namespace routing_engines

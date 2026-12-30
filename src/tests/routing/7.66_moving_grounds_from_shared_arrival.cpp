@@ -5,6 +5,8 @@ namespace routing_engines
 namespace
 {
 
+// Branch from a retained arrival through two contested terminal JOINTs.
+// Called by case766() for local and five-JUMP replacements and a protected incumbent.
 void checkSharedArrival(bool protected_owner, bool local_replacement)
 {
     using namespace fpga;
@@ -84,18 +86,16 @@ void checkSharedArrival(bool protected_owner, bool local_replacement)
             "Landing must replace only the eligible incumbent");
     mesh.audit();
 }
-// Branch from a retained arrival through two contested terminal JOINTs.
-// Called by case766() for local and five-JUMP replacements and a protected incumbent.
 
 } // namespace
 
+// Check that the retained DST leases survive Landing preemption.
+// Called by runRoutingEngineRegression() for 7.66_moving_grounds_from_shared_arrival.
 void case766()
 {
     checkSharedArrival(false, true);
     checkSharedArrival(false, false);
     checkSharedArrival(true, true);
 }
-// Check that the retained DST leases survive Landing preemption.
-// Called by runRoutingEngineRegression() for 7.66_moving_grounds_from_shared_arrival.
 
 } // namespace routing_engines

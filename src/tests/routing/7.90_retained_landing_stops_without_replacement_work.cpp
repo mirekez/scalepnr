@@ -6,6 +6,8 @@ namespace routing_engines
 namespace
 {
 
+// Exercise the same occupied Landing with a spent or available transit replacement allowance.
+// Called by case790() with a one-state allowance and with normal replacement work.
 void checkRetainedLandingReplacementWork(bool exhaust)
 {
     using namespace fpga;
@@ -73,17 +75,15 @@ void checkRetainedLandingReplacementWork(bool exhaust)
         expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Exercise the same occupied Landing with a spent or available transit replacement allowance.
-// Called by case790() with a one-state allowance and with normal replacement work.
 
 } // namespace
 
+// Verify that occupied Landing spends only useful reverse work and retains the owner's route on failure.
+// Called by runRoutingEngineRegression() for 7.90_retained_landing_stops_without_replacement_work.
 void case790()
 {
     checkRetainedLandingReplacementWork(true);
     checkRetainedLandingReplacementWork(false);
 }
-// Verify that occupied Landing spends only useful reverse work and retains the owner's route on failure.
-// Called by runRoutingEngineRegression() for 7.90_retained_landing_stops_without_replacement_work.
 
 } // namespace routing_engines

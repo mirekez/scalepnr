@@ -6,6 +6,8 @@
 namespace routing_engines
 {
 
+// Complete a placed Fanout through a remote wider Takeoff before the deep retained trace.
+// Called by runRoutingEngineRegression() for 7.98_moving_checks_remote_driver_before_retained_scan.
 void case798()
 {
     using namespace fpga;
@@ -72,7 +74,5 @@ void case798()
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Complete a placed Fanout through a remote wider Takeoff before the deep retained trace.
-// Called by runRoutingEngineRegression() for 7.98_moving_checks_remote_driver_before_retained_scan.
 
 } // namespace routing_engines

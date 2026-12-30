@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Reconnect two packed outputs without repeating an unrestricted Fanout search at every held sink.
+// Called by runRoutingEngineRegression() for 8.173_moving_bounds_fanout_retries_while_holding_neighbors.
+// The two physical outputs have three independent bindings in the captured design.
 void case8173()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -47,7 +50,4 @@ void case8173()
     }
     require(expanded <= 16 * moving_trace_budget, "excessive Moving work with neighbors held " + std::to_string(expanded));
 }
-// Reconnect two packed outputs without repeating an unrestricted Fanout search at every held sink.
-// Called by runRoutingEngineRegression() for 8.173_moving_bounds_fanout_retries_while_holding_neighbors.
-// The two physical outputs have three independent bindings in the captured design.
 } // namespace routing_engines

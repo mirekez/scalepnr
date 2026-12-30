@@ -5,6 +5,8 @@
 namespace routing_engines
 {
 
+// Bound a remote retained branch after a nearer one and connect the Fanout through sink relocation.
+// Called by runRoutingEngineRegression() for 7.65_moving_bounds_late_remote_retained_branch.
 void case765()
 {
     using namespace fpga;
@@ -68,12 +70,12 @@ void case765()
             "the placed Fanout unexpectedly reached the isolated sink");
     const auto expanded = work(Engine::moving_destination) - before;
     constexpr auto phase = "CONNECTION_END phase=retained_tree";
+    // Confirm that the placed probe reaches the expected deeper phase before checking its work.
+    // Called by any_of() for each recorded routing decision.
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains(phase);
     }), "the placed probe skipped the expected forward phase");
-    // Confirm that the placed probe reaches the expected deeper phase before checking its work.
-    // Called by any_of() for each recorded routing decision.
     require(expanded > fixed_trace_budget && expanded <= initial_moving_placement_states + 40,
             "the remote retained probe tried " + std::to_string(expanded) +
                 " states before sink relocation");
@@ -87,7 +89,5 @@ void case765()
     expectPath(mesh.route(close_task), close_path);
     mesh.audit();
 }
-// Bound a remote retained branch after a nearer one and connect the Fanout through sink relocation.
-// Called by runRoutingEngineRegression() for 7.65_moving_bounds_late_remote_retained_branch.
 
 } // namespace routing_engines

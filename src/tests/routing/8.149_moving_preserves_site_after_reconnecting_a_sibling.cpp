@@ -7,6 +7,9 @@
 
 namespace routing_engines
 {
+// Preserve the already connected input and all siblings when a later output reaches another large tree.
+// Called by runRoutingEngineRegression() for 8.149_moving_preserves_site_after_reconnecting_a_sibling.
+// Each sibling has separate route storage and its destination may move independently.
 void case8149()
 {
     using pnr::route_detail::FULL_NAME_LIMIT;
@@ -48,7 +51,4 @@ void case8149()
     for (const auto &branch : branches)
         require(router.routeTaskIsComplete(branch), "lost an output of 28075 during recursive Moving");
 }
-// Preserve the already connected input and all siblings when a later output reaches another large tree.
-// Called by runRoutingEngineRegression() for 8.149_moving_preserves_site_after_reconnecting_a_sibling.
-// Each sibling has separate route storage and its destination may move independently.
 } // namespace routing_engines
