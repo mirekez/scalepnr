@@ -50,6 +50,9 @@ struct BackwardEndpoint
     absl::FunctionRef<SearchStep(const BackwardArrival &, bool)> predecessor;
     // Reverse Landing must still take one JUMP from this Tile after each transit.
     const fpga::Tile *departure = nullptr;
+    // A physical approach can order direct transit but cannot establish a connection.
+    const fpga::Tile *preferred_tile = nullptr;
+    int preferred_dst = -1;
 };
 
 // Reverse angle-guided routing: one recursive invocation per Tile/CB hop.

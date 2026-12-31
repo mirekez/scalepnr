@@ -312,6 +312,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     const auto anchor_type = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
     constexpr int switch_distance = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
     const bool anchor_in_sink_window = withinSearchWindow(anchor_tile.coord, target_tile.coord, switch_distance);
+    const fpga::Tile *preferred_tile = nullptr;
+    int preferred_dst = -1;
     // Keep a diagnostic copy only when the caller requested individual decisions.
     // Called by the Landing callbacks at an accepted endpoint or a rejection.
     const auto remember = [&](const BackwardArrival &node, const char *reason)
@@ -531,7 +533,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             ++result.backward_push_count;
             return SearchStep::expand;
         };
-        const BackwardEndpoint endpoint{enter, admit_from, probe, predecessor, &anchor_tile};
+        const BackwardEndpoint endpoint{enter, admit_from, probe, predecessor, &anchor_tile,
+                                        preferred_tile, preferred_dst};
         return traceFromLanding(ingress, depth, anchor_tile.coord, index, *options.net_budget,
                                 hop_limit, depth_cutoff, traced, endpoint);
     };
@@ -585,7 +588,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         return visitCompactJoin(target_tile, target_tile.cb, pin, entry, wires, join);
     };
 
-    // Keep direct exact arrivals first and defer their compact relay alternatives until after the general walk.
+    // Keep compact relays for mapped outputs and the held sink DST; defer them for other DST approaches.
     // Called by visit_free_entries() and by the reverse root for occupied entries.
     const auto visit_compact_entries = [&](bool occupied, const NodeMask *arrivals = nullptr,
                                            bool relays_only = false)
@@ -598,8 +601,15 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 [&](int dst) { return !arrivals || arrivals->testBit(dst); },
                 [&](const auto &entry)
                 {
-                    if (arrivals && (compactLandingDepth(entry) != 0) != relays_only)
-                        return false;
+                    if (arrivals)
+                    {
+                        const bool held_dst = !options.source_local && &anchor_tile == &target_tile &&
+                                              entry.dst == anchor_node;
+                        const bool deferred = !options.source_local && !held_dst &&
+                                              compactLandingDepth(entry) != 0;
+                        if (deferred != relays_only)
+                            return false;
+                    }
                     return compact_entry(pin, entry, occupied);
                 },
                 [&] { return options.stopped() || result.success; });
@@ -634,7 +644,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         });
     };
 
-    // Prefer explicit relay edges for exact arrivals without changing ordinary compact recovery.
+    // Try general paths before deferred compact relays when tracing from a DST anchor.
     // Called by the reverse root for known arrivals and for the unrestricted free pass.
     const auto visit_free_entries = [&](const NodeMask *arrivals = nullptr)
     {
@@ -706,10 +716,76 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             {.expansion_end = limit, .cutoff = cutoff, .same_tile_depth = shared_anchor ? 2u : 1u}});
         result.forward_pop_count += forward.max_expansions - budget.states_left;
     };
+    NodeMask preferred_sink;
+    // Find a physically connected approach without changing any live route state.
+    // Called by reverseFastSearchToAnchor() before ordinary Forward arrival discovery.
+    const auto prefer_mapped_arrival = [&]
+    {
+        if (!options.source_local || &anchor_tile == &target_tile || !hop_limit ||
+            !anchor_in_sink_window || options.stopped())
+            return false;
+
+        // Stop physical inspection when the enclosing search is cancelled or out of work.
+        // Called by the mapped departure and transit visitors below.
+        const auto stopped = [&] { return options.stopped(); };
+        // Identify a candidate sink DST without leasing the input or accepting the route.
+        // Called for direct arrivals and departures from the intermediate Tile.
+        const auto reaches_pin = [&](const fpga::TileJumpTarget &arrival)
+        {
+            return arrival.tile == &target_tile && arrival.dst_node >= 0 &&
+                !target_tile.cb.dst_busy.nodes.testBit(arrival.dst_node) &&
+                (target_tile.cb_type->dst_local.get(arrival.dst_node).nodes &
+                 pin_nodes & ~target_tile.cb.local_busy.nodes) != NodeMask{};
+        };
+        // Preserve direct arrival priority even when a two-JUMP approach is found first.
+        // Called by visitTakeoff() for each mapped, directly connected free SRC.
+        const auto inspect_arrival = [&](int, const fpga::TileJumpTarget &first)
+        {
+            if (reaches_pin(first))
+            {
+                preferred_tile = nullptr;
+                preferred_dst = -1;
+                preferred_sink = {};
+                preferred_sink.setBit(first.dst_node);
+                return true;
+            }
+            auto *middle = first.tile;
+            if (hop_limit < 2 || preferred_tile || !middle || !middle->cb_type || middle == &target_tile ||
+                middle == &anchor_tile || first.dst_node < 0 ||
+                middle->cb.dst_busy.nodes.testBit(first.dst_node) || stopped())
+                return false;
+
+            const auto exits = middle->cb_type->dst_src.get(first.dst_node).nodes &
+                               ~middle->cb.src_busy.nodes;
+            visitSourcesByAngle(*middle->cb_type, target_tile.coord - middle->coord, exits,
+                [&](int src)
+                {
+                    return visitForwardJumpTargets(fpga::Device::current(), *middle, src,
+                        [&](const fpga::TileJumpTarget &last)
+                        {
+                            if (!reaches_pin(last))
+                                return false;
+                            preferred_tile = middle;
+                            preferred_dst = first.dst_node;
+                            preferred_sink.setBit(last.dst_node);
+                            return true;
+                        }, stopped);
+                }, stopped);
+            return false;
+        };
+        visitTakeoff(TakeoffDirectArrivals{anchor_tile, anchor_node,
+            target_tile.coord - anchor_tile.coord, inspect_arrival, stopped});
+        return !stopped() && preferred_sink != NodeMask{};
+    };
     // Check the anchor itself before looking for other physical arrivals.
     hop_limit = options.max_depth;
     if (!options.stopped() && exact != NodeMask{})
         visit_free_entries(&exact);
+    if (!result.success && !options.stopped() && prefer_mapped_arrival())
+        visit_free_entries(&preferred_sink);
+    // Do not carry the preferred approach into unrelated sink or blocker proofs.
+    preferred_tile = nullptr;
+    preferred_dst = -1;
     if (!result.success && !options.stopped() && hop_limit && anchor_in_sink_window)
     {
         const auto previous = exact;

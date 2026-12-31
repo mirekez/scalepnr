@@ -2472,12 +2472,27 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 approach_limit = std::min(approach_limit, *branch_work);
             size_t approach_remaining = approach_limit;
             const int max_hops = held_driver ? 1 : short_work ? 2 : -1;
-            auto docked = visitLanding({*target, pins, joints},
-                LandingAnchor{.tile = tile, .node = node, .source_local = driver_local},
-                {.max_depth = max_hops, .radius = radius, .index = &index,
-                    .expansions_left = &approach_remaining,
-                    .compact_pass = compact_pass || held_driver,
-                    .forward_origin = forward_origin});
+            // Prefer a short suffix for ordinary approaches without widening held or short probes.
+            const auto request_landing = [&](int requested_depth)
+            {
+                return visitLanding({*target, pins, joints},
+                    LandingAnchor{.tile = tile, .node = node, .source_local = driver_local},
+                    {.max_depth = requested_depth, .radius = radius, .index = &index,
+                        .expansions_left = &approach_remaining,
+                        .compact_pass = compact_pass || held_driver,
+                        .forward_origin = forward_origin});
+            };
+            const bool ordinary = max_hops < 0;
+            const int first_depth = ordinary
+                ? static_cast<int>(fastSearchStep(tile.coord, target->coord)) : max_hops;
+            auto docked = request_landing(first_depth);
+            if (ordinary && !docked.success && approach_remaining && !router.routeStageSearchCancelled())
+            {
+                auto fallback = request_landing(max_hops);
+                fallback.forward_pop_count += docked.forward_pop_count;
+                fallback.backward_pop_count += docked.backward_pop_count;
+                docked = std::move(fallback);
+            }
             const size_t used = approach_limit - approach_remaining;
             docking_expansions -= used;
             if (branch_work)

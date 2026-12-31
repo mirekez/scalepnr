@@ -345,15 +345,41 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             {
                 return (trace_leases && !trace_leases->available) || docking->searchStopped();
             };
-            const bool joined = nearby
-                ? visitTakeoff(TakeoffNearby{
-                    {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
-                    &stop_join, preempt, accept_prefix, &index, overshoot,
-                    takeoff_hops, finish_prefix, hop_cutoff})
-                : visitTakeoff(TakeoffDirect{
-                    {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
-                    index, &stop_join, accept_prefix, overshoot, finish_prefix,
-                    takeoff_hops, hop_cutoff});
+
+            // Prefer short free approaches and widen only when their depth cut off the search.
+            // Called by search_from_driver() with one shared work allowance per approach.
+            const auto try_join = [&]() -> bool
+            {
+                if (!nearby)
+                    return visitTakeoff(TakeoffDirect{
+                        {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
+                        index, &stop_join, accept_prefix, overshoot, finish_prefix,
+                        takeoff_hops, hop_cutoff});
+                const size_t increment = fastSearchStep(driver.tile->coord, anchor.coord);
+                const size_t first_free_depth = increment < takeoff_hops
+                    ? increment : takeoff_hops / 2 + takeoff_hops % 2;
+                size_t limit = preempt ? takeoff_hops : first_free_depth;
+                while (remaining && !stop_join() && !RouteSearchBudget::expired(root_budget))
+                {
+                    bool cutoff = false;
+                    if (visitTakeoff(TakeoffNearby{
+                            {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
+                            &stop_join, preempt, accept_prefix, &index, overshoot,
+                            limit, finish_prefix, &cutoff}))
+                        return true;
+                    if (limit == takeoff_hops)
+                    {
+                        if (cutoff && hop_cutoff)
+                            *hop_cutoff = true;
+                        break;
+                    }
+                    if (!cutoff)
+                        break;
+                    limit = limit + std::min(increment, takeoff_hops - limit);
+                }
+                return false;
+            };
+            const bool joined = try_join();
             const size_t used = allowance - remaining;
             *approach_work -= used;
             remaining_expansions -= used;
@@ -1171,12 +1197,17 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
             return joined_branch && !exhausted_share;
         };
 
-        const int preferred = remote_retained && step.depth + 1 < pass.depth_limit
-            ? preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
+        int preferred = -1;
+        if (remote_retained && step.depth + 1 < pass.depth_limit)
+            preferred = preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
                 *retained_anchors, predecessor_hint, pass.ingress.tile->coord, overshoot.tiles, pass.index,
-                search_stopped, pass.path_states)
-            : -1;
-        if (preferred >= 0 && pass.decisions && !search_stopped())
+                search_stopped, pass.path_states);
+        else if (direct && pass.endpoint && pass.endpoint->preferred_tile == &tile &&
+                 pass.endpoint->preferred_dst >= 0 &&
+                 direct_arrivals.testBit(pass.endpoint->preferred_dst) &&
+                 !state.dst_busy.nodes.testBit(pass.endpoint->preferred_dst))
+            preferred = pass.endpoint->preferred_dst;
+        if (remote_retained && preferred >= 0 && pass.decisions && !search_stopped())
             *pass.decisions << "RETAINED_BACKWARD_PREFERRED tile=(" << tile.coord.x << ',' << tile.coord.y
                        << ") dst=" << preferred << '\n';
         const bool check_local_paths = pass.endpoint && transit == CrossbarTransit::bridged &&

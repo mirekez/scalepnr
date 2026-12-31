@@ -2528,12 +2528,28 @@ bool traceFixedConnection(
         const bool bridged_departure = !prefix.empty() &&
             (prefix.back().type == Wire::WIRE_ROUTE_EDGE || prefix.back().joint >= 0);
         LandingDepartureCheck departure{bridged_departure ? prefix.back().from : arrival.coord};
-        ReverseJoinResult path = visitLanding({to, pins, reserved_joints},
-            LandingAnchor{.tile = arrival, .node = node, .wire = arrival_wire, .source_local = source_local},
-            {.radius = radius, .index = router ? &index : nullptr, .expansions_left = &approach_remaining,
-                .trace_backward_attempts = debug_attempt,
-                .allow_takeoff_preemption = check_takeoff, .forward_origin = &from.coord,
-                .departure_check = bridged_departure ? &departure : nullptr});
+        // Request a suffix from the same anchor without replenishing the approach budget.
+        // Called by docking.approach for the preferred suffix and its unrestricted retry.
+        const auto request_fixed_landing = [&](int requested_depth)
+        {
+            return visitLanding({to, pins, reserved_joints},
+                LandingAnchor{.tile = arrival, .node = node, .wire = arrival_wire, .source_local = source_local},
+                {.max_depth = requested_depth, .radius = radius, .index = router ? &index : nullptr,
+                    .expansions_left = &approach_remaining, .trace_backward_attempts = debug_attempt,
+                    .allow_takeoff_preemption = check_takeoff, .forward_origin = &from.coord,
+                    .departure_check = bridged_departure ? &departure : nullptr});
+        };
+        // Allow a short detour before an unrestricted search can spend all work on one branch.
+        const int preferred_depth = static_cast<int>(2 * fastSearchStep(arrival.coord, to.coord));
+        ReverseJoinResult path = request_fixed_landing(preferred_depth);
+        if (!path.success && approach_remaining && !departure.interrupted &&
+            !(router && router->routeStageSearchCancelled()))
+        {
+            auto fallback = request_fixed_landing(-1);
+            fallback.forward_pop_count += path.forward_pop_count;
+            fallback.backward_pop_count += path.backward_pop_count;
+            path = std::move(fallback);
+        }
         docking_expansions -= approach_limit - approach_remaining;
         landing_limit_reached |= approach_remaining == 0;
         if (congestion)
