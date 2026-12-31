@@ -646,9 +646,16 @@ the router compares the already connected inputs and the positions of
 the remaining sources. A sink isolated from its input sources presents
 a different choice from a driver with a distant input.
 
-If every held sink trial connected the trigger, the second pass can
-start with the sink when an owner blocked the driver or a sink site
-connected every input. Regressions 8.201 and 8.202 cover these cases.
+If the sink has another ordinary signal input, a held placement can
+prove that the trigger and the other inputs work together. When the
+first such site is within the direction switch distance of the driver,
+try the sink first with child moves enabled. Regression 8.202 checks
+both partial and full passes. A single signal input proves only the
+trigger route, so a partial pass leaves the original order in place.
+
+For other sites, if every held sink trial connected the trigger, the
+second pass can start with the sink when an owner blocked the driver
+or a sink site connected every input. Regression 8.201 covers the former.
 When both conditions hold, check the original input routes. If the
 driver had no connected ordinary inputs and the sink had all its other
 ordinary inputs connected, with at least one such input, compare distances.
@@ -667,6 +674,14 @@ or other candidates failed later. A different Tile, slot or assignment of
 cluster members remains eligible. A failed connection that needed a
 child move must be reconsidered. Regressions 8.182 and 8.205 exercise
 both the ordinary restart and the exhausted pass.
+
+When reconnecting an input of a held Trunk sink, the driver may have
+another output to restore. Remember the first Tile and slot where all
+driver inputs connected before that output failed. With child moves
+enabled, prefer this site so the search can move the other sink before
+trying to relocate upstream drivers. The ordinary retry still considers
+the other sites. Packing, input Landings and routes are checked again.
+Regression 8.205 exercises this order with a displaced sibling.
 
 During reconnection the router finishes inputs, protects them while
 rebuilding outputs and revisits unfinished work from nested attempts.
@@ -736,6 +751,20 @@ sink entries before spending placement trials on sites that need a
 separate Takeoff or input replacement. Otherwise several
 nearby positions can exhaust the trials before a longer route with a
 free Takeoff reaches a usable site.
+
+If a replacement fails while the driver search can continue with child
+moves enabled, keep trying free inputs first at each entry. Within the
+same depth, retry skipped positions that need another replacement before
+moving to a different entry. Regression 8.208 reaches a nearby slot this
+way after the previous slot's replacement failed.
+
+For a fixed placement, a failed Landing replacement rules out that cut.
+Try other Landings that need one owner to move first. When an enclosing
+move holds the sink and the placement fits the short search depth, check
+short combined replacements before deepening the single-owner search.
+Regression 8.56 checks that a single-owner
+route wins for a longer placement. In 8.100 the shorter combined route
+also leaves a path for the feedback connection.
 
 Skipping an occupied Takeoff, an input replacement or a more distant
 position keeps the final scan eligible even if the earlier scan exhausted

@@ -125,12 +125,67 @@ static void checkMovedDriverOutput(bool allow_restart, bool local_trigger = fals
     mesh.audit();
 }
 
-// Exercise a local trigger and both outcomes of the remote placement restart.
+// Prefer a driver site whose input connected before its other sink needed to move.
+// Called by case8205() with the trigger sink held by its enclosing move.
+static void checkDriverWithConnectedInput()
+{
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord old{2, 4}, first{6, 4}, next{5, 4}, fixed{8, 4};
+    constexpr Coord supply{5, 1}, isolated{6, 1}, prior{2, 7}, moved{5, 7};
+    auto &source = mesh.cell(supply, "upstream", {{"O", true}}, true);
+    auto &driver = mesh.cell(old, "driver", {{"I0", false}, {"O", true}}, true);
+    auto &sink = mesh.cell(fixed, "held", {{"I0", false}}, true);
+    auto &child = mesh.cell(prior, "sibling", {{"I0", false}}, true);
+    mesh.packable(first);
+    mesh.packable(next);
+    mesh.packable(moved);
+    auto &net = mesh.net(driver, "O", child, "I0", "shared");
+    mesh.net(driver, "O", sink, "I0", "shared");
+    auto trigger = mesh.task(net, driver, sink);
+    auto other = mesh.task(net, driver, child);
+    auto input = mesh.task(mesh.net(source, "O", driver, "I0", "feed"), source, driver);
+    mesh.store(other, mesh.line({old, prior}));
+    mesh.jump(first, fixed, output_local, 30, 0, true);
+    mesh.arc(fixed, fpga::CB_NODE_DST, 30, fpga::CB_NODE_LOCAL, input_local);
+    mesh.line({isolated, first});
+    mesh.line({next, fixed});
+    mesh.line({supply, next});
+    mesh.line({next, moved});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_input_cells.insert(&sink);
+    size_t upstream_moves = 0;
+    // Count requests to relocate the upstream driver after a failed input.
+    // Called by TaskCongestionDiagnostic during both placement passes.
+    const auto observe = [&](const Task &task, std::string_view op, bool entering)
+    {
+        if (entering && op == "routeWithDriverMoving" && task.from == &source)
+            ++upstream_moves;
+    };
+    const RouteTaskObserver::Callback observer = observe;
+    const auto *previous = std::exchange(RouteTaskObserver::current, &observer);
+    const on_return restore([&] { RouteTaskObserver::current = previous; });
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    std::string reason;
+    const bool ok = router.routeWithDriverMoving(trigger, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
+    require(ok && router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input) &&
+            router.routeTaskIsComplete(other), "failed to reconnect the driver and both sinks. " + reason);
+    require(!upstream_moves && source.coord == supply && driver.coord == next && child.coord == moved,
+            "expected to move the sibling without trying to relocate the upstream driver");
+    mesh.audit();
+}
+
+// Check output rejection and input reuse when the driver placement search restarts.
 // Called by runRoutingEngineRegression() for 8.205_moving_skips_exhausted_driver_packings.
 void case8205()
 {
     checkMovedDriverOutput(false, true);
     checkMovedDriverOutput(false);
     checkMovedDriverOutput(true);
+    checkDriverWithConnectedInput();
 }
 }

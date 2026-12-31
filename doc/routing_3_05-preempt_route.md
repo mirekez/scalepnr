@@ -480,6 +480,15 @@ sink placement. Exclude cells already being moved, cells whose moves
 are finished and the endpoint cells of enclosing routing requests.
 The enclosing Moving operation must also permit a child move.
 
+During Moving destinations, reconnecting a displaced endpoint can
+still use ordinary replacement routes and moves of incident cells.
+If another cut requires a second endpoint displacement, reject that
+cut and continue the search. A later independent attempt can displace
+an endpoint once the enclosing attempt returns. This bounds the work
+spent on unrelated routes but can miss solutions requiring nested
+displacements. Moving Trunks can use nested displacements to establish
+the original trees. Regression 8.185 checks both stages.
+
 A placement probe first tries the detour. If that fails, each victim
 must qualify for Moving and removing the affected branches must free
 the contested Takeoff. `unrouteNetBranch()` transfers the prefix through
@@ -499,6 +508,16 @@ Landing entries and new placement attempts get their own opportunity.
 When the final JUMP itself is occupied, keep the same limit separately
 for each incoming SRC paired with that DST. All free predecessors of
 that SRC share the attempt, including retries with a larger overshoot.
+
+The forward search uses the same rule for an occupied Takeoff with
+one displaced driver. Check the ordinary replacement for each complete
+requester path. If it fails, try moving that driver once for the same
+owner binding, SRC, destination DST and intervening JOINTs. A preview
+does not use the attempt. In sink placement, fixed retraces of different
+candidate sites share the attempt for that search. Another JUMP or
+another owner gets a separate attempt. This can skip a relocation that
+would work with a different suffix. Regression 8.185 checks two sink
+sites reached through the same occupied Takeoff.
 
 For the actual attempt, retain the displaced connection tasks and
 start a rollback scope. Remove the affected branches inside that

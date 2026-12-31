@@ -7,7 +7,7 @@
 
 namespace pnr
 {
-// One pair of placement passes shares only failures that precede any child move.
+// Share output refusals and the first site with connected inputs between placement passes.
 struct RouteDesign::FinishDriverPlacement
 {
     absl::FunctionRef<bool(MovedRouteConnections &)> reconnect;
@@ -18,6 +18,7 @@ struct RouteDesign::FinishDriverPlacement
     };
     std::vector<RejectedOutput> rejected_outputs;
     bool child_pass = false;
+    std::optional<uint64_t> preferred_site = std::nullopt;
 
     // Match the entire driver cluster at the same Tile after restoring this move's original routes.
     // Called by candidate_positions() in driverMoving() and checkRepeatedOutputFailure() in 8.182.

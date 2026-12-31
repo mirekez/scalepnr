@@ -2311,10 +2311,7 @@ void logBackwardJoinAttempts(const std::string &net_name, Tile &target,
 
 }
 
-// Trace fixed endpoints whose mapped inputs admit local search or full Landing.
-// Called by RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and
-// extendPartialRoute(), with calls in Mesh.cpp and fanout_gap_replay.cpp.
-// Route a fixed connection and check wider free approaches before replacing nested endpoint owners.
+// Route fixed endpoints and share each occupied Takeoff's driver move across candidate paths.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 // Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp,
 // 3.2_landing_via_local_relay.cpp and 3.9_forward_resumes_after_landing_failure.cpp.
@@ -2787,8 +2784,11 @@ bool traceFixedConnection(
         !blocked_paths.empty() && !router->routeStageSearchCancelled())
     {
         const NodeMask incoming = incomingDstMaskForRouteTile(to);
+        RouteDesign::TakeoffMoveAttempts takeoff_moves;
         for (auto &candidate : blocked_paths)
         {
+            // Preview or commit the cut for this exact route.
+            // Called by traceFixedConnection() and commitPreparedRouteWithPreemption().
             auto cut = [&](std::vector<fpga::RouteCutNode> *released)
             {
                 if (candidate.takeoff)
@@ -2798,7 +2798,7 @@ bool traceFixedConnection(
                         { return wire.type == Wire::WIRE_CROSSBAR; });
                     return first != candidate.route.end() &&
                            RouteDesign::preemptTakeoff(router, *first, task,
-                                                      true, released, false, false, candidate.route);
+                                                      true, released, false, false, candidate.route, {}, nullptr, &takeoff_moves);
                 }
                 return router->preemptLandingTerminal(
                            to, candidate.pin, incoming, reserved_joints,
