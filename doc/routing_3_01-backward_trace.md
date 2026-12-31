@@ -418,7 +418,7 @@ calls `reverseFastSearchToAnchor()` (284) for a specified anchor.
 `traceFromLanding()` (109–127) passes the selected ingress, remaining
 depth and shared work allowance to `fastBackwardSearch()`. For retained
 anchors, `matchRetainedLanding()` (1513–1523) calls
-`routeBackwardToTakeoff()`. See §§3.3.7–3.3.9 of
+`routeBackwardToTakeoff()`. See §§3.3.3–3.3.4 of
 [Landing](routing_3_03-landing_route.md) for arrival screening, exact
 joins and retained anchors.
 

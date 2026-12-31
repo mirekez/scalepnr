@@ -279,7 +279,12 @@ SRC. An ordinary rejection proceeds to the next departure.
 direct connection or a short path that fits in a compact wire. How can
 it check the alternatives and distinguish them in the returned path?
 
-**Solution.** `matchCompactPin()` tests the direct connection first.
+**Solution.** A compact representation stores the connection between
+the two endpoints in one transit wire with zero, one or two JOINT
+identifiers. Paths with intermediate LOCALs or more than two JOINTs
+require individual route edges.
+
+`matchCompactPin()` tests the direct connection first.
 It excludes blocked JOINTs from the sets adjacent to the two ends.
 Their intersection gives the one-JOINT paths. An arc from a JOINT in
 the first set to one in the second gives a two-JOINT path.
@@ -302,9 +307,6 @@ If the caller permits a replacement attempt, it can then consider busy
 JOINTs while still excluding rejected ones. A candidate that uses an
 occupied resource requires [preemption](routing_3_05-preempt_route.md)
 before the route can take it.
-
-The two JOINT fields constrain the compact representation. Longer chains
-and paths containing intermediate LOCALs use the typed searches.
 
 **Locations.** `LocalSearch.h` (`LocalPath`, `LocalPathOrder`) and
 `LocalSearch.cpp` (`matchCompactPin()`, `visitLocalPinPaths()`,

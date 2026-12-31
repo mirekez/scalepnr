@@ -1,41 +1,45 @@
 ## 3.4. Takeoff route (test family 4)
 
-Takeoff supplies the missing departure from the driver. For a new route
-it connects a mapped output LOCAL to an outgoing SRC and follows a
-physical JUMP to its arrival DST. When the signal already reaches a
-retained branch point, the new departure starts at that DST instead.
+Takeoff supplies the departure at the driver end of a route. A new
+departure starts at a mapped output LOCAL, reaches an outgoing SRC
+and follows a physical JUMP to an arrival DST. If a retained branch
+already carries the signal, a new fork can start at its DST instead.
 
-The caller specifies what is already known and what is still missing:
+The caller chooses a `visitTakeoff(request)` request according to
+what it already knows. The rows below are alternatives, not successive
+stages of every route.
 
-- Given a mapped output, find a usable local path to an SRC or examine
-  the physical arrivals available from that output.
-- Given an SRC reached by Backward tracing, find a driver placement and
-  an output path that can feed that particular SRC.
-- Given a fixed driver and a traced suffix, supply the entire missing
-  prefix up to the exact Tile and DST where that suffix starts.
+| What the caller knows | What Takeoff must establish |
+| --- | --- |
+| The driver has a mapped output LOCAL (§3.4.1). | Find a usable SRC, inspect direct arrivals or offer a complete first departure. The caller need not request all three. |
+| Backward tracing has reached a particular SRC (§3.4.2). | Find a driver placement and output path that can feed **that SRC** without invalidating the traced suffix. |
+| The driver is fixed and the traced suffix starts at a particular Tile and DST (§3.4.3). | Supply the entire missing prefix to **that exact arrival**, even if it takes several JUMPs. |
+| A retained branch already carries the signal (§3.4.4). | Start a fork at the retained DST or attach a traced suffix there without rebuilding the original departure. |
 
-These are requests to the same Takeoff operation, not successive stages
-which every route must pass through. A local path does not prove that a
-JUMP can reach the required anchor. A prefix reaching the anchor does
-not prove that the caller can accept the complete route.
+The caller keeps its route, reservations and search limits while
+Takeoff examines alternatives. It decides whether to accept a
+complete candidate and whether an occupied departure may be considered.
 
-The caller keeps its existing route, resource reservations and search
-limits while Takeoff examines alternatives. It decides whether a proposed
-departure is sufficient, whether a complete candidate is acceptable and
-whether an occupied resource may be replaced.
+**Locations.** `RouteEndpoints.h:898–1136` defines the requests,
+`takeoff_detail::Contract` and the synchronous `visitTakeoff(request)`
+entry point. Requests borrow the caller's resources and callbacks for
+the duration of the call.
 
-**Locations.** `RouteEndpoints.h:898–1136` defines the requests
-and their common synchronous entrance, `visitTakeoff(request)`.
-`takeoff_detail::Contract` selects the resolver for each request.
-The request borrows the caller's resources and callbacks for the duration
-of the call. The following sections identify the individual contracts.
+### 3.4.1. Finding a departure from a mapped output
 
-### 3.4.1. Selecting the driver output
+**Problem.** The driver placement is known. Does the caller need a
+usable exit, possible arrival coordinates, or a first JUMP it can
+actually try?
 
-**Problem.** The logical driver port does not by itself identify the
-routing Tile and output LOCAL from which the connection can start.
+**Solution.** Choose the request that supplies the missing information.
+A local path ends at an SRC. An arrival identifies where a JUMP can
+land. A complete departure ties that arrival to a particular output,
+local path and physical JUMP. None of these alone proves that the
+route can continue to the sink.
 
-**Solution.** Resolve the physical output for the driver's placement and
+#### 3.4.1.1. Selecting the output and SRC
+
+Resolve the physical output for the driver's placement and
 port. Use its mapping to obtain the routing Tile and candidate output LOCAL
 nodes. When the mapping exposes outputs on several Tiles, keep the LOCAL
 nodes associated with their respective Crossbars.
@@ -48,94 +52,87 @@ cannot serve as the driver's output.
 When testing several outputs of a proposed placement, also exclude LOCAL
 nodes already reserved by an earlier output of that placement.
 
-The router distinguishes two checks:
+A routable output has a directed path to an SRC with a physical
+destination. The narrower free-exit check, `hasFreeTakeoff()`, looks
+for a direct exit or one through available JOINTs. It excludes busy
+and deadend SRCs and requires a nonempty destination list. It stops
+on success or exhaustion of its allowance without reserving the exit
+or choosing an arrival.
 
-- A routable output has a directed connection to an SRC with a physical
-  destination. If the compact output lookup does not establish this,
-  the router can check general Takeoff paths (§3.4.3).
-- The free Takeoff check examines direct exits and exits through available
-  JOINTs. It excludes busy and deadend SRCs and requires a nonempty
-  destination list for the selected SRC.
+A topology check that includes every valid SRC on the Tile gives
+only a bound on possible destinations. It can include SRCs that the
+mapped output cannot reach.
 
-The free check stops when it finds a suitable exit or exhausts its search
-allowance. It does not reserve that exit, select an arrival Tile or check
-whether the route can continue from the arrival DST.
+For a particular output, Takeoff asks [Local Search](routing_3_12-local_search.md)
+for the local connection. The caller chooses which result it needs:
 
-A topology check can deliberately include every valid SRC on a Tile,
-even one which the mapped output cannot reach. This gives a conservative
-bound on possible destinations. It cannot establish a Takeoff from that
-output.
+- `TakeoffSources` offers a path to the required SRC or tries eligible
+  SRCs in angle order. Each path must fit the
+  [compact representation (§3.12.9)](routing_3_12-local_search.md#3129-compact-takeoff-and-landing-paths).
+  Reserved JOINTs are excluded from the start. If the caller rejects a
+  source, only the busy JOINTs on the rejected path are added to the
+  exclusions for the remaining SRCs.
+- `TakeoffMappedPath` asks for a
+  [mapped output path (§3.12.6)](routing_3_12-local_search.md#3126-searching-from-a-mapped-pin)
+  when the caller can use individual route edges. This also covers
+  paths through intermediate LOCALs or more than two JOINTs.
+
+**Compact describes how the path is stored.** For example, consider
+this first departure:
+
+```text
+LOCAL_8 → JOINT_2 → SRC_7 ── JUMP ──→ DST_4
+```
+
+A compact departure records the output LOCAL, the JOINT, the SRC and
+the physical JUMP to the arrival DST in **one Crossbar fragment**.
+The explicit representation records `LOCAL_8 → JOINT_2`,
+`JOINT_2 → SRC_7` and `SRC_7 → DST_4` as separate edges. Both describe
+the same physical connection and use the same JOINT. Compact storage
+has room for zero, one or two JOINT identifiers. It does not mean
+that the LOCAL connects directly to the SRC, that the path is free,
+or that the departure uses only one search step.
 
 **Locations.** `RouteDesign.cpp`: `RouteDesign::routePlacedConnection()`,
-`anyFreeRoutableOutputCandidate()` and
-`sourceLocalOwnedByDifferentEndpoint()`.
-`RouteMoving.cpp`: `routeOutTry()`.
-`LocalSearch.cpp`: `isRoutableOutputLocal()` and `hasFreeTakeoff()`.
+`anyFreeRoutableOutputCandidate()` and `sourceLocalOwnedByDifferentEndpoint()`.
+`RouteMoving.cpp`: `routeOutTry()` requests `TakeoffMappedPath` at
+line 11253. `RouteEndpoints.h:928–936, 949–959` defines the local
+requests. `FastForwardSearch.cpp:175–231, 243–249` implements
+`visitTakeoffSources()`, `takeoff_detail::visitMappedPaths()` and
+`takeoff_detail::selectSources()`. `LocalSearch.cpp`: `isRoutableOutputLocal()`,
+`hasFreeTakeoff()`, `findCompactPathToSrc()` and `selectTakeoffPath()`
+(lines 628–661 for the compact helpers). `TraceRouteBackward.cpp`:
+`TraceRouteBackward::prependTakeoff()`.
 
-### 3.4.2. Compact Takeoff paths
+#### 3.4.1.2. Inspecting direct arrivals
 
-**Problem.** Several local connections can lead from the same output
-LOCAL to the requested SRC. The shortest connection may use a JOINT
-which is busy or reserved.
-
-**Solution.** Find a path to the particular SRC, rather than selecting
-a JOINT independently of the exit. The compact representation supports
-three forms:
-
-- `LOCAL → SRC`
-- `LOCAL → JOINT → SRC`
-- `LOCAL → JOINT → JOINT → SRC`
-
-A direct connection needs neither JOINT. For each SRC it tries, Takeoff
-uses [Local Search (§3.12.9)](routing_3_12-local_search.md#3129-compact-takeoff-and-landing-paths) to select a compact path from the output LOCAL.
-
-Takeoff checks the required SRC for connectivity and exclusions, or
-tries eligible SRCs in angle order. It excludes reserved JOINTs from
-the start. If the caller rejects a path, only its busy JOINTs are
-added to the exclusions for the remaining SRCs.
-
-**Locations.** `RouteEndpoints.h:949–959` defines `TakeoffSources`.
-`FastForwardSearch.cpp:175–223,243–249` implements the shared
-`visitTakeoffSources()` scan and `takeoff_detail::selectSources()`.
-`LocalSearch.cpp:628–661` implements `findCompactPathToSrc()` and
-`selectTakeoffPath()`. A compact `LocalPath` stores the intermediate
-nodes in `joint` and `joint2`, with `-1` for an unused position.
-
-### 3.4.3. General Takeoff paths
-
-**Problem.** A compact Takeoff path cannot represent a connection
-through another LOCAL or more than two JOINTs.
-
-**Solution.** Takeoff uses [Local Search (§3.12.6)](routing_3_12-local_search.md#3126-searching-from-a-mapped-pin)
-to find a path from the mapped output LOCAL to an SRC.
-
-**Locations.** `RouteMoving.cpp:11241` requests `TakeoffMappedPath`
-in `routeOutTry()`. `FastForwardSearch.cpp:225–231` delegates to
-`searchMappedPin()` in the output direction.
-
-### 3.4.4. Selecting the first physical JUMP
-
-**Problem.** An SRC can have several physical destinations. One may be
-unusable while another provides a valid continuation. The caller may
-need either a list of direct arrivals or a complete first departure.
-
-**Solution.** For direct arrivals from a mapped LOCAL, inspect only free
-SRCs directly connected to that LOCAL. Do not introduce a JOINT to reach
-another SRC. The caller checks which outputs may be used, which arrivals
-are available and which lie inside the permitted corridor.
+`TakeoffDirectArrivals` answers a narrower question: where can a
+free SRC **directly connected to this output LOCAL** send a JUMP?
+This request does not use a JOINT to reach the SRC. The caller checks
+which outputs and arrivals are available and which lie inside the
+permitted corridor.
 
 For example, when collecting possible starts for a connection from a
 placed driver, keep each eligible arrival Tile and DST once. An inspection
 which only compares two corridors need not construct a route at all.
-[Landing (§3.3.7)](routing_3_03-landing_route.md#337-screening-arrivals-for-a-reverse-join)
+[Landing (§3.3.3.1)](routing_3_03-landing_route.md#3331-selecting-promising-arrivals)
 also uses these direct arrivals to choose which sink approach to
 check first. It must still prove the connection to the mapped input.
 
-For a complete first departure, select a compact path as in §3.4.2 and
-examine the physical destinations of its SRC. Ignore targets without a
-usable Tile, Crossbar or DST. Apply the requested overshoot bounds.
-A departure from a retained DST must not jump directly back to that same
-DST on the same Tile.
+**Locations.** `RouteEndpoints.h:938–947` (`TakeoffDirectArrivals`);
+`FastForwardSearch.cpp:233–241, 329–350` (`visitDirectArrivals()` and
+`DirectJumps`); `RouteMoving.cpp:1808, 1863, 4312` (Moving callers);
+`RouteAnchorJoins.cpp:722–779` (Landing arrival preference).
+
+#### 3.4.1.3. Offering a complete first JUMP
+
+`TakeoffJump` offers a specific departure, not just its destination.
+It pairs a compact local path (§3.4.1.1) with each eligible physical
+destination of the selected SRC. Unlike the direct-arrival inspection,
+the local path may use JOINTs. Ignore targets without a usable Tile,
+Crossbar or DST and apply the requested overshoot bounds. A fork from
+a retained DST (§3.4.4) must not jump straight back to the same DST
+on the same Tile.
 
 Keep the departure and arrival coordinates, starting node, selected
 JOINTs, SRC, physical JUMP identifier, arrival DST and available wire
@@ -151,74 +148,47 @@ The source and physical-target scans share one work allowance. Reaching
 the first DST supplies a starting point for the remaining route, not
 necessarily the exact anchor required by the caller.
 
-**Locations.** `RouteEndpoints.h:938–970` defines
-`TakeoffDirectArrivals`, `TakeoffSources` and `TakeoffJump`.
-`FastForwardSearch.cpp:233–241,329–350` implements direct enumeration
-through `takeoff_detail::visitDirectArrivals()` and `DirectJumps`.
-Moving requests direct arrivals in `RouteMoving.cpp:1808, 1863, 4300`.
-Landing uses them in `RouteAnchorJoins.cpp:722–779`.
-`FastForwardSearch.cpp:251–300` implements
-`takeoff_detail::visitFirstJumps()` and the `TakeoffDecision` results
-`skip`, `reject` and `accept`. It converts the absolute aim to the
-relative angle used by the shared source scan.
+**Locations.** `RouteEndpoints.h:949–970` (`TakeoffSources` and
+`TakeoffJump`); `FastForwardSearch.cpp:251–300`
+(`takeoff_detail::visitFirstJumps()`, conversion of the absolute aim
+to a relative angle and the `TakeoffDecision` results `skip`, `reject`
+and `accept`).
 
-### 3.4.5. Leasing the active Takeoff path
-
-**Problem.** A nested routing or placement callback can examine the same
-Crossbar while the router is testing a departure. It must not use the
-temporary path as free routing space or mistake it for a committed route.
-
-**Solution.** Hold the resources of the active path for the duration of
-the search which depends on them. For a compact occupied departure the
-first-hop leases cover the output LOCAL, the SRC and the selected JOINTs.
-The Forward continuation starts at the physical arrival DST.
-
-Each lease preserves the previous occupancy of its node. Releasing a
-temporary lease must not clear a busy bit belonging to an incumbent route.
-
-A driver placement probe can supply a saved Crossbar state for a Tile.
-Endpoint checks using the driver state read this projected state when it
-exists and otherwise use the live Tile state. This permits a proposed
-placement to be checked without installing it as the current placement.
-
-When the caller must attempt route acceptance against live occupancy,
-the router suspends the temporary path leases. If the caller refuses the
-route, the search can resume only after recovering the leases. For the
-occupied first hop, every leased bit must still have its expected prior
-occupancy before any of the bits are restored.
-
-If a callback changed the underlying route and the leases cannot be
-recovered, the router stops using that path. It must not continue the
-search with the old assumptions about resource availability.
-
-**Locations.** `RouteEndpoints.cpp`: `RouteEndpoints::driverState()`
-and `RouteEndpoints::driverStateOverride()`.
-`RouteAnchorJoins.cpp:1075–1106`: `takeoff_detail::joinNearby()` holds
-the first hop with `EndpointNodeLease` and `TracePathLeases`.
-`FastBackwardSearch.cpp`: `TraceRouteBackward::acceptReachedDriver()`.
-
-### 3.4.6. Resolving a driver during Backward tracing
+### 3.4.2. Resolving a driver for a reached SRC
 
 **Problem.** Backward tracing has found a physical SRC which can feed
 the current arrival DST. It still needs a driver placement whose mapped
 output can reach that SRC without invalidating the traced suffix.
 
-**Solution.** Check whether the source Tile is eligible for a driver
+**Solution.** Unlike §3.4.1, the exit is already known. Backward
+tracing keeps the suffix and asks which driver placement can supply
+the missing start of the route.
+
+```text
+Driver output ? ── local path ──→ known SRC ── JUMP ──→ DST ── traced suffix
+```
+
+Check whether the source Tile is eligible for a driver
 placement. A fixed retrace with known output Tiles restricts the choice
 to those Tiles. A placement search can impose additional bounds.
 
-The information needed to evaluate the placement depends on the
-departure:
+A placement probe can supply a saved Crossbar state for a Tile.
+Endpoint checks use that projected state when available and otherwise
+read the live Tile state. The proposed placement need not be installed
+to test its outputs.
 
-- For an ordinary free departure, offer the source Tile and exact SRC.
-  The proposed placement supplies its output LOCAL and local path.
-- If placement depends on the complete connection, make the proposed
-  route available on demand. Keep the traced suffix and update the first
-  departure for each proposed output, rather than rebuilding the suffix
-  for every alternative.
-- If the departure is blocked, identify the exact arrival Tile and DST
-  as well. Permission to use one physical JUMP is not permission to use
-  every destination of its SRC.
+The request determines what the placement probe receives:
+
+- `TakeoffPlacement` offers the source Tile and exact SRC for a free
+  departure. The proposed placement supplies its output LOCAL and path.
+- `TakeoffPathPlacement` makes the proposed route available on demand.
+  Keep the suffix and update only the first departure as each output
+  is tried.
+- `TakeoffBlockedPlacement` also identifies the exact arrival Tile
+  and DST of a blocked JUMP. Permission to use that JUMP does not
+  authorize every destination of its SRC. The selected departure
+  records its need for preemption; rejection discards both the
+  proposed fragments and that requirement.
 
 A proposal with no physical placement candidate need not consume the
 allowance for expensive placement checks. The enclosing trace accounts
@@ -241,16 +211,28 @@ materializes the proposed route on demand in `routeBackwardToTakeoff()`.
 `TraceRouteBackward::tryBlockedTakeoff()`, the free placement check in
 `TraceRouteBackward::fastBackwardSearch()` and the `accept_route` and
 `try_reached_driver` checks in `TraceRouteBackward::acceptReachedDriver()`.
+`RouteEndpoints.cpp`: `RouteEndpoints::driverState()` and
+`RouteEndpoints::driverStateOverride()` (projected occupancy).
 
-### 3.4.7. Connecting a fixed driver to the exact anchor
+### 3.4.3. Connecting a fixed driver to the exact anchor
 
 **Problem.** A traced suffix already connects an arrival DST to the
 sink. The missing prefix must reach that exact Tile and numeric DST.
 Reaching another DST on the same Tile leaves a gap in the route.
 
-**Solution.** Keep the suffix and consider the driver's mapped outputs
-on each routing Tile. Skip leased output pins. All outputs on a Tile
-share the work left for that attempt.
+**Solution.** Unlike §3.4.2, the driver is known but the departure
+may be several JUMPs away from the traced suffix. Unlike §3.4.1,
+finding a first JUMP is insufficient unless it reaches the anchor.
+
+```text
+Fixed driver ── missing prefix ──→ exact Tile and DST ── traced suffix ──→ sink
+```
+
+Keep the suffix and consider the driver's mapped outputs on each
+routing Tile. Skip leased output pins. All outputs on a Tile share
+the work left for that attempt.
+
+#### 3.4.3.1. Checking possible ingress to the anchor
 
 Before undertaking a nearby connection, check whether the anchor has a
 possible ingress. A dedicated local ingress can suffice. Otherwise
@@ -263,21 +245,27 @@ Only a conclusive connectivity check can rule out an approach. Missing
 topology information or an interrupted examination is not proof of
 disconnection.
 
-The required prefix determines which alternatives are eligible:
+**Locations.** `FastBackwardSearch.cpp`: `mayFeedTakeoffSource()`
+and `mayFeedTakeoffAnchor()`.
 
-- **Nearby driver.** Within the five-Tile window, try a free prefix
-  under the caller's limits. If it fails and replacement is permitted,
-  a separate attempt may consider an occupied first departure as
-  described in §3.4.9.
-- **Distant driver.** If an incoming JUMP to the anchor comes from the
-  driver's routing Tile, require the first free JUMP to reach that
-  exact Tile and DST. The output LOCAL can still use local relays to
-  reach the SRC. Failure of this direct attempt does not establish
-  that a longer route is impossible.
-- **Retained trunk reconnection.** Find a free prefix within the caller's
-  explicit hop limit. Reuse a previously checked component only while
-  its leases remain unchanged. An incomplete check cannot establish that
-  splitting the retained tree is safe.
+#### 3.4.3.2. Finding and validating the prefix
+
+The request determines which prefixes can complete the join:
+
+- **Nearby driver (`TakeoffNearby`).** Within the five-Tile window,
+  try a free prefix under the caller's limits. If that fails and the
+  caller permits replacement, a separate attempt can consider an
+  occupied first departure (§3.4.3.3).
+- **Distant driver (`TakeoffDirect`).** If an incoming JUMP to the
+  anchor comes from the driver's routing Tile, require the first
+  free JUMP to reach the exact Tile and DST. Here *direct* means
+  **one physical JUMP to the anchor**. The LOCAL can still use
+  relays to reach the SRC, unlike the direct-arrival inspection
+  in §3.4.1.2. Failure does not rule out a longer route.
+- **Retained trunk reconnection (`TakeoffFree`).** Find a free
+  prefix within the caller's explicit hop limit. Reuse a previously
+  checked component only while its leases remain unchanged. An
+  incomplete check cannot establish that splitting the tree is safe.
 
 When several exits compete at the start of an exact Forward join,
 the search can prefer an SRC with a short physical connection to the
@@ -302,9 +290,8 @@ When the prefix reaches the exact anchor, append the traced edges in
 routing order and then the terminal suffix. Check the complete candidate,
 not just the new prefix. Publish the prefix only on success.
 
-**Locations.** `FastBackwardSearch.cpp` implements
-`mayFeedTakeoffSource()`, `mayFeedTakeoffAnchor()` and
-`TraceRouteBackward::tryForwardJoin()` (lines 267–419).
+**Locations.** `FastBackwardSearch.cpp`: `TraceRouteBackward::tryForwardJoin()`
+(lines 267–419).
 `RouteEndpoints.h:972–1022` defines the common `TakeoffAnchor` and
 `TakeoffNearby`, `TakeoffDirect` and `TakeoffFree` requests.
 `RouteAnchorJoins.cpp:868–1118` implements `traceFreeTakeoff()`,
@@ -315,7 +302,79 @@ orders exits with `preferred_source()` and `visitForwardTransit()`.
 `RoutePreemption.cpp:6045` requests the explicitly bounded free
 prefix in `MovedSourceTrunks::planReconnections()`.
 
-### 3.4.8. Takeoff from retained branches
+#### 3.4.3.3. Authorizing an occupied first departure
+
+A fixed driver may have no free departure even though releasing an
+occupied SRC, JOINT or first-arrival DST would permit a connection.
+A busy bit alone does not authorize replacement.
+
+In the occupied attempt, examine the exact first JUMP and its local
+path. Skip leased output pins and exclude JOINTs reserved for packed
+inputs.
+
+Distinguish the two possible first arrivals:
+
+- An intermediate DST can be occupied by another route. Its owner must
+  be considered when checking the proposed departure.
+- The exact traced anchor already has a lease from the backward suffix.
+  That lease is not evidence of a victim requiring preemption.
+
+For an intermediate arrival, exclude a marked deadend SRC and check
+whether the arrival can still reach the required anchor. A completed
+reverse reachability check can rule out a disconnected arrival. An
+incomplete check cannot. The measurement records an occupied first DST
+without traversing through its owner.
+
+Offer the exact departure and the traced-anchor indication to the
+preemption probe. If the probe authorizes the departure, hold its
+temporary leases and complete the connection from the arrival DST.
+The authorization does not permit arbitrary occupied transit farther
+along the route.
+
+Before authorizing replacement, the preemption code verifies that the
+departure belongs to the requesting driver or to its retained tree and
+that the proposed local arcs exist. It collects the occupied SRC, JOINTs
+and applicable arrival DST. A busy node without an identifiable route
+owner is not sufficient grounds for replacement.
+
+Takeoff search establishes the proposed connection. Identifying and
+replacing incumbent routes remains the responsibility of preemption.
+
+**Locations.** `RouteAnchorJoins.cpp:937–1118` implements the
+occupied-only pass of `takeoff_detail::joinNearby()` when the request
+supplies `occupied_takeoff`. It delegates first departures to
+`visitTakeoff(TakeoffJump{...})` and uses ordinary Forward recursion
+after authorization. `FastBackwardSearch.cpp`:
+`TraceRouteBackward::tryForwardJoin()` and `tryBlockedTakeoff()`
+record `takeoff_needs_preemption`. `RoutePreemption.cpp`:
+`RouteDesign::preemptTakeoff()`.
+
+#### 3.4.3.4. Leasing the occupied first departure
+
+While Forward tracing continues from the arrival DST, temporary
+leases hold the output LOCAL, SRC and selected JOINTs of the first
+departure. A nested callback must not mistake these resources for
+free routing space or the temporary path for a committed route.
+
+Each lease preserves the previous occupancy of its node. Releasing a
+temporary lease must not clear a busy bit belonging to an incumbent route.
+
+When the caller must attempt route acceptance against live occupancy,
+the router suspends the temporary path leases. If the caller refuses the
+route, the search can resume only after recovering the leases. For the
+occupied first hop, every leased bit must still have its expected prior
+occupancy before any of the bits are restored.
+
+If a callback changed the underlying route and the leases cannot be
+recovered, the router stops using that path. It must not continue the
+search with the old assumptions about resource availability.
+
+**Locations.** `RouteAnchorJoins.cpp:1075–1106`:
+`takeoff_detail::joinNearby()` holds the first hop with
+`EndpointNodeLease` and `TracePathLeases`.
+`FastBackwardSearch.cpp`: `TraceRouteBackward::acceptReachedDriver()`.
+
+### 3.4.4. Takeoff from retained branches
 
 **Problem.** An existing routing tree can already carry the driver's
 signal to a useful DST. Starting again at the physical driver would
@@ -327,9 +386,9 @@ the new branch. The original Takeoff remains part of the existing route.
 The new departure connects the retained DST to an outgoing SRC and
 follows a physical JUMP from there.
 
-A driver LOCAL starts a new source departure. A retained DST starts
-a fork instead. The existing tree continues to own the branch point;
-the new branch owns only the resources it adds.
+The existing tree continues to own the branch point; the new branch
+owns only the resources it adds. The first JUMP is offered as in
+§3.4.1.3, but it starts at the retained DST rather than a driver LOCAL.
 
 A backward search can identify a retained anchor by its Tile and numeric
 DST. The associated route offset identifies where the new suffix joins
@@ -356,68 +415,15 @@ clears `owns_dst` for a compact fork or `owns_from` for an explicit route edge.
 `RouteHelpers.cpp`: `firstTakeoffEnd()` and `partialRouteEndpoint()`.
 `RoutePreemption.cpp`: `trimNetRouteToTakeoff()`.
 
-### 3.4.9. Takeoff through occupied resources
-
-**Problem.** A fixed driver may have no free departure even though a
-complete route would be possible after releasing an occupied SRC, JOINT
-or first-arrival DST. A busy bit alone does not authorize replacement.
-
-**Solution.** Try the free connection first. When the caller permits an
-occupied Takeoff, examine the exact first JUMP and its local path. Skip
-leased output pins and exclude JOINTs reserved for packed inputs.
-
-Distinguish the two possible first arrivals:
-
-- An intermediate DST can be occupied by another route. Its owner must
-  be considered when checking the proposed departure.
-- The exact traced anchor already has a lease from the backward suffix.
-  That lease is not evidence of a victim requiring preemption.
-
-For an intermediate arrival, exclude a marked deadend SRC and check
-whether the arrival can still reach the required anchor. A completed
-reverse reachability check can rule out a disconnected arrival. An
-incomplete check cannot. The measurement records an occupied first DST
-without traversing through its owner.
-
-Offer the exact departure and the traced-anchor indication to the
-preemption probe. If the probe authorizes the departure, hold its
-temporary leases and complete the connection from the arrival DST.
-The authorization does not permit arbitrary occupied transit farther
-along the route.
-
-Backward tracing can also offer a blocked physical JUMP to a driver
-probe. The returned route records the selected Takeoff and its need for
-preemption. A rejected candidate retains neither the proposed fragments
-nor that requirement.
-
-Before authorizing replacement, the preemption code verifies that the
-departure belongs to the requesting driver or to its retained tree and
-that the proposed local arcs exist. It collects the occupied SRC, JOINTs
-and applicable arrival DST. A busy node without an identifiable route
-owner is not sufficient grounds for replacement.
-
-Takeoff search establishes the proposed connection. Identifying and
-replacing incumbent routes remains the responsibility of preemption.
-
-**Locations.** `RouteAnchorJoins.cpp:937–1118` implements the
-occupied-only pass of `takeoff_detail::joinNearby()` when the request
-supplies `occupied_takeoff`. It delegates first departures to
-`visitTakeoff(TakeoffJump{...})` and uses ordinary Forward recursion
-after authorization. `FastBackwardSearch.cpp`:
-`TraceRouteBackward::tryBlockedTakeoff()` and
-`TraceRouteBackward::tryForwardJoin()` record `takeoff_needs_preemption`.
-`RoutePreemption.cpp`: `RouteDesign::preemptTakeoff()`.
-
-### 3.4.10. Takeoff completion and failure
+### 3.4.5. Takeoff completion and failure
 
 **Problem.** A selected output, an available departure and a complete
 accepted route represent different stages of Takeoff. A failed attempt
 must not leave a partial candidate installed as a successful connection.
 
-**Solution.** Construct the fragments in physical routing order. A
-compact Takeoff carries the output LOCAL, optional JOINTs and physical
-JUMP in its first Crossbar fragment. A general Takeoff path lists the
-local edges before the separate `SRC → DST` edge.
+**Solution.** Assemble the fragments in signal order, preserving the
+selected path representation (§3.4.1.1) and retained-node ownership
+(§3.4.4).
 
 For a driver resolved at a reached SRC, append the traced suffix after
 the departure. For a fixed driver, retain the complete prefix through the
@@ -431,9 +437,9 @@ JOINTs and exact arrival. If a Forward prefix exists, its last arrival
 must match the start of the bridge. Reject the assembled route if its
 Tile visits are invalid.
 
-Respect the ownership of retained nodes and submit the route to the
-caller's acceptance checks. On refusal, discard the candidate and try
-another eligible alternative while the active search can still continue.
+Submit the assembled route to the caller's acceptance checks.
+On refusal, discard the candidate and try another eligible alternative
+only if the active search can still continue.
 
 Interpret the result according to what the search established:
 

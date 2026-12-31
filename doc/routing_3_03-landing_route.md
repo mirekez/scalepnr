@@ -31,9 +31,9 @@ Only `join.success` proves the connection; the caller can then use
 | What is known at the start | What `visitLanding()` establishes |
 | --- | --- |
 | `LandingArrival`: a reached LOCAL or DST with a terminal resolver | The target borrows the resolver and the current path. The call returns `true` after appending a legal suffix; rejection leaves the path unchanged (§3.3.1). |
-| `FreeLandingIngress`: a source hint and a continuation | The call lends each eligible ingress to the continuation under temporary leases. The [Backward trace](routing_3_01-backward_trace.md) still has to connect the source. The call returns `void`; the continuation records the result and can stop enumeration (§§3.3.2–6). |
-| `LandingAnchor`: an exact Forward DST or source LOCAL | The returned `ReverseJoinResult` distinguishes a proved connection from a blocked candidate or an interrupted search (§§3.3.7–8). |
-| `RouteAnchorOffsets`: one or more eligible retained arrivals | A successful `BackwardTakeoffRoute` identifies the matched prefix and supplies its suffix. The caller validates the prefix before attachment (§3.3.9). |
+| `FreeLandingIngress`: a source hint and a continuation | The call lends each eligible ingress to the continuation under temporary leases. The [Backward trace](routing_3_01-backward_trace.md) still has to connect the source. The call returns `void`; the continuation records the result and can stop enumeration (§3.3.2). |
+| `LandingAnchor`: an exact Forward DST or source LOCAL | The returned `ReverseJoinResult` distinguishes a proved connection from a blocked candidate or an interrupted search (§3.3.3). |
+| `RouteAnchorOffsets`: one or more eligible retained arrivals | A successful `BackwardTakeoffRoute` identifies the matched prefix and supplies its suffix. The caller validates the prefix before attachment (§3.3.4). |
 
 Free ingress borrows the enclosing trace's result, stop flag and
 expansion counter. A retained search uses the caller's depth and radius.
@@ -48,9 +48,8 @@ does not release another route's resources. See Route Preemption,
 [§3.5.1.1](routing_3_05-preempt_route.md#3511-identifying-the-exact-conflict)
 and [§3.5.1.2](routing_3_05-preempt_route.md#3512-proving-and-applying-a-replacement).
 
-For both compact and general paths, Landing leases the nodes of each
-free ingress while the continuation runs (§3.3.6). The list of nodes
-to lease and the suffix wires to append need not have the same length.
+The nodes leased for a free ingress (§3.3.2.3) and the wires in its
+suffix need not have the same count.
 
 **Locations.** `RouteEndpoints.h:410–418, 740–828, 830–900` (ingress,
 targets, starts, limits and `visitLanding()`); `RouteEndpoints.cpp:136–204`
@@ -58,18 +57,16 @@ targets, starts, limits and `visitLanding()`); `RouteEndpoints.cpp:136–204`
 `RouteAnchorJoins.cpp:818–864, 1590–1598` (exact and retained joins);
 `RouteDesign.cpp:2533–2553` (fixed Forward requests and shared work).
 
-### 3.3.1. Direct Landing inside a Crossbar
+### 3.3.1. Appending the suffix to an existing route
 
-**Problem.** A signal may already reach the input Crossbar without
-reaching the input node. A new JUMP is unnecessary if a legal local
-path exists.
+**Problem.** The route has already reached a LOCAL or DST on the
+destination Crossbar. Can Landing finish the route at a mapped input
+without another JUMP?
 
-**Solution.** Exclude busy LOCALs and leased pins from the mapped inputs.
-If the starting LOCAL is an eligible input, no local edge is needed.
-Otherwise, the starting LOCAL must be available as a relay. Landing uses
+**Solution.** Landing uses
 [Local Search (§3.12.12)](routing_3_12-local_search.md#31212-extending-a-branch-and-checking-a-component)
-to find a path to an eligible input. Landing records one route edge per
-local connection, and the caller's callback supplies the terminal.
+to obtain the local connection. It appends the suffix only if the
+terminal callback accepts it. Otherwise the existing route is unchanged.
 
 With a `LandingArrival`, `visitLanding()` collects the callback's result
 in a separate buffer. A DST must pass `canProbeSink()` before the sink callback
@@ -92,26 +89,26 @@ forms and the call to `findLocalInputPath()`); `RouteEndpoints.cpp:99–103,
 118–128, 136–204` (sink eligibility, reserved transit and append checks);
 `RouteEndpoints.h:387–408` (route edges).
 
-### 3.3.2. Compact Landing entries
+### 3.3.2. Offering candidate suffixes to Backward tracing
 
-**Problem.** When the arrival is not yet known, several DSTs can feed the
-same input. Even a single DST can have more than one connection to it.
+**Problem.** Backward tracing starts at the destination input. It
+does not yet know which incoming DST the source can reach.
 
-**Solution.** Landing skips leased input pins and orders candidate DSTs
-for each remaining pin by the direction of the source. The incoming DST
-mask or the Backward resolver must confirm an incoming connection.
+**Solution.** Landing uses [Local Search](routing_3_12-local_search.md)
+to obtain candidate suffixes ending at the mapped input. For each
+eligible suffix, Landing temporarily leases its resources and passes
+the incoming DST and suffix to the Backward continuation.
 
-Landing uses [Local Search (§3.12.9)](routing_3_12-local_search.md#3129-compact-takeoff-and-landing-paths)
-to find compact paths from each candidate DST to the pin. Landing checks
-each entry against reservations and live occupancy. For an eligible
-entry, the continuation receives a transit wire and an input-pin wire.
+Backward tracing must still connect the source to that DST. If it
+rejects the candidate without stopping the search, Landing can offer
+another suffix, including a different path from the same DST.
 
-**Locations.** `RouteLanding.cpp:39–74, 584–598`
-(`visitLandingEntriesByAngle()`, compact wires and `compactIngress()`),
-`RouteLanding.cpp:822–860` (pin and entry selection) and
-`RouteLanding.cpp:527–553` (live checks and visitor).
+**Locations.** `RouteLanding.cpp:39–97, 121–162` (candidate suffixes
+and previously tried paths), `301–351, 357–449` (terminal callback),
+`527–598` (leased ingress and suffix construction), `822–910`
+(`visitFreeLanding()`).
 
-### 3.3.3. Checking physical ingress reachability
+#### 3.3.2.1. Checking physical ingress reachability
 
 **Problem.** A chain of dedicated LOCAL connections can reach the input
 without any incoming JUMP feeding the chain. Conversely, an input with no
@@ -123,10 +120,11 @@ It saves the physical blockers for diagnostics before extending the
 reachable set with dedicated arrivals. A pin reached only by that
 extension still needs a physical ingress somewhere along the chain.
 
-For such a pin, `localIngressMayReachJump()` checks the component before
-the general path search begins (§3.3.4). It follows dedicated LOCAL
-predecessors inside the index window and applies the overshoot rule
-at Tile boundaries.
+For such a pin, `localIngressMayReachJump()` checks whether the
+component has a physical ingress before Landing offers a candidate
+to Backward tracing. This check is unnecessary in §3.3.1 because the
+route has already reached its starting LOCAL or DST.
+
 An incoming DST bit identifies a physical arrival. If the Tile has no
 incoming mask, the probe can use a nonempty backward source list instead.
 
@@ -137,33 +135,13 @@ that actually crosses a Tile boundary: finding the same local arrival
 again would not answer the question. The probe tracks visits before and
 after crossing separately.
 
-An interrupted component check cannot rule out an ingress (§3.3.10).
+An interrupted component check cannot rule out an ingress (§3.3.5.1).
 
 **Locations.** `RouteLanding.cpp:602–696` (physical and extended masks),
 `RouteLanding.cpp:761–818` (component probe), `RouteLanding.cpp:375–406,
 866–907` (deferred external check and pin selection).
 
-### 3.3.4. General Landing paths
-
-**Problem.** A compact entry cannot represent a path through another
-LOCAL, through more than two JOINTs or from a DST on another Tile.
-
-**Solution.** Landing uses [Local Search (§3.12.7)](routing_3_12-local_search.md#3127-backtracking-through-a-pin-path)
-to search backward from the mapped input LOCAL to an incoming DST.
-For a dedicated link to another Tile, it uses the
-[linked search (§3.12.10)](routing_3_12-local_search.md#31210-crossing-a-dedicated-local-link).
-
-On the input Tile, Landing skips only paths already tried as compact
-entries for this pin. A different path from the same DST remains eligible.
-If the continuation declines a marked DST, that branch ends. An
-unmarked DST can still lead to another predecessor.
-
-**Locations.** `RouteLanding.cpp:75–97, 121–162` (path representation,
-`triedCompactPath()` and availability), `RouteLanding.cpp:301–351,
-357–449` (`TerminalSearch::enter()` and `run()`); `LocalSearch.cpp:1629–1720`
-(`visitLocalPath()`).
-
-### 3.3.5. Reservations and marked JOINTs
+#### 3.3.2.2. Reservations and marked JOINTs
 
 **Problem.** A node can be idle but reserved for a packed input. A JOINT
 can also carry a learned dead-end mark. These conditions have different
@@ -188,7 +166,7 @@ override reservations and leases.
 `LocalSearch.cpp:1693–1713` (marked predecessor filtering);
 `RouteLanding.cpp:527–546` (LOCAL checks before leasing).
 
-### 3.3.6. Leasing the active Landing path
+#### 3.3.2.3. Leasing the active Landing path
 
 **Problem.** The continuation can start another routing operation before
 it knows whether the selected Landing will be used. If the terminal path
@@ -214,25 +192,40 @@ set of temporary claims on the route.
 terminal lease scope and `visitLeasedIngress()`); `RouteEndpoints.h:363–380`
 (`TracePathLeases::withLiveLeases()`).
 
-### 3.3.7. Screening arrivals for a reverse join
+### 3.3.3. Connecting an exact anchor to the destination
 
-**Problem.** A Forward prefix can stop short of a mapped input. Searching
-every possible input path first can spend the available work on DSTs
-that the prefix cannot reach. Conversely, reaching a DST in a Forward
-probe does not establish a legal terminal path.
+**Problem.** An existing Forward prefix ends at a particular DST, or
+the caller supplies a mapped source LOCAL. How can Landing connect
+that exact node to the destination input when the two may still be
+several JUMPs apart?
 
-**Solution.** With a `LandingAnchor`, `visitLanding()` searches from the
-mapped input LOCALs back to that exact arrival. The anchor is a DST unless
-the caller identifies it as the source LOCAL. The helper prepares the
-supplied reverse index or obtains one from the device. Forward screening and
-Backward proof share the caller's search allowance.
+**Solution.** With a `LandingAnchor`, `visitLanding()` must establish
+the entire missing connection between the specified anchor and a
+mapped input LOCAL.
+
+```text
+Source ── existing prefix ── Anchor ── ? ── DST → input LOCAL
+```
+
+Unlike §3.3.1, the route need not have reached the destination
+Crossbar. Unlike §3.3.2, offering a candidate suffix is insufficient:
+Landing must also prove that the specified anchor can feed it.
+
+The join has two phases. Landing selects promising arrivals, then
+traces backward from the input to the exact anchor. Both phases share
+the caller's search allowance.
+
+#### 3.3.3.1. Selecting promising arrivals
+
+Screening gives priority to DSTs that the anchor may reach. It does
+not establish a legal terminal path or prove the complete connection.
 
 A same-Crossbar anchor DST is already a known arrival. Landing checks
 it first. A mapped source LOCAL, by contrast, still needs a physical
 connection to an arrival.
 
 For a mapped output on another Tile inside the sink window, Landing
-uses [Takeoff (§3.4.4)](routing_3_04-takeoff_route.md#344-selecting-the-first-physical-jump)
+uses [Takeoff (§3.4.1.2)](routing_3_04-takeoff_route.md#3412-inspecting-direct-arrivals)
 to inspect direct departures. It prefers a JUMP to a free sink DST
 that can feed the input directly. If none is found, a connection
 through one intermediate Tile can supply a preferred sink DST and
@@ -258,14 +251,15 @@ selection), `665–799` (`exact_arrivals()`, `prefer_mapped_arrival()`
 and the order of attempts), `818–864` (`proveExactLanding()`);
 `FastBackwardSearch.cpp:1200–1216` (preferred predecessor).
 
-### 3.3.8. Proving the exact join
+#### 3.3.3.2. Proving the connection to the anchor
 
-**Problem.** Reaching the anchor's Tile does not prove that its LOCAL or
-DST can drive the required departure.
+Landing prepares the supplied reverse index or obtains one from the
+device. Starting at the mapped input, the Backward trace must reach
+the specified anchor node, not merely its Tile.
 
-**Solution.** Exact and retained joins lease each admitted compact entry
+Exact and retained joins lease each admitted compact entry
 for the duration of the recursive join. Unlike the free-ingress leases
-in §3.3.6, these leases need not be suspended for placement approval.
+in §3.3.2.3, these leases need not be suspended for placement approval.
 
 If the ingress is the anchor DST, Landing can finish there. Otherwise
 the Backward trace must find an incoming JUMP. At that JUMP the join
@@ -302,7 +296,7 @@ callbacks), `544–591` (compact entries), `800–811, 850–864` (stops
 and expiry); `RouteDesign.cpp:2533–2553` and `RouteMoving.cpp:2476–2505`
 (caller retries and shared work).
 
-### 3.3.9. Landing from retained branches
+### 3.3.4. Landing from retained branches
 
 **Problem.** A source-connected branch can already reach the destination
 Crossbar or pass closer to it than the driver. Rebuilding its incoming
@@ -315,7 +309,7 @@ An anchor identifies a Tile and a DST. Its associated identifier tells
 the caller which retained prefix the new suffix can use. A coordinate
 alone cannot identify the fork.
 
-#### 3.3.9.1. Selecting and reaching an anchor
+#### 3.3.4.1. Selecting and reaching an anchor
 
 A retained DST on the destination Crossbar can feed the input without
 another incoming JUMP. For remote anchors, start at the mapped input
@@ -357,7 +351,7 @@ search continue.
 `FastBackwardSearch.cpp:497–540, 658–681, 1028–1062, 1137–1204`
 (retained predecessor selection, acceptance and work sharing).
 
-#### 3.3.9.2. Retrying a retained Landing during Moving
+#### 3.3.4.2. Retrying a retained Landing during Moving
 
 Moving considers only supplied DST anchors that are still busy. It
 selects them separately for each destination Tile:
@@ -405,7 +399,7 @@ anchor selection, bounded probes, retries and suffix lease);
 `RouteMoving.cpp:5313–5365` (prefix validation, `leaseRebuiltArrival()`,
 `forkAfter()`, attachment and cleanup).
 
-### 3.3.10. Landing completion and failure
+### 3.3.5. Landing completion and failure
 
 **Problem.** Reaching an ingress, stopping a search and accepting a route
 are different events. A failed search can also leave a useful fragment
@@ -416,7 +410,7 @@ ingress. If it rejects an ingress without stopping, Landing checks the
 next candidate against current occupancy. Only the caller can attach
 an accepted suffix to the route.
 
-#### 3.3.10.1. Interpreting an unsuccessful search
+#### 3.3.5.1. Interpreting an unsuccessful search
 
 | Observation | Interpretation |
 | --- | --- |
@@ -443,7 +437,7 @@ end of the general search, `visitFreeLanding()` sets
 (`visitFreeLanding()` and free-ingress result);
 `RouteAnchorJoins.cpp:800–811, 850–864` (incomplete reverse searches).
 
-#### 3.3.10.2. Preserving diagnostic evidence
+#### 3.3.5.2. Preserving diagnostic evidence
 
 When a general path reaches a blocked predecessor or runs out of
 alternatives, Landing keeps a longest sequence of diagnostic fragments.
@@ -463,7 +457,7 @@ accepted suffixes nor a list of leases to acquire.
 `RouteLanding.cpp:700–757` (`retainBlockedPhysicalIngress()`),
 `RouteLanding.cpp:822–910` (diagnostic fallback and result).
 
-### 3.3.11. Regression coverage
+### 3.3.6. Regression coverage
 
 **Problem.** A successful connection alone does not show which Landing
 was used or whether the search respected its limits.
