@@ -83,11 +83,67 @@ static void checkReachedSinkOrder(size_t trial_limit)
     mesh.audit();
 }
 
-// Exercise both a partial and an exhausted first pass on the same mesh.
+// Prefer moving the driver when the only reached sink would also have to move its enable source.
+// Called by case8202() after the two checks with a reachable enable.
+static void checkSinkNeedsAnotherDriver()
+{
+    Mesh mesh;
+    constexpr Coord start{1, 4}, end{8, 4}, driver_site{6, 4}, sink_site{3, 4};
+    constexpr Coord supply{1, 1}, select{1, 7}, enable{8, 1}, new_enable{3, 1};
+    auto &source = mesh.cell(supply, "source", {{"O", true}}, true);
+    auto &selector = mesh.cell(select, "selector", {{"O", true}}, true);
+    auto &driver = mesh.cell(start, "driver", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    auto &control = mesh.cell(enable, "control", {{"O", true}}, true);
+    auto &sink = mesh.cell(end, "sink", {{"I0", false}, {"I1", false}}, true);
+    source.outline.fixed = selector.outline.fixed = true;
+    mesh.packable(driver_site);
+    mesh.packable(sink_site);
+    mesh.packable(new_enable);
+    auto trigger = mesh.task(mesh.net(driver, "O", sink, "I0", "trigger"), driver, sink);
+    auto input = mesh.task(mesh.net(source, "O", driver, "I0", "feed"), source, driver);
+    auto mode = mesh.task(mesh.net(selector, "O", driver, "I1", "mode"), selector, driver, "I1");
+    auto other = mesh.task(mesh.net(control, "O", sink, "I1", "enable"), control, sink, "I1");
+    // Supply a second independent input at each candidate without sharing the trigger's DST.
+    // Called for the selector and enable JUMPs at the original and alternate placements.
+    const auto second_input = [&](Coord from, Coord to)
+    {
+        Route path{mesh.pin(from, output_local, true), mesh.jump(from, to, output_local, 45, 1, true)};
+        mesh.ground(path, to, 45, secondary_local);
+        return path;
+    };
+    mesh.store(input, mesh.line({supply, start}));
+    mesh.store(mode, second_input(select, start));
+    const auto retained = second_input(enable, end);
+    mesh.store(other, retained);
+    mesh.line({start, sink_site});
+    second_input(new_enable, sink_site);
+    const auto request = mesh.line({driver_site, end});
+    const auto feed = mesh.line({supply, driver_site});
+    const auto select_path = second_input(select, driver_site);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    startMovingStageTimers(router);
+    std::string reason;
+    const bool routed = router.routeWithDriverMoving(trigger, nullptr, &reason);
+    require(routed && router.routeTaskIsComplete(trigger), "failed to finish the trigger. " + reason);
+    require(driver.coord == driver_site && sink.coord == end && control.coord == enable,
+            "repeated the sink move and displaced its enable instead of moving only the driver");
+    expectPath(mesh.route(trigger), request);
+    expectPath(mesh.route(input), feed);
+    expectPath(mesh.route(mode), select_path);
+    expectPath(mesh.route(other), retained);
+    mesh.audit();
+}
+
+// Check both endpoint orders after a held sink placement.
 // Called by runRoutingEngineRegression() for 8.202_moving_prefers_sink_with_all_inputs.
 void case8202()
 {
     checkReachedSinkOrder(pnr::route_detail::moving_depth_limit);
     checkReachedSinkOrder(1);
+    checkSinkNeedsAnotherDriver();
 }
 } // namespace routing_engines

@@ -315,6 +315,73 @@ static void checkLaterOccupiedLandingFromPlacedDriver()
 }
 
 
+// Check that a driver can avoid the occupied Takeoff of a refused two-endpoint route.
+// Called by case856().
+static void checkFreeTakeoffDetour()
+{
+    using namespace fpga;
+    Mesh mesh(10, 30);
+    constexpr Coord old_driver{8, 3}, driver{2, 3}, relay{5, 3}, sink{7, 3}, other{7, 2};
+    constexpr int refused_dst = 35, refused_joint = 64;
+    auto task = connection(mesh, old_driver, sink);
+    task.to->outline.fixed = true;
+    mesh.packable(driver);
+    auto &sender = mesh.cell(other, "blocked_owner", {{"O", true}});
+    auto &receiver = mesh.cell(sink, "blocked_receiver", {{"I1", false}});
+    auto &net = mesh.net(sender, "O", receiver, "I1", "blocked_owner");
+    const auto blocked_owner = mesh.task(net, sender, receiver, "I1");
+    Route blocked{mesh.pin(other, output_local, true), mesh.jump(other, sink, output_local, 77, 0, true)};
+    mesh.ground(blocked, sink, 77, secondary_local, refused_joint);
+    mesh.store(blocked_owner, blocked);
+    constexpr Coord upstream{1, 3}, shared{4, 3}, downstream{4, 5};
+    auto &source = mesh.cell(upstream, "upstream", {{"O", true}});
+    auto &load = mesh.cell(downstream, "downstream", {{"I0", false}});
+    auto &crossing = mesh.net(source, "O", load, "I0", "crossing");
+    const auto takeoff_owner = mesh.task(crossing, source, load);
+    const auto crossing_path = mesh.line({upstream, driver, shared, downstream});
+    mesh.store(takeoff_owner, crossing_path);
+    mesh.jump(driver, shared, output_local, anchor_node, 0, true);
+    mesh.jump(shared, sink, anchor_node, refused_dst);
+    mesh.arc(sink, CB_NODE_DST, refused_dst, CB_NODE_JOINT, refused_joint);
+    mesh.arc(sink, CB_NODE_JOINT, refused_joint, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_DST, refused_dst, CB_NODE_LOCAL, secondary_local);
+
+    constexpr int first_dst = 17, first_joint = 62, first_local = 22;
+    constexpr Coord first_sender{8, 2};
+    auto &first_source = mesh.cell(first_sender, "first_owner", {{"O", true}});
+    auto &first_load = mesh.cell(sink, "first_receiver", {{"I1", false}}, false, "LUT6", 4);
+    mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I1", 4}].setBit(first_local);
+    auto &first_net = mesh.net(first_source, "O", first_load, "I1", "first_owner");
+    auto first_task = mesh.task(first_net, first_source, first_load, "I1");
+    Route first{mesh.pin(first_sender, output_local, true), mesh.jump(first_sender, sink, output_local, 76, 0, true)};
+    mesh.ground(first, sink, 76, first_local, first_joint);
+    mesh.store(first_task, first);
+    mesh.jump(old_driver, sink, output_local, first_dst, 0, true);
+    mesh.arc(sink, CB_NODE_DST, first_dst, CB_NODE_JOINT, first_joint);
+    mesh.arc(sink, CB_NODE_JOINT, first_joint, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_DST, first_dst, CB_NODE_LOCAL, first_local);
+
+    const auto expected = mesh.line({driver, {2, 9}, {2, 15}, {2, 21}, {2, 27},
+                                     {5, 21}, {5, 15}, {5, 9}, relay, sink});
+    const auto transit = occupyJump(mesh, expected[expected.size() - 3]);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    std::string reason;
+    const bool complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
+    require(complete, "free Takeoff detour failed. " + reason);
+    require(task.from->coord == driver && task.to->coord == sink && router.route_stats.preempt_success == 1,
+            "the fixed driver should displace only the owner of the last JUMP");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(transit.task), transit.bypass);
+    expectPath(mesh.route(blocked_owner), blocked);
+    expectPath(mesh.route(takeoff_owner), crossing_path);
+    expectPath(mesh.route(first_task), first);
+    mesh.audit();
+}
+
 // Test short occupied Landing and exact replacements for ordinary and held inputs.
 // Called by runRoutingEngineRegression() for 8.56_moving_checks_short_occupied_landing_placements.
 void case856()
@@ -323,6 +390,7 @@ void case856()
     checkOccupiedLandingPlacements(false);
     checkOccupiedLandingPlacements(true);
     checkFreeTakeoffToOccupiedLanding();
+    checkFreeTakeoffDetour();
     checkHeldFanoutOccupiedLandingDepth();
 }
 
