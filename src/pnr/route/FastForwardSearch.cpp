@@ -173,9 +173,9 @@ void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
 }
 
 // Try a fixed Takeoff or follow each angle-ordered SRC through its exact local path.
-// Called by fastForwardSearch() for output placement and by tryTakeoff() for a resolved JUMP.
+// Called by takeoff_detail::selectSources() and takeoff_detail::visitFirstJumps().
 // The compact connectivity list contains individual SRC IDs at unrelated mask positions.
-static bool visitTakeoffSources(const TraceRouteForward::TakeoffSources &request, RouteSearchBudget &budget)
+static bool visitTakeoffSources(const TakeoffSources &request, RouteSearchBudget &budget)
 {
     const auto &[from, angle, excluded_srcs, required_src, cancel, visit, reserved_joints] = request;
     const auto &[owner, kind, node] = from;
@@ -222,10 +222,36 @@ static bool visitTakeoffSources(const TraceRouteForward::TakeoffSources &request
     return visitSourcesByAngle(*tile.cb_type, angle, sources, try_src, stopped);
 }
 
+// Follow typed output paths using the caller's projected resource checks.
+// Called by visitTakeoff() for TakeoffMappedPath.
+bool takeoff_detail::visitMappedPaths(const TakeoffMappedPath &request)
+{
+    return searchMappedPin(request.tile, request.local, LocalSearchDirection::output,
+                           request.available, request.visit, request.depth);
+}
+
+// Inspect direct free SRCs from one mapped LOCAL under a shared target scan budget.
+// Called by visitTakeoff() for TakeoffDirectArrivals.
+bool takeoff_detail::visitDirectArrivals(const TakeoffDirectArrivals &request)
+{
+    const auto &tile = request.tile;
+    const auto sources = tile.cb_type->local_src.get(request.local).nodes & ~tile.cb.src_busy.nodes;
+    return TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
+        tile, request.angle, sources, request.visit, request.stopped});
+}
+
+// Offer compact output paths without resolving their physical destinations.
+// Called by visitTakeoff() for TakeoffSources.
+bool takeoff_detail::selectSources(const TakeoffSources &request)
+{
+    RouteSearchBudget budget{"fastForwardSearch"};
+    return RouteSearchBudget::enterSearch(&budget) && visitTakeoffSources(request, budget);
+}
+
 // Resolve each Takeoff in angle order until the caller accepts a route or cancels.
-// Called by fastForwardSearch() for compact Takeoff callbacks.
+// Called by visitTakeoff() for TakeoffJump.
 // One SRC can have several Tile targets with different reachability and occupancy.
-static bool tryTakeoff(const TraceRouteForward::Takeoff &request)
+bool takeoff_detail::visitFirstJumps(const TakeoffJump &request)
 {
     using namespace fpga;
     const auto &[from, aim, stopped, visit, reserved_joints, overshoot_tiles] = request;
@@ -274,9 +300,8 @@ static bool tryTakeoff(const TraceRouteForward::Takeoff &request)
 }
 
 // Trace angle-ranked exits and keep typed departures from shared relays unowned.
-// Called by run(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), visitTakeoffJumps(),
-// placedTakeoffNeedsExtraOvershoot(), tracePlacedTakeoffArrivals(), traceMovingConnectionImpl(),
-// driverMoving(), searchClockTree() and recursively by fastForwardSearch().
+// Called by run(), reverseFastSearchToAnchor(), takeoff_detail::visitDirectArrivals(),
+// driverMoving(), searchClockTree(), fastForwardSearch() and direct traversal tests.
 bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
 {
     if (const auto *clock = std::get_if<std::reference_wrapper<const ClockLayer>>(&request))
@@ -301,13 +326,6 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         const ClockLayer layer{device, next, reached, admit};
         return !next.empty() && fastForwardSearch(std::cref(layer));
     }
-    if (const auto *sources = std::get_if<TakeoffSources>(&request))
-    {
-        RouteSearchBudget budget{"fastForwardSearch"};
-        return RouteSearchBudget::enterSearch(&budget) && visitTakeoffSources(*sources, budget);
-    }
-    if (const auto *takeoff = std::get_if<Takeoff>(&request))
-        return tryTakeoff(*takeoff);
     if (const auto *probe = std::get_if<DirectJumps>(&request))
     {
         RouteSearchBudget budget{"fastForwardSearch"};

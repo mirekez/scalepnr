@@ -365,7 +365,7 @@ bool iterativeFastSearch(fpga::Coord from, fpga::Coord destination, size_t max_d
 
 // Check whether both coordinate offsets fit the square search radius.
 // Called by TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
-// buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
+// buildBackwardResolveIndex(), reverseFastSearchToAnchor(), visitTakeoff(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinEndpointSearchStart().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 {

@@ -36,9 +36,12 @@ static void checkDistantTakeoff(bool moved_output)
     {
         size_t remaining = moved_output ? 40 : 32;
         Route prefix;
-        const bool joined = pnr::searchFreeTakeoffAnchor(mesh.tile(driver),
-            NodeMask{0, 1} << output_local, mesh.tile(sink), anchor_node,
-            prefix, remaining, nullptr, {}, &index, {}, depth, {}, nullptr, moved_output);
+        const bool joined = pnr::visitTakeoff(pnr::TakeoffFree{
+            .anchor = {mesh.tile(driver), NodeMask{0, 1} << output_local,
+             mesh.tile(sink), anchor_node, prefix, remaining},
+            .max_hops = depth,
+            .incoming = &index,
+            .component_checked = moved_output});
         require(joined == (depth >= jumps) && remaining > 0,
                 "exact Takeoff missed the short branch at depth " + std::to_string(depth));
         if (joined)
@@ -83,9 +86,9 @@ void case412()
     constexpr size_t takeoff_allowance = 250;
     size_t direct_work_left = takeoff_allowance;
     Route direct_prefix;
-    const bool joined = pnr::fastSearchToDirectTakeoffAnchor(
-        *fixed.tile, fixed.output_locals, mesh.tile(sink), anchor_node, direct_prefix,
-        direct_work_left, nullptr, {}, index, {});
+    const bool joined = pnr::visitTakeoff(pnr::TakeoffDirect{
+        .anchor = {*fixed.tile, fixed.output_locals, mesh.tile(sink), anchor_node, direct_prefix, direct_work_left},
+        .incoming = index});
     require(!joined && direct_prefix.empty(), "the adjacent DST cannot be reached in one JUMP");
     require(direct_work_left == takeoff_allowance - 1,
             "a one-JUMP exact Takeoff expanded " +

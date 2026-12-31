@@ -399,10 +399,13 @@ arrival of a preempted Takeoff still belongs to the previous route
 until commit, so the new route must account for that lease when it
 takes ownership.
 
-**Locations.** `searchFreeTakeoffAnchor()` in `RouteAnchorJoins.cpp:808–858`
-starts a bounded Forward search from eligible mapped outputs to the
-specified Tile and DST. `fastSearchToDirectTakeoffAnchor()` in
-`RouteAnchorJoins.cpp:862–870` restricts the search to one hop.
+**Locations.** `visitTakeoff()` in `RouteEndpoints.h:1128–1134` dispatches
+the [Takeoff](routing_3_04-takeoff_route.md) requests. In
+`RouteAnchorJoins.cpp`, `takeoff_detail::joinFree()` (805–855) starts
+a bounded Forward search from eligible outputs to the specified Tile
+and DST. `joinDirect()` (857–863) restricts it to one JUMP. For an
+authorized occupied departure, `joinNearby()` (988–1043) continues
+from the first arrival with the departure resources held.
 
 ### 3.2.7. Trying a successor and backtracking
 

@@ -1009,8 +1009,8 @@ static void backwardMidtraceLocalChain()
     const pnr::FixedDriverTakeoff fixed{&source, bit(5)};
     size_t forward_budget = 100;
     std::vector<fpga::Wire> forward_prefix;
-    require(pnr::fastSearchToTakeoffAnchor(source, fixed.output_locals, target, 23,
-                                        forward_prefix, forward_budget) &&
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        {source, fixed.output_locals, target, 23, forward_prefix, forward_budget}}) &&
                 forward_budget < 100 && !forward_prefix.empty() &&
                 forward_prefix.front().from == source.coord &&
                 forward_prefix.back().to == target.coord,

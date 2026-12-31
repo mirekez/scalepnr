@@ -802,16 +802,13 @@ ReverseJoinResult landing_detail::proveExactLanding(const LandingTarget &target,
     return result;
 }
 
-// Trace the exact reverse DST from each free mapped output within the given number of JUMPs.
-// Called by fastSearchToTakeoffAnchor(), fastSearchToDirectTakeoffAnchor() and MovedSourceTrunks::planReconnections().
-// Each mapped output LOCAL can lead through different Crossbar resources and uses its own search states.
-bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
-    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
-    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
-    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex *incoming, RouteOvershoot overshoot,
-    size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff,
-    bool component_checked)
+// Share a free search allowance across mapped outputs with distinct physical exits.
+// Called by visitTakeoff() for retained trunks and by the nearby and distant joins.
+bool takeoff_detail::joinFree(const TakeoffFree &request)
 {
+    const auto &[anchor, max_hops, cancel, accept_prefix, incoming, overshoot,
+                 finish_prefix, hop_cutoff, component_checked] = request;
+    const auto &[driver_tile, output_locals, anchor_tile, anchor_dst, prefix, expansions_left] = anchor;
     if (!driver_tile.cb_type || !anchor_tile.cb_type || anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
         return false;
 
@@ -858,31 +855,21 @@ bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_loc
 }
 
 // Prove one free JUMP from the mapped output to a distant DST.
-// Called by TraceRouteBackward::tryForwardJoin() when Backward has resolved the mapped driver's SRC.
-bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
-    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
-    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
-    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot,
-    const TakeoffPathAccept &finish_prefix)
+// Called by visitTakeoff() after Backward has resolved an incoming SRC on the driver's Tile.
+bool takeoff_detail::joinDirect(const TakeoffDirect &request)
 {
-    return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
-        expansions_left, cancel, accept_prefix, &incoming, overshoot, 1, finish_prefix, nullptr);
+    return joinFree({request.anchor, 1, request.cancel, request.accept_prefix,
+                     &request.incoming, request.overshoot, request.finish_prefix});
 }
 
-// Join a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
-// Called by TraceRouteBackward::tryForwardJoin(), backwards_resolve.cpp and checkDirectionPriority().
-// Step the Takeoff depth toward the exact reverse DST and prove the suffix before accepting an occupied JUMP.
-// Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp and angle_priority.cpp.
-// Each mapped output has distinct physical exits that need independent lease checks.
-bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
-                           fpga::Tile &anchor_tile, int anchor_dst,
-                           std::vector<fpga::Wire> &prefix, size_t &expansions_left,
-                           const BackwardTakeoffCancel *cancel,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff,
-                           const TakeoffPathAccept &accept_prefix,
-                           BackwardResolveIndex *incoming, RouteOvershoot overshoot,
-                           size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff)
+// Limit a nearby prefix by distance and try only the requested free or occupied pass.
+// Called by visitTakeoff() for a fixed driver near the traced anchor.
+bool takeoff_detail::joinNearby(const TakeoffNearby &request)
 {
+    const auto &[anchor, cancel, occupied_takeoff, accept_prefix, incoming, overshoot,
+                 max_hops, finish_prefix, requested_cutoff] = request;
+    const auto &[driver_tile, output_locals, anchor_tile, anchor_dst, prefix, expansions_left] = anchor;
+    bool *hop_cutoff = requested_cutoff;
     using namespace fpga;
     if (max_hops == 0)
         return false;
@@ -890,8 +877,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     if (hop_limit < max_hops)
         hop_cutoff = nullptr;
     if (!occupied_takeoff)
-        return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
-            expansions_left, cancel, accept_prefix, incoming, overshoot, hop_limit, finish_prefix, hop_cutoff);
+        return joinFree({anchor, hop_limit, cancel, accept_prefix, incoming, overshoot,
+                         finish_prefix, hop_cutoff});
 
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
@@ -981,14 +968,14 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     size_t states_entered = 0;
     RouteSearchBudget::NodeProbeTimer timer;
     // Keep every output and STEP within the occupied Takeoff root.
-    // Called by iterativeFastSearch(), visitSearchNodes() and visitTakeoffJumps().
+    // Called by iterativeFastSearch(), visitSearchNodes() and visitTakeoff().
     const auto stopped = [&]
     {
         return !root.available || !budget.states_left || InputRepairBudget::stopped() ||
                timer.expired(&budget) || endpoint.searchStopped();
     };
     // Try mapped outputs in one STEP, carrying its remaining depth past the occupied Takeoff.
-    // Called by iterativeFastSearch() in fastSearchToTakeoffAnchor().
+    // Called by iterativeFastSearch() in takeoff_detail::joinNearby().
     const auto attempt = [&](size_t depth, bool &cutoff)
     {
         // Admit only the occupied first JUMP and continue in the ordinary forward recursion.
@@ -998,7 +985,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
             if (driver_tile.isPinNodeLeased(local))
                 return false;
             const NodeMask reserved = fpga::packedInputJointReservations(driver_tile);
-            return pnr::visitTakeoffJumps(driver_tile, fpga::CB_NODE_LOCAL, local, anchor_tile.coord,
+            return pnr::visitTakeoff(pnr::TakeoffJump{
+                {&driver_tile, fpga::CB_NODE_LOCAL, local}, anchor_tile.coord,
                 [&] { return stopped(); }, [&](const fpga::Wire &takeoff, fpga::Tile &target)
             {
                 const size_t takeoff_depth = 1 + (takeoff.joint >= 0) + (takeoff.joint2 >= 0);
@@ -1052,7 +1040,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                      .same_tile_depth = &target == &driver_tile ? 2u : 1u,
                      .leases = finish_prefix ? &hop : nullptr}});
                 return accepted && trace.success ? TakeoffDecision::accept : TakeoffDecision::skip;
-            }, reserved, overshoot.tiles);
+            }, reserved, overshoot.tiles});
         };
         const bool joined = visitSearchNodes(*driver_tile.cb_type, CB_NODE_LOCAL, output_locals, try_output);
         if (hop_cutoff && depth == hop_limit)
@@ -1186,12 +1174,16 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
 
     size_t depth_limit = 0;
     bool depth_cutoff = false;
+    // Validate a proposed driver departure against the held suffix before returning the route.
+    // Called by routeBackwardToTakeoff() for preferred and ordinary placements.
     auto accept_takeoff = [&](const BackwardResolveSource &source,
                               const BackwardArrival &node,
                               const BackwardTakeoffProbe &selected_probe,
                               bool use_path_probe = false)
     {
         std::vector<fpga::Wire> proposed;
+        // Build the suffix once and refresh the first edge for each proposed output path.
+        // Called by the path-aware placement probe and accept_takeoff() after acceptance.
         auto materialize = [&](const BackwardTakeoffChoice &choice)
             -> const std::vector<fpga::Wire> &
         {
@@ -1224,10 +1216,11 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                  << source.tile->coord.y << ") src=" << source.src
                  << " depth=" << node.depth << " placement=" << use_path_probe
                  << '\n';
-        bool accepted = use_path_probe && path_probe
-                            ? path_probe(*source.tile, source.src, takeoff,
-                                         std::ref(materialize))
-                            : selected_probe(*source.tile, source.src, takeoff);
+        const bool accepted = use_path_probe && path_probe
+            ? visitTakeoff(TakeoffPathPlacement{
+                  *source.tile, source.src, takeoff, path_probe, std::ref(materialize)})
+            : visitTakeoff(TakeoffPlacement{
+                  *source.tile, source.src, takeoff, &selected_probe});
         if (auto *out = decision_stream())
             *out << "PROBE_END tile=(" << source.tile->coord.x << ','
                  << source.tile->coord.y << ") src=" << source.src

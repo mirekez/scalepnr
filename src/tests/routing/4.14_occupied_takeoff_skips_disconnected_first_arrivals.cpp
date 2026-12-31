@@ -44,7 +44,7 @@ void case414()
     mesh.tile(first).cb.dst_busy.nodes.setBit(entry.dst);
     bool tried_decoy = false, tried_entry = false;
     // Allow either first lease to be replaced in this routing-only proof.
-    // Called by fastSearchToTakeoffAnchor() for the fixed driver's occupied exits.
+    // Called by visitTakeoff() for the fixed driver's occupied exits.
     const pnr::FixedTakeoffPreemptionProbe eligible = [&](const Wire &wire, bool)
     {
         tried_decoy |= wire.jump == decoy.jump;
@@ -54,12 +54,20 @@ void case414()
     size_t remaining = 100;
     Route prefix;
     size_t narrow_work = 100;
-    const bool narrow = pnr::fastSearchToTakeoffAnchor(source, NodeMask{0, 1} << output_local,
-        mesh.tile(anchor), anchor_node, prefix, narrow_work, nullptr, eligible, {}, &index, {.tiles = 1}, 8);
+    const bool narrow = pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {source, NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node, prefix, narrow_work},
+        .occupied_takeoff = eligible,
+        .incoming = &index,
+        .overshoot = {.tiles = 1},
+        .max_hops = 8});
     require(!narrow && prefix.empty() && !tried_entry && !tried_decoy,
             "the occupied Takeoff ignored the caller's one-Tile overshoot limit");
-    const bool joined = pnr::fastSearchToTakeoffAnchor(source, NodeMask{0, 1} << output_local,
-        mesh.tile(anchor), anchor_node, prefix, remaining, nullptr, eligible, {}, &index, {.tiles = 2}, 8);
+    const bool joined = pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {source, NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node, prefix, remaining},
+        .occupied_takeoff = eligible,
+        .incoming = &index,
+        .overshoot = {.tiles = 2},
+        .max_hops = 8});
     require(joined, "the occupied Takeoff missed the anchor with " + std::to_string(remaining) +
             " states left, disconnected exit checked=" + std::to_string(tried_decoy) +
             ", usable exit checked=" + std::to_string(tried_entry));

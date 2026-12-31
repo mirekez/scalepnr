@@ -174,10 +174,8 @@ static bool takeoffFits(const BackwardTakeoffChoice &takeoff, LocalSearchDepth d
         : takeoff.local_edges.size() - 1);
 }
 
-// Try each occupied Takeoff that fits the remaining depth of this route.
+// Try occupied departures that fit the remaining depth and driver placement corridor.
 // Called by TraceRouteBackward::fastBackwardSearch() before and after trying a predecessor.
-// Check an occupied Takeoff at a packable driver within the active relocation corridor.
-// Called by TraceRouteBackward::fastBackwardSearch().
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
@@ -222,8 +220,9 @@ bool TraceRouteBackward::tryBlockedTakeoff(
             {
                 const RouteSearchBudget::Pause pause{probe_parent_budget};
                 if ((!known_source && !docking->canPlaceIn(tile)) ||
-                    !docking->blocked_driver_probe(tile, source->src, arrival_tile,
-                                                  arrival_dst, takeoff) || !takeoffFits(takeoff, depth))
+                    !visitTakeoff(TakeoffBlockedPlacement{
+                        tile, source->src, arrival_tile, arrival_dst, takeoff, docking->blocked_driver_probe}) ||
+                    !takeoffFits(takeoff, depth))
                     return false;
             }
 
@@ -250,7 +249,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
                               source_hint - arrival_tile.coord, try_source, stopped);
 }
 
-// Check whether the trace has reached the five-Tile direction switch distance.
+// Check whether a mapped driver is within the five-Tile Takeoff window.
 // Called by TraceRouteBackward::fastBackwardSearch().
 // A fixed resource can expose its output on more than one routing Tile.
 bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
@@ -283,7 +282,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     TakeoffPathAccept accept_prefix;
     // Compare the complete candidate, including its Landing and Takeoff.
-    // Called by fastSearchToTakeoffAnchor() at its exact reverse DST.
+    // Called by visitTakeoff() at its exact reverse DST.
     if (accept_route)
         accept_prefix = [&](std::span<const fpga::Wire> prefix)
         {
@@ -347,11 +346,13 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                 return (trace_leases && !trace_leases->available) || docking->searchStopped();
             };
             const bool joined = nearby
-                ? fastSearchToTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
-                    result.fragments, remaining, &stop_join, preempt, accept_prefix,
-                    &index, overshoot, takeoff_hops, finish_prefix, hop_cutoff)
-                : fastSearchToDirectTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
-                    result.fragments, remaining, &stop_join, accept_prefix, index, overshoot, finish_prefix);
+                ? visitTakeoff(TakeoffNearby{
+                    {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
+                    &stop_join, preempt, accept_prefix, &index, overshoot,
+                    takeoff_hops, finish_prefix, hop_cutoff})
+                : visitTakeoff(TakeoffDirect{
+                    {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
+                    index, &stop_join, accept_prefix, overshoot, finish_prefix});
             const size_t used = allowance - remaining;
             *approach_work -= used;
             remaining_expansions -= used;
@@ -909,7 +910,8 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
                 ++pass.result.probe_calls;
                 {
                     const RouteSearchBudget::Pause pause{probe_parent_budget};
-                    accepted = docking->tryDriver(tile, source->src, takeoff);
+                    accepted = visitTakeoff(TakeoffPlacement{
+                        tile, source->src, takeoff, docking->driver_probe});
                 }
 
                 RouteSearchBudget::expired(pass.root_budget);

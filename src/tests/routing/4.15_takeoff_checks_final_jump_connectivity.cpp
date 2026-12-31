@@ -30,15 +30,20 @@ static void checkFinalDeparture(int joint)
     Route prefix;
     if (joint >= 0)
     {
-        const bool short_join = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver),
-            NodeMask{0, 1} << output_local, mesh.tile(sink), anchor_node, prefix, work_left,
-            nullptr, {}, {}, &index, {}, 3);
+        const bool short_join = pnr::visitTakeoff(pnr::TakeoffNearby{
+            .anchor = {mesh.tile(driver), NodeMask{0, 1} << output_local,
+             mesh.tile(sink), anchor_node, prefix, work_left},
+            .incoming = &index,
+            .max_hops = 3});
         require(!short_join && prefix.empty() && work_left > 0,
                 "the final JOINT must cost an extra hop");
         work_left = allowance;
     }
-    const bool joined = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-        mesh.tile(sink), anchor_node, prefix, work_left, nullptr, {}, {}, &index, {}, joint < 0 ? 3 : 4);
+    const bool joined = pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(sink), anchor_node, prefix, work_left},
+        .incoming = &index,
+        .max_hops = joint < 0 ? 3u : 4u});
     require(joined && work_left > 0, "Takeoff exhausted its allowance before reaching the final SRC");
     prefix.insert(prefix.end(), expected.end() - 2, expected.end());
     expectPath(prefix, expected);

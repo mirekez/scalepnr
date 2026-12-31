@@ -207,22 +207,23 @@ pass still depends on departure order.
 ### 3.11.6. Sharing depth between the two directions
 
 **Problem.** A backward trace has already built part of the route when
-it asks for a Forward Takeoff. How much of the current pass can the
-new search use?
+it asks Takeoff to connect the driver. How much of the current pass
+remains for the missing prefix?
 
 **Solution.** The ingress visitor accounts for the Landing. Backward
 search also accounts for the JUMPs and relays between the ingress and
-the current DST. The Forward join must finish at that exact DST within
-the depth left for the Takeoff.
+the current DST. Takeoff must reach that exact DST within the depth
+left for the prefix.
 
 For example, if a pass permits eight levels and the Landing and backward
-path together use five, the Forward search can use at most three. Two
-JUMPs and one JOINT fit. Two JUMPs and two JOINTs require a deeper pass.
-When the join reaches its depth limit it can report the cutoff to the
-backward caller.
+path together use five, Takeoff can use at most three. Two JUMPs and
+one JOINT fit. Two JUMPs and two JOINTs require a deeper pass. A nearby
+attempt can report that the pass was too shallow unless a tighter
+distance limit stopped it. A distant one-JUMP attempt never reports
+a depth cutoff: increasing the pass depth cannot extend that attempt.
 
-For a nearby fixed driver, `tryForwardJoin()` limits the work by the
-remaining backward expansions, the per-join allowance and any smaller
+For a nearby fixed driver, the trace limits the work by the remaining
+backward expansions, the per-join allowance and any smaller
 shared or approach allowance. It pauses the backward search timer during
 the nested search and deducts the work used on return. Outside the nearby
 window it first checks whether the driver Tile has a JUMP to the arrival.
@@ -230,8 +231,10 @@ The caller can reject the assembled Takeoff, backward path and Landing
 while all three parts are available.
 
 **Locations.** `TraceRouteBackward.cpp` (`IngressVisitor::operator()`),
-`FastBackwardSearch.cpp` (`tryForwardJoin()`, `fastBackwardSearch()`) and
-`RouteAnchorJoins.cpp` (`fastSearchToTakeoffAnchor()`).
+`FastBackwardSearch.cpp:267–419` (`tryForwardJoin()`), and
+`RouteAnchorJoins.cpp:805–1058` (`takeoff_detail::joinFree()`,
+`joinDirect()` and `joinNearby()`). `visitTakeoff()` selects the
+resolver for each [Takeoff](routing_3_04-takeoff_route.md) request.
 
 ### 3.11.7. Short attempts and placement searches
 
@@ -327,15 +330,19 @@ in `RouteDesign.cpp` for a caller that checks for a wider retry.
 may need to rule out a disconnected target before searching for a route.
 What does a successful callback establish in each case?
 
-**Solution.** The caller selects a request at the same directional entry
-point. The request determines which decisions the caller supplies.
+**Solution.** Ask only for the part of the connection that is missing.
+Takeoff can supply an output path or departure. A directional traversal
+can instead inspect physical connections, a component or a clock layer.
+The caller decides whether the result suffices for its larger task.
 
 | Request | What the search offers |
 |---|---|
 | `DirectJumps` | A selected SRC and one resolved target at a time. |
 | `IncomingJumps` | An incoming source for the given DST and the current transit phase. |
 | `TakeoffSources` | A required or angle-selected SRC and its compact Crossbar path. |
-| `Takeoff` | A compact Takeoff wire and its actual target Tile. |
+| `TakeoffMappedPath` | A typed local path from a mapped output under the supplied availability checks. |
+| `TakeoffDirectArrivals` | Physical targets of free SRCs directly connected to the mapped LOCAL. |
+| `TakeoffJump` | A compact departure and its actual target Tile. |
 | `BackwardComponent` | Nodes reached upstream under the caller's admission and stopping rules. |
 | `ClockLayer` | Nodes at the current edge distance from the existing clock tree. |
 
@@ -350,8 +357,10 @@ and expands a whole distance layer before continuing to the next one.
 This request has no single sink heading. A single-JUMP callback and a
 component or clock traversal each have their own completion condition.
 
-**Locations.** `TraceRouteForward.h` (`ForwardRequest`),
-`TraceRouteBackward.h` (`BackwardRequest`), `FastSearchTree.h`,
+**Locations.** `RouteEndpoints.h:928–970,1128–1134` defines the four
+departure requests above and `visitTakeoff()`. `FastForwardSearch.cpp:175–300`
+resolves them. For directional requests see `TraceRouteForward.h`
+(`ForwardRequest`), `TraceRouteBackward.h` (`BackwardRequest`), `FastSearchTree.h`,
 `FastSearchDevice.cpp` (`fastSearchCanReachStart()`, `searchClockTree()`),
 `RouteMoving.cpp` (`routeOutTry()`) and the two directional fast engines.
 

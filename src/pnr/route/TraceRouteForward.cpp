@@ -34,7 +34,7 @@
 namespace pnr
 {
 // Share the forward deadline and state allowance across short Takeoffs, STEP passes and placement continuations.
-// Called by searchReplacementPath(), searchFreeTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
+// Called by searchReplacementPath(), visitTakeoff(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
                             bool share_arrival_visit, size_t first_jump_work,

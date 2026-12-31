@@ -169,13 +169,14 @@ void checkOccupiedTakeoffOvershoot()
 
     size_t remaining = 64;
     Route prefix;
-    require(pnr::fastSearchToTakeoffAnchor(
-        mesh.tile(driver), NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node,
-        prefix, remaining, nullptr, [&](const Wire &candidate, bool)
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining},
+        .occupied_takeoff = [&](const Wire &candidate, bool)
         {
             return candidate.jump == start.jump && candidate.to == start.to &&
                 candidate.dst == start.dst;
-        }), "the occupied Takeoff did not reach the exact anchored DST");
+        }}), "the occupied Takeoff did not reach the exact anchored DST");
     prefix.insert(prefix.end(), expected.end() - 2, expected.end());
     expectPath(prefix, expected);
     expectPath(mesh.route(owner.task), owner.original);
@@ -203,15 +204,15 @@ void checkTakeoffJointChoice()
     const auto chosen_joint = [&]
     {
         int choice = -2;
-        const bool found = pnr::visitTakeoffJumps(
-            source, CB_NODE_LOCAL, output_local, target, [] { return false; },
+        const bool found = pnr::visitTakeoff(pnr::TakeoffJump{
+            {&source, CB_NODE_LOCAL, output_local}, target, [] { return false; },
             [&](const Wire &candidate, Tile &arrival)
             {
                 if (candidate.jump != jump.jump || &arrival != &mesh.tile(target))
                     return pnr::TakeoffDecision::skip;
                 choice = candidate.joint;
                 return pnr::TakeoffDecision::accept;
-            });
+            }});
         require(found, "the occupied JUMP must remain available for a replacement proof");
         return choice;
     };
@@ -250,7 +251,8 @@ void checkSharedTakeoffRejection()
     const auto check = [&](TakeoffDecision first_result, int expected)
     {
         int attempts = 0;
-        const bool accepted = pnr::visitTakeoffJumps(source, CB_NODE_LOCAL, output_local, far,
+        const bool accepted = pnr::visitTakeoff(pnr::TakeoffJump{
+            {&source, CB_NODE_LOCAL, output_local}, far,
             [] { return false; }, [&](const Wire &wire, Tile &)
             {
                 if (wire.jump == background)
@@ -265,7 +267,7 @@ void checkSharedTakeoffRejection()
                 require(wire.jump == second.jump && wire.joint == expected,
                         "the second JUMP used the wrong JOINT after the first decision");
                 return TakeoffDecision::accept;
-            });
+            }});
         require(accepted && attempts == 2, std::format(
             "expected two SRCs, got {} after first result {}", attempts, int(first_result)));
     };
@@ -273,7 +275,8 @@ void checkSharedTakeoffRejection()
     check(TakeoffDecision::skip, shared);
     NodeMask reserved;
     reserved.setBit(shared);
-    require(pnr::visitTakeoffJumps(source, CB_NODE_LOCAL, output_local, far, [] { return false; },
+    require(pnr::visitTakeoff(pnr::TakeoffJump{
+        {&source, CB_NODE_LOCAL, output_local}, far, [] { return false; },
         [&](const Wire &wire, Tile &)
         {
             if (wire.jump == background)
@@ -281,7 +284,7 @@ void checkSharedTakeoffRejection()
             require(wire.jump == second.jump && wire.joint == alternate,
                     "a JOINT reserved for a packed input cannot be offered for preemption");
             return TakeoffDecision::accept;
-        }, reserved), "excluding the reserved JOINT lost the independent path");
+        }, reserved}), "excluding the reserved JOINT lost the independent path");
 }
 
 } // namespace

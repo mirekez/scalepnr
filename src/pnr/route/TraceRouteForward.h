@@ -278,38 +278,10 @@ struct TraceRouteForward
         absl::FunctionRef<bool(int, const fpga::TileJumpTarget &)> visit;
         absl::FunctionRef<bool()> stopped = +[] { return false; };
     };
-    struct Takeoff
-    {
-        LocalSearchNode from;
-        fpga::Coord aim;
-        absl::FunctionRef<bool()> stopped;
-        absl::FunctionRef<TakeoffDecision(const fpga::Wire &, fpga::Tile &)> visit;
-        const NodeMask &reserved_joints;
-        int overshoot_tiles;
-    };
-    struct TakeoffSources
-    {
-        LocalSearchNode from;
-        fpga::Coord angle;
-        const NodeMask &excluded;
-        int required_src;
-        absl::FunctionRef<bool()> stopped;
-        absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit;
-        const NodeMask *reserved_joints = nullptr;
-    };
-    using ForwardRequest = std::variant<ForwardRoute, DirectJumps, Takeoff, TakeoffSources,
+    using ForwardRequest = std::variant<ForwardRoute, DirectJumps,
         std::reference_wrapper<const ClockLayer>>;
     bool fastForwardSearch(const ForwardRequest &request);
 };
-
-// Trace a free Takeoff and reuse a predecessor check made under the same leases.
-// Called by fastSearchToTakeoffAnchor(), fastSearchToDirectTakeoffAnchor() and MovedSourceTrunks::planReconnections().
-bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
-    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
-    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
-    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex *incoming, RouteOvershoot overshoot,
-    size_t max_hops, const TakeoffPathAccept &finish_prefix, bool *hop_cutoff,
-    bool component_checked = false);
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
 // Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in

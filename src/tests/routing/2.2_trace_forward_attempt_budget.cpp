@@ -55,10 +55,12 @@ void case22AttemptBudget()
         wait_past_deadline();
         return true;
     };
-    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(source), NodeMask{0, 1} << output_local,
-        mesh.tile(relay), anchor_node, prefix, takeoff_work, nullptr,
-        [&](const Wire &jump, bool) { return jump.jump == expected[1].jump; },
-        {}, nullptr, {}, 1, finish_child) && prefix.size() == 1,
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {mesh.tile(source), NodeMask{0, 1} << output_local,
+         mesh.tile(relay), anchor_node, prefix, takeoff_work},
+        .occupied_takeoff = [&](const Wire &jump, bool) { return jump.jump == expected[1].jump; },
+        .max_hops = 1,
+        .finish_prefix = finish_child}) && prefix.size() == 1,
         "the occupied Takeoff charged its child move to the LOCAL search");
     busy.clearBit(expected[1].jump);
 
