@@ -164,6 +164,13 @@ and short Forward searches, reserve work for driver Takeoffs or try a
 driver output before a deeper retained search. A retained-only request
 does not fall back to the driver.
 
+During fixed endpoint recovery in Moving Destinations, the free trace
+from retained branches can spend its Landing allowance before checking
+occupied branch Takeoffs. If the mapped driver then fails with Landing
+work left, use that remainder for the skipped Takeoffs. The exact
+JUMP must lead to the mapped input and every displaced connection
+must have a replacement before the branch takes ownership. See 7.21.
+
 The caller can divide the remaining work among starts and skip anchors
 that are no longer valid. The first accepted start in a pass wins; the
 trace does not compare every successful route to find the shortest one.

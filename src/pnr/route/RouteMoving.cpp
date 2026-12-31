@@ -2112,7 +2112,7 @@ static bool probePlacedDriverLanding(RouteDesign &router, RouteDesign::RouteTask
                                       size_t *occupied_only_work, RouteDesign::DriverPlacementSearch search =
                                           RouteDesign::DriverPlacementSearch::held_endpoints);
 
-// Reconnect placed endpoints using retained branches and the mapped driver Takeoffs.
+// Reconnect placed endpoints using free paths and proven Takeoffs from the tree or driver.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
     bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement,
@@ -5223,9 +5223,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         result_prefixes = &source_prefixes;
         const bool free_landing_spent = !docking_expansions && landing_budget_exhausted;
         docking_expansions += occupied_takeoff_landing;
-        if (retained_cut_work && !result.success && !result.timed_out && !stop_trace() &&
-            (try_retained_landing_cut(result, retained_cut_work) ||
-             (retained_takeoff_allowed && try_takeoff(anchors, result, false))))
+        // The free tree trace can spend its Landing allowance before checking a
+        // busy branch exit. Use the fixed driver's remaining work for that proof.
+        const bool missed_branch_takeoff = moving_fanout && forward_probe == MovingForwardProbe::normal &&
+            retained_landing_exhausted && !retained_takeoff_allowed && !result.cancelled &&
+            !anchors.empty() && docking_expansions;
+        const bool check_branch_takeoff = (retained_cut_work && retained_takeoff_allowed) || missed_branch_takeoff;
+        if (!result.success && !result.timed_out && !stop_trace() &&
+            ((retained_cut_work && try_retained_landing_cut(result, retained_cut_work)) ||
+             (check_branch_takeoff && try_takeoff(anchors, result, false))))
         {
             result_starts = &anchors;
             result_prefixes = &prefixes;

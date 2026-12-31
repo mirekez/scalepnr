@@ -81,10 +81,10 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
     mesh.audit();
 }
 
-// Verify that failed retained Landing leaves an independent search from the placed driver.
+// Check free driver and occupied branch Takeoffs after retained Landing runs out of work.
 // Called by case721().
 // Every corridor lane provides physical predecessor choices for the next Tile.
-static void checkRetainedLandingLimit()
+static void checkRetainedLandingLimit(bool occupied_branch)
 {
     using namespace fpga;
     Mesh mesh;
@@ -100,7 +100,18 @@ static void checkRetainedLandingLimit()
     branch.fanout = true;
     const auto trunk = mesh.line({source, far_branch, {5, 1}, {6, 1},
                                  {7, 1}, {8, 1}, {9, 1}, {9, 2}, stable_at});
-    const auto takeoff = mesh.line({source, driver_relay, sink}, output_local, input_local, 1);
+    Route takeoff;
+    std::optional<Transit> owner;
+    if (occupied_branch)
+    {
+        takeoff = {trunk[0], trunk[1], mesh.jump(far_branch, driver_relay, anchor_node),
+                   mesh.jump(driver_relay, sink, anchor_node)};
+        mesh.ground(takeoff, sink, anchor_node);
+        owner = occupyJump(mesh, takeoff[2]);
+    }
+    else
+        takeoff = mesh.line({source, driver_relay, sink}, output_local, input_local, 1);
+
     mesh.jump(far_branch, branch_relay, anchor_node);
     Route later_branch{mesh.jump(branch_relay, sink, anchor_node, 35, 2)};
     mesh.ground(later_branch, sink, 35, secondary_local);
@@ -123,10 +134,17 @@ static void checkRetainedLandingLimit()
     mesh.store(seed, trunk);
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    require(pnr::route_detail::traceMovingConnection(router, branch, true,
-                pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
-            "retained Landing exhausted its allowance and skipped a free second Takeoff");
+    using namespace pnr::route_detail;
+    router.moving_stage = true;
+    router.moving_trunks_stage = !occupied_branch;
+    router.route_preemption_enabled = occupied_branch;
+    router.route_progress_stage = occupied_branch ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest active(router, branch, false);
+    const auto probe = occupied_branch ? MovingForwardProbe::normal : MovingForwardProbe::before_endpoint_relocation;
+    require(active.finish(traceMovingConnection(router, branch, true, probe)),
+            "retained Landing exhausted its allowance and skipped a usable Takeoff");
+    if (owner)
+        expectPath(mesh.route(owner->task), owner->bypass);
     // Match the event showing that the fallback was needed after the retained Landing limit.
     // Called by any_of() for each decision recorded during this route.
     require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
@@ -146,7 +164,8 @@ void case721()
     checkRetainedLimit(false);
     checkRetainedLimit(true);
     checkRetainedLimit(true, true);
-    checkRetainedLandingLimit();
+    checkRetainedLandingLimit(false);
+    checkRetainedLandingLimit(true);
 }
 
 } // namespace routing_engines

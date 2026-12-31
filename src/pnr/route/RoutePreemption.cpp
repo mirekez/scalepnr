@@ -5035,7 +5035,7 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     return true;
 }
 
-// Reconnect the first dependent fork or input pin and preserve all other branches before a cut.
+// Prove a path to the first dependent fork or input pin before changing any branch.
 // Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and canTryPreemptingTakeoff().
 static bool replacePreemptionVictims(
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
@@ -5268,18 +5268,19 @@ static bool replacePreemptionVictims(
                 const auto before = work_left;
                 if (!join())
                 {
-                    // Only the root was visited. Reopen the last turn toward this sink
-                    // when the retained JUMPs ran away from it into a blocked exit.
-                    if (before - work_left != 1 || stopped() || rejoin || !has_original_sink ||
+                    // A failed exit can lead to a short dead branch. The old route may
+                    // also have turned several times since it came closest to the sink.
+                    if (before == work_left || stopped() || rejoin || !has_original_sink ||
                         victims.size() != 1 || first.type != CB_NODE_DST)
                         return false;
-                    while (proof.replacement_start > 1)
+                    const size_t shared = lastSurvivingFork(*victim.net, binding, &unavailable, keep).end;
+                    for (size_t prefix = keep - 1; prefix && prefix >= shared; --prefix)
                     {
-                        const auto earlier = replacementStart(original[proof.replacement_start - 2]);
+                        const auto earlier = replacementStart(original[prefix - 1]);
                         if (earlier.type != CB_NODE_DST ||
                             routeDistance(earlier.tile, last.tile) >= routeDistance(proof.first.tile, last.tile))
-                            break;
-                        --proof.replacement_start;
+                            continue;
+                        proof.replacement_start = prefix;
                         proof.first = earlier;
                     }
 

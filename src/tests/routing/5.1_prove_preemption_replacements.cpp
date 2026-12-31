@@ -28,15 +28,19 @@ void checkProvedReplacement()
     mesh.audit();
 }
 
-// Prove a replacement from the last arrival before the victim turned away from its sink.
+// Prove a replacement from the closest retained arrival after a straight or winding detour.
 // Called by case51().
-void checkTakeoffAfterDetour()
+void checkTakeoffAfterDetour(bool winding)
 {
     Mesh mesh;
     constexpr Coord driver{1, 5}, turn{3, 5}, blocked{7, 3}, landing{7, 5}, sink{3, 7};
     auto victim = connection(mesh, driver, sink);
     auto requester = connection(mesh, blocked, landing);
-    const auto original = mesh.line({driver, turn, {3, 3}, {5, 3}, blocked, landing, sink});
+    const auto original = winding
+        ? mesh.line({driver, turn, {3, 3}, {5, 3}, {5, 5}, blocked, landing, sink})
+        : mesh.line({driver, turn, {3, 3}, {5, 3}, blocked, landing, sink});
+    if (winding)
+        mesh.jump(blocked, {8, 3}, anchor_node);
     const auto bypass = mesh.line({driver, turn, sink});
     const auto proposed = mesh.line({blocked, landing});
     mesh.finalize();
@@ -154,7 +158,8 @@ void checkTypedArrivalReplacement()
 void case51()
 {
     checkProvedReplacement();
-    checkTakeoffAfterDetour();
+    checkTakeoffAfterDetour(false);
+    checkTakeoffAfterDetour(true);
     checkBothVictimsAreRequired();
     checkTypedArrivalReplacement();
 }

@@ -251,12 +251,13 @@ merely because it belongs to the same physical source tree.
 For a complete route without a dependent downstream branch, the
 replacement can extend to the original sink LOCAL.
 
-If a single displaced connection has no continuation beyond the
-starting DST, check whether the last consecutive JUMPs of its prefix
-led farther from that LOCAL. Try the DST before that detour once,
-using the remaining replacement states. Keep the original route leased
-and its prefix reserved during this check. The same branch checks apply
-before publication. Regression 5.1 covers this turn.
+If a single displaced connection cannot reach its original input from
+the cut, its private prefix may have passed closer to that input before
+turning away. Try the closest earlier DST once with the remaining work.
+On equal distances keep the longest prefix. Stay at or beyond the last
+surviving fork and keep the original route leased during the proof.
+Regression 5.1 covers both a blocked exit and a winding detour with
+a free exit leading to a deadend.
 
 When a surviving branch depends on the downstream route, locate its
 first attachment after the cut. Ignore bindings that are themselves
