@@ -14558,7 +14558,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Resume a blocked driver beyond the short Takeoff probe after the free placement scan runs out of work.
+                // Trace backward from a Landing and advance the placement depth after an exhausted short scan.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14636,16 +14636,19 @@ bool RouteDesign::driverMoving(
                     const bool prefer_shallow_placement = !fixed_driver && !fixed_placement && !placed_only &&
                         ((held_trunk_input && !occupied_phase) ||
                          (held_fanout_input && occupied_phase && landing));
-                    // A packable slot can fail Takeoff or input Landing. Keep looking
-                    // just beyond the placed Takeoff depth if the short scan saw sites.
-                    // With no sites, go straight to the ordinary heading STEP.
-                    const bool resume_step = !fixed_driver && !fixed_placement && !placed_only &&
-                        !occupied_phase && !original_heading && !prefer_shallow_placement && !initial_depth &&
-                        expansion_limit > full_search_states_per_hop && backward_route.expansion_limit_reached &&
-                        movingSourceNeedsRelocation(task);
-                    const size_t start_depth = resume_step
-                        ? (backward_route.probe_calls ? placed_takeoff_probe_depth + 1 : 1)
-                        : initial_depth;
+                    // A free first JUMP can lead to a disconnected group of Tiles.
+                    // Repeating shallow depths from the sink cannot prove that Takeoff.
+                    size_t start_depth = initial_depth;
+                    if (!fixed_driver && !fixed_placement && !placed_only && !occupied_phase &&
+                        !original_heading && !prefer_shallow_placement && !initial_depth &&
+                        expansion_limit > full_search_states_per_hop && backward_route.expansion_limit_reached)
+                    {
+                        // Keep nearby depths when a blocked driver reached packable sites.
+                        // Otherwise start with the ordinary STEP toward the heading.
+                        start_depth = backward_route.probe_calls && movingSourceNeedsRelocation(task)
+                            ? placed_takeoff_probe_depth + 1 : 1;
+                    }
+
                     const bool install_reached = fixed_placement ? static_cast<bool>(finish_fixed_occupied)
                         : occupied_phase || blocked || (finish_candidate && reconnect_driver_inputs);
                     std::vector<std::pair<Tile *, std::array<NodeMask, 4>>> released_for_trace;

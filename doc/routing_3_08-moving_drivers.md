@@ -171,14 +171,16 @@ Crossbar. Other positions on the same Tile remain useful: changing
 lanes can expose a different output LOCAL. The probe skips a frontier
 with no packable source without charging it as a failed Takeoff probe.
 
-When the driver has no reusable or free Takeoff, the short backward
-scan can run out of states. If it reached no placement, the deeper
-free scan starts at the ordinary STEP toward the driver's heading.
-If it reached a packable site but failed to connect the driver, the
-deeper scan starts one step beyond the placed Takeoff probe depth
-and checks nearby depths before the heading STEP. This gives another
-lane on the original Tile a chance before a long detour consumes the
-remaining states. Held inputs keep their shallow placement search.
+When the short free scan runs out of states, the deeper placement
+scan starts at the ordinary STEP toward the driver's heading. A free
+first JUMP at the existing driver can lead to a group of Tiles with
+no path to this sink. Repeating the shallow depths can exhaust the
+scan before it reaches another lane on the driver's Tile.
+
+If the driver has no usable Takeoff and the short scan reached a
+packable site, check nearby depths starting one step beyond the
+placed Takeoff probe depth before the ordinary STEP. Held inputs
+keep their shallow placement search.
 [Regression 8.119](../src/tests/routing/8.119_moving_reopens_admitted_driver_lane.md)
 checks the alternate lane and the placement freeze.
 
