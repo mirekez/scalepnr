@@ -14567,7 +14567,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Trace one Landing, keeping the short relocation pass for preferred sites with free input Landings.
+                // Trace one Landing, checking free driver inputs across entries before allowing input cuts.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14735,11 +14735,10 @@ bool RouteDesign::driverMoving(
                     skipped_input_cuts = skipped_remote_site = false;
                     allow_input_cuts = false;
                     auto route = trace_placements();
-                    // The full-depth pass revisits every occupied Landing. Give the other short
-                    // approaches a chance before spending placement trials on input preemption.
-                    const bool short_landing = landing && !fixed_placement &&
-                        hop_limit != std::numeric_limits<size_t>::max();
-                    if (!route.success && !short_landing && (skipped_input_cuts || skipped_remote_site) && !stop_scan())
+                    // Try the other occupied sink entries before spending placement trials
+                    // on a driver whose inputs also need transit replacements.
+                    const bool prefer_free_inputs = landing && !fixed_placement && expansion_limit < moving_trace_budget;
+                    if (!route.success && !prefer_free_inputs && (skipped_input_cuts || skipped_remote_site) && !stop_scan())
                     {
                         allow_input_cuts = true;
                         auto retry = trace_placements();
@@ -15122,7 +15121,7 @@ bool RouteDesign::driverMoving(
                 {
                     if (occupied_scan_work && !stop_backward())
                     {
-                        // Check one occupied Landing and retry the free scan when a rejected move releases it.
+                        // Check an occupied Landing and request the final pass for untried driver placements.
                         // Called by visitTrunkLanding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto trace_occupied_landing = [&](TrunkLanding &landing,
@@ -15190,7 +15189,8 @@ bool RouteDesign::driverMoving(
                             if (!wider_placed_work && !endpoint.success && occupied_scan_work && !stop_backward())
                                 endpoint = run_backward(takeoff_probe, projected_landing, short_fixed, true,
                                     expansion_limit, false, 0, false, hop_limit);
-                            needs_deeper_scan |= endpoint.expansion_limit_reached;
+                            needs_deeper_scan |= endpoint.expansion_limit_reached ||
+                                (!fixed_placement && (skipped_input_cuts || skipped_remote_site));
                             if (fixed_placement && !short_fixed && !endpoint.success &&
                                 occupied_scan_work && !stop_backward())
                             {

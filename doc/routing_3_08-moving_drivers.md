@@ -724,14 +724,17 @@ follow two JUMPs through an occupied Landing JOINT. When the placement
 is not fixed but fixed Takeoffs are available, the router skips this
 probe.
 
-During the short scan, a proposed driver must have compatible input
-Landings without another transit cut. Try the other occupied sink
-Landings before relaxing that condition or visiting more distant sites.
+During the short scan and the first full-depth scan, check preferred
+driver positions whose inputs can land without additional transit cuts.
+Try the other occupied sink entries before relaxing those conditions.
 Otherwise the first sink entry can use all placement trials on drivers
-whose inputs need several simultaneous replacements. The deeper pass
-still checks those options within the same work allowance.
+whose inputs need several simultaneous replacements.
+
+Skipping a possible input replacement or a more distant position leaves
+work for the final scan even when the earlier scan exhausted its paths.
+That scan can use the remaining work for these positions.
 [Regression 8.126](../src/tests/routing/8.126_moving_tries_free_driver_input_before_transit_replacement.md)
-checks that the selected site needs only the sink Landing replacement.
+checks both the preference and a case requiring both replacements.
 
 The first deeper pass normally uses `full_search_states_per_hop`.
 For a held Trunk input with neither a fixed placement nor fixed
