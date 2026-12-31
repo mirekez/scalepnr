@@ -606,11 +606,12 @@ selected trunk takes ownership.
         A single load ending at the blocked fork can try a new Landing
         during the same move if another branch survives. This applies
         whether that load owned the shared JUMP or referenced it.
-        Multiple passthrough bindings can share one arrival at a single
-        input. If all bindings in a tree end at the same cell and port
-        and the last JUMP is unreachable, reconnect that input during
-        the enclosing move. It may use a different Landing. Roll back
-        if any affected connection cannot finish.
+        If the last JUMP is unreachable, reconnect a shared input
+        during the enclosing move. This applies when all bindings
+        end at the same cell and port, or when other packed loads
+        fork directly from the owner's input LOCAL and share its pin.
+        Sharing only a DST leaves independent Landings. Regression
+        8.210 checks both cases. Roll back if any connection fails.
         If the last DST of a private branch is unreachable, keep a sibling
         tree of the same output and route the private sink through a new
         Landing during this move. If no tree survives or the sink cannot

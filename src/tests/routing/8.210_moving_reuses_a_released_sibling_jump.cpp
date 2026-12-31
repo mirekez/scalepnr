@@ -1,6 +1,8 @@
 #include "Mesh.h"
 #include "MovedSourceTrunks.h"
 #include "RouteFork.h"
+#include "RouteEndpoints.h"
+#include "RouteHelpers.h"
 
 namespace routing_engines
 {
@@ -74,11 +76,66 @@ static void checkSiblingJump(bool shortcut)
     mesh.audit();
 }
 
+// Check whether two packed loads can leave an unreachable arrival as one physical input.
+// Called by case8210() for a shared LOCAL and for independent LOCALs on the same DST.
+static void checkSharedLanding(bool shared)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord old{1, 4}, placed{1, 2}, sink{4, 4};
+    auto &driver = mesh.cell(old, "driver", {{"O", true}});
+    auto &first = mesh.cell(sink, "first", {{"I0", false}});
+    auto &second = mesh.cell(sink, "second", {{"I0", false}}, false, "LUT6", 7);
+    auto &net = mesh.net(driver, "O", first, "I0", "loads");
+    mesh.net(driver, "O", second, "I0", "loads");
+    auto owner = mesh.task(net, driver, first);
+    auto follower = mesh.task(net, driver, second);
+    Route original{mesh.pin(old, output_local, true), mesh.jump(old, sink, output_local, anchor_node, 0, true)};
+    mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
+    pnr::appendRouteEdge(original, sink, CB_NODE_DST, anchor_node, sink, CB_NODE_LOCAL, input_local);
+    original.push_back(mesh.pin(sink, input_local, false));
+    mesh.jump(placed, sink, output_local, anchor_node + 1, 0, true);
+    mesh.arc(sink, CB_NODE_DST, anchor_node + 1, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    mesh.store(owner, original);
+    Route branch;
+    if (shared)
+    {
+        branch = {routeFork(sink, CB_NODE_LOCAL, input_local), mesh.pin(sink, input_local, false)};
+        branch.back().shared = true;
+        pnr::route_detail::fillTilePinEndpoint(branch.back(), second, "I0", TILE_PIN_INPUT);
+        second.wires.push_back(branch);
+        const auto binding = attachNetRoute(net, second, second.wires.size() - 1, &driver, &second,
+                                            "O", "I0", follower.net_name);
+        registerNetRouteTiles(net, second.wires.back(), binding);
+    }
+    else
+    {
+        mesh.arc(sink, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, secondary_local);
+        pnr::appendRouteEdge(branch, sink, CB_NODE_DST, anchor_node, sink, CB_NODE_LOCAL, secondary_local);
+        branch.push_back(mesh.pin(sink, secondary_local, false));
+        mesh.store(follower, branch);
+        auto &path = second.wires.back();
+        path.insert(path.begin(), routeFork(sink, CB_NODE_DST, anchor_node));
+    }
+
+    mesh.audit();
+    driver.coord = placed;
+    driver.tile.set(static_cast<Referable<Tile> *>(&mesh.tile(placed)));
+    pnr::MovedSourceTrunks plan;
+    require(plan.planReconnections(mesh.router, {&net}, {&driver}, true) == shared,
+            "only loads sharing the same physical input may change Landing together");
+    require(plan.retained.empty(), "an unreachable arrival remained in the plan");
+    mesh.audit();
+}
+
 // Protect proved trunks while making their superseded approaches available to later trees.
 // Called by runRoutingEngineRegression() for 8.210_moving_reuses_a_released_sibling_jump.
 void case8210()
 {
     checkSiblingJump(false);
     checkSiblingJump(true);
+    checkSharedLanding(false);
+    checkSharedLanding(true);
 }
 } // namespace routing_engines

@@ -651,6 +651,16 @@ struct SurvivingFork
     size_t end = 0;
 };
 
+// Recognize a second binding that uses the owner's exact input LOCAL without its own Landing.
+// Called by lastSurvivingFork() and MovedSourceTrunks::planReconnections().
+bool sharesInputPin(std::span<const Wire> owner, std::span<const Wire> child)
+{
+    return child.size() == 2 && child.front().type == Wire::WIRE_FORK && child.back().shared &&
+           child.back().type == Wire::WIRE_TILE_PIN && owner.size() >= 2 &&
+           owner.back().type == Wire::WIRE_TILE_PIN && child.back().from == owner.back().from &&
+           child.back().local == owner.back().local && forkMatches(child.front(), owner[owner.size() - 2]);
+}
+
 // Locate the last dependent fork and optionally collect aliases of the owner's input pin.
 // Called by transferSurvivingPrefix(), invalidateMovedSinkRoutes(), preservesBranchPoints() and canTryPreemptingTakeoff().
 // Branches register at their individual forks, which can be on different Tiles.
@@ -680,11 +690,7 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
                 continue;
             // A second logical input on the same pin follows the owner's new
             // Landing. It has no independent route through the old JOINT.
-            if (pin_aliases && child->size() == 2 && child->back().shared &&
-                child->back().type == Wire::WIRE_TILE_PIN && route.size() >= 2 &&
-                route.back().type == Wire::WIRE_TILE_PIN && child->back().from == route.back().from &&
-                child->back().local == route.back().local &&
-                forkMatches(child->front(), route[route.size() - 2]))
+            if (pin_aliases && sharesInputPin(route, *child))
             {
                 pin_aliases->push_back(&candidate);
                 continue;
@@ -5657,18 +5663,19 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             head.keep_from = next + 1;
             return true;
         }
-        // Several passthrough bindings can share a JUMP into the same input.
+        // Passthrough bindings and packed loads can share one physical input.
         // Once that last arrival fails there is no downstream fork to preserve.
         // Leave these aliases for the enclosing move to reconnect together.
         if (branches.size() > 1 && next == owner.size())
         {
             const auto &input = head.ref.net->routes[head.ref.binding_index];
-            // Identify bindings ending at the same physical input.
+            // Identify one logical input or several loads of its shared physical pin.
             // Called by advance_anchor() after exhausting the owner's last JUMP.
             const auto same_input = [&](const Branch &branch)
             {
                 const auto &binding = branch.ref.net->routes[branch.ref.binding_index];
-                return binding.to == input.to && binding.to_port == input.to_port;
+                return (binding.to == input.to && binding.to_port == input.to_port) ||
+                       sharesInputPin(owner, route_of(branch));
             };
             if (std::ranges::all_of(branches, same_input))
             {
