@@ -12520,7 +12520,7 @@ bool RouteDesign::routeWithDriverMoving(
         return false;
     };
 
-    // Order endpoint traces by the other signal inputs and the results of held placements.
+    // Try the driver first when no held sink site connected its only other signal input.
     // Called by routeWithDriverMoving() with neighbors held and then, if needed, movable.
     const auto search_placements = [&]
     {
@@ -12675,13 +12675,15 @@ bool RouteDesign::routeWithDriverMoving(
                 const bool shared_inputs = !driver.complete && !sink.complete && driver.other >= 2 &&
                     driver.all_routed_sources && !sink.all_routed_sources &&
                     !withinSearchWindow(driver_at, sink_at, 2 * nearby);
-                if (feedback || distant_driver_input || shared_inputs ||
+                // With more inputs a failed site may still have reconnected several of them.
+                const bool other_input_failed = !held_neighbors && sink.other == 1 &&
+                    sink_landing_order.held_trigger_routes && !sink_landing_order.first_held_site;
+                const bool prefer_sink = feedback || distant_driver_input || shared_inputs ||
                     (driver.complete > sink.complete && withinSearchWindow(driver_at, sink_at, 2 * nearby)) ||
                     (!driver.complete && !sink.complete && driver.other > sink.other &&
-                     (nearby_inputs || isolated_sink || single_input_same_tile)))
-                {
+                     (nearby_inputs || isolated_sink || single_input_same_tile));
+                if (prefer_sink && !other_input_failed)
                     completed = trace_sink(task);
-                }
             }
             if (!completed && !(held_neighbors && needs_child_moves) && !routeStageSearchCancelled())
             {
@@ -14611,7 +14613,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Prefer a free Takeoff and inputs across entries until a child pass replacement fails.
+                // Trace one Landing and allow a free Takeoff to detour after a rejected cut.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14661,8 +14663,12 @@ bool RouteDesign::driverMoving(
                     const bool held_relocation = held_fanout_input && !fixed_driver &&
                         !fixed_placement && !placed_only;
                     const bool free_return = return_to_driver && !occupied_phase;
+                    // Avoid displacing a second route at the driver when the sink already
+                    // needs an incoming JUMP. Keep the current STEP and state budget.
+                    const bool free_takeoff_detour = prefer_free_takeoff_to_occupied_landing && !blocked && landing &&
+                        candidate_landing && candidate_landing->incoming_cut && !rejected_landing_cuts.empty();
                     const RouteOvershoot overshoot{
-                        .tiles = free_return ? std::max(32, held_route_overshoot_tiles) :
+                        .tiles = (free_return || free_takeoff_detour) ? std::max(32, held_route_overshoot_tiles) :
                             wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
                         .wider_anchor_seen = (held_placement || placed_only || probe_wider_fanout_landing) &&
                             !wider_held_route

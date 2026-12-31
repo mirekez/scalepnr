@@ -653,6 +653,13 @@ try the sink first with child moves enabled. Regression 8.202 checks
 both partial and full passes. A single signal input proves only the
 trigger route, so a partial pass leaves the original order in place.
 
+For a sink with exactly one other signal input, try the driver first
+on the child pass if any held site connected the trigger but none
+connected that other input. The sink search remains available if the
+driver cannot move. With more inputs, failure to reconnect all of
+them still allows several successful connections, so keep the usual
+endpoint order. Regression 8.202 also checks the two-input case.
+
 For other sites, if every held sink trial connected the trigger, the
 second pass can start with the sink when an owner blocked the driver
 or a sink site connected every input. Regression 8.201 covers the former.
@@ -765,6 +772,14 @@ short combined replacements before deepening the single-owner search.
 Regression 8.56 checks that a single-owner
 route wins for a longer placement. In 8.100 the shorter combined route
 also leaves a path for the feedback connection.
+
+When the initial route needs both an occupied Takeoff and a separate
+occupied Landing, a fixed driver can sometimes avoid displacing
+another route at its Takeoff by taking a longer path to the sink's
+occupied incoming JUMP. After a cut fails, when trying a free Takeoff,
+allow the same 32 Tiles of overshoot as for a free feedback return.
+This changes the bounds of the existing search. Its STEP depths,
+placement trials and state budget stay the same.
 
 Skipping an occupied Takeoff, an input replacement or a more distant
 position keeps the final scan eligible even if the earlier scan exhausted
