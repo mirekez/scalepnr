@@ -281,10 +281,13 @@ The router compares the distance from the old sink to the nearest
 point in the box with the box's span plus twice the direction-switch
 margin. Only a sufficiently distant group qualifies. The preferred
 box then extends one margin beyond the drivers in each direction.
-The trace first tries sites in that box before favoring a routed
-output near the old sink. If no site works there, it can still try
-the ordinary placements. Regression 7.123 checks both outcomes and
-verifies that the existing fanout branch stays routed.
+The trace normally tries sites in that box before favoring a routed
+output near the old sink. In Moving Destinations, when at least two
+loads are already routed and one is nearby, skip the input box
+preference. The new output must reach the retained branches before
+the other inputs can reconnect. Trying only distant sites can spend
+all placement trials on that check. The ordinary search still allows
+sites near the drivers. Regression 7.123 covers both orders.
 
 In Moving Destinations, the first pass keeps neighboring cells fixed.
 If all 15 fanout placements connect every input but fail on an output,

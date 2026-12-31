@@ -1,5 +1,6 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
+#include "RouteFork.h"
 #include "RouteTaskObserver.h"
 #include "on_return.h"
 
@@ -79,13 +80,15 @@ static void checkInputGroup(bool nearby_capacity, bool fanout)
     mesh.audit();
 }
 
-// Check the child move order after every site near the drivers failed on the output.
-// Called by case7123() for the Moving Destinations restart from Example 1.
-static void checkInputGroupRestart()
+// Distinguish a movable load from a routed output fork when choosing a Fanout site.
+// Called by case7123() with one movable load and with two fixed loads sharing a fork.
+static void checkOutputPlacement(bool shared_output)
 {
     using pnr::route_detail::RouteTaskObserver;
     Mesh mesh(16, 9);
-    constexpr Coord branch{0, 4}, original{14, 4}, load{14, 5}, solution{7, 4}, new_load{7, 8};
+    constexpr Coord original{14, 4}, load{14, 5}, new_load{7, 8}, fork{13, 4};
+    const Coord branch = shared_output ? Coord{2, 3} : Coord{0, 4};
+    const Coord solution = shared_output ? Coord{9, 4} : Coord{7, 4};
     auto &driver = mesh.cell({1, 3}, "driver", {{"O", true}}, true);
     auto &other = mesh.cell({2, 4}, "other", {{"O", true}}, true);
     auto &stable = mesh.cell({1, 5}, "stable", {{"I0", false}});
@@ -103,9 +106,37 @@ static void checkInputGroupRestart()
     auto output = mesh.task(output_net, sink, child);
     const auto retained = mesh.line({driver.coord, branch, stable.coord});
 
-    // Every site accepts both inputs and offers Takeoff. Only one can reach a new load site.
-    mesh.packable(new_load);
-    mesh.line({solution, new_load}, output_local, input_local, 2);
+    // The input group contains enough packable sites to use every placement trial.
+    std::optional<Task> second_load;
+    if (shared_output)
+    {
+        auto &other_load = mesh.cell({13, 6}, "other_load", {{"I0", false}});
+        child.outline.fixed = other_load.outline.fixed = true;
+        mesh.net(sink, "O", other_load, "I0", "output");
+        second_load = mesh.task(output_net, sink, other_load);
+        Route tail{mesh.jump(fork, other_load.coord, anchor_node)};
+        tail.front().pos = pnr::route_detail::ROUTE_POS_FORK;
+        tail.front().owns_dst = false;
+        mesh.ground(tail, other_load.coord, anchor_node);
+        mesh.store(output, mesh.line({original, fork, load}));
+        mesh.store(*second_load, tail);
+        auto &branch_route = other_load.wires.front();
+        branch_route.insert(branch_route.begin(), fpga::forkAfter(mesh.route(output)[1]));
+        mesh.packable(solution);
+        mesh.jump(branch, solution, anchor_node);
+        mesh.arc(solution, fpga::CB_NODE_DST, anchor_node, fpga::CB_NODE_LOCAL, input_local);
+        mesh.jump(other.coord, solution, output_local, 45, 1, true);
+        mesh.arc(solution, fpga::CB_NODE_DST, 45, fpga::CB_NODE_LOCAL, secondary_local);
+        mesh.jump(solution, fork, output_local, anchor_node, 2, true);
+    }
+
+    else
+    {
+        mesh.packable(new_load);
+        mesh.line({solution, new_load}, output_local, input_local, 2);
+        mesh.store(output, mesh.line({original, load}));
+    }
+
     for (int x = 4; x <= 7; ++x)
         for (int y = 2; y <= 5; ++y)
         {
@@ -120,9 +151,10 @@ static void checkInputGroupRestart()
             if (site != solution)
                 mesh.jump(site, {x, 8}, output_local, 50 + y, 2, true);
         }
-    mesh.store(output, mesh.line({original, load}));
+
     mesh.finalize();
     mesh.store(sibling, retained);
+    mesh.audit();
 
     std::set<std::pair<int, int>> probed_sites;
     std::vector<Coord> child_moves;
@@ -148,17 +180,28 @@ static void checkInputGroupRestart()
     std::string reason;
     const bool complete = router.routeWithSinkMoving(trigger, nullptr, &reason, false);
     require(complete && !router.routeStageSearchCancelled(), reason);
-    require(probed_sites.size() == 15, "all 15 sites must reach the fixed output check before moving the load");
-    require(sink.coord == solution && child.coord == new_load, "unexpected sink or load position");
+    require(sink.coord == solution, "unexpected sink position");
     require(router.routeTaskIsComplete(trigger) && router.routeTaskIsComplete(input) &&
                 router.routeTaskIsComplete(output), "both inputs and the output must be routed");
     expectPath(mesh.route(sibling), retained);
     mesh.audit();
+    if (second_load)
+    {
+        require(child_moves.empty() && child.coord == load && router.routeTaskIsComplete(*second_load),
+                "the routed output fork must keep both loads connected without moving them");
+        const auto &branch_route = mesh.route(*second_load);
+        require(branch_route.front().type == fpga::Wire::WIRE_FORK && branch_route.front().to == fork,
+                "the second load must still share the original fork");
+        return;
+    }
+
+    require(probed_sites.size() == 15, "all 15 sites must reach the fixed output check before moving the load");
+    require(child.coord == new_load, "unexpected load position");
     require(child_moves == std::vector{solution},
             "expected one recursive load move at (7,4), observed " + std::to_string(child_moves.size()));
 }
 
-// Exercise input proximity, the fallback search and the order of recursive load moves.
+// Check input proximity, recursive load moves and preservation of an existing output fork.
 // Called by runRoutingEngineRegression() for 7.123_moving_prefers_distant_input_group.
 void case7123()
 {
@@ -166,6 +209,7 @@ void case7123()
     checkInputGroup(false, false);
     checkInputGroup(true, true);
     checkInputGroup(false, true);
-    checkInputGroupRestart();
+    checkOutputPlacement(false);
+    checkOutputPlacement(true);
 }
 } // namespace routing_engines
