@@ -326,6 +326,10 @@ only contested Landing resource was JOINT 60, skip a detour through
 JOINT 60 and JOINT 61. A path through JOINT 61 alone remains eligible,
 even if both paths start at the same DST.
 
+Checking the selected driver position can itself produce the first
+Landing refusal. After that check, the fixed trace tries a free Takeoff
+with one replaceable Landing owner before considering additional owners.
+
 See [Landing](routing_3_03-landing_route.md),
 [Takeoff](routing_3_04-takeoff_route.md) and
 [Preemption](routing_3_05-preempt_route.md) for the endpoint and
@@ -724,17 +728,22 @@ follow two JUMPs through an occupied Landing JOINT. When the placement
 is not fixed but fixed Takeoffs are available, the router skips this
 probe.
 
-During the short scan and the first full-depth scan, check preferred
-driver positions whose inputs can land without additional transit cuts.
-Try the other occupied sink entries before relaxing those conditions.
-Otherwise the first sink entry can use all placement trials on drivers
-whose inputs need several simultaneous replacements.
+When the Landing is occupied, the short scan and the first full-depth
+scan prefer new driver positions with a free Takeoff and free input
+Landings. A direct Takeoff into the selected Landing DST stays eligible
+because one transit route can own both ends of that JUMP. Check other
+sink entries before spending placement trials on sites that need a
+separate Takeoff or input replacement. Otherwise several
+nearby positions can exhaust the trials before a longer route with a
+free Takeoff reaches a usable site.
 
-Skipping a possible input replacement or a more distant position leaves
-work for the final scan even when the earlier scan exhausted its paths.
-That scan can use the remaining work for these positions.
+Skipping an occupied Takeoff, an input replacement or a more distant
+position keeps the final scan eligible even if the earlier scan exhausted
+its paths. The final scan can use the remaining work to prove the combined
+replacements. Fixed driver checks and retracing an already selected
+position still check both ends directly.
 [Regression 8.126](../src/tests/routing/8.126_moving_tries_free_driver_input_before_transit_replacement.md)
-checks both the preference and a case requiring both replacements.
+checks each preference and the cases where both replacements are necessary.
 
 The first deeper pass normally uses `full_search_states_per_hop`.
 For a held Trunk input with neither a fixed placement nor fixed

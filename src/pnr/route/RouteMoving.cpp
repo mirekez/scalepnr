@@ -14235,8 +14235,8 @@ bool RouteDesign::driverMoving(
                 const BackwardTerminalIngress *projected_landing = nullptr;
                 const TrunkLanding *candidate_landing = nullptr;
                 std::span<const fpga::RouteCutNode> candidate_landing_cuts;
-                bool allow_input_cuts = false;
-                bool skipped_input_cuts = false;
+                bool allow_extra_cuts = false;
+                bool skipped_extra_cuts = false;
                 bool skipped_remote_site = false;
                 const bool held_trunk_input = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
@@ -14271,7 +14271,18 @@ bool RouteDesign::driverMoving(
                         return false;
                     }
 
-                    if (preferred_sites && !current_only && !allow_input_cuts &&
+                    // A direct JUMP can use the same replacement at both ends.
+                    // Leave a separate occupied Takeoff for the final scan.
+                    const bool direct_landing = projected_landing && projected_landing->tile == takeoff_anchor &&
+                                                projected_landing->dst == anchor_dst;
+                    if (projected_landing && takeoff_anchor && !direct_landing && !fixed_placement &&
+                        !fixed_driver && !current_only && !allow_extra_cuts)
+                    {
+                        skipped_extra_cuts = true;
+                        return false;
+                    }
+
+                    if (preferred_sites && !current_only && !allow_extra_cuts &&
                         !preferred_sites->contains(route_tile.coord))
                     {
                         skipped_remote_site = true;
@@ -14383,9 +14394,7 @@ bool RouteDesign::driverMoving(
                             // A trace lease has no live owner. An occupied transit
                             // anchor must appear in the cut, unless exact Landing
                             // has already proved that it can release this same DST.
-                            const bool traced_anchor =
-                                (projected_landing && projected_landing->tile == takeoff_anchor &&
-                                 projected_landing->dst == anchor_dst) ||
+                            const bool traced_anchor = direct_landing ||
                                 fpga::findNetOwnersByNode(
                                     *takeoff_anchor, fpga::CB_NODE_DST, anchor_dst).empty();
                             if (!preview_takeoff(first, traced_anchor, !fixed_placement))
@@ -14405,7 +14414,7 @@ bool RouteDesign::driverMoving(
                             const bool feasible = placementInputsCanGround(
                                 *this, *candidate_pos.tile, candidate_pos.placements, route_tile, &used,
                                 nullptr, {}, {}, nullptr, false,
-                                allow_input_cuts ? nullptr : &skipped_transit,
+                                allow_extra_cuts ? nullptr : &skipped_transit,
                                 &candidate_pos.refusal, &input_work);
                             if (profile_source)
                             {
@@ -14416,14 +14425,14 @@ bool RouteDesign::driverMoving(
                                         "MOVING_INPUT_CHECK site=({},{})/{} src={} cuts={} feasible={} "
                                         "states={} refusal={} crossbar=({},{}) remote={} elapsed_us={}\n",
                                         candidate_pos.tile->coord.x, candidate_pos.tile->coord.y,
-                                        candidate_pos.source_pos, src, allow_input_cuts,
+                                        candidate_pos.source_pos, src, allow_extra_cuts,
                                         feasible, moving_trace_budget - input_work,
                                         static_cast<bool>(candidate_pos.refusal), route_tile.coord.x, route_tile.coord.y,
                                         candidate_pos.refusal ? candidate_pos.refusal->remote_busy.size() : 0, us);
                             }
                             if (!feasible)
                             {
-                                skipped_input_cuts |= skipped_transit;
+                                skipped_extra_cuts |= skipped_transit;
                                 last_probe_failure = "candidate inputs cannot ground together";
                                 continue;
                             }
@@ -14567,7 +14576,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Trace one Landing, checking free driver inputs across entries before allowing input cuts.
+                // Trace one Landing, preferring free Takeoff and driver inputs across entries.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14709,7 +14718,7 @@ bool RouteDesign::driverMoving(
                                accept_new_route(route);
                     };
                     // Search the same Landing and heading with the remaining scan work.
-                    // Called by run_backward() at the requested depth before and after allowing input cuts.
+                    // Called by run_backward() before and after allowing additional endpoint cuts.
                     const auto trace_placements = [&]
                     {
                         return traceBackwardToTakeoff(
@@ -14732,15 +14741,15 @@ bool RouteDesign::driverMoving(
                             prefer_shallow_placement, start_depth,
                             install_reached ? &reached_driver : nullptr, fixed_placement);
                     };
-                    skipped_input_cuts = skipped_remote_site = false;
-                    allow_input_cuts = false;
+                    skipped_extra_cuts = skipped_remote_site = false;
+                    allow_extra_cuts = false;
                     auto route = trace_placements();
                     // Try the other occupied sink entries before spending placement trials
-                    // on a driver whose inputs also need transit replacements.
-                    const bool prefer_free_inputs = landing && !fixed_placement && expansion_limit < moving_trace_budget;
-                    if (!route.success && !prefer_free_inputs && (skipped_input_cuts || skipped_remote_site) && !stop_scan())
+                    // on a driver whose Takeoff or inputs also need replacements.
+                    const bool prefer_single_cut = landing && !fixed_placement && expansion_limit < moving_trace_budget;
+                    if (!route.success && !prefer_single_cut && (skipped_extra_cuts || skipped_remote_site) && !stop_scan())
                     {
-                        allow_input_cuts = true;
+                        allow_extra_cuts = true;
                         auto retry = trace_placements();
                         retry.expanded += route.expanded;
                         retry.expansions_used += route.expansions_used;
@@ -15079,8 +15088,7 @@ bool RouteDesign::driverMoving(
                 if (!check_placed_landing && trace_free_placement())
                     return false;
                 held_takeoff_work_left += occupied_takeoff_reserve;
-                const bool has_refused_landing = fixed_placement && !rejected_landing_cuts.empty();
-                const bool check_short_replacements_first = has_refused_landing &&
+                const bool check_short_replacements_first = fixed_placement && !rejected_landing_cuts.empty() &&
                     !backward_route.success && route_preemption_enabled && occupied_scan_work;
                 // Keep the original heading available after trying short alternatives to a refused Landing.
                 // Called by search_trunk() and search_landing() before deeper occupied searches.
@@ -15190,7 +15198,7 @@ bool RouteDesign::driverMoving(
                                 endpoint = run_backward(takeoff_probe, projected_landing, short_fixed, true,
                                     expansion_limit, false, 0, false, hop_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached ||
-                                (!fixed_placement && (skipped_input_cuts || skipped_remote_site));
+                                (!fixed_placement && (skipped_extra_cuts || skipped_remote_site));
                             if (fixed_placement && !short_fixed && !endpoint.success &&
                                 occupied_scan_work && !stop_backward())
                             {
@@ -15444,8 +15452,10 @@ bool RouteDesign::driverMoving(
                                     break;
                             }
                         };
+                        // Verifying the placement Landing above can add the first refusal.
+                        // Prefer a single replacement before combining two occupied endpoints.
                         if (!backward_route.success && occupied_scan_work && !stop_backward() &&
-                            (prefer_free_takeoff_to_occupied_landing || has_refused_landing) &&
+                            (prefer_free_takeoff_to_occupied_landing || (fixed_placement && !rejected_landing_cuts.empty())) &&
                             single_endpoint_work_left)
                         {
                             const size_t single_endpoint_work =
