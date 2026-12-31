@@ -297,6 +297,15 @@ immediately. Sites in the input group remain eligible. The fifth case in
 [7.123](../src/tests/routing/7.123_moving_prefers_distant_input_group.md)
 checks that the first recursive load move succeeds in this situation.
 
+A Fanout can fail earlier, while reconnecting a shared output tree.
+If more than half the placement allowance went to sites that could
+not reach an existing output branch and at least two loads are routed,
+the pass allowing child moves aims its short search at the mean Tile
+coordinates of those loads. It uses the direction-switch margin on
+each axis. The ordinary branch search follows if that area fails.
+The seventh case of 7.123 checks this choice after the first pass
+exhausts its trials near the old sink.
+
 Other preferences depend on the surrounding routes:
 
 - A nearby output or more than one connected input can justify an
