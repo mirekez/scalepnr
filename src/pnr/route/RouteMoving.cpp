@@ -12341,7 +12341,7 @@ static bool selectOriginalTrunkOutput(RouteDesign &router, RouteDesign::RouteTas
     return true;
 }
 
-// Reconnect a moved driver or sink, carrying input and output results into the child pass.
+// Choose a Trunk output and reconnect the moved endpoint before displacing its neighbors.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 bool RouteDesign::routeWithDriverMoving(
@@ -12714,6 +12714,47 @@ bool RouteDesign::routeWithDriverMoving(
         return completed;
     };
 
+    // Use the LUT output only when no completed branch depends on the generated output.
+    // Called by routeWithDriverMoving() after the held pass or after the child pass.
+    const auto try_original_output = [&]
+    {
+        if (!moving_trunks_stage || fixed_endpoints || routeStageSearchCancelled())
+            return false;
+        RouteTask direct = task;
+        if (!selectOriginalTrunkOutput(*this, direct))
+            return false;
+
+        logRouteTaskDecision("source.placement.original_output", direct);
+        std::string direct_failure;
+        bool connected = reconnectPlacedConnection(direct, MovingForwardProbe::protected_endpoint);
+        if (!connected && allow_sink_move && !routeStageSearchCancelled())
+        {
+            const bool protect = moving_input_cells.insert(direct.from).second;
+            // Permit later moves of the LUT after its sink search ends.
+            // Called on leaving the sink search in try_original_output().
+            const on_return release([&]
+            {
+                if (protect)
+                    moving_input_cells.erase(direct.from);
+            });
+            connected = moveSinkAndReconnect(direct, moved_tasks, &direct, &direct_failure,
+                false, nullptr, nullptr, nullptr, sink_origin);
+        }
+        if (connected)
+        {
+            std::swap(task, direct);
+            if (repair.finish(true))
+                return true;
+            std::swap(task, direct);
+        }
+
+        original.restore();
+        if (!direct_failure.empty())
+            logRouteTaskDecision("source.placement.original_output_reject", direct, direct_failure);
+        return false;
+    };
+
+    bool tried_original_output = false;
     bool completed = tryFirstMovingAttempt(*this, task, original, !fixed_endpoints,
                                            needs_child_moves, search_placements);
     needs_child_moves |= blocked_by_owner;
@@ -12736,6 +12777,15 @@ bool RouteDesign::routeWithDriverMoving(
         fail_reason->clear();
         finish_candidate.child_pass = true;
         finish_candidate.preferred_site = connected_input_site;
+        // With no sink reached from the generated output, try the other
+        // Takeoff before moving the drivers of the LUT's own inputs.
+        if (traced_sink && !sink_landing_order.held_trigger_routes && !task.fanout && task.from != driver)
+        {
+            tried_original_output = true;
+            if (try_original_output())
+                return true;
+        }
+
         if (prefer_reached_sink)
             logRouteTaskDecision("source.placement.prefer_reached_sink", task);
         logRouteTaskDecision("source.placement.restart_allow_child_moves", task);
@@ -12755,38 +12805,9 @@ bool RouteDesign::routeWithDriverMoving(
         original.restore();
         *source_moved = false;
         input_failure.published_move = false;
-        if (moving_trunks_stage && !fixed_endpoints && !routeStageSearchCancelled())
-        {
-            RouteTask direct = task;
-            if (selectOriginalTrunkOutput(*this, direct))
-            {
-                logRouteTaskDecision("source.placement.original_output", direct);
-                std::string direct_failure;
-                bool connected = reconnectPlacedConnection(direct, MovingForwardProbe::protected_endpoint);
-                if (!connected && allow_sink_move && !routeStageSearchCancelled())
-                {
-                    const bool protect = moving_input_cells.insert(direct.from).second;
-                    const on_return release([&]
-                    {
-                        if (protect)
-                            moving_input_cells.erase(direct.from);
-                    });
-                    connected = moveSinkAndReconnect(direct, moved_tasks, &direct, &direct_failure,
-                        false, nullptr, nullptr, nullptr, sink_origin);
-                }
-                if (connected)
-                {
-                    std::swap(task, direct);
-                    if (repair.finish(true))
-                        return true;
-                    std::swap(task, direct);
-                }
+        if (!tried_original_output && try_original_output())
+            return true;
 
-                original.restore();
-                if (!direct_failure.empty())
-                    logRouteTaskDecision("source.placement.original_output_reject", direct, direct_failure);
-            }
-        }
         // Keep the placement stop condition alongside the more specific
         // incident connection failure that we return to the caller.
         std::string search_detail;
