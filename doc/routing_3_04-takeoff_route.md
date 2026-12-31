@@ -151,7 +151,7 @@ path it also counts each selected JOINT. For a typed path containing
 `n` local edges it counts `n - 1` intermediate nodes. The example above
 therefore needs two intermediate steps in addition to the JUMP.
 
-**Locations.** `RouteMoving.cpp:11209–11267` requests `TakeoffMappedPath`
+**Locations.** `RouteMoving.cpp:11211–11269` requests `TakeoffMappedPath`
 in `routeOutTry()`. `FastForwardSearch.cpp:225–231` delegates to
 `searchMappedPin()` with the output direction in `LocalSearch.cpp:1531–1550`.
 `BackwardTakeoffChoice::local_edges` in `RouteEndpoints.h` carries the
