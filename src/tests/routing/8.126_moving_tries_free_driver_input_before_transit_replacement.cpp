@@ -3,19 +3,20 @@
 #include "RouteTaskObserver.h"
 #include "on_return.h"
 
+#include <optional>
 #include <utility>
 
 namespace routing_engines
 {
 // Verify placement selection when the control input would need an occupied transit DST.
-// Called by case8126() with and without a reachable alternative.
-static void checkDriverInputLanding(bool protected_transit)
+// Called by case8126() with free and occupied sink Landings.
+static void checkDriverInputLanding(bool protected_transit, bool occupied_landing = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;
     constexpr Coord origin{1, 4}, sink_at{8, 4}, crowded{7, 4}, clear{3, 4};
-    constexpr Coord control_at{2, 2}, owner_at{8, 0}, owner_relay{7, 2}, owner_sink{8, 6};
+    constexpr Coord control_at{2, 2}, owner_at{9, 0}, owner_relay{7, 2}, owner_sink{8, 6};
     constexpr int control_local = 60, free_arrival = 76, occupied_arrival = 78;
 
     for (const Coord at : {origin, crowded, clear})
@@ -45,9 +46,16 @@ static void checkDriverInputLanding(bool protected_transit)
     const auto input = mesh.task(enable, control, driver, "CE");
     const auto occupied = mesh.task(transit, owner, owner_load);
 
-    mesh.line({crowded, sink_at});
+    const auto direct = mesh.line({crowded, sink_at});
     Route output;
-    if (!protected_transit)
+    std::optional<Transit> landing_owner;
+    if (occupied_landing)
+    {
+        landing_owner = occupyJump(mesh, direct[1], true);
+        output = mesh.line({clear, {3, 5}, {4, 5}, {5, 5}, {6, 5}, crowded, sink_at});
+    }
+
+    else if (!protected_transit)
         output = mesh.line({clear, {3, 5}, {4, 5}, {5, 5}, {6, 5}, {7, 5}, sink_at},
                            output_local, input_local, 2);
     Route control_path{mesh.pin(control_at, output_local, true),
@@ -101,15 +109,18 @@ static void checkDriverInputLanding(bool protected_transit)
             "Moving did not finish the output trunk and its control input at the free site");
     expectPath(mesh.route(trigger), output);
     expectPath(mesh.route(input), control_path);
+    if (landing_owner)
+        expectPath(mesh.route(landing_owner->task), landing_owner->bypass);
     expectPath(mesh.route(occupied), transit_path);
     mesh.audit();
 }
 
-// Check free Landing priority and rejection of protected transit before publishing a placement.
+// Check free driver inputs with a free or occupied sink Landing and protect existing transit.
 // Called by runRoutingEngineRegression() for 8.126.
 void case8126()
 {
     checkDriverInputLanding(false);
     checkDriverInputLanding(true);
+    checkDriverInputLanding(false, true);
 }
 }

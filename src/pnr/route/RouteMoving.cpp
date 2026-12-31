@@ -14567,7 +14567,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Trace backward from a Landing and advance the placement depth after an exhausted short scan.
+                // Trace one Landing, keeping the short relocation pass for preferred sites with free input Landings.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14735,7 +14735,11 @@ bool RouteDesign::driverMoving(
                     skipped_input_cuts = skipped_remote_site = false;
                     allow_input_cuts = false;
                     auto route = trace_placements();
-                    if (!route.success && (skipped_input_cuts || skipped_remote_site) && !stop_scan())
+                    // The full-depth pass revisits every occupied Landing. Give the other short
+                    // approaches a chance before spending placement trials on input preemption.
+                    const bool short_landing = landing && !fixed_placement &&
+                        hop_limit != std::numeric_limits<size_t>::max();
+                    if (!route.success && !short_landing && (skipped_input_cuts || skipped_remote_site) && !stop_scan())
                     {
                         allow_input_cuts = true;
                         auto retry = trace_placements();
