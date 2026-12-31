@@ -254,7 +254,7 @@ void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const Edg
     markGraphArrivals(path);
 }
 
-// Step backward depth toward the driver or retained branch, starting deeper on a Moving retry.
+// Trace one Landing toward the driver or retained branch, resuming nearby Moving depths before the heading STEP.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and visitLanding().
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress, size_t *shared_ingress_work) const
@@ -365,9 +365,13 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         {
             // The nearest nonlocal driver can be one Tile away. Its first STEP
             // includes a direct departure and a turn toward a held input.
+            // A short retry after rejecting a route still uses the heading STEP.
+            // Only the deeper placement scan has work for intermediate depths.
+            const bool resume_nearby = trace.max_expansions > route_detail::full_search_states_per_hop &&
+                !prefer_shallow_placement && initial_depth > 1 && initial_depth < step;
             joined = route_detail::searchPlacementByStep(ingress.tile->coord, destination, depth_limit,
-                                                         try_depth, stop_depths, initial_depth,
-                                                         prefer_shallow_placement ? 1 : 2);
+                try_depth, stop_depths, resume_nearby ? 0 : initial_depth,
+                resume_nearby ? initial_depth : prefer_shallow_placement ? 1 : 2);
         }
         else
         {

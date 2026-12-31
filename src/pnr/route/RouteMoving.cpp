@@ -14557,7 +14557,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Trace backward from the Landing, resuming the ordinary STEP after a fruitless short placement scan.
+                // Resume a blocked driver beyond the short Takeoff probe after the free placement scan runs out of work.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14635,13 +14635,16 @@ bool RouteDesign::driverMoving(
                     const bool prefer_shallow_placement = !fixed_driver && !fixed_placement && !placed_only &&
                         ((held_trunk_input && !occupied_phase) ||
                          (held_fanout_input && occupied_phase && landing));
-                    // With no usable Takeoff, repeating the short depths can spend the
-                    // whole deeper pass before it reaches another lane on the driver's Tile.
+                    // A packable slot can fail Takeoff or input Landing. Keep looking
+                    // just beyond the placed Takeoff depth if the short scan saw sites.
+                    // With no sites, go straight to the ordinary heading STEP.
                     const bool resume_step = !fixed_driver && !fixed_placement && !placed_only &&
                         !occupied_phase && !original_heading && !prefer_shallow_placement && !initial_depth &&
                         expansion_limit > full_search_states_per_hop && backward_route.expansion_limit_reached &&
-                        !backward_route.probe_calls && movingSourceNeedsRelocation(task);
-                    const size_t start_depth = resume_step ? 1 : initial_depth;
+                        movingSourceNeedsRelocation(task);
+                    const size_t start_depth = resume_step
+                        ? (backward_route.probe_calls ? placed_takeoff_probe_depth + 1 : 1)
+                        : initial_depth;
                     const bool install_reached = fixed_placement ? static_cast<bool>(finish_fixed_occupied)
                         : occupied_phase || blocked || (finish_candidate && reconnect_driver_inputs);
                     std::vector<std::pair<Tile *, std::array<NodeMask, 4>>> released_for_trace;

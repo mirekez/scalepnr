@@ -3,9 +3,9 @@
 namespace routing_engines
 {
 // Exercise an alternate Takeoff on the original Tile under each placement constraint.
-// Called by case8119() for admitted and permanently fixed drivers, including a distant blocked Takeoff.
+// Called by case8119() for admitted and permanently fixed drivers, including a rejected nearby position.
 // Each lane has its own physical JUMP and needs separate arcs from the preceding Crossbar.
-static void checkDriverLane(bool completed, bool reopened, bool distant = false)
+static void checkDriverLane(bool completed, bool reopened, bool distant = false, bool nearby = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -29,7 +29,11 @@ static void checkDriverLane(bool completed, bool reopened, bool distant = false)
         : mesh.line({source, sink_at}, alternative_output);
     if (distant)
     {
-        // A second approach offers many short paths but has no driver position.
+        // A packable slot can still have no Takeoff into the traced suffix.
+        if (nearby)
+            mesh.packable({8, 5});
+
+        // A second approach offers many short paths but no usable driver output.
         constexpr int first = 80, lanes = 8;
         mesh.arc({8, 4}, CB_NODE_DST, first, CB_NODE_SRC, expected[9].jump);
         const auto turn = mesh.jump({8, 5}, {8, 4}, first, first);
@@ -67,7 +71,7 @@ static void checkDriverLane(bool completed, bool reopened, bool distant = false)
     mesh.audit();
 }
 
-// Require the alternate lane only when Moving may reopen the previous placement.
+// Require the admitted lane even when a nearby packing fails its Takeoff.
 // Called by runRoutingEngineRegression() for 8.119.
 void case8119()
 {
@@ -75,5 +79,6 @@ void case8119()
     checkDriverLane(false, true);
     checkDriverLane(false, false);
     checkDriverLane(true, false, true);
+    checkDriverLane(true, false, true, true);
 }
 }
