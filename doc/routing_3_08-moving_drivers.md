@@ -806,10 +806,16 @@ trying another placement. Restoring route storage can invalidate a
 previous pointer into a route vector. The next attempt must look up
 the live binding again.
 
-One alternative is to recover the original Trunk output behind a
-retargeted source. The original must be a placed LUT with a mapped
-output. The router checks every indexed net sharing the current
-physical source. It refuses to switch if another nonempty branch or a
+If the held pass tries the sink from a generated output and reaches
+no placement with a routed trigger, Moving Trunks tries the original
+LUT output before recursively moving the driver's input sources.
+If that output fails too, the generated output still gets its child
+pass. When the held pass did reach a sink, the original output remains
+the last alternative after the child pass.
+
+The original driver must be a placed LUT with a mapped output.
+The router checks every indexed net sharing the current physical source.
+It refuses to switch if another nonempty branch or a
 complete route depends on that source. A sole incomplete prefix of the
 request can be released. The router then retargets the bindings,
 clears the prepared endpoints and search state and retries as a Trunk.

@@ -14,13 +14,14 @@ enum class AdapterPath
     sibling,
 };
 
-// Exercise one direct LUT output, a failed retry, and a routed sibling on the generated output.
+// Check when a LUT can bypass a generated output before recursively moving its input driver.
 // Called by case8199() with different ownership and reachability.
 void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state, bool move_sink = false)
 {
     using namespace fpga;
     Mesh mesh;
     constexpr Coord source{1, 4}, receiver{7, 4}, sibling{3, 7};
+    constexpr Coord driver_site{6, 4};
     constexpr int adapter_local = 11;
     auto &source_tile = mesh.tile(source);
     Element logic{.name = "logic", .type = ELEMENT_LUT5};
@@ -28,11 +29,12 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
     logic.right_blockers[0] = 1;
     mux.left_blockers[0] = 1;
     source_tile.tile_type->elements = {logic, mux};
-    auto &lut = mesh.cell(source, "logic_driver", {{"O", true}}, true);
+    auto &lut = mesh.cell(source, "logic_driver", {{"I0", false}, {"O", true}}, true);
     const Coord old_sink = move_sink ? Coord{8, 4} : receiver;
     auto &sink = mesh.cell(old_sink, "receiver", {{"I0", false}}, move_sink);
     auto &other = mesh.cell(sibling, "sibling_receiver", {{"I0", false}});
-    lut.outline.fixed = other.outline.fixed = true;
+    lut.outline.fixed = !move_sink;
+    other.outline.fixed = true;
     sink.outline.fixed = !move_sink;
     if (move_sink)
         mesh.packable(receiver);
@@ -47,7 +49,7 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
                 sink_endpoint == &sink && fabric_net == &signal,
             "fixture must generate a real tile-local source passthrough");
     auto &adapter = *generated;
-    adapter.outline.fixed = true;
+    adapter.outline.fixed = !move_sink;
 
     source_tile.tile_type->pin_map.output_nodes[source_tile.getNodeNum("MUXF7", from_port, adapter.pos)]
         .setBit(adapter_local);
@@ -58,10 +60,30 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
         original_path = mesh.line({source, {4, 4}, receiver});
     else
         mesh.jump(source, {4, 4}, output_local, anchor_node, 0, true);
+
+    if (move_sink)
+    {
+        // The spare site can reach the old receiver but only an unrelated Tile can feed it.
+        constexpr Coord supply{1, 1};
+        auto &feed = mesh.cell(supply, "feed", {{"O", true}}, true);
+        feed.outline.fixed = true;
+        mesh.net(feed, "O", lut, "I0", "feed");
+        auto &site = mesh.tile(driver_site);
+        site.tile_type->elements = {logic, mux};
+        site.tile_type->pin_map.output_nodes[site.getNodeNum("MUXF7", from_port, adapter.pos)]
+            .setBit(adapter_local);
+        site.cb_type->local_output_nodes.setBit(adapter_local);
+        mesh.line({driver_site, old_sink}, adapter_local, input_local, 1);
+        mesh.line({{6, 1}, driver_site});
+        mesh.line({supply, source});
+    }
+
     auto task = mesh.task(signal, adapter, sink);
     const auto original_task = mesh.task(signal, lut, sink);
     const auto sibling_task = mesh.task(signal, adapter, other);
     mesh.finalize();
+    if (move_sink)
+        mesh.tile(driver_site).packing_input_limit = 4;
 
     const auto storage = sink.wires.size();
     sink.wires.emplace_back();
@@ -85,18 +107,25 @@ void checkOriginalOutput(bool original_has_path, AdapterPath adapter_path_state,
     router.source_endpoint_retargets.emplace(source_key, std::pair{&adapter, std::string("O")});
     using pnr::route_detail::RouteTaskObserver;
     bool attempted_original = false;
-    // Identify the real routing attempt from the selected physical output.
+    bool attempted_input_move = false;
+    // Detect the physical Takeoff and any recursive request for the input driver.
     // Called by RouteTaskObserver when Moving routes the requesting sink.
     const auto observe = [&](const Task &current, std::string_view operation, bool entering)
     {
+        attempted_input_move |= entering && operation == "routeWithDriverMoving" && current.to == &lut;
         attempted_original |= entering && operation == "routeNetTask" &&
             current.net == &signal && current.to == &sink && current.from == &lut;
     };
     const RouteTaskObserver::Callback callback = observe;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
+    // Restore the prior task observer even after a failed assertion.
+    // Called when checkOriginalOutput() returns.
     const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
     std::string reason;
     const bool completed = router.moveUnfinishedTrunk(task, nullptr, &reason);
+    if (move_sink)
+        require(attempted_input_move == !original_has_path,
+                "Moving must try the input driver only when the original LUT output also fails");
     require(completed == (original_has_path && adapter_path_state != AdapterPath::sibling),
             "unexpected original output result: " + reason);
     require(attempted_original == (adapter_path_state != AdapterPath::sibling),
@@ -205,6 +234,7 @@ void case8199()
     checkOriginalOutput(true, AdapterPath::empty);
     checkOriginalOutput(true, AdapterPath::empty, true);
     checkOriginalOutput(false, AdapterPath::empty);
+    checkOriginalOutput(false, AdapterPath::empty, true);
     checkOriginalOutput(true, AdapterPath::prefix);
     checkOriginalOutput(false, AdapterPath::prefix);
     checkOriginalOutput(true, AdapterPath::sibling);
