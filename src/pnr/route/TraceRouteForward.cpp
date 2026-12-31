@@ -33,7 +33,7 @@
 
 namespace pnr
 {
-// Share the forward deadline and state allowance across short Takeoffs, STEP passes and placement continuations.
+// Trace an exact Takeoff at caller depth or schedule a whole Forward search under one shared budget.
 // Called by searchReplacementPath(), visitTakeoff(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
@@ -92,181 +92,169 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         !all_placements.narrow(*forward_origin, *forward_origin, tile->coord))
         return false;
 
-    const size_t hop_step = fastSearchStep(tile->coord, depth_target);
-    const size_t limit = std::min(max_hops, 10 * hop_step);
     assert(!share_arrival_visit || RouteTileVisit::visits(*tile) != 0);
     std::optional<ForwardPruning> pruning;
     // Start a forward pass with the same root budget and active arrival.
-    // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
-    const auto trace_root = [&](size_t depth_limit, bool &reached_limit, size_t expansion_end = 0)
+    // Called once for an exact Takeoff or by the whole-route Forward and placement schedulers.
+    const auto trace_root = [&](size_t depth_limit, bool &reached_limit)
     {
         const ForwardPass pass{forward_origin ? *forward_origin : tile->coord, aim, depth_target,
                                budget, depth_limit, states_entered, reentries, pruning ? &*pruning : nullptr};
-        const ForwardStep root{.expansion_end = expansion_end ? expansion_end : max_expansions,
+        const ForwardStep root{.expansion_end = max_expansions,
                                .cutoff = reached_limit,
                                .same_tile_depth = share_arrival_visit ? 2u : 1u,
                                .first_jump_work = first_jumps.limit ? &first_jumps : nullptr,
                                .placement_bounds = placement_bounds};
         return fastForwardSearch(ForwardRoute{pass, {tile, type, node}, root});
     };
-    constexpr size_t short_takeoff_hops = 2;
-    // Keep the held-sink bounds when guiding adjacent exact joins in the wider corridor.
-    const bool short_takeoff = !projection && join_tile && limit > short_takeoff_hops &&
-        (hop_step > short_takeoff_hops || join_tile == tile ||
-         !overshoot.held_sink || *overshoot.held_sink == join_tile->coord ||
-         overshoot.tiles == held_route_overshoot_tiles);
-    const bool short_placed_takeoff = takeoff_landing && limit > short_takeoff_hops;
-    const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
-    if (short_takeoff_pass)
-        trace_root(short_takeoff_hops, cutoff);
-    if (short_placed_takeoff && cutoff && !success && !cancelled && first_jumps.limit != 0)
+    if (join_tile && !projection)
     {
-        // Check short routes from every driver anchor before a deep pass on the first one.
-        // Expansions spent in this pass still count against that anchor's full allowance.
-        const size_t full_anchor_work = first_jumps.limit;
-        const size_t short_anchor_work = std::min(full_anchor_work, route_detail::fixed_trace_budget);
-        constexpr size_t first_placed_hops = 4;
-        const size_t short_depth = std::min(limit, hop_step);
-        first_jumps.limit = short_depth > first_placed_hops
-            ? std::max<size_t>(1, short_anchor_work / 2) : short_anchor_work;
-        first_jumps.share_arrival_work = true;
-        bool placed_probe_cutoff = false;
-        trace_root(std::min(short_depth, first_placed_hops), placed_probe_cutoff);
-        if (!success && !cancelled && short_depth > first_placed_hops)
+        // An exact Takeoff shares the enclosing route's remaining depth.
+        // Component checks spend states but do not establish a separate depth limit.
+        const bool has_topology = join_incoming && join_incoming->completeTopology();
+        bool reachable = true;
+        constexpr size_t component_limit = 64;
+        // Moving checks all mapped outputs together. A single-hop work share
+        // should go to its own trace instead of a reverse probe at every arrival.
+        if (has_topology && !direct_join_only && !join_component_checked &&
+            max_expansions > route_detail::full_search_states_per_hop &&
+            budget.states_left >= component_limit)
         {
-            first_jumps.limit = short_anchor_work;
-            trace_root(short_depth, placed_probe_cutoff);
-        }
-        first_jumps.share_arrival_work = false;
-        first_jumps.limit = full_anchor_work;
-    }
-    const bool short_join_cutoff = short_takeoff && !success && cutoff && !cancelled &&
-        join_incoming && join_incoming->completeTopology();
-    constexpr size_t component_limit = 64;
-    // Moving checks all mapped outputs together. A single-hop work share
-    // should go to its own trace instead of a reverse probe at every arrival.
-    if (short_join_cutoff && !join_component_checked &&
-        max_expansions > route_detail::full_search_states_per_hop &&
-        budget.states_left >= component_limit)
-    {
-        const std::array starts{RouteStartNode{tile, node, type}};
-        NodeMask target;
-        target.setBit(join_dst);
-        size_t work_left = component_limit;
-        const bool possible = fastSearchCanReachStart(*join_incoming, *join_tile,
-            fpga::CB_NODE_DST, target, starts, work_left,
-            [&] { return RouteSearchBudget::expired(&budget) || docking->searchStopped(); });
-        budget.states_left -= component_limit - work_left;
-        if (diagnostic && diagnostic->decisions)
-            *diagnostic->decisions << "FORWARD_JOIN_COMPONENT states=" << component_limit - work_left
-                << " possible=" << possible << '\n';
-        cutoff = possible;
-    }
-    if (short_join_cutoff && cutoff)
-    {
-        const bool measured = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
-            fpga::Device::current().routeTile(*tile) == tile;
-        constexpr int unlimited = std::numeric_limits<int>::max();
-        // A unique incoming JUMP requires reaching its SRC before crossing to the exact DST.
-        const auto &incoming = join_tile->cb_type->src_by_dst.get(join_dst);
-        const bool unique = measured && incoming.size() == 1;
-        const auto goal = unique ? join_tile->coord + incoming.front().delta : join_tile->coord;
-        const auto span = measured ? device.maximum_jump_span : fpga::Coord{unlimited, unlimited};
-        pruning.emplace(JumpDistance{goal, span}, unique ? int(incoming.front().node) : -1);
-    }
-    if (short_takeoff && !success && cutoff && !cancelled)
-    {
-        // A short turn can reach the exact DST before the preferred corridor
-        // fans out. All short passes share one allowance, including local relays.
-        const size_t short_work = std::min(budget.states_left / 2, route_detail::fixed_trace_budget);
-        const size_t short_end = max_expansions - budget.states_left + short_work;
-        const size_t first_step = std::min(hop_step, limit);
-        constexpr size_t short_takeoff_limit = 6;
-        for (size_t depth = short_takeoff_hops + 1; depth <= short_takeoff_limit && depth < first_step; ++depth)
-        {
-            if (success || cancelled || max_expansions - budget.states_left >= short_end)
-                break;
-            trace_root(depth, cutoff, short_end);
-        }
-    }
-    bool deepen = !short_takeoff_pass || cutoff;
-    if (projection)
-    {
-        pruning.emplace(projection->distance, -1);
-        if (tile->coord == destination)
-            trace_root(0, cutoff);
-        if (!success && !cancelled && projection->first_depth < std::min(hop_step, limit))
-        {
-            cutoff = false;
-            trace_root(projection->first_depth, cutoff);
-            deepen = cutoff;
-        }
-    }
-    if (!success && !cancelled && deepen)
-    {
-        // Check short replacement Landings before doubling the first STEP and run each depth once.
-        // Called by iterativeFastSearch() for Forward, placement and exact Takeoff passes.
-        const auto trace_deeper = [&](size_t hops, bool &reached_limit)
-        {
-            if (short_takeoff && hops <= short_takeoff_hops)
-            {
-                reached_limit = true;
-                return false;
-            }
-            // A short detour past the first STEP can reach a replacement Landing
-            // before the doubled depth spends all remaining work on one departure.
-            if (projection && !join_tile && hops <= 2 * hop_step &&
-                hop_step + projection->first_depth < hops && states_entered < budget.states_left)
-            {
-                bool short_cutoff = false;
-                if (trace_root(hop_step + projection->first_depth, short_cutoff))
-                    return true;
-                if (!short_cutoff || cancelled || projection->stopped())
-                    return false;
-            }
-            const bool found = trace_root(hops, reached_limit);
-            if (hop_cutoff && hops == max_hops)
-                *hop_cutoff |= reached_limit;
-            return found;
-        };
-        // Keep one timer across all STEP passes for this start.
-        // Called by both placement and fixed endpoint searches in run().
-        const auto stop_depths = [&]
-        {
-            return cancelled || RouteSearchBudget::expired(&budget) || (projection && projection->stopped());
-        };
-        const bool check_nearby_placements = placement_bounds && engine == RouteSearchEngine::moving_destination &&
-            max_expansions > route_detail::initial_moving_placement_states &&
-            !withinSearchWindow(tile->coord, depth_target, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-        // Start or resume STEP while preserving the nearby depths available to Moving.
-        // Called for the bounded first-JUMP pass and its continuation within this root.
-        const auto trace_steps = [&](size_t depth)
-        {
-            if (check_nearby_placements)
-                route_detail::searchPlacementByStep(tile->coord, depth_target, limit, trace_deeper, stop_depths,
-                    depth >= hop_step ? depth : 0, std::max(size_t{1}, depth));
-            else
-                iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths, depth);
-        };
-        trace_steps(0);
-        if (extend_first_jump_work && first_jumps.limited_depth && !success &&
-            budget.states_left && !stop_depths())
-        {
+            const std::array starts{RouteStartNode{tile, node, type}};
+            NodeMask target;
+            target.setBit(join_dst);
+            size_t work_left = component_limit;
+            const bool possible = fastSearchCanReachStart(*join_incoming, *join_tile,
+                fpga::CB_NODE_DST, target, starts, work_left,
+                [&] { return RouteSearchBudget::expired(&budget) || docking->searchStopped(); });
+            budget.states_left -= component_limit - work_left;
             if (diagnostic && diagnostic->decisions)
-                *diagnostic->decisions << "FORWARD_TAKEOFF_EXTEND depth=" << first_jumps.limited_depth
-                    << " consumed=" << max_expansions - budget.states_left << " limit=" << max_expansions << '\n';
-            first_jumps.limit = 0;
-            const size_t resume = first_jumps.limited_depth;
-            const size_t previous = (resume - 1) / hop_step * hop_step;
-            // A Landing one JOINT beyond the previous STEP can disappear behind
-            // a much deeper branch when the first JUMP loses its work limit.
-            // Use the short placement depths still missing from this root.
-            if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
-                previous && previous < 10 && previous + 1 < resume)
-                iterativeFastSearch(tile->coord, tile->coord, resume - 1, trace_deeper,
-                                    stop_depths, previous + 1);
-            if (!success && !stop_depths())
-                trace_steps(resume);
+                *diagnostic->decisions << "FORWARD_JOIN_COMPONENT states=" << component_limit - work_left
+                    << " possible=" << possible << '\n';
+            reachable = possible;
+        }
+        if (has_topology && reachable)
+        {
+            const bool measured = device.reverse_topology_ready && device.jumps_stay_on_routing_tiles &&
+                fpga::Device::current().routeTile(*tile) == tile;
+            constexpr int unlimited = std::numeric_limits<int>::max();
+            // A unique incoming JUMP requires reaching its SRC before crossing to the exact DST.
+            const auto &incoming = join_tile->cb_type->src_by_dst.get(join_dst);
+            const bool unique = measured && incoming.size() == 1;
+            const auto goal = unique ? join_tile->coord + incoming.front().delta : join_tile->coord;
+            const auto span = measured ? device.maximum_jump_span : fpga::Coord{unlimited, unlimited};
+            pruning.emplace(JumpDistance{goal, span}, unique ? int(incoming.front().node) : -1);
+        }
+        if (reachable)
+        {
+            trace_root(max_hops, cutoff);
+            if (hop_cutoff)
+                *hop_cutoff |= cutoff;
+        }
+    }
+    else
+    {
+        const size_t hop_step = fastSearchStep(tile->coord, depth_target);
+        const size_t limit = std::min(max_hops, 10 * hop_step);
+        constexpr size_t short_placement_hops = 2;
+        const bool short_placed_takeoff = takeoff_landing && limit > short_placement_hops;
+        if (short_placed_takeoff)
+            trace_root(short_placement_hops, cutoff);
+        if (short_placed_takeoff && cutoff && !success && !cancelled && first_jumps.limit != 0)
+        {
+            // Check short routes from every driver anchor before a deep pass on the first one.
+            // Expansions spent in this pass still count against that anchor's full allowance.
+            const size_t full_anchor_work = first_jumps.limit;
+            const size_t short_anchor_work = std::min(full_anchor_work, route_detail::fixed_trace_budget);
+            constexpr size_t first_placed_hops = 4;
+            const size_t short_depth = std::min(limit, hop_step);
+            first_jumps.limit = short_depth > first_placed_hops
+                ? std::max<size_t>(1, short_anchor_work / 2) : short_anchor_work;
+            first_jumps.share_arrival_work = true;
+            bool placed_probe_cutoff = false;
+            trace_root(std::min(short_depth, first_placed_hops), placed_probe_cutoff);
+            if (!success && !cancelled && short_depth > first_placed_hops)
+            {
+                first_jumps.limit = short_anchor_work;
+                trace_root(short_depth, placed_probe_cutoff);
+            }
+            first_jumps.share_arrival_work = false;
+            first_jumps.limit = full_anchor_work;
+        }
+        bool deepen = !short_placed_takeoff || cutoff;
+        if (projection)
+        {
+            pruning.emplace(projection->distance, -1);
+            if (tile->coord == destination)
+                trace_root(0, cutoff);
+            if (!success && !cancelled && projection->first_depth < std::min(hop_step, limit))
+            {
+                cutoff = false;
+                trace_root(projection->first_depth, cutoff);
+                deepen = cutoff;
+            }
+        }
+        if (!success && !cancelled && deepen)
+        {
+            // Check short replacement Landings before doubling the first STEP and run each depth once.
+            // Called by iterativeFastSearch() for whole-route Forward and placement passes.
+            const auto trace_deeper = [&](size_t hops, bool &reached_limit)
+            {
+                // A short detour past the first STEP can reach a replacement Landing
+                // before the doubled depth spends all remaining work on one departure.
+                if (projection && !join_tile && hops <= 2 * hop_step &&
+                    hop_step + projection->first_depth < hops && states_entered < budget.states_left)
+                {
+                    bool short_cutoff = false;
+                    if (trace_root(hop_step + projection->first_depth, short_cutoff))
+                        return true;
+                    if (!short_cutoff || cancelled || projection->stopped())
+                        return false;
+                }
+                const bool found = trace_root(hops, reached_limit);
+                if (hop_cutoff && hops == max_hops)
+                    *hop_cutoff |= reached_limit;
+                return found;
+            };
+            // Keep one timer across all STEP passes for this start.
+            // Called by both placement and fixed endpoint searches in run().
+            const auto stop_depths = [&]
+            {
+                return cancelled || RouteSearchBudget::expired(&budget) || (projection && projection->stopped());
+            };
+            const bool check_nearby_placements = placement_bounds && engine == RouteSearchEngine::moving_destination &&
+                max_expansions > route_detail::initial_moving_placement_states &&
+                !withinSearchWindow(tile->coord, depth_target, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            // Start or resume STEP while preserving the nearby depths available to Moving.
+            // Called for the bounded first-JUMP pass and its continuation within this root.
+            const auto trace_steps = [&](size_t depth)
+            {
+                if (check_nearby_placements)
+                    route_detail::searchPlacementByStep(tile->coord, depth_target, limit, trace_deeper, stop_depths,
+                        depth >= hop_step ? depth : 0, std::max(size_t{1}, depth));
+                else
+                    iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths, depth);
+            };
+            trace_steps(0);
+            if (extend_first_jump_work && first_jumps.limited_depth && !success &&
+                budget.states_left && !stop_depths())
+            {
+                if (diagnostic && diagnostic->decisions)
+                    *diagnostic->decisions << "FORWARD_TAKEOFF_EXTEND depth=" << first_jumps.limited_depth
+                        << " consumed=" << max_expansions - budget.states_left << " limit=" << max_expansions << '\n';
+                first_jumps.limit = 0;
+                const size_t resume = first_jumps.limited_depth;
+                const size_t previous = (resume - 1) / hop_step * hop_step;
+                // A Landing one JOINT beyond the previous STEP can disappear behind
+                // a much deeper branch when the first JUMP loses its work limit.
+                // Use the short placement depths still missing from this root.
+                if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
+                    previous && previous < 10 && previous + 1 < resume)
+                    iterativeFastSearch(tile->coord, tile->coord, resume - 1, trace_deeper,
+                                        stop_depths, previous + 1);
+                if (!success && !stop_depths())
+                    trace_steps(resume);
+            }
         }
     }
     if (!success && !cancelled && !budget.states_left)

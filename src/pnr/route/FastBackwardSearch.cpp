@@ -352,7 +352,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                     takeoff_hops, finish_prefix, hop_cutoff})
                 : visitTakeoff(TakeoffDirect{
                     {*driver.tile, driver.output_locals, anchor, dst, result.fragments, remaining},
-                    index, &stop_join, accept_prefix, overshoot, finish_prefix});
+                    index, &stop_join, accept_prefix, overshoot, finish_prefix,
+                    takeoff_hops, hop_cutoff});
             const size_t used = allowance - remaining;
             *approach_work -= used;
             remaining_expansions -= used;

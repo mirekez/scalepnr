@@ -697,6 +697,8 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             if (projection && projection->work)
                 ++projection->work->jump_targets;
             const bool joins_exact = target.tile == join_tile && target.dst_node == join_dst;
+            if (direct_join_only && !joins_exact)
+                return false;
             // The first direct pass already offered exact targets. Keep other
             // destinations of the same SRC available in the ordinary pass.
             if (!projection && !pass.accept_transit && root && join_tile && !path && type != fpga::CB_NODE_SRC && joins_exact != exact_join_only)
@@ -1015,11 +1017,80 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         const auto *view = projection ? &state : nullptr;
         const LocalSearchDepth depth{pass.depth_limit - step.depth, &step.cutoff};
         const auto masks = forwardSearchMasks(cb_type, from.type, from.node);
+        // Rank exits by a short physical connection without excluding unobserved paths.
+        // Called by direct() and visitForwardTransit() for the first state of an exact Takeoff join.
+        const auto preferred_source = [&](const NodeMask &sources) -> int
+        {
+            if (!join_tile || projection || pass.accept_transit || direct_join_only ||
+                pass.states_entered != 1 || stopped() || used() >= step.expansion_end)
+                return -1;
+            int count = 0;
+            sources.for_each_set_bit([&](int) { return ++count == 2; });
+            if (count < 2)
+                return -1;
+
+            struct Arrival
+            {
+                fpga::Tile *tile;
+                int dst;
+                int first_src;
+            };
+            std::deque<Arrival> queue;
+            std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
+            const size_t allowance = std::min<size_t>(step.expansion_end - used(),
+                                                      route_detail::fixed_trace_budget);
+            int preferred = -1;
+            // Keep the first departure associated with each distinct physical arrival.
+            // Called by preferred_source() for the initial exits and each queued DST.
+            const auto inspect = [&](fpga::Tile &at, int src, int first_src)
+            {
+                return visitForwardJumpTargets(fpga::Device::current(), at, src,
+                    [&](const fpga::TileJumpTarget &target)
+                    {
+                        if (target.tile == join_tile && target.dst_node == join_dst)
+                        {
+                            preferred = first_src;
+                            return true;
+                        }
+                        if (!target.tile || !target.tile->cb_type || seen.size() >= allowance)
+                            return false;
+                        const BackwardResolveKey key{target.tile->coord.x, target.tile->coord.y, target.dst_node};
+                        if (seen.insert(key).second)
+                            queue.push_back({target.tile, target.dst_node, first_src});
+                        return false;
+                    }, stopped);
+            };
+            visitSourcesByAngle(cb_type, angle, sources,
+                [&](int src) { return inspect(tile, src, src); }, stopped);
+            while (preferred < 0 && !queue.empty() && !stopped())
+            {
+                const auto at = queue.front();
+                queue.pop_front();
+                at.tile->cb_type->ensureDerivedMasks();
+                const auto exits = forwardSearchMasks(*at.tile->cb_type, fpga::CB_NODE_DST, at.dst).sources;
+                exits.for_each_set_bit([&](int src)
+                {
+                    return stopped() || inspect(*at.tile, src, at.first_src);
+                });
+            }
+            return preferred;
+        };
+
         // Offer other physical targets of the exact SRC during the ordinary pass.
         // Called by searchForwardCrossbar() for exact and general departures.
         const auto direct = [&](bool exact)
         {
             auto sources = masks.sources & ~excluded_sources & ~excluded;
+            const int preferred = exact ? -1 : preferred_source(sources);
+            if (preferred >= 0)
+            {
+                sources.clearBit(preferred);
+                const bool more = step.share_direct_work && sources != empty_mask;
+                if (depart(preferred, nullptr, false, more) == DepartureResult::accepted)
+                    return true;
+                if (stopped())
+                    return false;
+            }
             return visitSourcesByAngle(cb_type, angle, sources, [&](int src)
             {
                 if (step.share_direct_work)
@@ -1079,7 +1150,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                         return true;
                 }
                 return false;
-            }, stopped, CrossbarTransit::bridged, filter, depth);
+            }, stopped, CrossbarTransit::bridged, filter, depth, preferred_source);
     };
     if (searchForwardCrossbar())
         return pass.accept_transit || success;

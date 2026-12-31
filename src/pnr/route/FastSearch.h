@@ -128,7 +128,7 @@ bool visitForwardJumpTargets(const fpga::Device &device, const fpga::Tile &tile,
 // The continuation may request a different local path if its Landing used this Crossbar.
 enum class DepartureResult { rejected, accepted, change_path };
 
-// Visit SRCs by angle, optionally filtering indirect exits before building their paths.
+// Try an optional preferred bridged SRC before the remaining eligible exits in angle order.
 // Called by searchForwardCrossbar() and the forward transit regressions.
 bool visitForwardTransit(const fpga::CBType &type, fpga::Coord angle,
                          fpga::CBNodeNameType arrival_type, int arrival,
@@ -138,7 +138,8 @@ bool visitForwardTransit(const fpga::CBType &type, fpga::Coord angle,
                          absl::FunctionRef<bool()> stopped,
                          CrossbarTransit transit = CrossbarTransit::all,
                          std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit = std::nullopt,
-                         LocalSearchDepth depth = {});
+                         LocalSearchDepth depth = {},
+                         std::optional<absl::FunctionRef<int(const NodeMask &)>> prefer_bridged_exit = std::nullopt);
 
 // Rank reverse predecessors by angle and offer each eligible DST once.
 // Called by fastBackwardSearch(), angle_priority.cpp and the reverse transit tests 1.2 and 1.4.

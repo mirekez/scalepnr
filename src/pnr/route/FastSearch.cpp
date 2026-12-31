@@ -240,7 +240,8 @@ bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival
                          const NodeMask &blocked_sources,
                          absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                          absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                         std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth)
+                         std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit, LocalSearchDepth depth,
+                         std::optional<absl::FunctionRef<int(const NodeMask &)>> prefer_bridged_exit)
 {
     if (arrival_type == CB_NODE_SRC)
         return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
@@ -254,10 +255,24 @@ bool visitForwardTransit(const CBType &type, Coord angle, CBNodeNameType arrival
     // Called by localForwardSearch() while each SRC's relay chain is live.
     const auto select = [&](const NodeMask &exits, absl::FunctionRef<bool(int)> follow)
     {
-        return visitSourcesByAngle(type, angle, exits, [&](int src)
+        if (stopped())
+            return false;
+        const auto try_exit = [&](int src)
         {
             return !blocked_sources.testBit(src) && (!allow_bridged_exit || (*allow_bridged_exit)(src)) && follow(src);
-        }, stopped);
+        };
+        if (!prefer_bridged_exit)
+            return visitSourcesByAngle(type, angle, exits, try_exit, stopped);
+
+        auto remaining = exits & ~blocked_sources;
+        const int preferred = (*prefer_bridged_exit)(remaining);
+        if (preferred >= 0 && remaining.testBit(preferred) && !stopped())
+        {
+            remaining.clearBit(preferred);
+            if (try_exit(preferred))
+                return true;
+        }
+        return visitSourcesByAngle(type, angle, remaining, try_exit, stopped);
     };
     return localForwardSearch(ForwardRelays{type, arrival_type, arrival, blocked_locals,
                                            blocked_joints, select, visit, stopped, depth});

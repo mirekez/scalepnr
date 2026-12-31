@@ -128,6 +128,8 @@ struct TraceRouteForward
     int join_dst = -1;
     BackwardResolveIndex *join_incoming = nullptr;
     bool join_component_checked = false;
+    // A direct Takeoff may use local relays, but its first JUMP must reach the exact DST.
+    bool direct_join_only = false;
     const TakeoffPathAccept *accept_join = nullptr;
     // Optional check after the first JUMP of a suffix from an occupied Takeoff.
     const TakeoffPathAccept *accept_first_jump = nullptr;

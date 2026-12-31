@@ -337,7 +337,7 @@ traced suffix is still reserved.
 
 **Locations.** In `FastBackwardSearch.cpp:267–419`, `tryForwardJoin()`
 calls `visitTakeoff()` with `TakeoffNearby` or `TakeoffDirect` (349–355).
-`RouteAnchorJoins.cpp:805–1058` implements the free, direct and nearby
+`RouteAnchorJoins.cpp:790–1042` implements the free, direct and nearby
 joins. The moving placement probe in `follow()` uses `TakeoffPlacement`
 (`FastBackwardSearch.cpp:913`); `tryBlockedTakeoff()` uses
 `TakeoffBlockedPlacement` (223). See `acceptReachedDriver()` (134–154)
@@ -408,12 +408,12 @@ The caller keeps its prefix and needs only the new suffix. If several
 retained anchors are eligible instead of one specified anchor, the
 choice of attachment point follows §3.1.5.
 
-**Locations.** In `RouteAnchorJoins.cpp`, `proveExactLanding()` (757–803)
+**Locations.** In `RouteAnchorJoins.cpp`, `proveExactLanding()` (740–788)
 calls `reverseFastSearchToAnchor()` (284) for a specified anchor.
 `traceFromLanding()` (109–127) passes the selected ingress, remaining
 depth and shared work allowance to `fastBackwardSearch()`. For retained
-anchors, `matchRetainedLanding()` (1538–1546) calls
-`routeBackwardToTakeoff()` (1091). See §§3.3.9–3.3.11 of
+anchors, `matchRetainedLanding()` (1513–1523) calls
+`routeBackwardToTakeoff()`. See §§3.3.7–3.3.9 of
 [Landing](routing_3_03-landing_route.md) for arrival screening, exact
 joins and retained anchors.
 

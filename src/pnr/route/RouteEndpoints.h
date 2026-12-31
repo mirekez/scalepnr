@@ -803,7 +803,7 @@ struct IngressLandingLimits
 
 struct LandingJoinLimits
 {
-    int max_depth = -1; // Derive the allowance from the distance to the input.
+    int max_depth = -1; // Negative means unlimited; zero permits no additional depth.
     int radius = fpga::ROUTE_DIAGNOSTIC_RADIUS;
     BackwardResolveIndex *index = nullptr;
     size_t *expansions_left = nullptr;
@@ -980,7 +980,7 @@ struct TakeoffAnchor
     size_t &expansions_left;
 };
 
-// Bound a nearby join by distance. A supplied occupancy probe selects an occupied-only pass.
+// Use the caller's remaining depth. A supplied occupancy probe selects an occupied-only pass.
 struct TakeoffNearby
 {
     TakeoffAnchor anchor;
@@ -994,7 +994,7 @@ struct TakeoffNearby
     bool *hop_cutoff = nullptr;
 };
 
-// Prove one free JUMP to a distant traced DST without reporting a depth cutoff.
+// Require one free JUMP to the exact DST, counting local relays against the caller's depth.
 struct TakeoffDirect
 {
     TakeoffAnchor anchor;
@@ -1003,6 +1003,8 @@ struct TakeoffDirect
     const TakeoffPathAccept &accept_prefix = {};
     RouteOvershoot overshoot = {};
     const TakeoffPathAccept &finish_prefix = {};
+    size_t max_hops = std::numeric_limits<size_t>::max();
+    bool *hop_cutoff = nullptr;
 };
 
 // A retained trunk can reuse a component proof only while its leases are unchanged.
@@ -1049,7 +1051,7 @@ bool selectSources(const TakeoffSources &request);
 // Called by visitTakeoff() for TakeoffJump.
 bool visitFirstJumps(const TakeoffJump &request);
 
-// Bound an exact join by driver distance and the caller's remaining work.
+// Try the exact join with the caller's remaining depth and work.
 // Called by visitTakeoff() for TakeoffNearby.
 bool joinNearby(const TakeoffNearby &request);
 
@@ -1058,7 +1060,7 @@ bool joinNearby(const TakeoffNearby &request);
 bool joinDirect(const TakeoffDirect &request);
 
 // Resolve a free prefix under the supplied hop limit and component proof.
-// Called by visitTakeoff() for TakeoffFree and by joinNearby() and joinDirect().
+// Called by visitTakeoff() for TakeoffFree and by joinNearby().
 bool joinFree(const TakeoffFree &request);
 
 template <typename Request>
