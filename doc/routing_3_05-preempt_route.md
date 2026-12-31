@@ -194,6 +194,11 @@ Check the physical endpoint of the preceding fragment as well as the
 fragment carrying the lease. Move the retained boundary backwards while
 its endpoint is itself one of the requested nodes.
 
+For a typed JUMP into a contested DST, the preceding Crossbar edge
+selects the outgoing SRC. Include that edge in the cut so the replacement
+can choose another SRC, as it can for a compact JUMP. Keep a shared
+fork as the branch origin.
+
 The router distinguishes two replacement boundaries:
 
 - A suffix replacement keeps the route before the cut and reconnects

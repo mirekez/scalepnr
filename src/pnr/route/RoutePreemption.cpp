@@ -4590,9 +4590,9 @@ static ReplacementEndpoint replacementStart(const Wire &previous)
     return {previous.from, CB_NODE_LOCAL, previous.local};
 }
 
-// Keep every preceding fragment except an edge whose endpoint is itself being taken.
+// Keep the prefix up to the last choice before a contested node or its incoming JUMP.
 // Called by replacementMayEnterSink(), proveTransitReturn() and replacePreemptionVictims().
-// A compact arrival can name a contested DST whose lease belongs to the following fragment.
+// Consecutive typed edges can split the SRC choice, JUMP and DST lease across fragments.
 static size_t retainedPrefixSize(std::span<const Wire> route, std::span<const RouteCutNode> cuts)
 {
     size_t keep = routeNodeCut(route, cuts);
@@ -4601,6 +4601,15 @@ static size_t retainedPrefixSize(std::span<const Wire> route, std::span<const Ro
     while (keep)
     {
         const auto end = replacementStart(route[keep - 1]);
+        // A typed JUMP stores its SRC choice separately. Leave that choice
+        // open just as a compact JUMP does, but never discard a shared fork.
+        if (end.type == CB_NODE_SRC && route[keep - 1].type == Wire::WIRE_ROUTE_EDGE &&
+            route[keep].type == Wire::WIRE_ROUTE_EDGE && route[keep].to_node_type == CB_NODE_DST)
+        {
+            --keep;
+            continue;
+        }
+
         if (std::ranges::none_of(cuts, [&](const auto &cut)
             {
                 return cut.tile == end.tile && cut.type == end.type && cut.node == end.node;
