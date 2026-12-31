@@ -28,6 +28,34 @@ void checkProvedReplacement()
     mesh.audit();
 }
 
+// Prove a replacement from the last arrival before the victim turned away from its sink.
+// Called by case51().
+void checkTakeoffAfterDetour()
+{
+    Mesh mesh;
+    constexpr Coord driver{1, 5}, turn{3, 5}, blocked{7, 3}, landing{7, 5}, sink{3, 7};
+    auto victim = connection(mesh, driver, sink);
+    auto requester = connection(mesh, blocked, landing);
+    const auto original = mesh.line({driver, turn, {3, 3}, {5, 3}, blocked, landing, sink});
+    const auto bypass = mesh.line({driver, turn, sink});
+    const auto proposed = mesh.line({blocked, landing});
+    mesh.finalize();
+    mesh.store(victim, original);
+    mesh.audit();
+
+    auto &router = mesh.router;
+    router.route_preemption_enabled = true;
+    router.moving_stage = router.moving_trunks_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest scope(router, requester, true);
+    require(pnr::RouteDesign::preemptTakeoff(&router, proposed[1], requester, true,
+                                            nullptr, false, false, proposed),
+            "Takeoff missed the victim's earlier exit toward its sink");
+    expectPath(mesh.route(victim), bypass);
+    mesh.store(requester, proposed);
+    require(scope.finish(true), "the requester failed to claim the occupied JUMP");
+    mesh.audit();
+}
+
 // Verify rollback after a failed joint proof and placed recovery after a Landing cut.
 // Called by case51().
 void checkBothVictimsAreRequired()
@@ -126,6 +154,7 @@ void checkTypedArrivalReplacement()
 void case51()
 {
     checkProvedReplacement();
+    checkTakeoffAfterDetour();
     checkBothVictimsAreRequired();
     checkTypedArrivalReplacement();
 }

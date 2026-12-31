@@ -5035,7 +5035,7 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     return true;
 }
 
-// Reconnect the first dependent fork or the input pin, preserving unaffected branches until all proofs succeed.
+// Reconnect the first dependent fork or input pin and preserve all other branches before a cut.
 // Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and canTryPreemptingTakeoff().
 static bool replacePreemptionVictims(
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
@@ -5173,7 +5173,7 @@ static bool replacePreemptionVictims(
         }
         const auto first = replacementStart(original[keep - 1]);
         const bool has_original_sink = fpga::isRouteComplete(original);
-        // Reconnect a dependent fork or prove a complete Landing while the original tree stays leased.
+        // Prove the retained fork or input Landing, keeping the original tree leased throughout.
         // Called by replacePreemptionVictims() for each complete route and each relocated input pin.
         const auto prove_destination = [&](const Wire &pin) -> bool
         {
@@ -5247,20 +5247,49 @@ static bool replacePreemptionVictims(
                     if (!detour.empty())
                         shared_detours.push_back(detour);
                 }
+                // Trace from the retained arrival under the same reservations and remaining budget.
+                // Called by prove_destination() at the cut and before a stranded detour.
+                const auto join = [&]
+                {
+                    const auto before = work_left;
+                    ReplacementProofWork detail;
+                    const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
+                    const bool joined = fastSearchReplacement(proof.first, last, binding, released, reserved,
+                        bounds, proof.route, work_left, stopped, std::numeric_limits<size_t>::max(),
+                        diagnose ? &detail : nullptr, tail_visits, shared_detours);
+                    if (diagnose)
+                        PNR_LOG1("ROUT", "PREEMPTION_DETOUR route='{}' prefix={} success={} states={} "
+                                 "remaining={} reverse_nodes={} disconnected_target={}",
+                                 binding.route_name, proof.replacement_start, joined, before - work_left,
+                                 work_left, detail.reverse_nodes, detail.disconnected_target);
+                    return joined;
+                };
+
                 const auto before = work_left;
-                ReplacementProofWork detail;
-                // Both endpoints stay fixed, including a return to a different input on the same Tile.
-                const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
-                const bool joined = fastSearchReplacement(first, last, binding, released, reserved,
-                    bounds, proof.route, work_left, stopped,
-                    std::numeric_limits<size_t>::max(), diagnose ? &detail : nullptr, tail_visits, shared_detours);
-                if (diagnose)
-                    PNR_LOG1("ROUT", "PREEMPTION_DETOUR route='{}' prefix={} success={} states={} "
-                             "remaining={} reverse_nodes={} disconnected_target={}",
-                             binding.route_name, keep, joined, before - work_left, work_left,
-                             detail.reverse_nodes, detail.disconnected_target);
-                if (!joined)
-                    return false;
+                if (!join())
+                {
+                    // Only the root was visited. Reopen the last turn toward this sink
+                    // when the retained JUMPs ran away from it into a blocked exit.
+                    if (before - work_left != 1 || stopped() || rejoin || !has_original_sink ||
+                        victims.size() != 1 || first.type != CB_NODE_DST)
+                        return false;
+                    while (proof.replacement_start > 1)
+                    {
+                        const auto earlier = replacementStart(original[proof.replacement_start - 2]);
+                        if (earlier.type != CB_NODE_DST ||
+                            routeDistance(earlier.tile, last.tile) >= routeDistance(proof.first.tile, last.tile))
+                            break;
+                        --proof.replacement_start;
+                        proof.first = earlier;
+                    }
+
+                    if (proof.replacement_start == keep)
+                        return false;
+                    proof.route.resize(proof.replacement_start);
+                    if (!join())
+                        return false;
+                }
+
             }
             if (proof.route.size() > proof.replacement_start)
                 proof.route[proof.replacement_start].owns_from = proof.replacement_start == 0 ||

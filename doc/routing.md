@@ -1518,7 +1518,7 @@ for future searches.
         If a selected path needs a transit DST,
         claim the free nodes first and prove every affected replacement before
         acquiring that DST. For the outer Moving Trunks request, each slot
-        shares 131,072 states across its input replacements. A single owner
+        shares 32,768 states across its input replacements. A single owner
         can use the remaining allowance. Nested moves keep the 4,000-state
         limit. An enclosing proof with less work left keeps its smaller limit.
         Prove the replacements while the Landing choices are still on the
