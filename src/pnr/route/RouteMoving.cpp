@@ -6936,7 +6936,7 @@ static std::optional<RoutePlacementBounds> distantInputGroup(
     return group;
 }
 
-// Trace sink placements and reconnect loads without repeating the same Takeoff owner's move.
+// Trace sink sites, favoring routed loads after output failures and avoiding repeated Takeoff moves.
 // Called by RouteDesign::moveSinkAndReconnect() through trace_sink().
 bool RouteDesign::sinkMoving(
     const RouteTask &task, const RouteTask *trigger_task, std::string *fail_reason,
@@ -7143,7 +7143,7 @@ bool RouteDesign::sinkMoving(
         return false;
     }
 
-    std::optional<RoutePlacementBounds> input_group;
+    std::optional<RoutePlacementBounds> preferred_group;
     for (rtl::Inst *member : move_cluster)
     {
         if (!member)
@@ -7156,7 +7156,7 @@ bool RouteDesign::sinkMoving(
         }
         if (member == inst && (moving_trunks_stage ||
                                (route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && route_task.fanout)))
-            input_group = distantInputGroup(inputs, search_origin.first);
+            preferred_group = distantInputGroup(inputs, search_origin.first);
     }
 
     // A feedback input can route into an active parent, but cannot relocate it
@@ -7472,6 +7472,7 @@ bool RouteDesign::sinkMoving(
         bool has_nearby_output = false;
         size_t connected_inputs = 0;
         size_t connected_loads = 0;
+        Coord load_sum{0, 0};
         size_t most_upstream_inputs = 0;
         Coord upstream_site = search_origin.first;
         for (const RouteTask &other : candidate_route_tasks)
@@ -7506,12 +7507,27 @@ bool RouteDesign::sinkMoving(
                     (withinSearchWindow(old_coord, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
                      (old_coord != search_origin.first &&
                       withinSearchWindow(search_origin.first, other.to->tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)));
-                if ((nearby || route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX) && routeTaskIsComplete(other))
+                if ((nearby || route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX) &&
+                    other.to && other.to->tile.peer && routeTaskIsComplete(other))
                 {
                     ++connected_loads;
+                    load_sum += other.to->tile->coord;
                     has_nearby_output |= nearby;
                 }
             }
+        }
+
+        // If most held sites lost the output tree, aim the existing short scan at
+        // its loads before spending the child pass on more sites near the old sink.
+        const bool prefer_loads = allow_child_moves && route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
+            route_task.fanout && connected_loads > 1 && landing_order.rejected_outputs &&
+            landing_order.rejected_outputs->size() > moving_depth_limit / 2;
+        if (prefer_loads)
+        {
+            const int count = static_cast<int>(connected_loads);
+            const Coord center{load_sum.x / count, load_sum.y / count};
+            constexpr Coord margin{fpga::ROUTE_DIRECTION_SWITCH_DISTANCE, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE};
+            preferred_group = RoutePlacementBounds{center - margin, center + margin};
         }
 
         for (rtl::Inst *member : move_cluster)
@@ -8635,13 +8651,13 @@ bool RouteDesign::sinkMoving(
             const Coord preferred_site = connected_inputs > 1 && (most_upstream_inputs > sink_connections || nearby_branch)
                 ? upstream_site : search_origin.first;
             int preferred_distance = 0;
-            bool prefer_input_group = false;
+            bool restrict_to_group = false;
             // Apply the first pass's proximity limit to the Tile where the cell would be packed.
             // Called by the placement filter and the per-resource probe in scan_move_candidate().
             const auto within_preferred_distance = [&](const Tile &resource)
             {
-                if (prefer_input_group)
-                    return input_group->contains(resource.coord);
+                if (restrict_to_group)
+                    return preferred_group->contains(resource.coord);
                 if (!preferred_distance)
                     return true;
                 if (nearby_feedback)
@@ -9293,23 +9309,22 @@ bool RouteDesign::sinkMoving(
                 const bool outputs_blocked = allow_child_moves && !external_outputs.empty() &&
                     landing_order.connected_input_sites.size() == moving_depth_limit &&
                     landing_order.first_held_site.has_value();
-                // A shared output fork can rule out every distant placement before
-                // input reconnection. Keep the ordinary order for nearby routed loads
-                // and when all held Fanout trials failed on their outputs.
+                // Skip the distant input group when it would separate a nearby output tree.
+                // A failed output proof can instead direct this scan toward the routed loads.
                 const bool nearby_output_tree = has_nearby_output && connected_loads > 1;
-                if (input_group && (moving_trunks_stage || (!outputs_blocked && !nearby_output_tree)) &&
+                if (preferred_group && (prefer_loads || moving_trunks_stage || (!outputs_blocked && !nearby_output_tree)) &&
                     !feedback_receiver && !rejected_placements &&
                     !fixed_sink && !replaying && first < starts.size())
                 {
-                    const auto &[lo, hi] = *input_group;
+                    const auto &[lo, hi] = *preferred_group;
                     const Coord center{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2};
                     const auto work = std::clamp(moving_trace_budget / (starts.size() - first),
                         fixed_trace_budget, initial_moving_placement_states);
-                    prefer_input_group = true;
+                    restrict_to_group = true;
                     docking.inspect_ineligible_arrivals = false;
                     nearby = run(hop_limit, center, work);
                     docking.inspect_ineligible_arrivals = true;
-                    prefer_input_group = false;
+                    restrict_to_group = false;
                     if (nearby.success || nearby.cancelled)
                         return nearby;
                 }

@@ -80,13 +80,14 @@ static void checkInputGroup(bool nearby_capacity, bool fanout)
     mesh.audit();
 }
 
-// Distinguish a movable load from a routed output fork when choosing a Fanout site.
-// Called by case7123() with one movable load and with two fixed loads sharing a fork.
-static void checkOutputPlacement(bool shared_output)
+// Check how the placement search reaches a movable load or a shared output fork.
+// Called by case7123() for a movable load, a nearby fork and a distant fork.
+static void checkOutputPlacement(bool shared_output, bool distant_fork = false)
 {
     using pnr::route_detail::RouteTaskObserver;
-    Mesh mesh(16, 9);
-    constexpr Coord original{14, 4}, load{14, 5}, new_load{7, 8}, fork{13, 4};
+    Mesh mesh(16, distant_fork ? 12 : 9);
+    const Coord original = distant_fork ? Coord{6, 8} : Coord{14, 4};
+    constexpr Coord load{14, 5}, new_load{7, 8}, fork{13, 4};
     const Coord branch = shared_output ? Coord{2, 3} : Coord{0, 4};
     const Coord solution = shared_output ? Coord{9, 4} : Coord{7, 4};
     auto &driver = mesh.cell({1, 3}, "driver", {{"O", true}}, true);
@@ -137,19 +138,25 @@ static void checkOutputPlacement(bool shared_output)
         mesh.store(output, mesh.line({original, load}));
     }
 
-    for (int x = 4; x <= 7; ++x)
-        for (int y = 2; y <= 5; ++y)
+    // With a distant fork, both passes can spend all their trials closer to the old sink.
+    for (int x = distant_fork ? 3 : 4; x <= 7; ++x)
+        for (int y = distant_fork ? 4 : 2; y <= (distant_fork ? 10 : 5); ++y)
         {
             const Coord site{x, y};
-            if (site == Coord{4, 5})
+            if (site == Coord{4, 5} || site == original)
                 continue;
             mesh.packable(site);
             mesh.jump(branch, site, anchor_node);
             mesh.arc(site, fpga::CB_NODE_DST, anchor_node, fpga::CB_NODE_LOCAL, input_local);
-            mesh.jump(other.coord, site, output_local, 45, 1, true);
+            // One trial reaches the output fork but its second Landing has no path from the driver.
+            // This gives the child pass an input to reconnect, just as in the captured Fanout.
+            const bool isolated_input = distant_fork && site == Coord{7, 9};
+            mesh.jump(isolated_input ? Coord{8, 9} : other.coord, site, output_local, 45, 1, true);
             mesh.arc(site, fpga::CB_NODE_DST, 45, fpga::CB_NODE_LOCAL, secondary_local);
-            if (site != solution)
-                mesh.jump(site, {x, 8}, output_local, 50 + y, 2, true);
+            if (isolated_input)
+                mesh.jump(site, fork, output_local, anchor_node, 2, true);
+            else if (site != solution)
+                mesh.jump(site, {x, distant_fork ? 11 : 8}, output_local, 50 + y, 2, true);
         }
 
     mesh.finalize();
@@ -201,7 +208,7 @@ static void checkOutputPlacement(bool shared_output)
             "expected one recursive load move at (7,4), observed " + std::to_string(child_moves.size()));
 }
 
-// Check input proximity, recursive load moves and preservation of an existing output fork.
+// Check input proximity, recursive load moves and placement after output failures.
 // Called by runRoutingEngineRegression() for 7.123_moving_prefers_distant_input_group.
 void case7123()
 {
@@ -211,5 +218,6 @@ void case7123()
     checkInputGroup(false, true);
     checkOutputPlacement(false);
     checkOutputPlacement(true);
+    checkOutputPlacement(true, true);
 }
 } // namespace routing_engines
