@@ -109,7 +109,7 @@ through another LOCAL or more than two JOINTs.
 **Solution.** Takeoff uses [Local Search (§3.12.6)](routing_3_12-local_search.md#3126-searching-from-a-mapped-pin)
 to find a path from the mapped output LOCAL to an SRC.
 
-**Locations.** `RouteMoving.cpp:11211–11269` requests `TakeoffMappedPath`
+**Locations.** `RouteMoving.cpp:11241` requests `TakeoffMappedPath`
 in `routeOutTry()`. `FastForwardSearch.cpp:225–231` delegates to
 `searchMappedPin()` in the output direction.
 
@@ -127,6 +127,9 @@ are available and which lie inside the permitted corridor.
 For example, when collecting possible starts for a connection from a
 placed driver, keep each eligible arrival Tile and DST once. An inspection
 which only compares two corridors need not construct a route at all.
+[Landing (§3.3.7)](routing_3_03-landing_route.md#337-screening-arrivals-for-a-reverse-join)
+also uses these direct arrivals to choose which sink approach to
+check first. It must still prove the connection to the mapped input.
 
 For a complete first departure, select a compact path as in §3.4.2 and
 examine the physical destinations of its SRC. Ignore targets without a
@@ -152,7 +155,8 @@ necessarily the exact anchor required by the caller.
 `TakeoffDirectArrivals`, `TakeoffSources` and `TakeoffJump`.
 `FastForwardSearch.cpp:233–241,329–350` implements direct enumeration
 through `takeoff_detail::visitDirectArrivals()` and `DirectJumps`.
-The mapped callers are in `RouteMoving.cpp:1808–1815,1863–1879,4286–4297`.
+Moving requests direct arrivals in `RouteMoving.cpp:1808, 1863, 4300`.
+Landing uses them in `RouteAnchorJoins.cpp:722–779`.
 `FastForwardSearch.cpp:251–300` implements
 `takeoff_detail::visitFirstJumps()` and the `TakeoffDecision` results
 `skip`, `reject` and `accept`. It converts the absolute aim to the
@@ -189,7 +193,7 @@ search with the old assumptions about resource availability.
 
 **Locations.** `RouteEndpoints.cpp`: `RouteEndpoints::driverState()`
 and `RouteEndpoints::driverStateOverride()`.
-`RouteAnchorJoins.cpp:984–1020`: `takeoff_detail::joinNearby()` holds
+`RouteAnchorJoins.cpp:1075–1106`: `takeoff_detail::joinNearby()` holds
 the first hop with `EndpointNodeLease` and `TracePathLeases`.
 `FastBackwardSearch.cpp`: `TraceRouteBackward::acceptReachedDriver()`.
 
@@ -231,7 +235,7 @@ unless this is a fixed retrace.
 **Locations.** `RouteEndpoints.h:898–926` defines `TakeoffPlacement`,
 `TakeoffPathPlacement` and `TakeoffBlockedPlacement`.
 `RouteEndpoints.cpp:221–243` implements their three probe resolvers.
-`RouteAnchorJoins.cpp:1159–1260` selects the placement probe and
+`RouteAnchorJoins.cpp:1239–1337` selects the placement probe and
 materializes the proposed route on demand in `routeBackwardToTakeoff()`.
 `FastBackwardSearch.cpp` implements `mayProbeDriverTile()`,
 `TraceRouteBackward::tryBlockedTakeoff()`, the free placement check in
@@ -283,11 +287,16 @@ does not prove that the connection is free or exclude the other SRCs.
 If the preferred departure fails, the remaining exits are still
 available in angle order.
 
-For Backward tracing, charge the work to the current attempt. The
-five-Tile window determines when Takeoff must complete the branch;
-it does not start an independent route search with a fresh allowance.
-The Backward caller decides whether another predecessor can be tried
-after failure, as described in §3.1.3.1.
+For a free nearby prefix, Backward tracing first requests a short
+approach. It widens the request only if the previous search reached
+its depth limit and work remains. A cutoff on a shorter request does
+not mean the full allowance was exhausted. Direct and occupied requests
+use the caller's full remaining depth from the start.
+
+All attempts share the same work allowance. The five-Tile window
+determines when Takeoff must complete the branch; it does not start
+an independent search. Backward tracing decides whether another
+predecessor can be tried after failure, as described in §3.1.3.1.
 
 When the prefix reaches the exact anchor, append the traced edges in
 routing order and then the terminal suffix. Check the complete candidate,
@@ -298,12 +307,12 @@ not just the new prefix. Publish the prefix only on success.
 `TraceRouteBackward::tryForwardJoin()` (lines 267–419).
 `RouteEndpoints.h:972–1022` defines the common `TakeoffAnchor` and
 `TakeoffNearby`, `TakeoffDirect` and `TakeoffFree` requests.
-`RouteAnchorJoins.cpp:790–1042` implements `traceFreeTakeoff()`,
+`RouteAnchorJoins.cpp:868–1118` implements `traceFreeTakeoff()`,
 `takeoff_detail::joinFree()`, `joinDirect()` and `joinNearby()`.
 `TraceRouteForward.cpp:95–154` starts the exact join.
 `FastForwardSearch.cpp:697–706, 1017–1154` checks direct arrivals and
 orders exits with `preferred_source()` and `visitForwardTransit()`.
-`RoutePreemption.cpp:5988–5995` requests the explicitly bounded free
+`RoutePreemption.cpp:6045` requests the explicitly bounded free
 prefix in `MovedSourceTrunks::planReconnections()`.
 
 ### 3.4.8. Takeoff from retained branches
@@ -390,7 +399,7 @@ owner is not sufficient grounds for replacement.
 Takeoff search establishes the proposed connection. Identifying and
 replacing incumbent routes remains the responsibility of preemption.
 
-**Locations.** `RouteAnchorJoins.cpp:860–1042` implements the
+**Locations.** `RouteAnchorJoins.cpp:937–1118` implements the
 occupied-only pass of `takeoff_detail::joinNearby()` when the request
 supplies `occupied_takeoff`. It delegates first departures to
 `visitTakeoff(TakeoffJump{...})` and uses ordinary Forward recursion

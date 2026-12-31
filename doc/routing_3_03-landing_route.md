@@ -55,8 +55,8 @@ to lease and the suffix wires to append need not have the same length.
 **Locations.** `RouteEndpoints.h:410–418, 740–828, 830–900` (ingress,
 targets, starts, limits and `visitLanding()`); `RouteEndpoints.cpp:136–204`
 (direct append); `RouteLanding.cpp:822–910` (free ingress);
-`RouteAnchorJoins.cpp:740–788, 1513–1523` (exact and retained joins);
-`RouteDesign.cpp:2534–2576, 2785–2817` (fixed Forward proof and handoff).
+`RouteAnchorJoins.cpp:818–864, 1590–1598` (exact and retained joins);
+`RouteDesign.cpp:2533–2553` (fixed Forward requests and shared work).
 
 ### 3.3.1. Direct Landing inside a Crossbar
 
@@ -227,15 +227,24 @@ the caller identifies it as the source LOCAL. The helper prepares the
 supplied reverse index or obtains one from the device. Forward screening and
 Backward proof share the caller's search allowance.
 
-A same-Crossbar anchor DST is already a known arrival; a source LOCAL
-is not. Landing checks the known arrival first. If the anchor lies
-inside the sink window, a Forward probe can identify additional DSTs
-on the input Tile.
+A same-Crossbar anchor DST is already a known arrival. Landing checks
+it first. A mapped source LOCAL, by contrast, still needs a physical
+connection to an arrival.
 
-For known arrivals, Landing tries direct compact entries first. It then
-tries general paths so that a connection through a relay can retain its
-individual route edges. If that search fails, compact relay entries
-remain eligible.
+For a mapped output on another Tile inside the sink window, Landing
+uses [Takeoff (§3.4.4)](routing_3_04-takeoff_route.md#344-selecting-the-first-physical-jump)
+to inspect direct departures. It prefers a JUMP to a free sink DST
+that can feed the input directly. If none is found, a connection
+through one intermediate Tile can supply a preferred sink DST and
+a preferred predecessor for the reverse trace. These preferences
+do not reserve resources or prove a route. They apply only to this
+attempt. A Forward probe can still discover other arrivals.
+
+For a known arrival, Landing tries direct compact entries first.
+A mapped source LOCAL or the held sink DST can also use a compact
+relay immediately. For another arrival discovered from a DST anchor,
+Landing tries general paths before compact relays so that the suffix
+can retain the individual route edges.
 
 If no known arrival succeeds, Landing tries free compact entries from
 all eligible DSTs. It can also try general paths when the request and
@@ -244,10 +253,10 @@ the anchor's departure options permit them.
 If free search fails and work remains, Landing can check occupied compact
 entries. A blocked candidate is not a free connection.
 
-**Locations.** `RouteAnchorJoins.cpp:284–312, 588–647` (root and entry
-selection), `649–723` (`exact_arrivals()` and entry attempts),
-`740–788` (`proveExactLanding()`); `RouteAnchorJoins.cpp:196–282`
-(`visitTypedLandingEntries()`).
+**Locations.** `RouteAnchorJoins.cpp:286–312, 593–663` (root and entry
+selection), `665–799` (`exact_arrivals()`, `prefer_mapped_arrival()`
+and the order of attempts), `818–864` (`proveExactLanding()`);
+`FastBackwardSearch.cpp:1200–1216` (preferred predecessor).
 
 ### 3.3.8. Proving the exact join
 
@@ -273,6 +282,12 @@ respect the original corridor and the JUMP must respect the Forward
 overshoot rule. The optional departure check records whether the search
 inspected the previous Forward hop and whether it was interrupted.
 
+Fixed docking and Moving choose their own initial search allowances.
+If an ordinary approach fails, the caller can retry without a depth
+limit using the work left from the first request. Moving does not widen
+a held-driver or short probe. Both callers count the work of both
+requests, and cancellation prevents a retry.
+
 Before reporting success, the join marks graph arrivals and validates
 the route's combinatorial visits. It records a blocked Takeoff bridge or
 a reachable occupied terminal separately from successful fragments. A
@@ -280,11 +295,12 @@ stopped, unsuccessful search discards these blocked candidates because
 it may have missed a free entry. Expiry of the root timer also invalidates
 a successful candidate.
 
-**Locations.** `RouteAnchorJoins.cpp:33–127` (limits, departure check
-and `traceFromLanding()`), `196–282, 609–635` (general entries),
-`339–412` (completion and bounds), `418–535` (departure and Backward
-callbacks), `539–586` (`visitCompactJoin()`), `724–736, 769–788`
-(stopped and expired searches).
+**Locations.** `RouteAnchorJoins.cpp:33–127` (limits, `visitCompactJoin()`
+and `traceFromLanding()`), `198–282, 621–647` (general entries),
+`343–420` (completion and bounds), `422–542` (departure and Backward
+callbacks), `544–591` (compact entries), `800–811, 850–864` (stops
+and expiry); `RouteDesign.cpp:2533–2553` and `RouteMoving.cpp:2476–2505`
+(caller retries and shared work).
 
 ### 3.3.9. Landing from retained branches
 
@@ -315,9 +331,9 @@ The path search and the remaining physical trace share one allowance.
 
 The retained search checks an exact arrival before continuing toward
 another predecessor. A match needs no additional JUMP.
-For remote alternatives the Backward
-trace can reserve work for other direct predecessors instead of spending
-the whole allowance on the first branch.
+For remote alternatives the Backward trace can reserve work for other
+direct predecessors instead of spending the whole allowance on the first
+branch.
 
 The way the suffix records ownership depends on the state of the
 arrival:
@@ -335,11 +351,11 @@ it. When the caller supplies an acceptance callback, reaching an anchor
 is still provisional: the caller can reject the connection and let the
 search continue.
 
-**Locations.** `RouteAnchorJoins.cpp:1262–1270, 1357–1422, 1431–1482`
-(anchor lookup, ownership and compact or general paths),
-`RouteAnchorJoins.cpp:1513–1523` (single and multiple anchors);
-`FastBackwardSearch.cpp:420–466, 630–675, 1031–1056, 1109–1126`
-(retained bounds, acceptance and work sharing).
+**Locations.** `RouteAnchorJoins.cpp:1338–1353, 1435–1558`
+(anchor selection, ownership and compact or general paths),
+`RouteAnchorJoins.cpp:1590–1598` (single and multiple anchors);
+`FastBackwardSearch.cpp:497–540, 658–681, 1028–1062, 1137–1204`
+(retained predecessor selection, acceptance and work sharing).
 
 #### 3.3.9.2. Retrying a retained Landing during Moving
 
@@ -384,10 +400,10 @@ Both paths register the resulting route on its Tiles. Moving then marks
 progress, clears the task's search state and invalidates the cached
 fanout branch indexes.
 
-**Locations.** `RouteMoving.cpp:3721–3802` (retained arrivals and pin
-selection), `RouteMoving.cpp:3804–3869, 3870–3942` (bounded Backward
-trace, wider retry, alternatives and suffix lease),
-`RouteMoving.cpp:5289–5344` (prefix validation, attachment and cleanup).
+**Locations.** `RouteMoving.cpp:3746–3953` (`join_retained_landing()`,
+anchor selection, bounded probes, retries and suffix lease);
+`RouteMoving.cpp:5313–5365` (prefix validation, `leaseRebuiltArrival()`,
+`forkAfter()`, attachment and cleanup).
 
 ### 3.3.10. Landing completion and failure
 
@@ -425,7 +441,7 @@ end of the general search, `visitFreeLanding()` sets
 **Locations.** `RouteLanding.cpp:301–351, 357–449`
 (`TerminalSearch::enter()` and `run()`), `RouteLanding.cpp:822–910`
 (`visitFreeLanding()` and free-ingress result);
-`RouteAnchorJoins.cpp:724–736, 769–788` (incomplete reverse searches).
+`RouteAnchorJoins.cpp:800–811, 850–864` (incomplete reverse searches).
 
 #### 3.3.10.2. Preserving diagnostic evidence
 
@@ -464,7 +480,7 @@ subsections of this chapter.
 | 3.9, 3.11 | A failed Landing need not end the parent Forward search. Exhausting the allowance and finding a later approach are separate outcomes. |
 | 3.12, 3.13 | Short reverse searches must check both windows. A LOCAL relay at the anchor works only when the transit resource is available. |
 | 3.20, 3.21 | A reverse join must respect the sink window. A reverse probe must not prevent a subsequent direct Landing. |
-| 3.22 | Repeated approaches must not charge the same last arrival twice. A known arrival through a JOINT must retain both local route edges. |
+| 3.22 | Repeated approaches must not charge the same last arrival twice. A newly discovered arrival from a DST anchor must retain both local route edges through the JOINT. |
 | 3.23, 3.24 | Equivalent rejected departure bridges should not multiply the search work. A shorter prefix can make a previously rejected continuation fit. |
 
 **Locations.** Under `src/tests/routing/`:
