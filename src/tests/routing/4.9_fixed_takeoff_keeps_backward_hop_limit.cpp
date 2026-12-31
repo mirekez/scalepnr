@@ -48,9 +48,9 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
     mesh.audit();
 }
 
-// Check that the first backward STEP prefers the short branch and a later STEP can use the long detour.
-// Called by case49() with each anchor strategy and with a detour as the only route.
-void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
+// Check that Takeoff can request another STEP with either local or external Landing alternatives.
+// Called by case49() with both anchor strategies and with the long detour alone.
+void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative, bool external_landing = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -61,6 +61,17 @@ void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
         : mesh.line({driver, {6, 6}, {7, 6}, {8, 6}, {9, 6}, {9, 5}, {9, 4}, {9, 3},
                      {9, 2}, {8, 2}, {7, 2}, {7, 3}, {7, 4}, {7, 5}, {7, 1}, sink});
     const auto expected = short_alternative ? mesh.line({driver, {5, 0}, {8, 0}, sink}) : detour;
+    if (external_landing)
+    {
+        // An unconnected neighbor makes the sink coordinate STEP across its Landings.
+        constexpr Coord neighbor{8, 2};
+        CBType::ResolvedLocal link;
+        link.delta = sink - neighbor;
+        link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+        link.target_node_type = CB_NODE_LOCAL;
+        link.target_nodes.setBit(input_local);
+        mesh.tile(neighbor).cb_type->local_by_local[output_local].push_back(link);
+    }
     mesh.finalize();
 
     // The direction-preferred final JUMP leads to a detour beyond the first eleven-JUMP pass.
@@ -76,7 +87,7 @@ void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative)
 }
 }
 
-// Exercise free and occupied Takeoff limits and the order of backward depth passes.
+// Exercise free and occupied Takeoff limits and the two ways of coordinating backward STEP passes.
 // Called by the routing engine harness in Run.cpp.
 void case49()
 {
@@ -87,5 +98,6 @@ void case49()
     checkBackwardStepsBeforeTakeoff(false, true);
     checkBackwardStepsBeforeTakeoff(true, true);
     checkBackwardStepsBeforeTakeoff(true, false);
+    checkBackwardStepsBeforeTakeoff(true, false, true);
 }
 }

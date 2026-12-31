@@ -5477,7 +5477,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
 
 } // namespace
 
-// Reconnect each output's forks using the releases and reservations of its already proved trunks.
+// Reconnect each output's forks within one allowance, preserving the already proved trunks.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree() and the moved output regressions.
 bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector<rtl::Net *> &nets,
     const std::unordered_set<rtl::Inst *> &moving, bool backward,
@@ -5784,11 +5784,13 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 visits[tile] = std::max(visits[tile], count);
         }
 
-        // A distant first fork gets a short proof before trying another placement.
+        // Spend more on a distant fork when the connection preserves several branches.
         // Advancing or splitting the fork must never refill this output's allowance.
         const bool distant = !withinSearchWindow(source->coord, last.tile, route_overshoot_tiles);
-        auto &work = output_work.try_emplace(sourceRouteKey(source, port),
-            4 * (distant ? full_search_states_per_hop : moving_trace_budget)).first->second;
+        const size_t allowance = distant
+            ? std::min(moving_trace_budget, full_search_states_per_hop * trunk.branches.size())
+            : moving_trace_budget;
+        auto &work = output_work.try_emplace(sourceRouteKey(source, port), 4 * allowance).first->second;
         if (!work)
             return false;
         const size_t work_before = work;

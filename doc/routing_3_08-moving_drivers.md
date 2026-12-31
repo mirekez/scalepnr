@@ -151,7 +151,9 @@ the routing Tile on which the search arrived.
 
 The search uses the positions of the sink and the driver's input
 sources to favor sites from which the inputs can be reconnected. A
-feedback source can take priority. Otherwise the average position of
+feedback source can take priority. In the pass that allows child
+moves, if the movable sink also drives an input of this driver,
+aim toward that sink to keep both connections close. Otherwise the average position of
 the sources supplies a heading, not a required placement. A preferred
 rectangle can guide the short search, with a retry for more distant
 sites.
@@ -570,11 +572,19 @@ neighbors are held. With preemption enabled, a nearby Trunk without a
 retained prefix can also use a bounded displaced-output probe. This
 probe does not apply to a Fanout or to a protected source.
 
+When the driver has just connected to a sink that also drives one of
+its inputs, relocating that sink could break the new Trunk. For this
+return connection, allow the free search as many as 32,768 states
+and an overshoot of 32 Tiles at the default settings. Takeoff can
+use the remaining search allowance. The occupied search keeps its
+ordinary limits.
+
 For feedback, the active driver remains in its slot. The recursive
 request can route to that output but cannot take over the driver's
 input work. When a placement trial returns to that driver, use the
 held-site limits of 16,384 states for free paths and 8,000 for
-occupied paths. The enclosing placement can then try another site
+occupied paths. These limits also apply when the enclosing move holds
+both endpoints in place. The enclosing placement can then try another site
 if the return connection fails. A separate fixed retrace keeps its
 own allowance.
 
