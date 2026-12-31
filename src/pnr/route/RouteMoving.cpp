@@ -5530,8 +5530,8 @@ bool RouteDesign::movingTrunkWasReleased(const RouteTask &task) const
 }
 
 // Check whether a driver cluster has neither a committed nor a free Takeoff for this physical output.
-// Called by routeMovingConnections() and routeTaskOrFail(), with calls in moving_test.cpp,
-// source_candidate_inputs.cpp and the numbered Moving destinations regressions.
+// Called by routeMovingConnections(), routeTaskOrFail(), driverMoving() and the Moving regressions.
+// Sibling bindings can hold the same Takeoff on different nets, which the busy masks cannot identify.
 bool RouteDesign::movingSourceNeedsRelocation(const RouteTask &task) const
 {
     if (!task.from || !task.from->tile.peer || !task.from->cell_ref.peer)
@@ -13060,7 +13060,7 @@ static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
     return route;
 }
 
-// Trace driver placements, preferring the original corridor for a nearby held Trunk input.
+// Trace driver placements and reconnect incident routes before accepting a new Takeoff.
 // Called by RouteDesign::routeWithDriverMoving(), probePlacedDriverLanding(), driverMoving() and checkCachedDriverAfterRollback().
 bool RouteDesign::driverMoving(
     RouteTask &task,
@@ -14557,7 +14557,7 @@ bool RouteDesign::driverMoving(
                     return !fixed_scan.allowsOccupiedLanding(fixed_driver, fixed_placement,
                                                                occupied_landing_probe_work);
                 };
-                // Trace backward with the current placement and preserve work for alternate Landings after Takeoff refusals.
+                // Trace backward from the Landing, resuming the ordinary STEP after a fruitless short placement scan.
                 // Called by search_trunk() for placed probes, heading refinements, Takeoff retries and Landing alternatives.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *landing = nullptr,
@@ -14635,6 +14635,13 @@ bool RouteDesign::driverMoving(
                     const bool prefer_shallow_placement = !fixed_driver && !fixed_placement && !placed_only &&
                         ((held_trunk_input && !occupied_phase) ||
                          (held_fanout_input && occupied_phase && landing));
+                    // With no usable Takeoff, repeating the short depths can spend the
+                    // whole deeper pass before it reaches another lane on the driver's Tile.
+                    const bool resume_step = !fixed_driver && !fixed_placement && !placed_only &&
+                        !occupied_phase && !original_heading && !prefer_shallow_placement && !initial_depth &&
+                        expansion_limit > full_search_states_per_hop && backward_route.expansion_limit_reached &&
+                        !backward_route.probe_calls && movingSourceNeedsRelocation(task);
+                    const size_t start_depth = resume_step ? 1 : initial_depth;
                     const bool install_reached = fixed_placement ? static_cast<bool>(finish_fixed_occupied)
                         : occupied_phase || blocked || (finish_candidate && reconnect_driver_inputs);
                     std::vector<std::pair<Tile *, std::array<NodeMask, 4>>> released_for_trace;
@@ -14703,7 +14710,7 @@ bool RouteDesign::driverMoving(
                             accept_candidate_path,
                             &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit,
                             hop_limit,
-                            prefer_shallow_placement, initial_depth,
+                            prefer_shallow_placement, start_depth,
                             install_reached ? &reached_driver : nullptr, fixed_placement);
                     };
                     skipped_input_cuts = skipped_remote_site = false;
@@ -14744,7 +14751,7 @@ bool RouteDesign::driverMoving(
                             route.success, route.takeoff_needs_preemption,
                             hop_limit == std::numeric_limits<size_t>::max()
                                 ? std::string{"full"} : std::to_string(hop_limit),
-                            initial_depth,
+                            start_depth,
                             std::chrono::duration_cast<std::chrono::microseconds>(
                                 scalepnr::ElapsedClock::now() - scan_started).count());
                     if (landing && debug_source())

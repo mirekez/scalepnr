@@ -3,12 +3,13 @@
 namespace routing_engines
 {
 // Exercise an alternate Takeoff on the original Tile under each placement constraint.
-// Called by case8119() for a completed, reopened and permanently fixed driver.
-static void checkDriverLane(bool completed, bool reopened)
+// Called by case8119() for admitted and permanently fixed drivers, including a distant blocked Takeoff.
+// Each lane has its own physical JUMP and needs separate arcs from the preceding Crossbar.
+static void checkDriverLane(bool completed, bool reopened, bool distant = false)
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord source{2, 4}, sink_at{6, 4};
+    const Coord source{distant ? 0 : 2, 4}, sink_at{distant ? 9 : 6, 4};
     constexpr int alternative_position = 11, alternative_output = 11;
     auto &driver = mesh.cell(source, "driver", {{"O", true}}, true);
     auto &resource = mesh.tile(source);
@@ -22,7 +23,28 @@ static void checkDriverLane(bool completed, bool reopened)
     driver.pnr_reopened = reopened;
     auto &net = mesh.net(driver, "O", sink, "I0", "trigger");
     auto trigger = mesh.task(net, driver, sink);
-    const auto expected = mesh.line({source, sink_at}, alternative_output);
+    const auto expected = distant
+        ? mesh.line({source, {1, 4}, {2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4}, {7, 4}, {8, 4}, sink_at},
+                    alternative_output)
+        : mesh.line({source, sink_at}, alternative_output);
+    if (distant)
+    {
+        // A second approach offers many short paths but has no driver position.
+        constexpr int first = 80, lanes = 8;
+        mesh.arc({8, 4}, CB_NODE_DST, first, CB_NODE_SRC, expected[9].jump);
+        const auto turn = mesh.jump({8, 5}, {8, 4}, first, first);
+        for (int lane = 1; lane < lanes; ++lane)
+            mesh.arc({8, 5}, CB_NODE_DST, first + lane, CB_NODE_SRC, turn.jump);
+        for (int x = 0; x < 8; ++x)
+            for (int lane = 0; lane < lanes; ++lane)
+            {
+                const auto edge = mesh.jump({x, 5}, {x + 1, 5}, first, first + lane, lane);
+                for (int dst = 1; dst < lanes; ++dst)
+                    mesh.arc({x, 5}, CB_NODE_DST, first + dst, CB_NODE_SRC, edge.jump);
+            }
+
+    }
+
     mesh.finalize();
     resource.invalidatePlacementCaches();
     auto &router = mesh.router;
@@ -52,5 +74,6 @@ void case8119()
     checkDriverLane(true, false);
     checkDriverLane(false, true);
     checkDriverLane(false, false);
+    checkDriverLane(true, false, true);
 }
 }
