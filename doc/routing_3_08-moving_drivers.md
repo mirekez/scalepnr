@@ -106,6 +106,15 @@ mapped by its actual output port on each attached Crossbar. It can try:
 - A backward trace from the Landing to the exact DST reached by the
   first JUMP of a mapped Takeoff.
 
+When the first JUMPs can reach the Landing area, the placed probe
+reserves work for later Takeoffs. A distant top-level trunk with one
+mapped output and one target Crossbar can have many first JUMPs that
+all stop short of that area. In this case only branches that reach
+Landing spend its remaining work. The first suffix search allows the
+width of the approach square in steps so it can leave a congested
+arrival and return to the input. The per-approach limit and total
+connection allowance still apply, including any unrestricted retry.
+
 For a held input the short arrival search can find a route that a general
 reverse walk would miss among other nearby joins. The router can deepen
 the suffix inside the original corridor or try a wider corridor. A

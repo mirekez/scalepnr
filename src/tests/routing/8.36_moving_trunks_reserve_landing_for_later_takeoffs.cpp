@@ -79,12 +79,50 @@ static void checkLaterTakeoff(bool direct_corridor)
     mesh.audit();
 }
 
-// Check the shared Landing allowance and the short LOCAL return before deeper direct detours.
+// Check that remote Takeoffs cannot reserve work from the only branch to reach Landing.
+// Called by case836() after the nearby Takeoff cases.
+// Each lane needs its own physical JUMP and arrival arc in the mesh.
+static void checkDistantTakeoffs()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(34, 16);
+    constexpr Coord source{31, 6}, sink{12, 8}, approach{16, 10};
+    auto task = connection(mesh, source, sink);
+    const auto expected = mesh.line({source, {26, 10}, {20, 10}, approach, {16, 9}, {15, 9}, {14, 9}, sink});
+    const auto takeoff = expected[1].jump;
+    mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(takeoff);
+    mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_LOCAL, 196);
+    mesh.arc(source, CB_NODE_LOCAL, 196, CB_NODE_SRC, takeoff);
+    // Many first JUMPs end at unrelated LOCALs. Only the relay above
+    // reaches Landing, three JUMPs from the mapped driver.
+    for (int x = 27; x <= 30; ++x)
+        for (int y = 0; y < 12; ++y)
+            for (int lane = 0; lane < 14; ++lane)
+            {
+                const Coord dead{x, y};
+                const auto exit = mesh.jump(source, dead, output_local, 80 + lane, lane, true);
+                mesh.arc(dead, CB_NODE_DST, exit.dst, CB_NODE_LOCAL, 190);
+            }
+
+    mesh.finalize();
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    require(tracePlacedMovingFixture(router, task), "remote Takeoffs left too little work to finish Landing");
+    require(task.from->coord == source && task.to->coord == sink,
+            "the distant Forward probe changed the endpoints");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
+// Check Landing work for competing nearby Takeoffs and a single distant approach.
 // Called by runRoutingEngineRegression() for 8.36_moving_trunks_reserve_landing_for_later_takeoffs.
 void case836()
 {
     checkLaterTakeoff(false);
     checkLaterTakeoff(true);
+    checkDistantTakeoffs();
 }
 
 } // namespace routing_engines
