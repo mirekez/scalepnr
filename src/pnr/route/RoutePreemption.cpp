@@ -651,6 +651,16 @@ struct SurvivingFork
     size_t end = 0;
 };
 
+// Recognize a second binding that uses the owner's exact input LOCAL without its own Landing.
+// Called by lastSurvivingFork() and MovedSourceTrunks::planReconnections().
+bool sharesInputPin(std::span<const Wire> owner, std::span<const Wire> child)
+{
+    return child.size() == 2 && child.front().type == Wire::WIRE_FORK && child.back().shared &&
+           child.back().type == Wire::WIRE_TILE_PIN && owner.size() >= 2 &&
+           owner.back().type == Wire::WIRE_TILE_PIN && child.back().from == owner.back().from &&
+           child.back().local == owner.back().local && forkMatches(child.front(), owner[owner.size() - 2]);
+}
+
 // Locate the last dependent fork and optionally collect aliases of the owner's input pin.
 // Called by transferSurvivingPrefix(), invalidateMovedSinkRoutes(), preservesBranchPoints() and canTryPreemptingTakeoff().
 // Branches register at their individual forks, which can be on different Tiles.
@@ -680,11 +690,7 @@ SurvivingFork lastSurvivingFork(rtl::Net &net, rtl::NetRouteBinding &binding,
                 continue;
             // A second logical input on the same pin follows the owner's new
             // Landing. It has no independent route through the old JOINT.
-            if (pin_aliases && child->size() == 2 && child->back().shared &&
-                child->back().type == Wire::WIRE_TILE_PIN && route.size() >= 2 &&
-                route.back().type == Wire::WIRE_TILE_PIN && child->back().from == route.back().from &&
-                child->back().local == route.back().local &&
-                forkMatches(child->front(), route[route.size() - 2]))
+            if (pin_aliases && sharesInputPin(route, *child))
             {
                 pin_aliases->push_back(&candidate);
                 continue;
@@ -4590,9 +4596,9 @@ static ReplacementEndpoint replacementStart(const Wire &previous)
     return {previous.from, CB_NODE_LOCAL, previous.local};
 }
 
-// Keep every preceding fragment except an edge whose endpoint is itself being taken.
+// Keep the prefix up to the last choice before a contested node or its incoming JUMP.
 // Called by replacementMayEnterSink(), proveTransitReturn() and replacePreemptionVictims().
-// A compact arrival can name a contested DST whose lease belongs to the following fragment.
+// Consecutive typed edges can split the SRC choice, JUMP and DST lease across fragments.
 static size_t retainedPrefixSize(std::span<const Wire> route, std::span<const RouteCutNode> cuts)
 {
     size_t keep = routeNodeCut(route, cuts);
@@ -4601,6 +4607,15 @@ static size_t retainedPrefixSize(std::span<const Wire> route, std::span<const Ro
     while (keep)
     {
         const auto end = replacementStart(route[keep - 1]);
+        // A typed JUMP stores its SRC choice separately. Leave that choice
+        // open just as a compact JUMP does, but never discard a shared fork.
+        if (end.type == CB_NODE_SRC && route[keep - 1].type == Wire::WIRE_ROUTE_EDGE &&
+            route[keep].type == Wire::WIRE_ROUTE_EDGE && route[keep].to_node_type == CB_NODE_DST)
+        {
+            --keep;
+            continue;
+        }
+
         if (std::ranges::none_of(cuts, [&](const auto &cut)
             {
                 return cut.tile == end.tile && cut.type == end.type && cut.node == end.node;
@@ -5020,7 +5035,7 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
     return true;
 }
 
-// Reconnect the first dependent fork or the input pin, preserving unaffected branches until all proofs succeed.
+// Reconnect the first dependent fork or input pin and preserve all other branches before a cut.
 // Called by preemptTakeoff(), preemptLandingTerminal(), replacePreemptedRoutes() and canTryPreemptingTakeoff().
 static bool replacePreemptionVictims(
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
@@ -5158,7 +5173,7 @@ static bool replacePreemptionVictims(
         }
         const auto first = replacementStart(original[keep - 1]);
         const bool has_original_sink = fpga::isRouteComplete(original);
-        // Reconnect a dependent fork or prove a complete Landing while the original tree stays leased.
+        // Prove the retained fork or input Landing, keeping the original tree leased throughout.
         // Called by replacePreemptionVictims() for each complete route and each relocated input pin.
         const auto prove_destination = [&](const Wire &pin) -> bool
         {
@@ -5232,20 +5247,49 @@ static bool replacePreemptionVictims(
                     if (!detour.empty())
                         shared_detours.push_back(detour);
                 }
+                // Trace from the retained arrival under the same reservations and remaining budget.
+                // Called by prove_destination() at the cut and before a stranded detour.
+                const auto join = [&]
+                {
+                    const auto before = work_left;
+                    ReplacementProofWork detail;
+                    const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
+                    const bool joined = fastSearchReplacement(proof.first, last, binding, released, reserved,
+                        bounds, proof.route, work_left, stopped, std::numeric_limits<size_t>::max(),
+                        diagnose ? &detail : nullptr, tail_visits, shared_detours);
+                    if (diagnose)
+                        PNR_LOG1("ROUT", "PREEMPTION_DETOUR route='{}' prefix={} success={} states={} "
+                                 "remaining={} reverse_nodes={} disconnected_target={}",
+                                 binding.route_name, proof.replacement_start, joined, before - work_left,
+                                 work_left, detail.reverse_nodes, detail.disconnected_target);
+                    return joined;
+                };
+
                 const auto before = work_left;
-                ReplacementProofWork detail;
-                // Both endpoints stay fixed, including a return to a different input on the same Tile.
-                const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
-                const bool joined = fastSearchReplacement(first, last, binding, released, reserved,
-                    bounds, proof.route, work_left, stopped,
-                    std::numeric_limits<size_t>::max(), diagnose ? &detail : nullptr, tail_visits, shared_detours);
-                if (diagnose)
-                    PNR_LOG1("ROUT", "PREEMPTION_DETOUR route='{}' prefix={} success={} states={} "
-                             "remaining={} reverse_nodes={} disconnected_target={}",
-                             binding.route_name, keep, joined, before - work_left, work_left,
-                             detail.reverse_nodes, detail.disconnected_target);
-                if (!joined)
-                    return false;
+                if (!join())
+                {
+                    // Only the root was visited. Reopen the last turn toward this sink
+                    // when the retained JUMPs ran away from it into a blocked exit.
+                    if (before - work_left != 1 || stopped() || rejoin || !has_original_sink ||
+                        victims.size() != 1 || first.type != CB_NODE_DST)
+                        return false;
+                    while (proof.replacement_start > 1)
+                    {
+                        const auto earlier = replacementStart(original[proof.replacement_start - 2]);
+                        if (earlier.type != CB_NODE_DST ||
+                            routeDistance(earlier.tile, last.tile) >= routeDistance(proof.first.tile, last.tile))
+                            break;
+                        --proof.replacement_start;
+                        proof.first = earlier;
+                    }
+
+                    if (proof.replacement_start == keep)
+                        return false;
+                    proof.route.resize(proof.replacement_start);
+                    if (!join())
+                        return false;
+                }
+
             }
             if (proof.route.size() > proof.replacement_start)
                 proof.route[proof.replacement_start].owns_from = proof.replacement_start == 0 ||
@@ -5477,7 +5521,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
 
 } // namespace
 
-// Reconnect each output's forks using the releases and reservations of its already proved trunks.
+// Reconnect each output's forks within one allowance, preserving the already proved trunks.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree() and the moved output regressions.
 bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector<rtl::Net *> &nets,
     const std::unordered_set<rtl::Inst *> &moving, bool backward,
@@ -5648,18 +5692,19 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             head.keep_from = next + 1;
             return true;
         }
-        // Several passthrough bindings can share a JUMP into the same input.
+        // Passthrough bindings and packed loads can share one physical input.
         // Once that last arrival fails there is no downstream fork to preserve.
         // Leave these aliases for the enclosing move to reconnect together.
         if (branches.size() > 1 && next == owner.size())
         {
             const auto &input = head.ref.net->routes[head.ref.binding_index];
-            // Identify bindings ending at the same physical input.
+            // Identify one logical input or several loads of its shared physical pin.
             // Called by advance_anchor() after exhausting the owner's last JUMP.
             const auto same_input = [&](const Branch &branch)
             {
                 const auto &binding = branch.ref.net->routes[branch.ref.binding_index];
-                return binding.to == input.to && binding.to_port == input.to_port;
+                return (binding.to == input.to && binding.to_port == input.to_port) ||
+                       sharesInputPin(owner, route_of(branch));
             };
             if (std::ranges::all_of(branches, same_input))
             {
@@ -5784,11 +5829,13 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 visits[tile] = std::max(visits[tile], count);
         }
 
-        // A distant first fork gets a short proof before trying another placement.
+        // Spend more on a distant fork when the connection preserves several branches.
         // Advancing or splitting the fork must never refill this output's allowance.
         const bool distant = !withinSearchWindow(source->coord, last.tile, route_overshoot_tiles);
-        auto &work = output_work.try_emplace(sourceRouteKey(source, port),
-            4 * (distant ? full_search_states_per_hop : moving_trace_budget)).first->second;
+        const size_t allowance = distant
+            ? std::min(moving_trace_budget, full_search_states_per_hop * trunk.branches.size())
+            : moving_trace_budget;
+        auto &work = output_work.try_emplace(sourceRouteKey(source, port), 4 * allowance).first->second;
         if (!work)
             return false;
         const size_t work_before = work;

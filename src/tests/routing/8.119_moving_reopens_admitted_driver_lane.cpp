@@ -2,10 +2,11 @@
 
 namespace routing_engines
 {
-// Exercise an alternate Takeoff on the original Tile under each placement constraint.
-// Called by case8119() for admitted and permanently fixed drivers, including a distant blocked Takeoff.
+// Require a connected Takeoff on the original Tile, even if the old lane has a free first JUMP.
+// Called by case8119() for admitted and permanently fixed drivers, including a rejected nearby position.
 // Each lane has its own physical JUMP and needs separate arcs from the preceding Crossbar.
-static void checkDriverLane(bool completed, bool reopened, bool distant = false)
+static void checkDriverLane(bool completed, bool reopened, bool distant = false,
+                            bool nearby = false, bool isolated_exit = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -29,7 +30,19 @@ static void checkDriverLane(bool completed, bool reopened, bool distant = false)
         : mesh.line({source, sink_at}, alternative_output);
     if (distant)
     {
-        // A second approach offers many short paths but has no driver position.
+        // The old lane can reach a free pair of Tiles with no path to the sink.
+        if (isolated_exit)
+        {
+            mesh.jump(source, {0, 3}, output_local, 64, 1, true);
+            mesh.jump({0, 3}, {1, 3}, 64, 64, 1);
+            mesh.jump({1, 3}, {0, 3}, 64, 64, 1);
+        }
+
+        // A packable slot can still have no Takeoff into the traced suffix.
+        if (nearby)
+            mesh.packable({8, 5});
+
+        // A second approach offers many short paths but no usable driver output.
         constexpr int first = 80, lanes = 8;
         mesh.arc({8, 4}, CB_NODE_DST, first, CB_NODE_SRC, expected[9].jump);
         const auto turn = mesh.jump({8, 5}, {8, 4}, first, first);
@@ -67,7 +80,7 @@ static void checkDriverLane(bool completed, bool reopened, bool distant = false)
     mesh.audit();
 }
 
-// Require the alternate lane only when Moving may reopen the previous placement.
+// Check both kinds of failed Takeoff with and without a nearby packable slot.
 // Called by runRoutingEngineRegression() for 8.119.
 void case8119()
 {
@@ -75,5 +88,8 @@ void case8119()
     checkDriverLane(false, true);
     checkDriverLane(false, false);
     checkDriverLane(true, false, true);
+    checkDriverLane(true, false, true, true);
+    checkDriverLane(true, false, true, false, true);
+    checkDriverLane(true, false, true, true, true);
 }
 }

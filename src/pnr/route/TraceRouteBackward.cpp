@@ -254,7 +254,7 @@ void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const Edg
     markGraphArrivals(path);
 }
 
-// Step backward depth toward the driver or retained branch, starting deeper on a Moving retry.
+// Trace a Landing through nearby depths and report unfinished STEP work to the enclosing search.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and visitLanding().
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress, size_t *shared_ingress_work) const
@@ -312,7 +312,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
             retained_bounds.highest.x = std::max(retained_bounds.highest.x, origin.x);
             retained_bounds.highest.y = std::max(retained_bounds.highest.y, origin.y);
         }
-    // Start a bounded pass from the same Landing ingress with the same root timer.
+    // Keep the root depth available to a Takeoff that reaches this pass's shorter STEP limit.
     // Called by IngressVisitor::operator() for shallow passes and deeper Landing and placement traces.
     const auto trace_ingress = [&](size_t hops, size_t &work_remaining, bool &pass_cutoff)
     {
@@ -328,7 +328,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         auto *distance_bound = route_depth && !ingress.suffix.empty() &&
             ingress.suffix.back().from != ingress.tile->coord ? route_depth : nullptr;
         const BackwardPass pass{index, result, ingress, route_depth ? route_depth->budget : &budget,
-            hops - landing_depth, depth_limit - landing_depth, pass_cutoff, decisions,
+            hops - landing_depth, ingress_hop_limit - landing_depth, pass_cutoff, decisions,
             takeoff_work_left, nearby_takeoff_limit, path_states, distance_bound};
         const BackwardStep root{.source_hint = source_hint, .stopped = stopped,
             .remaining_expansions = work_remaining,
@@ -365,9 +365,13 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         {
             // The nearest nonlocal driver can be one Tile away. Its first STEP
             // includes a direct departure and a turn toward a held input.
+            // A short retry after rejecting a route still uses the heading STEP.
+            // Only the deeper placement scan has work for intermediate depths.
+            const bool resume_nearby = trace.max_expansions > route_detail::full_search_states_per_hop &&
+                !prefer_shallow_placement && initial_depth > 1 && initial_depth < step;
             joined = route_detail::searchPlacementByStep(ingress.tile->coord, destination, depth_limit,
-                                                         try_depth, stop_depths, initial_depth,
-                                                         prefer_shallow_placement ? 1 : 2);
+                try_depth, stop_depths, resume_nearby ? 0 : initial_depth,
+                resume_nearby ? initial_depth : prefer_shallow_placement ? 1 : 2);
         }
         else
         {

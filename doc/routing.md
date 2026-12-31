@@ -606,21 +606,25 @@ selected trunk takes ownership.
         A single load ending at the blocked fork can try a new Landing
         during the same move if another branch survives. This applies
         whether that load owned the shared JUMP or referenced it.
-        Multiple passthrough bindings can share one arrival at a single
-        input. If all bindings in a tree end at the same cell and port
-        and the last JUMP is unreachable, reconnect that input during
-        the enclosing move. It may use a different Landing. Roll back
-        if any affected connection cannot finish.
+        If the last JUMP is unreachable, reconnect a shared input
+        during the enclosing move. This applies when all bindings
+        end at the same cell and port, or when other packed loads
+        fork directly from the owner's input LOCAL and share its pin.
+        Sharing only a DST leaves independent Landings. Regression
+        8.210 checks both cases. Roll back if any connection fails.
         If the last DST of a private branch is unreachable, keep a sibling
         tree of the same output and route the private sink through a new
         Landing during this move. If no tree survives or the sink cannot
         reconnect, roll back the move. A cutoff alone does not justify
         splitting the tree or releasing a private branch.
 
-        At each proposed placement, set the search allowance once per
-        moved output. If its first retained fork is farther from the
-        proposed driver than the overshoot limit on either axis (22 Tiles
-        by default), allow 8,000 states. Otherwise allow 131,072 states.
+        At each proposed placement, set one allowance per moved output.
+        If the first retained fork is farther than the overshoot limit
+        on either axis, allow 8,000 states per branch of that tree, up to
+        131,072 states. A private route keeps its short probe while a
+        shared fork can justify more work to preserve its branches.
+        Closer forks start with 131,072 states. Regression 8.182 checks
+        a distant fork whose two branches need the larger allowance.
         Advancing to another JUMP or splitting the tree consumes the same
         allowance. Exhausting it rejects this placement without declaring
         the fork unreachable. Other outputs and child moves keep their
@@ -1514,7 +1518,7 @@ for future searches.
         If a selected path needs a transit DST,
         claim the free nodes first and prove every affected replacement before
         acquiring that DST. For the outer Moving Trunks request, each slot
-        shares 131,072 states across its input replacements. A single owner
+        shares 32,768 states across its input replacements. A single owner
         can use the remaining allowance. Nested moves keep the 4,000-state
         limit. An enclosing proof with less work left keeps its smaller limit.
         Prove the replacements while the Landing choices are still on the

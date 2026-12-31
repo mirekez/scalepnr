@@ -194,6 +194,11 @@ Check the physical endpoint of the preceding fragment as well as the
 fragment carrying the lease. Move the retained boundary backwards while
 its endpoint is itself one of the requested nodes.
 
+For a typed JUMP into a contested DST, the preceding Crossbar edge
+selects the outgoing SRC. Include that edge in the cut so the replacement
+can choose another SRC, as it can for a compact JUMP. Keep a shared
+fork as the branch origin.
+
 The router distinguishes two replacement boundaries:
 
 - A suffix replacement keeps the route before the cut and reconnects
@@ -245,6 +250,13 @@ merely because it belongs to the same physical source tree.
 
 For a complete route without a dependent downstream branch, the
 replacement can extend to the original sink LOCAL.
+
+If a single displaced connection has no continuation beyond the
+starting DST, check whether the last consecutive JUMPs of its prefix
+led farther from that LOCAL. Try the DST before that detour once,
+using the remaining replacement states. Keep the original route leased
+and its prefix reserved during this check. The same branch checks apply
+before publication. Regression 5.1 covers this turn.
 
 When a surviving branch depends on the downstream route, locate its
 first attachment after the cut. Ignore bindings that are themselves

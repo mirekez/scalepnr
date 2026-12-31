@@ -151,7 +151,9 @@ the routing Tile on which the search arrived.
 
 The search uses the positions of the sink and the driver's input
 sources to favor sites from which the inputs can be reconnected. A
-feedback source can take priority. Otherwise the average position of
+feedback source can take priority. In the pass that allows child
+moves, if the movable sink also drives an input of this driver,
+aim toward that sink to keep both connections close. Otherwise the average position of
 the sources supplies a heading, not a required placement. A preferred
 rectangle can guide the short search, with a retry for more distant
 sites.
@@ -171,12 +173,16 @@ Crossbar. Other positions on the same Tile remain useful: changing
 lanes can expose a different output LOCAL. The probe skips a frontier
 with no packable source without charging it as a failed Takeoff probe.
 
-When the driver has no reusable or free Takeoff, a short backward
-scan can run out of states before it reaches any placement probe.
-In that case the deeper free scan starts at the ordinary STEP toward
-the driver's heading. Repeating the short depths can spend the deeper
-allowance before the trace reaches a usable lane on the original Tile.
-Held inputs keep their shallow placement search.
+When the short free scan runs out of states, the deeper placement
+scan starts at the ordinary STEP toward the driver's heading. A free
+first JUMP at the existing driver can lead to a group of Tiles with
+no path to this sink. Repeating the shallow depths can exhaust the
+scan before it reaches another lane on the driver's Tile.
+
+If the driver has no usable Takeoff and the short scan reached a
+packable site, check nearby depths starting one step beyond the
+placed Takeoff probe depth before the ordinary STEP. Held inputs
+keep their shallow placement search.
 [Regression 8.119](../src/tests/routing/8.119_moving_reopens_admitted_driver_lane.md)
 checks the alternate lane and the placement freeze.
 
@@ -319,6 +325,10 @@ It does not identify which resource blocked the replacement. If the
 only contested Landing resource was JOINT 60, skip a detour through
 JOINT 60 and JOINT 61. A path through JOINT 61 alone remains eligible,
 even if both paths start at the same DST.
+
+Checking the selected driver position can itself produce the first
+Landing refusal. After that check, the fixed trace tries a free Takeoff
+with one replaceable Landing owner before considering additional owners.
 
 See [Landing](routing_3_03-landing_route.md),
 [Takeoff](routing_3_04-takeoff_route.md) and
@@ -566,11 +576,19 @@ neighbors are held. With preemption enabled, a nearby Trunk without a
 retained prefix can also use a bounded displaced-output probe. This
 probe does not apply to a Fanout or to a protected source.
 
+When the driver has just connected to a sink that also drives one of
+its inputs, relocating that sink could break the new Trunk. For this
+return connection, allow the free search as many as 32,768 states
+and an overshoot of 32 Tiles at the default settings. Takeoff can
+use the remaining search allowance. The occupied search keeps its
+ordinary limits.
+
 For feedback, the active driver remains in its slot. The recursive
 request can route to that output but cannot take over the driver's
 input work. When a placement trial returns to that driver, use the
 held-site limits of 16,384 states for free paths and 8,000 for
-occupied paths. The enclosing placement can then try another site
+occupied paths. These limits also apply when the enclosing move holds
+both endpoints in place. The enclosing placement can then try another site
 if the return connection fails. A separate fixed retrace keeps its
 own allowance.
 
@@ -709,6 +727,23 @@ of 32 and a depth limit of three. The third level lets the search
 follow two JUMPs through an occupied Landing JOINT. When the placement
 is not fixed but fixed Takeoffs are available, the router skips this
 probe.
+
+When the Landing is occupied, the short scan and the first full-depth
+scan prefer new driver positions with a free Takeoff and free input
+Landings. A direct Takeoff into the selected Landing DST stays eligible
+because one transit route can own both ends of that JUMP. Check other
+sink entries before spending placement trials on sites that need a
+separate Takeoff or input replacement. Otherwise several
+nearby positions can exhaust the trials before a longer route with a
+free Takeoff reaches a usable site.
+
+Skipping an occupied Takeoff, an input replacement or a more distant
+position keeps the final scan eligible even if the earlier scan exhausted
+its paths. The final scan can use the remaining work to prove the combined
+replacements. Fixed driver checks and retracing an already selected
+position still check both ends directly.
+[Regression 8.126](../src/tests/routing/8.126_moving_tries_free_driver_input_before_transit_replacement.md)
+checks each preference and the cases where both replacements are necessary.
 
 The first deeper pass normally uses `full_search_states_per_hop`.
 For a held Trunk input with neither a fixed placement nor fixed

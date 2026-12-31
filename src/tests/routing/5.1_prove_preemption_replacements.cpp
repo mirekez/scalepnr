@@ -28,6 +28,34 @@ void checkProvedReplacement()
     mesh.audit();
 }
 
+// Prove a replacement from the last arrival before the victim turned away from its sink.
+// Called by case51().
+void checkTakeoffAfterDetour()
+{
+    Mesh mesh;
+    constexpr Coord driver{1, 5}, turn{3, 5}, blocked{7, 3}, landing{7, 5}, sink{3, 7};
+    auto victim = connection(mesh, driver, sink);
+    auto requester = connection(mesh, blocked, landing);
+    const auto original = mesh.line({driver, turn, {3, 3}, {5, 3}, blocked, landing, sink});
+    const auto bypass = mesh.line({driver, turn, sink});
+    const auto proposed = mesh.line({blocked, landing});
+    mesh.finalize();
+    mesh.store(victim, original);
+    mesh.audit();
+
+    auto &router = mesh.router;
+    router.route_preemption_enabled = true;
+    router.moving_stage = router.moving_trunks_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest scope(router, requester, true);
+    require(pnr::RouteDesign::preemptTakeoff(&router, proposed[1], requester, true,
+                                            nullptr, false, false, proposed),
+            "Takeoff missed the victim's earlier exit toward its sink");
+    expectPath(mesh.route(victim), bypass);
+    mesh.store(requester, proposed);
+    require(scope.finish(true), "the requester failed to claim the occupied JUMP");
+    mesh.audit();
+}
+
 // Verify rollback after a failed joint proof and placed recovery after a Landing cut.
 // Called by case51().
 void checkBothVictimsAreRequired()
@@ -72,6 +100,53 @@ void checkBothVictimsAreRequired()
     mesh.audit();
 }
 
+// Prove a DST-only cut at a typed JUMP can leave through another SRC of the preceding Crossbar.
+// Called by case51().
+void checkTypedArrivalReplacement()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{1, 5}, turn{3, 5}, landing{5, 5}, sink{7, 5};
+    auto victim = connection(mesh, driver, sink);
+    auto requester = connection(mesh, {5, 3}, {5, 7});
+    const auto proposed = mesh.line({{5, 3}, landing, {5, 7}});
+    const auto occupied = mesh.jump(turn, landing, anchor_node);
+
+    Wire through;
+    through.type = Wire::WIRE_ROUTE_EDGE;
+    through.from = through.to = turn;
+    through.from_node_type = CB_NODE_DST;
+    through.from_node = anchor_node;
+    through.to_node_type = CB_NODE_SRC;
+    through.to_node = occupied.jump;
+    Wire arrival;
+    arrival.type = Wire::WIRE_ROUTE_EDGE;
+    arrival.from = turn;
+    arrival.to = landing;
+    arrival.from_node_type = CB_NODE_SRC;
+    arrival.from_node = occupied.jump;
+    arrival.to_node_type = CB_NODE_DST;
+    arrival.to_node = anchor_node;
+
+    Route prefix{mesh.pin(driver, output_local, true),
+                 mesh.jump(driver, turn, output_local, anchor_node, 0, true)};
+    Route original = prefix;
+    original.insert(original.end(), {through, arrival, mesh.jump(landing, sink, anchor_node)});
+    mesh.ground(original, sink, anchor_node);
+    Route bypass = prefix;
+    bypass.push_back(mesh.jump(turn, sink, anchor_node, anchor_node + 1));
+    mesh.ground(bypass, sink, anchor_node + 1);
+    mesh.finalize();
+    mesh.store(victim, original);
+    mesh.audit();
+
+    require(mesh.router.replacePreemptedRoutes(requester, {{landing, CB_NODE_DST, anchor_node}}, proposed),
+            "a DST-only cut left the victim on the SRC of the displaced JUMP");
+    expectPath(mesh.route(victim), bypass);
+    mesh.store(requester, proposed);
+    mesh.audit();
+}
+
 } // namespace
 
 // Run the success and rejection checks for proving all replacement routes.
@@ -79,6 +154,8 @@ void checkBothVictimsAreRequired()
 void case51()
 {
     checkProvedReplacement();
+    checkTakeoffAfterDetour();
     checkBothVictimsAreRequired();
+    checkTypedArrivalReplacement();
 }
 } // namespace routing_engines

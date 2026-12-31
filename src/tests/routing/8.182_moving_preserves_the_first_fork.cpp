@@ -88,9 +88,9 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
     original.restore();
 }
 
-enum class ForkApproach { ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps };
+enum class ForkApproach { ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps, distant_fork };
 
-// Check fork ownership through direct and typed departures and bound disconnected searches.
+// Check ownership and search limits for nearby, distant and disconnected forks.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
@@ -99,10 +99,11 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     using namespace fpga;
     using namespace pnr::route_detail;
     const bool upstream_jump = approach == ForkApproach::dense_two_jumps;
-    const bool dense_reverse = approach == ForkApproach::dense_direct || upstream_jump;
+    const bool distant = approach == ForkApproach::distant_fork;
+    const bool dense_reverse = approach == ForkApproach::dense_direct || upstream_jump || distant;
     const bool typed_relay = approach == ForkApproach::typed_relay;
-    Mesh mesh(dense_reverse ? 22 : 10, 10);
-    const int x = dense_reverse ? 16 : 2;
+    const int x = distant ? 26 : dense_reverse ? 16 : 2;
+    Mesh mesh(x + 8, 10);
     const bool nearby_disconnected = dense_reverse && blocked;
     const Coord old{x, 4}, placed = nearby_disconnected ? Coord{12, 3} : dense_reverse ? Coord{1, 4} : Coord{3, 3},
                 fork{x + 1, 4}, left{x + 1, 6}, right{x + 3, 4};
@@ -119,18 +120,26 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     tail.front().pos = ROUTE_POS_FORK;
     tail.front().owns_dst = false;
     mesh.ground(tail, right, anchor_node);
+    // Route each lane back to the first Tile without reaching the retained fork.
+    // Called by checkMovedFork() for the nearby and distant Takeoff tests.
+    const auto loop_lanes = [&](Coord start, int width, int lanes)
+    {
+        for (int i = 0; i < width; ++i)
+        {
+            const Coord from{start.x + i, start.y}, to{start.x + (i + 1) % width, start.y};
+            for (int lane = 0; lane < lanes; ++lane)
+            {
+                const auto jump = mesh.jump(from, to, 90, 90 + lane, lane);
+                for (int entry = 1; entry < lanes; ++entry)
+                    mesh.arc(from, CB_NODE_DST, 90 + entry, CB_NODE_SRC, jump.jump);
+            }
+        }
+    };
     if (nearby_disconnected)
     {
         addReverseLanes(mesh, old, original[1].jump);
-        // The outgoing lanes stay disconnected from all incoming fork lanes.
-        mesh.jump(placed, {12, 2}, output_local, 80, 0, true);
-        for (int col = 12; col < 18; ++col)
-            for (int lane = 0; lane < 8; ++lane)
-            {
-                const auto jump = mesh.jump({col, 2}, {col == 17 ? 12 : col + 1, 2}, 80, 80 + lane, lane);
-                for (int entry = 1; entry < 8; ++entry)
-                    mesh.arc({col, 2}, CB_NODE_DST, 80 + entry, CB_NODE_SRC, jump.jump);
-            }
+        mesh.jump(placed, {12, 2}, output_local, 90, 0, true);
+        loop_lanes({12, 2}, 6, 8);
     }
     else if (dense_reverse)
     {
@@ -138,7 +147,15 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         mesh.jump(placed, {6, 6}, output_local, 44, 0, true);
         mesh.jump({6, 6}, {11, 6}, 44, 44);
         mesh.jump({11, 6}, {16, 6}, 44, 44);
-        mesh.jump({16, 6}, old, 44, 44);
+        if (distant)
+        {
+            // The straight lanes loop back to the start. Only row six reaches the fork.
+            mesh.jump(placed, {2, 4}, output_local, 90, 0, true);
+            loop_lanes({1, 4}, 3, 4);
+            mesh.jump({16, 6}, {21, 6}, 44, 44);
+            mesh.jump({21, 6}, {26, 6}, 44, 44);
+        }
+        mesh.jump({x, 6}, old, 44, 44);
         mesh.arc(old, CB_NODE_DST, 44, CB_NODE_SRC, original[1].jump);
     }
     else if (approach == ForkApproach::repeated_fork)
@@ -229,7 +246,7 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         require(spent > 0 && spent <= full_search_states_per_hop,
                 "nearby disconnected fork spent " + std::to_string(spent) + " Takeoff states");
     }
-    else if (dense_reverse)
+    else if (dense_reverse && !distant)
     {
         require(work(Engine::backward_join) - backward_before == fixed_trace_budget / 4 &&
                 work(Engine::forward_join) > forward_before,
@@ -460,7 +477,7 @@ static void checkPlacementThroughRestoredTrunk(bool direct)
     mesh.audit();
 }
 
-// Check reachable and disconnected driver moves and subsequent changes of fork ownership.
+// Check how driver moves preserve nearby and distant forks and transfer their ownership.
 // Called by the routing regression dispatcher.
 // Each case owns a fresh fabric, placement and set of physical leases.
 void case8182()
@@ -473,6 +490,7 @@ void case8182()
     checkSplitForkOrder(true, true);
     checkMovedFork(true, false, false, true, ForkApproach::typed_relay);
     checkMovedFork(true, false, false, true, ForkApproach::dense_direct);
+    checkMovedFork(true, false, false, true, ForkApproach::distant_fork);
     checkMovedFork(true, false, true, false, ForkApproach::dense_direct);
     checkMovedFork(true, false, true, false, ForkApproach::dense_two_jumps);
     for (bool backward : {false, true})

@@ -86,6 +86,11 @@ it for two kinds of searches.
   smaller of ten times its STEP and the caller's hop limit.
 
 The Takeoff, backward path and Landing must all fit the current depth.
+After subtracting the Landing depth, pass both the current depth and
+the maximum for this ingress to the backward search. If Takeoff runs
+out of depth before that maximum, it can request another STEP even
+when the backward path itself has no more branches to try. Regression
+4.9 checks this with an external Landing alternative.
 Once Landing lower bounds are available, both searches advance one hop
 at a time and skip depths below the applicable lower bound.
 
