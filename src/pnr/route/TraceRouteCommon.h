@@ -171,7 +171,7 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 }
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
-// Called by visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::fastForwardSearch() and
+// Called by takeoff_detail::visitFirstJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::fastForwardSearch() and
 // routeBackwardToTakeoff().
 inline fpga::InternedString srcWireName(const fpga::Tile &tile,
                                         fpga::CBNodeNameType from_type,

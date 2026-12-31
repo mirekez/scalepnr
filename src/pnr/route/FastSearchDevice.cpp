@@ -115,19 +115,8 @@ bool searchClockTree(const Device &device, std::span<const TreeSearchNode> roots
     return TraceRouteForward{}.fastForwardSearch(std::cref(first));
 }
 
-// Submit compact Takeoffs to the same JUMP engine as unrestricted routes.
-// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection(), fastSearchToTakeoffAnchor() and case42().
-bool visitTakeoffJumps(Tile &tile, CBNodeNameType kind, int node, Coord aim,
-                       absl::FunctionRef<bool()> stopped,
-                       absl::FunctionRef<TakeoffDecision(const Wire &, Tile &)> visit,
-                       const NodeMask &reserved_joints, int overshoot_tiles)
-{
-    return TraceRouteForward{}.fastForwardSearch(TraceRouteForward::Takeoff{
-        {&tile, kind, node}, aim, stopped, visit, reserved_joints, overshoot_tiles});
-}
-
 // Enter the backward engine with the proof's exact starting node and bounds.
-// Called by traceMovingConnectionImpl(), fastSearchCanReachStart(), fastSearchToTakeoffAnchor(),
+// Called by traceMovingConnectionImpl(), fastSearchCanReachStart(), visitTakeoff(),
 // searchReplacementPath() and landing_detail::visitFreeLanding().
 bool searchBackwardComponent(BackwardResolveIndex &index, const LocalSearchNode &from,
                              LandingLinks links, VisitComponentNode enter, CheckComponentLink follow,

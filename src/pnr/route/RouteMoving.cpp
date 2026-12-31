@@ -1805,9 +1805,8 @@ static bool placedTakeoffNeedsExtraOvershoot(const FixedDriverTakeoff &driver, C
                                               : driver.output_locals & ~tile.cb.local_busy.nodes;
     return visitSearchNodes(*tile.cb_type, CB_NODE_LOCAL, outputs, [&](int local)
     {
-        const auto free_sources = tile.cb_type->local_src.get(local).nodes & ~tile.cb.src_busy.nodes;
-        return TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
-            tile, sink - tile.coord, free_sources,
+        return visitTakeoff(TakeoffDirectArrivals{
+            tile, local, sink - tile.coord,
             [&](int, const TileJumpTarget &jump)
         {
             return jump.tile && !jump.tile->cb.dst_busy.nodes.testBit(jump.dst_node) &&
@@ -1859,11 +1858,10 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
         if (type != CB_NODE_LOCAL || !source->cb_type || source->isPinNodeLeased(local) ||
             source->cb.local_busy.nodes.testBit(local))
             continue;
-        const auto sources = source->cb_type->local_src.get(local).nodes & ~source->cb.src_busy.nodes;
         // Follow the current driver's departures without advancing an external cursor.
         // Called for each mapped output by the placed Takeoff search.
-        TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
-            *source, target.coord - source->coord, sources,
+        visitTakeoff(TakeoffDirectArrivals{
+            *source, local, target.coord - source->coord,
             [&](int src, const TileJumpTarget &arrival)
         {
             if (!arrival.tile || !arrival.tile->cb_type ||
@@ -3010,7 +3008,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     {
                         return reverse_on_approach(reached, kind, entry, path, short_probe, &origin);
                     };
-                if (!pnr::visitTakeoffJumps(*tile, type, node, sink_aim, stop_trace,
+                if (!pnr::visitTakeoff(pnr::TakeoffJump{
+                    {tile, type, node}, sink_aim, stop_trace,
                         [&](const Wire &takeoff, Tile &anchor)
                         {
                             const bool needs_terminal_anchor = direct_landing_only ||
@@ -3068,7 +3067,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                     &router, takeoff, task, allow_complete_victim,
                                     nullptr, false, false, suffix.fragments); })
                                 ? TakeoffDecision::accept : TakeoffDecision::reject;
-                        }))
+                        }}))
                     continue;
                 result.anchor = anchor;
                 result.success = true;
@@ -4284,9 +4283,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (withinSearchWindow(source->coord, sink_aim, ROUTE_DIRECTION_SWITCH_DISTANCE))
             return true;
 
-        const auto free_sources = source->cb_type->local_src.get(local).nodes & ~source->cb.src_busy.nodes;
-        return TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
-            *source, sink_aim - source->coord, free_sources,
+        return visitTakeoff(TakeoffDirectArrivals{
+            *source, local, sink_aim - source->coord,
             [&](int, const TileJumpTarget &jump)
         {
             auto *sink = jump.tile;
@@ -9495,7 +9493,7 @@ bool RouteDesign::sinkMoving(
                 size_t preview_left = 2 * full_search_states_per_hop;
                 size_t preview_count = 0;
                 // Reject impossible prefixes without starting recursive Moving before a sink is reached.
-                // Called by trace_takeoff_suffix() for a driver and visitTakeoffJumps() for transit.
+                // Called by trace_takeoff_suffix() for a driver and visitTakeoff() for transit.
                 const TakeoffPathAccept check_continuation = [&](std::span<const Wire> continuation)
                 {
                     if (!preview_left)
@@ -9574,7 +9572,8 @@ bool RouteDesign::sinkMoving(
                     if (!tile || !valid_start(starts, start_index) ||
                         (&starts != &source_starts && (type != fpga::CB_NODE_DST || !fanout_preemption_enabled)))
                         continue;
-                    if (!pnr::visitTakeoffJumps(*tile, type, node, aim, scan_cancelled,
+                    if (!pnr::visitTakeoff(pnr::TakeoffJump{
+                        {tile, type, node}, aim, scan_cancelled,
                         [&](const Wire &takeoff, Tile &anchor)
                         {
                             if (scan_cancelled() ||
@@ -9702,7 +9701,7 @@ bool RouteDesign::sinkMoving(
                             if (accepted)
                                 return TakeoffDecision::accept;
                             return rejected ? TakeoffDecision::reject : TakeoffDecision::skip;
-                        }))
+                        }}))
                         continue;
                     active_starts = &starts;
                     forward.anchor = start_index;
@@ -11200,6 +11199,8 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                     }
 
                     const bool required = output.name == required_port;
+                    // Choose a typed driver departure without committing projected occupancy on failure.
+                    // Called by routeOutTry() for required and optional mapped outputs.
                     const auto use_full_takeoff = [&]
                     {
                         BackwardTakeoffChoice selected;
@@ -11207,8 +11208,8 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                         CBState state = states.contains(route_tile)
                                             ? states[route_tile] : initial_state(route_tile);
                         const NodeMask reserved_joints = fpga::packedInputJointReservations(*route_tile);
-                        const bool found = searchMappedPin(
-                            *route_tile, local, LocalSearchDirection::output,
+                        const bool found = visitTakeoff(TakeoffMappedPath{
+                            *route_tile, local,
                             [&](const LocalSearchNode &node)
                             {
                                 switch (node.type)
@@ -11254,7 +11255,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                     RouteEndpoints::terminalMask(state, step->node.type).setBit(step->node.node);
                                 selected_path = true;
                                 return SearchStep::done;
-                            });
+                            }});
                         if (!found || !selected_path)
                             return false;
                         if (required)
@@ -11286,8 +11287,8 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                             return false;
                         });
                     // Test one proposed output path against this placement and the other accepted outputs.
-                    // Called by fastForwardSearch() while the driver position is being checked.
-                    const bool compact = TraceRouteForward{}.fastForwardSearch(TraceRouteForward::TakeoffSources{
+                    // Called by visitTakeoff() while the driver position is being checked.
+                    const bool compact = pnr::visitTakeoff(pnr::TakeoffSources{
                         {route_tile, CB_NODE_LOCAL, local},
                         output.target - route_tile->coord, excluded_srcs, required ? required_src : -1,
                         [&] { return routeStageSearchCancelled(); }, [&](int src, LocalPath path)

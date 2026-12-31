@@ -59,7 +59,7 @@ void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
 
 // Check packing eligibility outside the calling search timer when a budget is supplied.
 // Called by sinkMoving(), next(), tryBlockedTakeoff(), canPlaceAtReverseAnchor(),
-// canProbeSink(), tryDriver(), recordBackwardDstBlock(), and canGroundMarkedAnchor().
+// canProbeSink(), recordBackwardDstBlock(), and canGroundMarkedAnchor().
 bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     if (!placement_allowed)
@@ -211,19 +211,35 @@ void RouteEndpoints::recordBlockedArrival(fpga::Tile &tile, int dst) const
         blocked_arrival(tile, dst);
 }
 
-// Check a candidate source placement while its speculative path is leased.
-// Called by RouteEndpoints::tryDriver() and TraceRouteBackward::run().
+// Check whether the caller supplied a free driver placement probe.
+// Called by TraceRouteBackward::run() and TraceRouteBackward::fastBackwardSearch().
 bool RouteEndpoints::hasDriver() const
 {
     return driver_probe && static_cast<bool>(*driver_probe);
 }
 
-// Invoke the driver placement callback after the caller checks Tile eligibility.
-// Called by TraceRouteBackward::fastBackwardSearch().
-bool RouteEndpoints::tryDriver(fpga::Tile &tile, int src,
-                        BackwardTakeoffChoice &choice) const
+// Ask whether this placement can drive the reached SRC.
+// Called by visitTakeoff() for TakeoffPlacement.
+bool takeoff_detail::probePlacement(const TakeoffPlacement &request)
 {
-    return hasDriver() && (*driver_probe)(tile, src, choice);
+    const auto &[tile, src, choice, probe] = request;
+    return probe && *probe && (*probe)(tile, src, choice);
+}
+
+// Offer the complete path only if the placement callback asks for it.
+// Called by visitTakeoff() for TakeoffPathPlacement.
+bool takeoff_detail::probePathPlacement(const TakeoffPathPlacement &request)
+{
+    const auto &[tile, src, choice, probe, materialize] = request;
+    return probe && probe(tile, src, choice, materialize);
+}
+
+// Check an occupied departure against its exact physical arrival.
+// Called by visitTakeoff() for TakeoffBlockedPlacement.
+bool takeoff_detail::probeBlockedPlacement(const TakeoffBlockedPlacement &request)
+{
+    const auto &[tile, src, arrival_tile, arrival_dst, choice, probe] = request;
+    return probe && probe(tile, src, arrival_tile, arrival_dst, choice);
 }
 
 // Check the attempt time limit and caller cancellation during forward or backward routing.

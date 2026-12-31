@@ -80,7 +80,7 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
 
 // Check whether both coordinate offsets fit the square search radius.
 // Called by TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
-// buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
+// buildBackwardResolveIndex(), reverseFastSearchToAnchor(), visitTakeoff(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius);
 
@@ -159,13 +159,6 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 inline constexpr int default_route_overshoot_tiles = 22;
 inline thread_local int route_overshoot_tiles = default_route_overshoot_tiles;
 inline thread_local int held_route_overshoot_tiles = default_route_overshoot_tiles;
-
-// Follow compact Takeoffs to their resolved JUMP targets for a replacement proof.
-// Called by sinkMoving(), traceMovingConnectionImpl(), routeFanoutConnection() and fastSearchToTakeoffAnchor(), with calls in case42().
-bool visitTakeoffJumps(fpga::Tile &tile, fpga::CBNodeNameType kind, int node, fpga::Coord aim,
-                       absl::FunctionRef<bool()> stopped,
-                       absl::FunctionRef<TakeoffDecision(const fpga::Wire &, fpga::Tile &)> visit,
-                       const NodeMask &reserved_joints = {}, int overshoot_tiles = route_overshoot_tiles);
 
 // Check a resolved JUMP against an overshoot allowance on each axis.
 // Called by both fast traces when following a JUMP in search order.

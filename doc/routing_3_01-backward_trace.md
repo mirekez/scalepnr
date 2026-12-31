@@ -55,7 +55,7 @@ placement, not just the attachment point, that the search must find.
 configures the fixed and moving driver cases. Callers reusing a route set
 `retained_anchors` before calling `run()` (see 3.1.5). In `FastBackwardSearch.cpp`,
 `fastBackwardSearch()` tests these anchors (630–676), `tryForwardJoin()`
-connects a fixed driver (268–418) and `follow()` probes moving driver
+connects a fixed driver (267–419) and `follow()` probes moving driver
 placements (847–956).
 
 ### 3.1.2. Starting points and search depth
@@ -186,7 +186,7 @@ window; `withinSearchWindow()` in `FastSearch.cpp:370–374` checks both
 axes. In `FastBackwardSearch.cpp`, `nearFixedDriver()` (256–263) and
 `mayFeedTakeoffAnchor()` (65) screen nearby arrivals. `fastBackwardSearch()`
 handles nearby completion (677–730) and the direct opportunity outside
-the window (879–893). `tryForwardJoin()` (268–418) implements Takeoff
+the window (879–893). `tryForwardJoin()` (267–419) implements Takeoff
 using a bounded Forward search from the mapped output to the exact DST.
 
 ### 3.1.4. Following incoming JUMPs
@@ -335,14 +335,15 @@ for the traced path and Landing. Its work counts against the same search
 allowance. The caller can inspect the complete connection while the
 traced suffix is still reserved.
 
-**Locations.** `tryForwardJoin()` in `FastBackwardSearch.cpp:268–418`
-selects `fastSearchToTakeoffAnchor()` for nearby drivers and
-`fastSearchToDirectTakeoffAnchor()` for remote direct connections.
-`searchFreeTakeoffAnchor()` configures the Forward search and its
-one-hop wrapper restricts direct Takeoff in `RouteAnchorJoins.cpp:808–870`.
-See `FastBackwardSearch.cpp:847–956` for the moving placement probe in
-`follow()` and `FastBackwardSearch.cpp:134–154` for `acceptReachedDriver()`.
-See [Fast search](routing_3_11-fast_search.md) for ordering and pruning.
+**Locations.** In `FastBackwardSearch.cpp:267–419`, `tryForwardJoin()`
+calls `visitTakeoff()` with `TakeoffNearby` or `TakeoffDirect` (349–355).
+`RouteAnchorJoins.cpp:805–1058` implements the free, direct and nearby
+joins. The moving placement probe in `follow()` uses `TakeoffPlacement`
+(`FastBackwardSearch.cpp:913`); `tryBlockedTakeoff()` uses
+`TakeoffBlockedPlacement` (223). See `acceptReachedDriver()` (134–154)
+for acceptance, [Takeoff](routing_3_04-takeoff_route.md) for the request
+contracts and [Fast search](routing_3_11-fast_search.md) for ordering
+and pruning.
 
 ### 3.1.9. Search completion and failure
 
@@ -378,7 +379,7 @@ records `success`, `fragments`, `completed_from_anchor`, `anchor_id`,
 and `TraceRouteBackward::run()` in `TraceRouteBackward.cpp:215–228, 428–627`
 for `diagnostic_fragments`, `failure_tile` and `failure_dst`.
 In `FastBackwardSearch.cpp`, see
-`acceptReachedDriver()` (134–154), `tryForwardJoin()` (268–418) and the
+`acceptReachedDriver()` (134–154), `tryForwardJoin()` (267–419) and the
 retained-anchor check (630–676). The predecessor callback allocates and
 accounts for branch-local work around `advance()` in
 `FastBackwardSearch.cpp:1109–1168`.

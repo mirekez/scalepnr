@@ -49,9 +49,11 @@ static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
     constexpr Coord held_sink{4, 7};
     work_left = takeoff_allowance;
     Route wider_prefix;
-    require(pnr::fastSearchToTakeoffAnchor(*fixed.tile, fixed.output_locals, mesh.tile(sink), anchor_node,
-                wider_prefix, work_left, nullptr, {}, {}, &index,
-                {.tiles = pnr::held_route_overshoot_tiles, .held_sink = held_sink}, 5),
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {*fixed.tile, fixed.output_locals, mesh.tile(sink), anchor_node, wider_prefix, work_left},
+        .incoming = &index,
+        .overshoot = {.tiles = pnr::held_route_overshoot_tiles, .held_sink = held_sink},
+        .max_hops = 5}),
             "the wider Takeoff exhausted its allowance when the held sink was beyond the exact DST");
     require(work_left > 0 && work_left < takeoff_allowance,
             "the wider Takeoff exceeded its shared work allowance");

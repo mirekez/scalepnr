@@ -66,8 +66,9 @@ static void checkDirectionPriority()
 
     Route prefix;
     size_t remaining = state_limit;
-    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                                      mesh.tile(anchor), anchor_node, prefix, remaining),
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining}}),
             "the perpendicular detour exhausted RouteEndpoints before the direct SRC was tried");
     require(state_limit - remaining == 2, "fixed Takeoff expanded nodes outside the direct path");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
@@ -97,8 +98,9 @@ static void checkEquivalentBridges()
 
     Route prefix;
     size_t remaining = 3;
-    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                                          mesh.tile(anchor), anchor_node, prefix, remaining),
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining}}),
             "retries of a dead physical departure exhausted the state allowance");
     require(remaining == 1, "the depth-two pass must skip the dead departure, remaining=" +
             std::to_string(remaining));
@@ -131,8 +133,9 @@ static void checkExactJumpBeforeShorterExits()
 
     Route prefix;
     size_t remaining = state_limit;
-    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                mesh.tile(anchor), anchor_node, prefix, remaining),
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining}}),
             "a shorter JUMP in the same direction exhausted the proof before the exact JUMP");
     require(state_limit - remaining == 2, "the exact Takeoff visited an unrelated Tile");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
@@ -208,8 +211,9 @@ static void checkTwoJumpsBeforeDeepDetour()
 
     Route prefix;
     size_t remaining = state_limit;
-    const bool joined = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver),
-        NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node, prefix, remaining);
+    const bool joined = pnr::visitTakeoff(pnr::TakeoffNearby{
+        {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining}});
     require(joined, "a deeper same-angle detour exhausted the exact two-JUMP Takeoff");
     prefix.push_back(expected.back());
     expectPath(prefix, expected);
@@ -233,8 +237,10 @@ static void checkThreeJumpsBeforeDeepTakeoff(bool complete_index)
     Route prefix;
     constexpr size_t allowance = pnr::route_detail::full_search_states_per_hop;
     size_t remaining = allowance;
-    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
-                mesh.tile(anchor), anchor_node, prefix, remaining, nullptr, {}, {}, &index),
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining},
+        .incoming = &index}),
             "fixed Takeoff missed the short outward turn");
     prefix.push_back(expected.back());
     expectPath(prefix, expected);
@@ -464,9 +470,10 @@ static void checkClosedExactArrival(bool connected)
     Route prefix;
     constexpr size_t allowance = 4000;
     size_t remaining = allowance;
-    const bool joined = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver),
-        NodeMask{0, 1} << output_local, mesh.tile(anchor), anchor_node,
-        prefix, remaining, nullptr, {}, {}, &index);
+    const bool joined = pnr::visitTakeoff(pnr::TakeoffNearby{
+        .anchor = {mesh.tile(driver), NodeMask{0, 1} << output_local,
+         mesh.tile(anchor), anchor_node, prefix, remaining},
+        .incoming = &index});
     require(joined == connected, "the exact Takeoff reachability result changed");
     if (connected)
     {

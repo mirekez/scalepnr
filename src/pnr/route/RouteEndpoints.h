@@ -655,7 +655,7 @@ struct RouteEndpoints
 
     // Moving may cross an ineligible Tile without attempting cell placement.
     // Called by RouteEndpoints::canPlaceAtReverseAnchor(), RouteEndpoints::canProbeSink(),
-    // RouteEndpoints::recordBackwardDstBlock(), RouteEndpoints::tryDriver(), RouteDesign::sinkMoving(),
+    // RouteEndpoints::recordBackwardDstBlock(), RouteDesign::sinkMoving(),
     // TraceRouteBackward::fastBackwardSearch(), TraceRouteBackward::tryBlockedTakeoff(), TraceRouteForward::canFinishJump()
     // and TraceRouteForward::fastForwardSearch().
     bool canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
@@ -675,13 +675,9 @@ struct RouteEndpoints
     // Preserve a blocked anchor for the caller's later targeted cut attempt.
     // Called by TraceRouteForward::fastForwardSearch().
     void recordBlockedArrival(fpga::Tile &tile, int dst) const;
-    // Check a candidate source placement while its speculative path is leased.
-    // Called by RouteEndpoints::tryDriver() and TraceRouteBackward::run().
+    // Check whether the caller supplied a free driver placement probe.
+    // Called by TraceRouteBackward::run() and TraceRouteBackward::fastBackwardSearch().
     bool hasDriver() const;
-    // Try the driver placement callback for an eligible Tile and SRC.
-    // Called by TraceRouteBackward::fastBackwardSearch().
-    bool tryDriver(fpga::Tile &tile, int src,
-                   BackwardTakeoffChoice &choice) const;
     // Check the caller's cancellation callback during forward or backward routing.
     // Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::fastBackwardSearch(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::fastForwardSearch().
     bool searchStopped() const;
@@ -899,26 +895,243 @@ auto visitLanding(const typename landing_detail::Contract<Start>::Target &target
     return landing_detail::Contract<Start>::resolve(target, start, limits);
 }
 
-// Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
-// Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp.
-bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
-                           fpga::Tile &anchor_tile, int anchor_dst,
-                           std::vector<fpga::Wire> &prefix, size_t &expansions_left,
-                           const BackwardTakeoffCancel *cancel = nullptr,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {},
-                           const TakeoffPathAccept &accept_prefix = {},
-                           BackwardResolveIndex *incoming = nullptr,
-                           RouteOvershoot overshoot = {},
-                           size_t max_hops = std::numeric_limits<size_t>::max(),
-                           const TakeoffPathAccept &finish_prefix = {}, bool *hop_cutoff = nullptr);
+// A reverse trace has already found the physical SRC. Placement supplies the missing local path.
+struct TakeoffPlacement
+{
+    fpga::Tile &tile;
+    int src;
+    BackwardTakeoffChoice &choice;
+    const BackwardTakeoffProbe *probe;
+};
 
-// Prove a single free JUMP to an exact reverse DST on a distant Crossbar.
-// Called by TraceRouteBackward::tryForwardJoin() when an incoming SRC is on the mapped driver's Tile.
-bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
-    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
-    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
-    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot,
-    const TakeoffPathAccept &finish_prefix = {});
+// A placement may need to inspect the proposed complete route before accepting its output.
+struct TakeoffPathPlacement
+{
+    fpga::Tile &tile;
+    int src;
+    BackwardTakeoffChoice &choice;
+    const BackwardTakeoffPathProbe &probe;
+    const BackwardTakeoffPath &materialize;
+};
+
+// An occupied departure needs an explicit arrival to prove replacement of this particular JUMP.
+struct TakeoffBlockedPlacement
+{
+    fpga::Tile &tile;
+    int src;
+    fpga::Tile &arrival_tile;
+    int arrival_dst;
+    BackwardTakeoffChoice &choice;
+    const BackwardBlockedTakeoffProbe &probe;
+};
+
+// Visit typed output paths with the placement's projected resource availability.
+struct TakeoffMappedPath
+{
+    fpga::Tile &tile;
+    int local;
+    absl::FunctionRef<bool(const LocalSearchNode &)> available;
+    absl::FunctionRef<SearchStep(const LocalNodePath &)> visit;
+    LocalSearchDepth depth{};
+};
+
+// Inspect physical arrivals from free SRCs directly connected to a mapped LOCAL.
+// The caller determines output ownership, arrival eligibility and corridor limits.
+struct TakeoffDirectArrivals
+{
+    const fpga::Tile &tile;
+    int local;
+    fpga::Coord angle;
+    absl::FunctionRef<bool(int, const fpga::TileJumpTarget &)> visit;
+    absl::FunctionRef<bool()> stopped = +[] { return false; };
+};
+
+// Select a compact departure to a required SRC or visit alternatives by relative angle.
+struct TakeoffSources
+{
+    LocalSearchNode from;
+    fpga::Coord angle;
+    const NodeMask &excluded;
+    int required_src;
+    absl::FunctionRef<bool()> stopped;
+    absl::FunctionRef<TakeoffDecision(int, LocalPath)> visit;
+    const NodeMask *reserved_joints = nullptr;
+};
+
+// Resolve first JUMPs toward an absolute aim from a mapped output or a retained DST.
+struct TakeoffJump
+{
+    LocalSearchNode from;
+    fpga::Coord aim;
+    absl::FunctionRef<bool()> stopped;
+    absl::FunctionRef<TakeoffDecision(const fpga::Wire &, fpga::Tile &)> visit;
+    const NodeMask &reserved_joints = {};
+    int overshoot_tiles = route_overshoot_tiles;
+};
+
+// Append a prefix to the exact traced DST on success. All mapped outputs share the work left.
+struct TakeoffAnchor
+{
+    fpga::Tile &driver_tile;
+    const NodeMask &output_locals;
+    fpga::Tile &anchor_tile;
+    int anchor_dst;
+    std::vector<fpga::Wire> &prefix;
+    size_t &expansions_left;
+};
+
+// Bound a nearby join by distance. A supplied occupancy probe selects an occupied-only pass.
+struct TakeoffNearby
+{
+    TakeoffAnchor anchor;
+    const BackwardTakeoffCancel *cancel = nullptr;
+    const FixedTakeoffPreemptionProbe &occupied_takeoff = {};
+    const TakeoffPathAccept &accept_prefix = {};
+    BackwardResolveIndex *incoming = nullptr;
+    RouteOvershoot overshoot = {};
+    size_t max_hops = std::numeric_limits<size_t>::max();
+    const TakeoffPathAccept &finish_prefix = {};
+    bool *hop_cutoff = nullptr;
+};
+
+// Prove one free JUMP to a distant traced DST without reporting a depth cutoff.
+struct TakeoffDirect
+{
+    TakeoffAnchor anchor;
+    BackwardResolveIndex &incoming;
+    const BackwardTakeoffCancel *cancel = nullptr;
+    const TakeoffPathAccept &accept_prefix = {};
+    RouteOvershoot overshoot = {};
+    const TakeoffPathAccept &finish_prefix = {};
+};
+
+// A retained trunk can reuse a component proof only while its leases are unchanged.
+struct TakeoffFree
+{
+    TakeoffAnchor anchor;
+    size_t max_hops;
+    const BackwardTakeoffCancel *cancel = nullptr;
+    const TakeoffPathAccept &accept_prefix = {};
+    BackwardResolveIndex *incoming = nullptr;
+    RouteOvershoot overshoot = {};
+    const TakeoffPathAccept &finish_prefix = {};
+    bool *hop_cutoff = nullptr;
+    bool component_checked = false;
+};
+
+namespace takeoff_detail
+{
+// Ask whether this placement can drive the reached SRC.
+// Called by visitTakeoff() for TakeoffPlacement.
+bool probePlacement(const TakeoffPlacement &request);
+
+// Offer the complete path only if the placement callback asks for it.
+// Called by visitTakeoff() for TakeoffPathPlacement.
+bool probePathPlacement(const TakeoffPathPlacement &request);
+
+// Check an occupied departure against its exact physical arrival.
+// Called by visitTakeoff() for TakeoffBlockedPlacement.
+bool probeBlockedPlacement(const TakeoffBlockedPlacement &request);
+
+// Resolve a typed output path under projected occupancy.
+// Called by visitTakeoff() for TakeoffMappedPath.
+bool visitMappedPaths(const TakeoffMappedPath &request);
+
+// Enumerate direct free departures without introducing intermediate JOINTs.
+// Called by visitTakeoff() for TakeoffDirectArrivals.
+bool visitDirectArrivals(const TakeoffDirectArrivals &request);
+
+// Offer compact paths under one source selection budget.
+// Called by visitTakeoff() for TakeoffSources.
+bool selectSources(const TakeoffSources &request);
+
+// Offer resolved first arrivals under the same budget as their source scan.
+// Called by visitTakeoff() for TakeoffJump.
+bool visitFirstJumps(const TakeoffJump &request);
+
+// Bound an exact join by driver distance and the caller's remaining work.
+// Called by visitTakeoff() for TakeoffNearby.
+bool joinNearby(const TakeoffNearby &request);
+
+// Require one free JUMP to the exact distant anchor.
+// Called by visitTakeoff() for TakeoffDirect.
+bool joinDirect(const TakeoffDirect &request);
+
+// Resolve a free prefix under the supplied hop limit and component proof.
+// Called by visitTakeoff() for TakeoffFree and by joinNearby() and joinDirect().
+bool joinFree(const TakeoffFree &request);
+
+template <typename Request>
+struct Contract;
+
+template <>
+struct Contract<TakeoffPlacement>
+{
+    static constexpr auto resolve = probePlacement;
+};
+
+template <>
+struct Contract<TakeoffPathPlacement>
+{
+    static constexpr auto resolve = probePathPlacement;
+};
+
+template <>
+struct Contract<TakeoffBlockedPlacement>
+{
+    static constexpr auto resolve = probeBlockedPlacement;
+};
+
+template <>
+struct Contract<TakeoffNearby>
+{
+    static constexpr auto resolve = joinNearby;
+};
+
+template <>
+struct Contract<TakeoffDirect>
+{
+    static constexpr auto resolve = joinDirect;
+};
+
+template <>
+struct Contract<TakeoffFree>
+{
+    static constexpr auto resolve = joinFree;
+};
+
+template <>
+struct Contract<TakeoffMappedPath>
+{
+    static constexpr auto resolve = visitMappedPaths;
+};
+
+template <>
+struct Contract<TakeoffDirectArrivals>
+{
+    static constexpr auto resolve = visitDirectArrivals;
+};
+
+template <>
+struct Contract<TakeoffSources>
+{
+    static constexpr auto resolve = selectSources;
+};
+
+template <>
+struct Contract<TakeoffJump>
+{
+    static constexpr auto resolve = visitFirstJumps;
+};
+} // namespace takeoff_detail
+
+// Resolve a driver departure synchronously while the caller's resources and callbacks are live.
+// Called by Backward, Moving, Fanouts, retained trunk reconnection and Takeoff regressions.
+template <typename Request>
+bool visitTakeoff(const Request &request)
+{
+    return takeoff_detail::Contract<Request>::resolve(request);
+}
 
 using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
 

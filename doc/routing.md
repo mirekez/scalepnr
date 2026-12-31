@@ -1562,12 +1562,12 @@ for future searches.
 
 ### 14.9.1. Skip equivalent chains on a fixed Takeoff retry
 
-        Moving submits each output to `fastForwardSearch()` as a compact Takeoff.
-        Its private helper `visitTakeoffSources()` tries a required SRC or
-        visits eligible SRCs in angle order. `selectTakeoffPath()` chooses
-        the Crossbar path to each SRC, preferring free JOINTs and excluding
-        reserved JOINTs. `visitTakeoffJumps()` resolves the JUMP targets of
-        the selected SRC while the path is still available.
+        Moving asks `visitTakeoff()` for a compact path (`TakeoffSources`)
+        or a complete first departure (`TakeoffJump`). Both requests use
+        the same SRC scan. A compact path can require a particular SRC;
+        otherwise the scan visits eligible SRCs in angle order. It prefers
+        free JOINTs and excludes reserved JOINTs. For a complete departure
+        it examines the physical targets while the selected path is active.
         Moving and Fanouts check placement, leases and replacement routes
         in callbacks. Skipping an ineligible target leaves its JOINTs available.
 

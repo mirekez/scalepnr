@@ -1488,7 +1488,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 if (branch.free_exits != 0 || branch.tile == &tile ||
                     !withinSearchWindow(branch.tile->coord, tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                     return false;
-                return pnr::visitTakeoffJumps(*branch.tile, fpga::CB_NODE_DST, branch.local, tile.coord,
+                return pnr::visitTakeoff(pnr::TakeoffJump{
+                    {branch.tile, fpga::CB_NODE_DST, branch.local}, tile.coord,
                     [&] { return routeStageSearchCancelled(); }, [&](const Wire &takeoff, Tile &anchor)
                     {
                         if (&anchor != &tile || !occupied_entries.testBit(takeoff.dst))
@@ -1496,7 +1497,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                         std::vector<fpga::RouteCutNode> released;
                         return preemptTakeoff(this, takeoff, task, true, &released)
                             ? TakeoffDecision::accept : TakeoffDecision::skip;
-                    });
+                    }});
             });
             if (exact != branches.end())
             {

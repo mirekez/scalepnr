@@ -285,7 +285,8 @@ void checkLongEndpointPath(bool extra_joint)
     size_t work = 64;
     NodeMask outputs;
     outputs.setBit(output_local);
-    require(pnr::fastSearchToTakeoffAnchor(driver, outputs, target, anchor_node, route, work),
+    require(pnr::visitTakeoff(pnr::TakeoffNearby{
+        {driver, outputs, target, anchor_node, route, work}}),
             "Takeoff could not use the free mixed LOCAL and JOINT chain");
     mesh.audit();
 }

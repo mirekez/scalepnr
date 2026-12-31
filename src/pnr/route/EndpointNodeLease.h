@@ -15,7 +15,7 @@ struct EndpointNodeLease
     bool active = true;
 
     // Reserve the node until this frame returns, preserving prior occupancy.
-    // Called by fastSearchToTakeoffAnchor(), reverseFastSearchToAnchor(), routeBackwardToTakeoff(),
+    // Called by visitTakeoff(), reverseFastSearchToAnchor(), routeBackwardToTakeoff(),
     // withEndpointPathLeases(), withTransitLeases() and localBackwardSearch().
     EndpointNodeLease(NodeMask &occupied, int node)
         : occupied(occupied), node(node), was_busy(occupied.testBit(node))
@@ -27,7 +27,7 @@ struct EndpointNodeLease
     EndpointNodeLease &operator=(const EndpointNodeLease &) = delete;
 
     // Expose the original occupancy while the caller validates a real route.
-    // Called by the destructor and by fastSearchToTakeoffAnchor() at a reached endpoint.
+    // Called by the destructor and by visitTakeoff() at a reached endpoint.
     void release()
     {
         if (active && !was_busy)
@@ -36,14 +36,14 @@ struct EndpointNodeLease
     }
 
     // Verify that a rejected fold left this lease in its original state.
-    // Called by fastSearchToTakeoffAnchor() before resuming one or several node leases.
+    // Called by visitTakeoff() before resuming one or several node leases.
     bool available() const
     {
         return occupied.testBit(node) == was_busy;
     }
 
     // Restore the lease after all bits in the group have been checked.
-    // Called by fastSearchToTakeoffAnchor() when its active path can continue.
+    // Called by visitTakeoff() when its active path can continue.
     void restore()
     {
         occupied.setBit(node);
