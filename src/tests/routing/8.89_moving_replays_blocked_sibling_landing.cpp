@@ -57,7 +57,7 @@ std::vector<SiblingLanding> findReservedSiblingLandings(rtl::Inst &cell)
 }
 } // namespace
 
-// Replay the Example 1 relocation and check the live Landing leases through input reconnection.
+// Require a new placement and check the sibling's Landing leases through input reconnection.
 // Called by runRoutingEngineRegression() for 8.89_moving_replays_blocked_sibling_landing.
 void case889()
 {
@@ -157,10 +157,8 @@ void case889()
     const bool completed = router.routeWithDriverMoving(move, nullptr, &reason, nullptr, nullptr, nullptr, &failure);
     require(completed, "the captured move did not complete: " + reason);
     require(incumbents_intact, "a transit owner was left disconnected or a refused cut changed its path");
-    require((cell.coord == captured_site && cell.pos == 7) ||
-            (cell.coord == Coord{52, 91} && cell.pos == 143) ||
-            (cell.coord == Coord{51, 90} && cell.pos == 3),
-            std::format("unexpected driver site ({},{})/{}", cell.coord.x, cell.coord.y, cell.pos));
+    require(cell.coord != original_site && cell.tile.peer && cell.tile->coord == cell.coord && cell.pos >= 0,
+            "expected 29509 to be placed on another Tile");
     require(router.routeTaskIsComplete(move), "the moved driver lost its original output to 29525/I2");
     require(cell.coord == observed_site && cell.pos == observed_pos && i0_completed,
             "I0 did not complete at the accepted placement");

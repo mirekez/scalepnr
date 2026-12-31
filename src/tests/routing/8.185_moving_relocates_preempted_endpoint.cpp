@@ -8,7 +8,7 @@
 
 namespace routing_engines
 {
-// Check rollback and prevent another child relocation for a refused Landing.
+// Check rollback, the scope of a displaced endpoint move and the retry of a refused Landing.
 // Called by case8185() for both ends of the occupied route.
 static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_request,
                                       bool trace_request = false)
@@ -95,6 +95,14 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     require(source.coord == start && load.coord == end, "preview moved an owner");
     if (reachable)
     {
+        // Moving destinations must refuse another displacement without changing the owner.
+        router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+        active.moving_preempted_endpoint = true;
+        require(!preempt(nullptr), "started a nested endpoint displacement");
+        active.moving_preempted_endpoint = false;
+        router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+        endpoint_move_tried = false;
+        expectPath(mesh.route(owner), original);
         using pnr::route_detail::RouteReplacementBudget;
         const RouteReplacementBudget budget(1);
         size_t unscoped = 0;
@@ -106,7 +114,7 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     }
     using namespace pnr::route_detail;
     bool observed_child = false;
-    // Check the placed search budget separately from the fresh allowance on entry to Moving.
+    // Verify the active displacement and the fresh search allowance on entry to Moving.
     // Called by RouteTaskObserver during preemption of the owner.
     const auto observe = [&](const Task &task, std::string_view operation, bool entering)
     {
@@ -117,6 +125,7 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
             require(RouteReplacementBudget::workLeft(unused) > 1, "placed search inherited the one-state parent budget");
         if (operation != "moveSinkAndReconnect" && operation != "routeWithDriverMoving")
             return;
+        require(active.moving_preempted_endpoint, "child move lost its enclosing displacement");
         observed_child = true;
         const RouteReplacementBudget child(17);
         require(RouteReplacementBudget::workLeft(unused) == 17,
@@ -126,7 +135,11 @@ static void relocatePreemptedEndpoint(bool output, bool reachable, bool reject_r
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore_observer([&] { RouteTaskObserver::current = previous; });
     const RouteReplacementBudget parent(1);
+    // Trunks may need a second displacement. Its return must preserve the outer scope.
+    active.moving_preempted_endpoint = reject_request;
     require(preempt(nullptr) == reachable, "unexpected endpoint replacement result");
+    require(active.moving_preempted_endpoint == reject_request, "incorrect enclosing displacement after return");
+    active.moving_preempted_endpoint = false;
     size_t unused = 2;
     require(observed_child && RouteReplacementBudget::workLeft(unused) <= 1,
             "the endpoint move did not restore its caller's remaining work");
@@ -233,7 +246,7 @@ static void relocateWhileJoiningRetainedBranch()
     mesh.audit();
 }
 
-// Exercise an occupied Takeoff during the placement search and fixed retrace.
+// Share one Takeoff relocation across the direct site and a second reachable sink site.
 // Called by case8185() with and without a route for the displaced driver.
 static void placeSinkWithOccupiedTakeoff(bool reachable)
 {
@@ -264,6 +277,13 @@ static void placeSinkWithOccupiedTakeoff(bool reachable)
     tile.cb_type->local_output_nodes.setBit(other_output);
     mesh.packable(relay);
     const auto expected = mesh.line({start, relay}, other_output);
+    if (!reachable)
+    {
+        constexpr Coord second{4, 2};
+        mesh.packable(second);
+        mesh.jump(relay, second, anchor_node);
+        mesh.arc(second, CB_NODE_DST, anchor_node, CB_NODE_LOCAL, input_local);
+    }
     mesh.finalize();
     mesh.store(victim, original);
     size_t moves = 0;
@@ -281,8 +301,8 @@ static void placeSinkWithOccupiedTakeoff(bool reachable)
     const bool done = router.moveSinkAndReconnect(request, nullptr, &request, &reason);
     if (!reachable)
     {
-        require(moves && !done && !router.routeTaskIsComplete(request),
-                "a failed child move must reject the requested route");
+        require(moves == 1 && !done && !router.routeTaskIsComplete(request),
+                std::format("expected one failed driver relocation for both sink sites, got {}", moves));
         require(sink.coord == old && owner.coord == start,
                 "the fixed retrace failed to restore both placements");
         expectPath(mesh.route(victim), original);

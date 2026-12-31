@@ -5396,7 +5396,7 @@ static PreemptedEndpoint preemptedEndpoint(RouteDesign &router, const NetRouteRe
     return PreemptedEndpoint::none;
 }
 
-// Reconnect displaced sinks at their placed sites before moving them when a joint replacement fails.
+// Move displaced endpoints, keeping Fanout moves from cascading through completed routes.
 // Called by replacePreemptedRoutes(), preemptTakeoff() and preemptLandingTerminal().
 static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRouteRef> &victims,
     const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester)
@@ -5421,12 +5421,22 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
             .fanout = hasRetainedFanoutPrefix(routeBindingStorage(binding))}, endpoint});
     }
 
-    MovingRollback attempt(&router.active_route_request->cuts);
+    // Moving destinations has established Trunks to preserve. Reject a second
+    // displacement there, but keep child routing and ordinary detours available.
+    auto *request = router.active_route_request;
+    if (router.route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX)
+        for (auto *parent = request; parent; parent = parent->previous)
+            if (parent->moving_preempted_endpoint)
+                return false;
+
+    MovingRollback attempt(&request->cuts);
+    const bool enclosing_move = std::exchange(request->moving_preempted_endpoint, true);
     bool keep = false;
-    // Discard any partial move, including successful earlier child calls.
+    // Restore eligibility for sibling attempts and discard partial moves on failure.
     // Called on every exit from movePreemptedEndpoints().
     const on_return rollback([&]
     {
+        request->moving_preempted_endpoint = enclosing_move;
         if (!keep)
         {
             attempt.restore();
@@ -6379,7 +6389,7 @@ static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span
     return -1;
 }
 
-// Check an occupied Takeoff and keep its Const or transit owner connected before accepting it.
+// Prove each Takeoff replacement, sharing the driver relocation trial across suffixes.
 // Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff regressions.
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
@@ -6387,7 +6397,7 @@ bool RouteDesign::preemptTakeoff(
     bool preview_moving_placement, bool preview_traced_anchor,
     std::span<const Wire> requester,
     std::span<rtl::Inst *const> detached_source_cluster,
-    std::vector<fpga::RouteCutNode> *planned_cuts)
+    std::vector<fpga::RouteCutNode> *planned_cuts, TakeoffMoveAttempts *moves)
 {
     if (!router || !task.net || !task.from ||
         !router->route_preemption_enabled ||
@@ -6712,6 +6722,12 @@ bool RouteDesign::preemptTakeoff(
     if (!replacePreemptionVictims(victims, cuts, requester_route,
             [&] { return router->routeStageSearchCancelled(); }, debug_takeoff))
     {
+        // A different suffix can still admit a detour. Only bound the recursive
+        // move of a single displaced driver, after the ordinary proof fails.
+        if (moves && cuts_output && victims.size() == 1 && !requester.empty() &&
+            !moves->emplace(victims.front().net, victims.front().binding_index,
+                            departure, takeoff.jump, anchor, takeoff.dst, takeoff.joint, takeoff.joint2).second)
+            return reject_takeoff("driver_move_already_tried");
         if (!movePreemptedEndpoints(*router, victims, cuts, requester))
             return reject_takeoff("replacement_route_unproved");
         router->fanout_branch_indexes.clear();

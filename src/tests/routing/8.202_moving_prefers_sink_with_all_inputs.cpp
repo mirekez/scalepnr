@@ -8,9 +8,9 @@
 
 namespace routing_engines
 {
-// Check that a sink with both inputs routed needs only a downstream move on the second pass.
-// Called by runRoutingEngineRegression() for 8.202_moving_prefers_sink_with_all_inputs.
-void case8202()
+// Check that a reached sink needs only a downstream move, even with placement trials left.
+// Called by case8202() with the production depth and with a single placement trial.
+static void checkReachedSinkOrder(size_t trial_limit)
 {
     using pnr::route_detail::RouteTaskObserver;
     Mesh mesh;
@@ -48,7 +48,7 @@ void case8202()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     auto &limit = pnr::route_detail::moving_depth_limit;
-    const auto saved_limit = std::exchange(limit, 1);
+    const auto saved_limit = std::exchange(limit, trial_limit);
     size_t sink_passes = 0, upstream_moves = 0;
     // Count movement of the trigger sink and requests to displace the driver's source.
     // Called by TaskCongestionDiagnostic while case8202() routes the trigger.
@@ -81,5 +81,13 @@ void case8202()
     expectPath(mesh.route(other), second);
     expectPath(mesh.route(output), downstream);
     mesh.audit();
+}
+
+// Exercise both a partial and an exhausted first pass on the same mesh.
+// Called by runRoutingEngineRegression() for 8.202_moving_prefers_sink_with_all_inputs.
+void case8202()
+{
+    checkReachedSinkOrder(pnr::route_detail::moving_depth_limit);
+    checkReachedSinkOrder(1);
 }
 } // namespace routing_engines

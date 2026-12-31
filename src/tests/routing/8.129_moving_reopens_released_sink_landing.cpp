@@ -7,7 +7,7 @@
 
 namespace routing_engines
 {
-// Resume through the freed Landing and finish both driver connections without losing either transit route.
+// Reopen a freed Landing after an unreachable control input rejects the first placement.
 // Called by runRoutingEngineRegression() for 8.129.
 void case8129()
 {
@@ -62,6 +62,10 @@ void case8129()
                              mesh.jump(crowded, owner_sink, occupied_arrival, anchor_node, 5)};
     mesh.ground(input_transit_path, owner_sink, anchor_node);
     mesh.arc(crowded, CB_NODE_DST, occupied_arrival, CB_NODE_LOCAL, control_local);
+    // Make the short site eligible for the free-input scan. Only an isolated
+    // Tile feeds this arrival, so the fixed control source cannot use it.
+    mesh.jump({6, 2}, crowded, output_local, free_arrival, 4, true);
+    mesh.arc(crowded, CB_NODE_DST, free_arrival, CB_NODE_LOCAL, control_local);
     mesh.finalize();
     mesh.store(input_transit, input_transit_path);
     require(mesh.tile(sink_at).cb.dst_busy.nodes.testBit(anchor_node),

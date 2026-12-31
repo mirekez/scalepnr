@@ -17,6 +17,7 @@
 #include "TileSet.h"
 #include "png_draw.h"
 
+#include <absl/container/flat_hash_set.h>
 #include <absl/functional/function_ref.h>
 #include <array>
 #include <chrono>
@@ -336,6 +337,7 @@ struct RouteDesign
         RouteTileVisit::Attempt route_visit_attempt;
         bool hard_failure;
         std::optional<bool> watchdog_attempt;
+        bool moving_preempted_endpoint = false;
         std::vector<fpga::Tile::RoutedBinding> cuts;
 
         // Associate cuts with the routing request responsible for repairing them.
@@ -966,10 +968,11 @@ struct RouteDesign
         std::span<const fpga::Wire> requester,
         std::vector<fpga::RouteCutNode> *preview_releases,
         std::vector<fpga::RouteCutNode> *planned_cuts = nullptr);
-    // Cut only the exact first jump of a proven Takeoff.
-    // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-    // RouteDesign::repairTaskGapsImpl(), installRetainedFork(), traceFixedConnection() and
-    // traceMovingConnection(), with calls in 5.1_repair_after_cut.cpp and fanout_gap_replay.cpp.
+    // One driver move per owner, JUMP and JOINT path in the calling search.
+    using TakeoffMoveAttempts = absl::flat_hash_set<std::tuple<const rtl::Net *, size_t,
+        const fpga::Tile *, int, const fpga::Tile *, int, int, int>>;
+    // Prove a replacement for the occupied departure before installing the requester.
+    // Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff tests.
     static bool preemptTakeoff(
         RouteDesign *router, const fpga::Wire &takeoff, const RouteTask &task,
         bool allow_complete_victim,
@@ -978,7 +981,8 @@ struct RouteDesign
         bool preview_traced_anchor = false,
         std::span<const fpga::Wire> requester = {},
         std::span<rtl::Inst *const> detached_source_cluster = {},
-        std::vector<fpga::RouteCutNode> *planned_cuts = nullptr);
+        std::vector<fpga::RouteCutNode> *planned_cuts = nullptr,
+        TakeoffMoveAttempts *moves = nullptr);
     // Trace a placed connection or advance its source-connected prefix.
     // Called by RouteDesign::routeNetTask().
     bool routeNetTaskImpl(RouteTask &task, int depth, route_detail::MovingForwardProbe probe,
