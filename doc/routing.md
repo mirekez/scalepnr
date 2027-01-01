@@ -616,9 +616,11 @@ selected trunk takes ownership.
         When the fork is unreachable, try the next JUMP on each surviving
         branch. Reconnect the largest remaining subtree first so that smaller
         branches can join its retained JUMPs. Keep every proved trunk in place.
-        A single load ending at the blocked fork can try a new Landing
-        during the same move if another branch survives. This applies
-        whether that load owned the shared JUMP or referenced it.
+        If a downstream branch survives, reconnect every load ending at
+        the blocked fork during the same move. Each input needs a complete
+        Landing, whether it owned the shared JUMP or referenced it. Reject
+        the move if any input fails. Regression 8.198 covers two independent
+        LOCALs at one fork and failure of the second Landing.
         If the last JUMP is unreachable, reconnect a shared input
         during the enclosing move. This applies when all bindings
         end at the same cell and port, or when other packed loads

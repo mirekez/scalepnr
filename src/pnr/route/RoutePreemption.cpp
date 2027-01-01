@@ -5684,7 +5684,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
     // Each tree owns at least one binding. Keep pointers to already proved trunks stable
     // if a blocked fork must be split into its outgoing branches.
     trunks.reserve(paths.size());
-    // Preserve downstream JUMPs beyond a blocked arrival and its local relays, releasing at most one leaf.
+    // Keep the downstream JUMPs and let the enclosing move reconnect loads ending at the blocked fork.
     // Called by planReconnections() before committing any route or changing any existing lease.
     // Each binding has a distinct parent offset and a different first retained JUMP.
     const auto advance_anchor = [&](size_t index)
@@ -5761,16 +5761,15 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 part.back().parent = parent;
                 continue;
             }
-            // Keep the next JUMP and everything it feeds. Either the owner
-            // or a private follower can end at the blocked fork itself.
+            // Both the owner and its followers can end at this DST.
+            // The move must reconnect each of those inputs before it can succeed.
             const auto &path = route_of(branch);
             size_t end = branch.keep_from;
             while (end < path.size() && routeAnchorDst(path[end]) < 0)
                 ++end;
             if (end == path.size())
             {
-                if (++released > 1)
-                    return false;
+                ++released;
                 location[i] = {paths.size(), 0};
                 continue;
             }
