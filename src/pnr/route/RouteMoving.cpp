@@ -3851,8 +3851,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 backward.max_expansions = std::min(remaining, full_search_states_per_hop);
                 bool wider_anchor_seen = false;
                 backward.overshoot.wider_anchor_seen = &wider_anchor_seen;
-                constexpr size_t held_input_return_depth = 4; // Three JUMPs and one intermediate node.
-                const size_t detour_hops = held_fanout_detour ? held_input_return_depth : 2;
+                // Backward subtracts the Landing depth before tracing the JUMPs.
+                // Leave room for four JUMPs even when the input needs both JOINTs.
+                constexpr size_t held_input_return_depth = 4;
+                constexpr size_t held_fanout_depth = held_input_return_depth + 2;
+                const size_t detour_hops = held_fanout_detour ? held_fanout_depth : 2;
                 const size_t hop_limit = short_return ? held_input_return_depth :
                     short_detour ? detour_hops : std::numeric_limits<size_t>::max();
                 // Leave room for later ingresses before deepening any one approach.
@@ -3885,7 +3888,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 {
                     backward.overshoot = {.tiles = held_route_overshoot_tiles};
                     backward.max_expansions = remaining;
-                    const size_t wider_hop_limit = short_detour && held_input ? held_input_return_depth : hop_limit;
+                    const size_t wider_hop_limit = short_detour && held_input
+                        ? std::max(held_input_return_depth, hop_limit) : hop_limit;
                     suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr,
                                           reserved, nullptr, wider_hop_limit);
                 }

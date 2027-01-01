@@ -359,7 +359,10 @@ selects them separately for each destination Tile:
 - A same-Crossbar probe requires an anchor on that Tile.
 - A short detour excludes that Tile and looks for a nearby anchor.
   For a held fanout, the selected set can also include remote detours
-  once the nearby eligibility check passes.
+  once the nearby eligibility check passes. The short probe has six
+  depth units. A Landing with two JOINTs uses two of them, leaving
+  four JUMPs to reach a retained DST. Regression 8.53 covers this
+  return and the three-JUMP path through a LOCAL.
 - A remote probe selects anchors outside the retained Landing radius.
 - A probe for general paths skips pins with a usable free compact entry.
 
