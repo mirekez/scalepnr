@@ -5532,7 +5532,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
 
 } // namespace
 
-// Reconnect the moved driver's output to each retained fork with one shared allowance.
+// Reconnect a moved output, splitting a fork only after proving it unreachable within the shared work.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree() and the moved output regressions.
 bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector<rtl::Net *> &nets,
     const std::unordered_set<rtl::Inst *> &moving, bool backward,
@@ -6008,17 +6008,24 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 const bool has_upstream_jump = std::ranges::any_of(
                     std::span(original).first(first.keep_from - 1),
                     [](const Wire &step) { return routeAnchorDst(step) >= 0; });
+                // Charge both the short first look and any disconnection proof to this output.
+                // Called before Forward and before tracing back from a distant fork after a STEP cutoff.
+                const auto can_reach_takeoff = [&](size_t &left)
+                {
+                    const size_t before = left;
+                    const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
+                        retained_dst, origins, left, stop);
+                    work -= before - left;
+                    if (debug_trunk)
+                        std::cerr << std::format("MOVING_OUTPUT_BACKWARD possible={} states={}\n",
+                                                 possible, before - left);
+                    return possible;
+                };
                 const size_t allowance = has_upstream_jump
                     ? std::min(work / 4, full_search_states_per_hop)
                     : std::min(work, fixed_trace_budget) / 4;
                 size_t left = allowance;
-                const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
-                    retained_dst, origins, left, stop);
-                work -= allowance - left;
-                if (debug_trunk)
-                    std::cerr << std::format("MOVING_OUTPUT_BACKWARD possible={} states={}\n",
-                                             possible, allowance - left);
-                if (possible)
+                if (can_reach_takeoff(left))
                 {
                     // Check whether the reverse trace would immediately switch back to this Takeoff.
                     // Called by planReconnections() for each mapped driver Tile.
@@ -6071,12 +6078,20 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         // join. Its failure cannot prove that splitting the tree is safe.
                         if (nearby_fork)
                             return false;
-                        auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
-                            {}, stop, nullptr, trace_steps ? &std::cerr : nullptr,
-                            std::min(work, moving_trace_budget), {}, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
-                            &ingress, {}, nullptr, {}, &work, source->coord);
-                        if (result.success)
-                            trunk.prefix = std::move(result.fragments);
+                        // If both probes stopped early, check the incoming component before
+                        // tracing its paths. Only exhaustion can rule out this Takeoff.
+                        size_t proof = std::min(work / 4, full_search_states_per_hop);
+                        if (fork_search_incomplete && !left && proof > allowance && !can_reach_takeoff(proof))
+                            fork_search_incomplete = false;
+                        else
+                        {
+                            auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
+                                {}, stop, nullptr, trace_steps ? &std::cerr : nullptr,
+                                std::min(work, moving_trace_budget), {}, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
+                                &ingress, {}, nullptr, {}, &work, source->coord);
+                            if (result.success)
+                                trunk.prefix = std::move(result.fragments);
+                        }
                     }
                 }
             }

@@ -594,7 +594,13 @@ selected trunk takes ownership.
         LOCALs to the fork with up to a quarter of the remaining states.
         For a distant fork, try one STEP in the forward direction. This lets
         another Takeoff reach the fork before a winding approach can consume
-        ten STEPs. After a state or depth cutoff, trace backward from that
+        ten STEPs. If the short incoming check and the forward STEP both
+        reach their limits, check the incoming paths again before tracing
+        backward. Use at most one hop allowance or a quarter of the output's
+        remaining work, whichever is smaller. Only repeat the check if this
+        permits a larger search. Exhausting the incoming paths proves the
+        driver cannot reach that fork and allows the existing split checks.
+        Otherwise, after a state or depth cutoff, trace backward from that
         exact fork with the remaining work. A nearby fork would switch
         straight back to Forward, so it keeps the full ten-STEP depth.
         If that nearby search reaches its limit, reject the placement

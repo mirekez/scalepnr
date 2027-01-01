@@ -367,9 +367,9 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     mesh.audit();
 }
 
-// Reach the isolated leaf through the larger tree or a separate Takeoff without exhausting reverse lanes.
+// Reconnect three loads after proving the original fork unreachable, even after a STEP cutoff.
 // Called by case8182().
-// Each branch owns a different JUMP and terminates at a distinct input pin.
+// The dead path needs distinct physical JUMPs to carry the forward search past one STEP.
 static void checkSplitForkOrder(bool dense_reverse, bool separate_exit = false)
 {
     using namespace fpga;
@@ -405,6 +405,17 @@ static void checkSplitForkOrder(bool dense_reverse, bool separate_exit = false)
         mesh.jump({6, 3}, {11, 3}, 44, 44);
         mesh.jump({11, 3}, {16, 3}, 44, 44);
         mesh.jump({16, 3}, right, 44, anchor_node);
+        if (!separate_exit)
+        {
+            // The original fork is 16 Tiles away. A 24-JUMP cutoff says
+            // nothing about whether the incoming lanes reach this driver.
+            mesh.jump(placed, {1, 1}, output_local, 90, 0, true);
+            for (int col = 1; col < 20; ++col)
+                mesh.jump({col, 1}, {col + 1, 1}, 90, 90);
+            mesh.jump({20, 1}, {20, 2}, 90, 90);
+            for (int col = 20; col > 14; --col)
+                mesh.jump({col, 2}, {col - 1, 2}, 90, 90);
+        }
     }
     else
         mesh.jump(placed, right, output_local, anchor_node, 0, true);
