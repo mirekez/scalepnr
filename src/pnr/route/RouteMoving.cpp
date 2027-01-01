@@ -2112,7 +2112,7 @@ static bool probePlacedDriverLanding(RouteDesign &router, RouteDesign::RouteTask
                                       size_t *occupied_only_work, RouteDesign::DriverPlacementSearch search =
                                           RouteDesign::DriverPlacementSearch::held_endpoints);
 
-// Reconnect placed endpoints using free paths and proven Takeoffs from the tree or driver.
+// Reconnect placed endpoints through free paths or a proven Takeoff or Landing.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
     bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement,
@@ -3169,8 +3169,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
         RouteSearchBudget budget{"fastSearchRetainedPairedLanding", initial_landing_work};
         auto &landing_work = budget.states_left;
-        // A Fanout held by Moving Destinations may reach the occupied JUMP only from its retained tree.
-        size_t paired_work_left = held_paired_landing && !paired_landing_checked
+        // A held input or fixed recovery may reach the occupied final JUMP only from the retained tree.
+        size_t paired_work_left = !paired_landing_checked &&
+            (held_paired_landing || pass == LandingCutPass::paired_routes)
             ? full_search_states_per_hop / 2 : 0;
         for (auto *target : targets)
         {
@@ -5229,8 +5230,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             retained_landing_exhausted && !retained_takeoff_allowed && !result.cancelled &&
             !anchors.empty() && docking_expansions;
         const bool check_branch_takeoff = (retained_cut_work && retained_takeoff_allowed) || missed_branch_takeoff;
+        // Fixed recovery can reach this point without the held input's Landing pass.
+        // Use the driver's unspent work to prove the final JUMP from a retained branch.
+        const bool check_fixed_landing = !retained_cut_work && moving_fanout && !held_fanout &&
+            forward_probe == MovingForwardProbe::normal && allow_complete_victim &&
+            !result.cancelled && !anchors.empty() && docking_expansions;
         if (!result.success && !result.timed_out && !stop_trace() &&
             ((retained_cut_work && try_retained_landing_cut(result, retained_cut_work)) ||
+             (check_fixed_landing && try_retained_landing_cut(result, docking_expansions, LandingCutPass::paired_routes)) ||
              (check_branch_takeoff && try_takeoff(anchors, result, false))))
         {
             result_starts = &anchors;

@@ -1023,6 +1023,13 @@ and every displaced route can reconnect before the leases change.
     The requester takes both leases only when all affected routes have complete
     replacements. The requester's own tree stays protected.
 
+    After Moving Destinations exhausts sink placements, fixed-endpoint
+    recovery can also reach an occupied final JUMP from a retained branch.
+    If the free driver trace fails and no retained Landing allowance was
+    set aside, use the driver's remaining Landing work for the paired
+    SRC and DST proof. Regression 7.43 checks that the owner takes its
+    bypass and the requesting driver keeps its sibling connected.
+
 # 5. Active path marks
 
 A candidate path can visit one Tile up to three times. Each Tile's `CBState`
