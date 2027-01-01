@@ -5532,7 +5532,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
 
 } // namespace
 
-// Reconnect each output's forks within one allowance, preserving the already proved trunks.
+// Reconnect the moved driver's output to each retained fork with one shared allowance.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree() and the moved output regressions.
 bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector<rtl::Net *> &nets,
     const std::unordered_set<rtl::Inst *> &moving, bool backward,
@@ -6042,7 +6042,10 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                     {
                         if (!forward_work || stop())
                             break;
-                        const size_t hops = 10 * fastSearchStep(tile->coord, target->coord);
+                        // Try one STEP before tracing back from a distant fork. A nearby fork
+                        // has no separate backward pass and needs the full Takeoff depth.
+                        const size_t step = fastSearchStep(tile->coord, target->coord);
+                        const size_t hops = nearby_fork ? 10 * step : step;
                         if (visitTakeoff(TakeoffFree{
                             .anchor = {*tile, pins, *target, last.node, trunk.prefix, forward_work},
                             .max_hops = hops,

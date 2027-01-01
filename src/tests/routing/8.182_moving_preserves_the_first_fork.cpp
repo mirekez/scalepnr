@@ -88,9 +88,12 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
     original.restore();
 }
 
-enum class ForkApproach { ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps, distant_fork };
+enum class ForkApproach
+{
+    ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps, distant_fork, winding_fork
+};
 
-// Check ownership and search limits for nearby, distant and disconnected forks.
+// Check fork ownership and depth selection for short, winding and disconnected routes.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
@@ -99,7 +102,8 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     using namespace fpga;
     using namespace pnr::route_detail;
     const bool upstream_jump = approach == ForkApproach::dense_two_jumps;
-    const bool distant = approach == ForkApproach::distant_fork;
+    const bool winding = approach == ForkApproach::winding_fork;
+    const bool distant = winding || approach == ForkApproach::distant_fork;
     const bool dense_reverse = approach == ForkApproach::dense_direct || upstream_jump || distant;
     const bool typed_relay = approach == ForkApproach::typed_relay;
     const int x = distant ? 26 : dense_reverse ? 16 : 2;
@@ -143,15 +147,36 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     }
     else if (dense_reverse)
     {
-        addReverseLanes(mesh, old, original[1].jump);
-        mesh.jump(placed, {6, 6}, output_local, 44, 0, true);
+        if (!winding)
+            addReverseLanes(mesh, old, original[1].jump);
+        if (winding)
+        {
+            mesh.jump(placed, {0, 4}, output_local, 44, 0, true, 77);
+            mesh.jump({0, 4}, {6, 6}, 44, 44);
+        }
+        else
+            mesh.jump(placed, {6, 6}, output_local, 44, 0, true);
         mesh.jump({6, 6}, {11, 6}, 44, 44);
         mesh.jump({11, 6}, {16, 6}, 44, 44);
         if (distant)
         {
-            // The straight lanes loop back to the start. Only row six reaches the fork.
             mesh.jump(placed, {2, 4}, output_local, 90, 0, true);
-            loop_lanes({1, 4}, 3, 4);
+            if (winding)
+            {
+                // The straight first exit eventually reaches the same fork after three traversals.
+                for (int col = 2; col < x; ++col)
+                    mesh.jump({col, 4}, {col + 1, 4}, 90, 90);
+                mesh.jump(old, {x, 3}, 90, 90);
+                for (int col = x; col > 2; --col)
+                    mesh.jump({col, 3}, {col - 1, 3}, 90, 90);
+                mesh.jump({2, 3}, {2, 2}, 90, 90);
+                for (int col = 2; col < x; ++col)
+                    mesh.jump({col, 2}, {col + 1, 2}, 90, 90);
+                mesh.jump({x, 2}, old, 90, 91);
+                mesh.arc(old, CB_NODE_DST, 91, CB_NODE_SRC, original[1].jump);
+            }
+            else
+                loop_lanes({1, 4}, 3, 4);
             mesh.jump({16, 6}, {21, 6}, 44, 44);
             mesh.jump({21, 6}, {26, 6}, 44, 44);
         }
@@ -276,6 +301,9 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     require(mesh.tile(old).cb.src_busy.nodes.testBit(original[1].jump) == reuse_exit,
             "the old SRC lease must match the new trunk");
     require(!mesh.tile(old).cb.local_busy.nodes.testBit(output_local), "stale output LOCAL");
+    if (winding)
+        require(mesh.route(first)[1].to == Coord{0, 4},
+                "the long straight approach hid the eight-JUMP route to the retained fork");
     if (typed_relay)
     {
         const auto &route = mesh.route(first);
@@ -477,7 +505,7 @@ static void checkPlacementThroughRestoredTrunk(bool direct)
     mesh.audit();
 }
 
-// Check how driver moves preserve nearby and distant forks and transfer their ownership.
+// Verify that short and winding approaches preserve each fork through both driver moves.
 // Called by the routing regression dispatcher.
 // Each case owns a fresh fabric, placement and set of physical leases.
 void case8182()
@@ -491,6 +519,7 @@ void case8182()
     checkMovedFork(true, false, false, true, ForkApproach::typed_relay);
     checkMovedFork(true, false, false, true, ForkApproach::dense_direct);
     checkMovedFork(true, false, false, true, ForkApproach::distant_fork);
+    checkMovedFork(true, false, false, true, ForkApproach::winding_fork);
     checkMovedFork(true, false, true, false, ForkApproach::dense_direct);
     checkMovedFork(true, false, true, false, ForkApproach::dense_two_jumps);
     for (bool backward : {false, true})

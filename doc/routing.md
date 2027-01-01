@@ -592,10 +592,13 @@ selected trunk takes ownership.
         fork. A cutoff leaves it open. Regression 8.182 checks both cases.
         For a direct connection, search forward from the new driver's output
         LOCALs to the fork with up to a quarter of the remaining states.
-        After a state or depth cutoff, try backward from a distant fork
-        with the remaining states. A fork already in range of a mapped
-        Takeoff would switch straight back to the bounded forward search.
-        Reject that placement and preserve the tree in this case.
+        For a distant fork, try one STEP in the forward direction. This lets
+        another Takeoff reach the fork before a winding approach can consume
+        ten STEPs. After a state or depth cutoff, trace backward from that
+        exact fork with the remaining work. A nearby fork would switch
+        straight back to Forward, so it keeps the full ten-STEP depth.
+        If that nearby search reaches its limit, reject the placement
+        and preserve the tree. Regression 8.182 checks both distances.
         Both directions see the
         same occupied nodes, released trunk and retained branches.
 
