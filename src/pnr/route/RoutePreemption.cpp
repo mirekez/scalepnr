@@ -5532,7 +5532,7 @@ static bool movePreemptedEndpoints(RouteDesign &router, const std::vector<NetRou
 
 } // namespace
 
-// Reconnect a moved output, splitting a fork only after proving it unreachable within the shared work.
+// Reconnect a moved output, splitting a fork only after ruling out its eligible approaches.
 // Called by sinkMoving(), driverMoving(), unrouteSourceTree() and the moved output regressions.
 bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector<rtl::Net *> &nets,
     const std::unordered_set<rtl::Inst *> &moving, bool backward,
@@ -5941,7 +5941,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             });
             NodeMask retained_dst;
             retained_dst.setBit(last.node);
-            // Reject a disconnected fork before tracing all paths back to an earlier tree.
+            // Check for a path from any earlier tree arrival within the moved output bounds.
             // Called by planReconnections() for the second and later trunks on one output.
             // Each potential start has a distinct Tile and DST, so one Crossbar mask cannot represent them.
             const auto can_reach_tree = [&]
@@ -5953,7 +5953,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 const size_t allowance = std::min(work / 4, full_search_states_per_hop);
                 size_t left = allowance;
                 const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
-                    retained_dst, origins, left, stop);
+                    retained_dst, origins, left, stop, source->coord);
                 work -= allowance - left;
                 if (debug_trunk)
                     std::cerr << std::format("MOVING_OUTPUT_TREE possible={} states={}\n",
@@ -6008,13 +6008,13 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 const bool has_upstream_jump = std::ranges::any_of(
                     std::span(original).first(first.keep_from - 1),
                     [](const Wire &step) { return routeAnchorDst(step) >= 0; });
-                // Charge both the short first look and any disconnection proof to this output.
+                // Check every mapped Takeoff within the moved output bounds against one work allowance.
                 // Called before Forward and before tracing back from a distant fork after a STEP cutoff.
                 const auto can_reach_takeoff = [&](size_t &left)
                 {
                     const size_t before = left;
                     const bool possible = fastSearchCanReachStart(index, *target, CB_NODE_DST,
-                        retained_dst, origins, left, stop);
+                        retained_dst, origins, left, stop, source->coord);
                     work -= before - left;
                     if (debug_trunk)
                         std::cerr << std::format("MOVING_OUTPUT_BACKWARD possible={} states={}\n",

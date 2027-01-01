@@ -583,8 +583,12 @@ selected trunk takes ownership.
         another trunk can branch from its arrival. If it no longer uses
         the JUMP, another trunk can take it over. Regression 8.210 checks
         both cases before and after installation.
-        Check incoming paths before tracing from the new driver. For a fork
-        on the first JUMP, spend at most a quarter of the fixed trace budget
+        Check incoming paths before tracing from the new driver. Bound incoming
+        JUMPs by the rectangle containing the fork, driver placement and every
+        start of that check (mapped output LOCALs or connected DSTs), extended
+        by the trace's overshoot allowance. Regression 8.182 checks that a second
+        mapped output can widen this rectangle.
+        For a fork on the first JUMP, spend at most a quarter of the fixed trace budget
         so dense incoming lanes cannot delay a short Takeoff. If the released
         prefix includes an earlier JUMP, the reverse check can use up to one
         hop allowance or a quarter of the remaining output work, whichever

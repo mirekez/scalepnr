@@ -1,5 +1,6 @@
 #include "RouteMoving.h"
 #include "Mesh.h"
+#include "FastSearch.h"
 #include "RouteFork.h"
 #include "MovedSourceTrunks.h"
 #include "FinishDriverPlacement.h"
@@ -90,10 +91,10 @@ static void checkRepeatedOutputFailure(Mesh &mesh, Task &task)
 
 enum class ForkApproach
 {
-    ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps, distant_fork, winding_fork
+    ordinary, repeated_fork, typed_relay, dense_direct, dense_two_jumps, distant_fork, winding_fork, outside_corridor
 };
 
-// Check fork ownership and depth selection for short, winding and disconnected routes.
+// Check fork ownership, search bounds and depth for short, winding and disconnected routes.
 // Called by case8182().
 // The dense case needs separate JUMP lanes and independent electrical connections at each Tile.
 static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool reuse_exit = false,
@@ -107,7 +108,8 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
     const bool dense_reverse = approach == ForkApproach::dense_direct || upstream_jump || distant;
     const bool typed_relay = approach == ForkApproach::typed_relay;
     const int x = distant ? 26 : dense_reverse ? 16 : 2;
-    Mesh mesh(x + 8, 10);
+    const bool outside = approach == ForkApproach::outside_corridor;
+    Mesh mesh(outside ? 34 : x + 8, 10);
     const bool nearby_disconnected = dense_reverse && blocked;
     const Coord old{x, 4}, placed = nearby_disconnected ? Coord{12, 3} : dense_reverse ? Coord{1, 4} : Coord{3, 3},
                 fork{x + 1, 4}, left{x + 1, 6}, right{x + 3, 4};
@@ -218,6 +220,18 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         mesh.jump(placed, {4, 3}, output_local, 45, 0, true);
     else
         mesh.jump(placed, fork, output_local, anchor_node, 0, true);
+    if (outside)
+    {
+        // The fork and new output are at x=3. No legal JUMP reaches x=26,
+        // where the incoming path opens onto more than fifty free nodes.
+        mesh.arc(old, CB_NODE_DST, 70, CB_NODE_SRC, original[1].jump);
+        for (int col = 2; col < 26; col += 6)
+            mesh.jump({col + 6, 4}, {col, 4}, 70, 70);
+        for (int col = 27; col <= 32; ++col)
+            for (int lane = 0; lane < 12; ++lane)
+                mesh.jump({col, 4}, {col - 1, 4}, 70, 70, lane);
+        mesh.jump({26, 3}, {26, 4}, output_local, 70, 0, true);
+    }
     Task trigger;
     if (blocked && backward && !nearby_disconnected)
     {
@@ -228,6 +242,22 @@ static void checkMovedFork(bool backward, bool move_owner, bool blocked, bool re
         mesh.arc({4, 3}, CB_NODE_DST, 45, CB_NODE_LOCAL, input_local);
     }
     mesh.finalize();
+    if (outside)
+    {
+        auto index = mesh.router.backwardResolveIndex(fork, 34);
+        NodeMask target;
+        target.setBit(anchor_node);
+        pnr::RouteStartNodes starts{{&mesh.tile(placed), output_local, CB_NODE_LOCAL}};
+        size_t remaining = 200;
+        require(!pnr::fastSearchCanReachStart(index, mesh.tile(fork), CB_NODE_DST, target, starts,
+                    remaining, [] { return false; }, placed) && remaining > 150,
+                "the fork proof entered lanes outside the only Takeoff's reach");
+        starts.emplace_back(&mesh.tile({26, 3}), output_local, CB_NODE_LOCAL);
+        remaining = 200;
+        require(pnr::fastSearchCanReachStart(index, mesh.tile(fork), CB_NODE_DST, target, starts,
+                    remaining, [] { return false; }, placed) && remaining > 0,
+                "the fork proof excluded a second mapped Takeoff outside the first one's reach");
+    }
     mesh.store(first, original);
     const auto &live = mesh.route(first);
     Route follower(live.begin(), live.begin() + (upstream_jump ? 3 : 2));
@@ -521,6 +551,7 @@ static void checkPlacementThroughRestoredTrunk(bool direct)
 // Each case owns a fresh fabric, placement and set of physical leases.
 void case8182()
 {
+    checkMovedFork(true, false, true, false, ForkApproach::outside_corridor);
     checkMovedFork(true, false, false, false, ForkApproach::repeated_fork);
     checkPlacementThroughRestoredTrunk(false);
     checkPlacementThroughRestoredTrunk(true);
