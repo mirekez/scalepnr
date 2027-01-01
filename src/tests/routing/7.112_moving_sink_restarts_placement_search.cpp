@@ -1,6 +1,7 @@
 #include "Mesh.h"
 #include "MovingLimits.h"
 #include "RouteTaskObserver.h"
+#include "RouteMoving.h"
 #include "on_return.h"
 
 #include <utility>
@@ -148,10 +149,79 @@ static void checkPreferredSiteWork(bool distant_site)
     mesh.audit();
 }
 
+// Force the held sink pass to exhaust its only placement on an unreachable second input.
+// Called by case7112() with and without a usable new site for the triggering driver.
+static void checkFanoutDriverBeforeChild(bool driver_can_move)
+{
+    using namespace pnr::route_detail;
+    Mesh mesh(20, 10);
+    constexpr Coord old_driver{16, 6}, new_driver{5, 4}, sibling{10, 8};
+    constexpr Coord original{3, 4}, new_sink{13, 6}, old_child{8, 2}, new_child{13, 2};
+    auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
+    auto &stable = mesh.cell(sibling, "sibling", {{"I0", false}}, true);
+    stable.outline.fixed = true;
+    auto &sink = mesh.cell(original, "sink", {{"I0", false}, {"I1", false}}, true);
+    auto &child = mesh.cell(old_child, "other_source", {{"O", true}}, true);
+    mesh.packable(new_driver);
+    mesh.packable(new_sink);
+    mesh.packable(new_child);
+    auto &net = mesh.net(driver, "O", stable, "I0", "trigger");
+    mesh.net(driver, "O", sink, "I0", "trigger");
+    auto seed = mesh.task(net, driver, stable);
+    auto trigger = mesh.task(net, driver, sink);
+    trigger.fanout = true;
+    auto &other_net = mesh.net(child, "O", sink, "I1", "other_input");
+    auto other = mesh.task(other_net, child, sink, "I1");
+    const auto retained = mesh.line({old_driver, sibling}, output_local, input_local, 1);
+    mesh.store(seed, retained);
+    const auto moved_trigger = mesh.line({new_driver, original});
+    const auto moved_seed = mesh.line({new_driver, driver_can_move ? sibling : Coord{10, 7}},
+                                      output_local, input_local, 1);
+    const auto sink_trigger = mesh.line({old_driver, new_sink});
+    Route held_input{mesh.pin(old_child, output_local, true),
+                     mesh.jump(old_child, original, output_local, 45, 2, true)};
+    mesh.ground(held_input, original, 45, secondary_local);
+    mesh.store(other, held_input);
+    Route child_input{mesh.pin(new_child, output_local, true),
+                     mesh.jump(new_child, new_sink, output_local, 45, 2, true)};
+    mesh.ground(child_input, new_sink, 45, secondary_local);
+    mesh.finalize();
+
+    const auto limit = std::exchange(moving_depth_limit, 1);
+    const on_return restore_limit([&] { moving_depth_limit = limit; });
+    std::vector<rtl::Inst *> drivers;
+    // Record which driver was tried first after the held sink failed on its other input.
+    // Called by TaskCongestionDiagnostic on entry to each driver search.
+    const auto observe = [&](const Task &task, std::string_view operation, bool entering)
+    {
+        if (entering && operation == "routeWithDriverMoving")
+            drivers.push_back(task.from);
+    };
+    const RouteTaskObserver::Callback callback(observe);
+    const auto previous = std::exchange(RouteTaskObserver::current, &callback);
+    const on_return restore([&] { RouteTaskObserver::current = previous; });
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    startMovingStageTimers(router);
+    require(router.routeTaskOrFail(trigger, "Moving destinations", true, true),
+            "the Fanout must finish after the held sink rejects its other input");
+    require(!drivers.empty() && drivers.front() == &driver, "move the triggering driver before the child");
+    require(driver.coord == (driver_can_move ? new_driver : old_driver) &&
+            sink.coord == (driver_can_move ? original : new_sink) &&
+            child.coord == (driver_can_move ? old_child : new_child), "wrong Fanout endpoints moved");
+    expectPath(mesh.route(seed), driver_can_move ? moved_seed : retained);
+    expectPath(mesh.route(trigger), driver_can_move ? moved_trigger : sink_trigger);
+    expectPath(mesh.route(other), driver_can_move ? held_input : child_input);
+    mesh.audit();
+}
+
 // Check the order of the held and recursive sink placement passes.
 // Called by runRoutingEngineRegression() for 7.112_moving_sink_restarts_placement_search.
 void case7112()
 {
+    checkFanoutDriverBeforeChild(true);
+    checkFanoutDriverBeforeChild(false);
     checkSinkPlacementPasses(true);
     checkSinkPlacementPasses(false);
     checkPreferredSiteWork(false);

@@ -646,6 +646,16 @@ failed-scan count, resets placement depth and releases the hold on
 neighboring cells. Only the outermost move starts a new child-move
 connection deadline.
 
+For a top-level Fanout in Moving Destinations, every placement trial
+can connect the triggering input and still fail to reconnect another
+input. If this happens for the entire placement allowance and the
+triggering driver is eligible and has not been tried, keep the sink at
+its original position and call `routeWithDriverMoving()` first.
+The driver must also reconnect its other loads. If it fails, restore
+its routes and continue the sink pass with child moves allowed.
+Both searches share the child pass deadline. The caller skips the
+later driver attempt in this case. Regression 7.112 checks both outcomes.
+
 The router normally restores the earlier tried-site list so that a
 placement blocked by a held neighbor can succeed with child moves.
 If a direct sink search spends its full placement allowance, its

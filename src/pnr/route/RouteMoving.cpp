@@ -6736,13 +6736,14 @@ bool RouteDesign::moveSinkAndReconnect(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
-    MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves)
+    MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves, bool *driver_attempted)
 {
     auto *sink = task.to;
     const auto origin = sink && sink->tile.peer
         ? std::pair{sink->tile->coord, sink->pos} : std::pair{Coord{-1, -1}, -1};
     return moveSinkAndReconnect(task, moved_tasks, trigger_task, fail_reason, replay_failed_candidates,
-                                already_complete, parent_failure, parent_needs_child_moves, origin);
+                                already_complete, parent_failure, parent_needs_child_moves, origin,
+                                false, nullptr, driver_attempted);
 }
 
 // Retain failed output slots on an exhausted sink pass and retry sites that can benefit from child moves.
@@ -6752,7 +6753,8 @@ bool RouteDesign::moveSinkAndReconnect(
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
     MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
-    std::pair<Coord, int> origin, bool allow_child_moves, SinkLandingOrder *parent_landing_order)
+    std::pair<Coord, int> origin, bool allow_child_moves, SinkLandingOrder *parent_landing_order,
+    bool *driver_attempted)
 {
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
@@ -6789,6 +6791,7 @@ bool RouteDesign::moveSinkAndReconnect(
     if (!fail_reason)
         fail_reason = &local_reason;
     std::vector<RouteTask> displaced_outputs;
+    size_t held_input_failures = 0;
     SinkLandingOrder local_order;
     if (!parent_landing_order && !allow_child_moves)
         local_order.rejected_outputs.emplace();
@@ -6874,6 +6877,9 @@ bool RouteDesign::moveSinkAndReconnect(
             }
         }
 
+        else if (held_neighbors)
+            ++held_input_failures;
+
         recursive_connection_failure = fail_reason->empty()
             ? "recursive destination connection did not complete" : *fail_reason;
         logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
@@ -6926,8 +6932,23 @@ bool RouteDesign::moveSinkAndReconnect(
             move_failed_scans[cluster_key] = earlier_failed_scans;
             original.restartWithChildMoves();
             held_neighbors = nullptr;
-            logRouteTaskDecision("destination.placement.restart_allow_child_moves", task);
-            completed = trace_sink();
+            // Every sink trial reached the trigger but lost another input.
+            // Keep the sink in place while trying the original Fanout driver once.
+            if (driver_attempted && original.outermost() && held_input_failures == moving_depth_limit)
+            {
+                *driver_attempted = true;
+                logRouteTaskDecision("destination.placement.try_driver_before_children", task);
+                RouteTask fanout = task;
+                MovingConnectionFailure failure;
+                completed = routeWithDriverMoving(fanout, moved_tasks, nullptr, nullptr, nullptr, nullptr, &failure);
+                if (completed)
+                    fail_reason->clear();
+            }
+            if (!completed && !routeStageSearchCancelled())
+            {
+                logRouteTaskDecision("destination.placement.restart_allow_child_moves", task);
+                completed = trace_sink();
+            }
         }
     }
     if (completed)
@@ -12389,7 +12410,7 @@ static bool selectOriginalTrunkOutput(RouteDesign &router, RouteDesign::RouteTas
 }
 
 // Choose a Trunk output and reconnect the moved endpoint before displacing its neighbors.
-// Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
+// Called by moveUnfinishedTrunk(), moveSinkAndReconnect(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 bool RouteDesign::routeWithDriverMoving(
     RouteTask &task, std::vector<RouteTask> *moved_tasks, std::string *fail_reason,
@@ -16590,11 +16611,12 @@ bool RouteDesign::moveUnfinishedDestination(RouteTask &task,
 // Called by moveUnfinishedDestination(), rerouteMovedOutputs(), routeWithDriverMoving(), routeMovingConnections() and routeTaskOrFail().
 bool RouteDesign::routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks,
                              std::string *fail_reason, bool allow_source_relocation,
-                             MovingConnectionFailure *parent_failure, bool *needs_child_moves)
+                             MovingConnectionFailure *parent_failure, bool *needs_child_moves,
+                             bool *driver_attempted)
 {
     ActiveRouteRequest repair(*this, task, true);
     return repair.finish(moveUnfinishedDestinationImpl(
-        task, moved_tasks, fail_reason, allow_source_relocation, parent_failure, needs_child_moves));
+        task, moved_tasks, fail_reason, allow_source_relocation, parent_failure, needs_child_moves, driver_attempted));
 }
 
 // Dispatch sink relocation and keep its input and output neighbors held when requested by the enclosing pass.
@@ -16603,7 +16625,8 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
                                                  std::vector<RouteTask> *moved_tasks,
                                                  std::string *fail_reason,
                                                  bool allow_source_relocation,
-                                                 MovingConnectionFailure *parent_failure, bool *needs_child_moves)
+                                                 MovingConnectionFailure *parent_failure, bool *needs_child_moves,
+                                                 bool *driver_attempted)
 {
     if (routeTaskIsComplete(task))
         return true;
@@ -16640,7 +16663,8 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
         return false;
     }
 
-    return moveSinkAndReconnect(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure, needs_child_moves);
+    return moveSinkAndReconnect(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure,
+                                needs_child_moves, driver_attempted);
 }
 
 // Find the movable placement represented by a logical routing endpoint.
