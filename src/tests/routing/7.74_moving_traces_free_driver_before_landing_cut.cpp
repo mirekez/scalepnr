@@ -54,7 +54,7 @@ void checkFreeDriverBeforeLanding(bool free_route, bool nested_trunk = false)
         router.moving_input_cells.insert(request.to);
     router.route_preemption_enabled = router.fanout_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    require(active.finish(traceMovingConnection(router, request, true,
+    require(active.finish(visitMovingConnection(router, request, true,
                 MovingForwardProbe::before_endpoint_relocation)),
             "the placed Fanout could not reach its input");
     require(router.route_stats.preempt_success == (free_route ? 0 : 1),

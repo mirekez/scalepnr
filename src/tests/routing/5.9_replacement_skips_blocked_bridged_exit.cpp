@@ -31,7 +31,7 @@ void case59()
     std::vector<int> traced;
     std::vector<int> inspected;
     // Check resolved physical arrivals while the selector still holds only an SRC number.
-    // Called by localForwardSearch() for the bridged exits in this fixture.
+    // Called by visitAllLocalForward() for the bridged exits in this fixture.
     // Each resolved destination has a distinct DST lease.
     const auto physical_exit_available = [&](int src)
     {
@@ -44,7 +44,7 @@ void case59()
         return false;
     };
     // Refuse the direct continuation and accept only the free bridged exit.
-    // Called by visitForwardTransit() after it selects an eligible departure.
+    // Called by visitAllForwardTransit() after it selects an eligible departure.
     const auto trace = [&](int src, const pnr::CrossbarPath *path)
     {
         traced.push_back(src);
@@ -54,7 +54,7 @@ void case59()
         return true;
     };
     bool cutoff = false;
-    const bool routed = pnr::visitForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
+    const bool routed = pnr::visitAllForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
                 trace, [] { return false; }, pnr::CrossbarTransit::all,
                 physical_exit_available, {1, &cutoff});
     require(routed, "the later eligible exit was not searched (inspected=" +
@@ -64,7 +64,7 @@ void case59()
     require(!cutoff, "a blocked exit requested a deeper STEP");
     mesh.tile(blocked.to).cb.dst_busy.nodes.clearBit(blocked.dst);
     traced.clear();
-    require(pnr::visitForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
+    require(pnr::visitAllForwardTransit(*tile.cb_type, {1, 0}, CB_NODE_DST, anchor_node, {}, {}, tile.cb.src_busy.nodes,
                             trace, [] { return false; }, pnr::CrossbarTransit::all,
                             physical_exit_available, {1, &cutoff}) && cutoff &&
                 traced == std::vector{direct.jump, free.jump},
@@ -90,7 +90,7 @@ void case59()
     const auto replace = [&](size_t depth)
     {
         size_t work = 64;
-        const bool joined = pnr::fastSearchReplacement({origin, CB_NODE_DST, anchor_node},
+        const bool joined = pnr::visitAllFastReplacementPaths({origin, CB_NODE_DST, anchor_node},
             {free.to, CB_NODE_LOCAL, input_local}, binding, released, claimed, {}, route,
             work, [] { return false; }, depth, &diagnostic, {});
         require(work < 64 && work > 0, "replacement skipped or exhausted its state allowance");

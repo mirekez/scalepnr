@@ -66,7 +66,7 @@ void case765()
     router.route_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const auto before = work(Engine::moving_destination);
-    require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(!visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed Fanout unexpectedly reached the isolated sink");
     const auto expanded = work(Engine::moving_destination) - before;
     constexpr auto phase = "CONNECTION_END phase=retained_tree";

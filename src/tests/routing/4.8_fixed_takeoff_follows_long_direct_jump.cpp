@@ -20,7 +20,7 @@ void case48()
     const auto search = [&](int local)
     {
         const pnr::FixedDriverTakeoff fixed[]{ {&mesh.tile(source), NodeMask{0, 1} << local} };
-        return pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        return pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
             source, index, [](Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
             {}, nullptr, nullptr, 2000, [](Tile &) { return false; }, Engine::moving_trunk,
             {}, fixed, {}, nullptr, {}, nullptr, {}, nullptr, source);

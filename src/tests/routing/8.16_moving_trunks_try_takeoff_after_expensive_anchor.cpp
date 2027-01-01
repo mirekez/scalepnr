@@ -64,7 +64,7 @@ static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false, bool
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const auto before = work(Engine::moving_destination);
     const auto probe = held_sink ? MovingForwardProbe::protected_endpoint : MovingForwardProbe::normal;
-    const bool complete = traceMovingConnection(router, task, true, probe);
+    const bool complete = visitMovingConnection(router, task, true, probe);
     require(request.finish(complete),
             "one first anchor consumed the entire placed Takeoff allowance");
     require(work(Engine::moving_destination) - before <=
@@ -110,7 +110,7 @@ static void checkRetainedTakeoffs(bool held_sink)
     router.route_progress_stage = held_sink ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const auto before = work(Engine::moving_destination);
-    const bool complete = traceMovingConnection(router, task, true,
+    const bool complete = visitMovingConnection(router, task, true,
         held_sink ? MovingForwardProbe::protected_endpoint : MovingForwardProbe::before_endpoint_relocation);
     require(request.finish(complete), "the first retained anchor hid a later free exit");
     require(work(Engine::moving_destination) - before <= full_search_states_per_hop + 30,

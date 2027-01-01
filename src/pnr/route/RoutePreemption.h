@@ -298,7 +298,7 @@ class RouteHistoryScope
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(),
 // RouteDesign::routeNetTaskImpl(), RouteRepair::repairFromSource(),
 // Tech::basic_string::char_traits::allocator::readDesignState(), attachSharedDestinationLocalFanout(),
-// routeTaskTree(), routeTaskTreeBatch() and traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp,
+// routeTaskTree(), routeTaskTreeBatch() and visitMovingConnection(), with calls in Mesh.cpp, arena_test.cpp,
 // basic_landing_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
@@ -346,7 +346,7 @@ size_t retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
 // Tech::basic_string::char_traits::allocator::readDesignState(), attachNetRoute(),
 // attachSharedDestinationLocalFanout(), groundFromSiblingAnchor(), installRetainedFork(),
 // refreshNetRouteTiles(), retargetNetRouteBindings(), routeTaskTree(), routeTaskTreeBatch() and
-// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_landing_detour.cpp,
+// visitMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_landing_detour.cpp,
 // cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
@@ -378,7 +378,7 @@ size_t retainedRoutePrefixSize(const std::vector<Wire> &route,
                                bool source_moves, bool destination_moves);
 // Give a completed replacement ownership of a anchor released by a cut.
 // Called by RouteDesign::sinkMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
-// extendPartialRoute() and traceMovingConnection(), with calls in moving_test.cpp.
+// extendPartialRoute() and visitMovingConnection(), with calls in moving_test.cpp.
 void leaseRebuiltArrival(Wire &departure, Wire &entry);
 // Standalone fragment release gets a fresh index of the current live routes.
 // Called by RouteRepair::repairFromSource(), with calls in routing_test.cpp.
@@ -497,7 +497,7 @@ bool discardNetBranch(rtl::Net &net, size_t route_binding_index);
 bool unrouteNetRoute(rtl::Net &net, size_t route_binding_index);
 // Retain an exact fragment prefix and release only its suffix leases.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeNetTaskImpl(),
-// RouteDesign::tryCompleteMovingSourcePrefix(), traceMovingConnection(), trimNetRouteToTakeoff() and
+// RouteDesign::tryCompleteMovingSourcePrefix(), visitMovingConnection(), trimNetRouteToTakeoff() and
 // unrouteLastRouteStep(), with calls in moving_test.cpp and truncated_shared_prefix.cpp.
 bool truncateNetRoute(rtl::Net &net, size_t route_binding_index,
                       size_t keep_fragments);
@@ -596,7 +596,7 @@ bool commitPreparedRoute(std::vector<fpga::Wire> &route, size_t *failed_fragment
 
 // Prove every lease with only the specified cut nodes made available.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// installRetainedFork(), traceFixedConnection() and traceMovingConnection(), with calls in
+// installRetainedFork(), visitFixedConnection() and visitMovingConnection(), with calls in
 // fanout_gap_replay.cpp and moving_test.cpp.
 //
 // Restore the live state before calling preempt. If it accepts, publish the prepared lease additions without
@@ -788,7 +788,7 @@ inline bool landingOwnerProtectsEndpoint(bool binding_targets_tile,
 }
 
 // Landing may preempt only the exact terminal path proven reachable by docking; sharing its destination node is not sufficient.
-// Called by RouteDesign::preemptLandingTerminal() and traceMovingConnection(), with calls in landing_preemption.cpp.
+// Called by RouteDesign::preemptLandingTerminal() and visitMovingConnection(), with calls in landing_preemption.cpp.
 // Compare the full ordered path, including intermediate LOCALs and JOINTs.
 // Called by RouteDesign::preemptLandingTerminal() and landing_preemption.cpp.
 // Each directed edge must match its counterpart at the same position.

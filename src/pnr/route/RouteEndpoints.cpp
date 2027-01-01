@@ -13,7 +13,7 @@
 namespace pnr
 {
 // A reverse anchor can host the driver if any linked Tile admits placement.
-// Called by TraceRouteBackward::fastBackwardSearch().
+// Called by TraceRouteBackward::visitAllFastBackward().
 bool RouteEndpoints::canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
                                        const BackwardResolveIndex &index) const
 {
@@ -25,7 +25,7 @@ bool RouteEndpoints::canPlaceAtReverseAnchor(fpga::Tile &tile, int dst,
 }
 
 // Record an occupied source only after Moving admitted its placement Tile.
-// Called by TraceRouteBackward::fastBackwardSearch().
+// Called by TraceRouteBackward::visitAllFastBackward().
 void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
                                         fpga::Tile &tile, int src) const
 {
@@ -33,7 +33,7 @@ void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
 }
 
 // Report the first blocked reverse DST with an upstream Tile that can host the driver.
-// Called by TraceRouteBackward::fastBackwardSearch().
+// Called by TraceRouteBackward::visitAllFastBackward().
 // Each incoming SRC can lead to a distinct candidate placement Tile.
 void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
                                      fpga::Tile &tile, int dst,
@@ -95,7 +95,7 @@ bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budg
 // access to occupied routing resources, override deadend handling,
 // or authorize an endpoint placement.
 // Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
-// Called by landing_detail::appendReachedLanding() and TraceRouteForward::fastForwardSearch().
+// Called by landing_detail::appendReachedLanding() and TraceRouteForward::visitAllFastForward().
 bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
     return sink && (inspect_ineligible_arrivals ||
@@ -103,7 +103,7 @@ bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_bu
 }
 
 // Check whether the forward trace has a mapped terminal or a physical exit.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 bool RouteEndpoints::canContinueIn(const fpga::Tile &tile) const
 {
     return terminal_tiles.empty() || !tile.cb_type ||
@@ -114,21 +114,21 @@ bool RouteEndpoints::canContinueIn(const fpga::Tile &tile) const
 }
 
 // A reserved input LOCAL may be visited only when this docking attempt can accept it as its own terminal.
-// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::visitAllFastForward() and TraceRouteForward::tryLocalTerminal().
 bool RouteEndpoints::hasLocalTerminal() const
 {
     return static_cast<bool>(local_terminal);
 }
 
 // Protect an input LOCAL from use as an intermediate transit node.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root) const
 {
     return !root && inputLocalReserved(tile, node);
 }
 
 // Keep terminal enumeration and its result buffer inside RouteEndpoints.
-// Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
+// Called by TraceRouteForward::visitAllFastForward() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
 //
 // Validate a direct suffix and assign ownership of the arrival only after accepting it.
@@ -204,7 +204,7 @@ bool landing_detail::appendReachedLanding(const LandingDestination &destination,
 }
 
 // Preserve a blocked anchor for the caller's later targeted cut attempt.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 void RouteEndpoints::recordBlockedArrival(fpga::Tile &tile, int dst) const
 {
     if (blocked_arrival)
@@ -212,7 +212,7 @@ void RouteEndpoints::recordBlockedArrival(fpga::Tile &tile, int dst) const
 }
 
 // Check whether the caller supplied a free driver placement probe.
-// Called by TraceRouteBackward::run() and TraceRouteBackward::fastBackwardSearch().
+// Called by TraceRouteBackward::visitBackward() and TraceRouteBackward::visitAllFastBackward().
 bool RouteEndpoints::hasDriver() const
 {
     return driver_probe && static_cast<bool>(*driver_probe);
@@ -243,7 +243,7 @@ bool takeoff_detail::probeBlockedPlacement(const TakeoffBlockedPlacement &reques
 }
 
 // Check the attempt time limit and caller cancellation during forward or backward routing.
-// Called by RouteEndpoints::TerminalSearch::enter(), TraceRouteBackward::fastBackwardSearch(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::fastForwardSearch().
+// Called by RouteEndpoints::TerminalSearch::visitTerminalIngress(), TraceRouteBackward::visitAllFastBackward(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::visitAllFastForward().
 bool RouteEndpoints::searchStopped() const
 {
     return search_cancel && *search_cancel && (*search_cancel)();
@@ -260,7 +260,7 @@ const fpga::CBState *RouteEndpoints::driverStateOverride(fpga::Tile &tile) const
 }
 
 // Read the driver's saved Crossbar state when present, otherwise the live Tile state.
-// Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and landing_detail::visitFreeLanding().
+// Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::recordBackwardDstBlock() and landing_detail::visitAllLeasedIngresses().
 const fpga::CBState &RouteEndpoints::driverState(fpga::Tile &tile) const
 {
     if (const auto *state = driverStateOverride(tile))

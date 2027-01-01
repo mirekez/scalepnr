@@ -21,7 +21,7 @@ static void checkSourceJointIngress(bool occupied)
     mesh.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 5);
-    const auto found = pnr::traceBackwardToTakeoff(
+    const auto found = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index,
         [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
@@ -69,7 +69,7 @@ void case11()
     m.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(m.device, sink, 10);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         m.tile(sink), NodeMask{0, 1} << input_local, driver, index,
         [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {

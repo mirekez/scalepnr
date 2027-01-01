@@ -3149,7 +3149,7 @@ size_t Device::populateReverseRoutingTopology()
 }
 
 // Return the exact ordered neighbors of a Tile in the loaded fabric.
-// Called by TraceRouteBackward::run() and the fixed-driver replay regression.
+// Called by TraceRouteBackward::visitBackward() and the fixed-driver replay regression.
 std::optional<RoutingTileNeighbors> Device::routingTileNeighbors(const Tile& from) const
 {
     if (!reverse_topology_ready || neighbor_grid != tile_grid.data() ||
@@ -4043,7 +4043,7 @@ void Device::activateDeferredCBTypes()
 }
 
 // Look up a mutable routing Tile without changing the grid or its topology.
-// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and visitForwardJumpTargets().
+// Called by getTile(int, int), resolvedJumpTarget(), nextJumpTarget() and visitAllForwardJumpTargets().
 Tile* Device::getTile(Coord coord) const
 {
     if (coord.x < 0 || coord.y < 0 || coord.x >= size_width || coord.y >= size_height)
@@ -4116,7 +4116,7 @@ TileJumpTarget Device::resolveJump(const Tile& from, int src_node) const
 }
 
 // Stream distinct physical anchors in loaded order and preserve the first wire annotation.
-// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and visitForwardJumpTargets() on raw grids.
+// Called by collectJumpTables(), rebuildIncomingDstMasks(), resolveJumpTargets() and visitAllForwardJumpTargets() on raw grids.
 // Each mapping has its own coordinate space, so equal node IDs may refer to different Tiles.
 bool Device::nextJumpTarget(const Tile& from, int src_node,
                             JumpTargetCursor& cursor, TileJumpTarget& target) const

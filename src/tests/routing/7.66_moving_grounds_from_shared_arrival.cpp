@@ -62,7 +62,7 @@ void checkSharedArrival(bool protected_owner, bool local_replacement)
     router.route_preemption_enabled = router.fanout_preemption_enabled = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
-    const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
+    const bool completed = pnr::route_detail::visitMovingConnection(router, branch, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     require(completed == !protected_owner,
             "occupied Landing misclassified the held arrival or the JOINT owner");

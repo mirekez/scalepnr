@@ -32,7 +32,7 @@ static void checkDeepReachability()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
     const auto expansions = work(Engine::forward_join) - before;
@@ -174,7 +174,7 @@ static void checkDisconnectedIngressSources()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 16, {}, Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && result.used_fixed_takeoff,
@@ -267,7 +267,7 @@ static void checkPredecessorOutsideTakeoffBounds()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
     const auto expansions = work(Engine::forward_join) - before;
@@ -316,7 +316,7 @@ static void checkOccupiedFinalDeparture()
     // Called before and after making the final departure available in the proof.
     const auto search = [&]
     {
-        return pnr::traceBackwardToTakeoff(anchor, inputs, driver, index, {}, {}, &projected,
+        return pnr::visitBackwardTraceToTakeoff(anchor, inputs, driver, index, {}, {}, &projected,
             nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1},
             [](const Wire &, bool) { return false; }, &landing);
     };
@@ -386,7 +386,7 @@ static void checkBridgeTakeoffAllowance()
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     constexpr size_t allowance = full_search_states_per_hop + 50;
     size_t work_left = allowance;
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 2 * allowance, {}, Engine::trace_backward, {}, {&fixed, 1}, {},
         nullptr, {}, &work_left);
@@ -424,7 +424,7 @@ static void checkExactTakeoffPrunesUnreachableArrivals(bool adjacent)
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
     const auto expansions = work(Engine::forward_join) - before;
@@ -530,7 +530,7 @@ void case46()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && result.used_fixed_takeoff && result.source_tile == fixed.tile,

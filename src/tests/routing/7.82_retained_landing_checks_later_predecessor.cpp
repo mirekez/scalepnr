@@ -45,7 +45,7 @@ void case782()
     size_t work_left = allowance;
     trace.max_expansions = allowance;
     trace.moving_work_left = &work_left;
-    const auto route = trace.run(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 8);
+    const auto route = trace.visitBackward(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 8);
     require(route.success && route.completed_from_anchor && route.anchor_id == 0,
             "the first direct predecessor exhausted the retained Landing search");
     require(route.expansions_used == allowance - work_left && work_left > 0,

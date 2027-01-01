@@ -50,7 +50,7 @@ void checkRetainedFanoutReplacementLimit(bool recovery)
     const auto before = work(Engine::preemption_replacement);
     const bool connected = recovery
         ? router.reconnectPlacedConnection(request, MovingForwardProbe::normal)
-        : traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
+        : visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     const auto expanded = work(Engine::preemption_replacement) - before;
     require(!connected, "the occupied Landing was accepted");
     const auto limit = recovery ? moving_trace_budget : 2 * full_search_states_per_hop;

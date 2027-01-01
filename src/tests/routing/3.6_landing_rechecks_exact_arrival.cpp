@@ -42,7 +42,7 @@ void case36()
     // Called before and after the predecessor lease is released, and with a packed reservation.
     const auto trace = [&](const NodeMask &reserved)
     {
-        return pnr::traceBackwardToTakeoff(target, pins, source, index, {}, {},
+        return pnr::visitBackwardTraceToTakeoff(target, pins, source, index, {}, {},
             nullptr, nullptr, 256, {}, Engine::trace_backward, {}, {&fixed, 1}, {}, nullptr, reserved);
     };
 

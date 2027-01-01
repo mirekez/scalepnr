@@ -67,7 +67,7 @@ void case738()
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     const auto before = work(Engine::moving_destination);
     pnr::RouteDesign::ActiveRouteRequest repair(router, task, true);
-    const bool complete = pnr::route_detail::traceMovingConnection(router, task, true);
+    const bool complete = pnr::route_detail::visitMovingConnection(router, task, true);
     const auto expanded = work(Engine::moving_destination) - before;
     require(repair.finish(complete), "the first occupied Takeoff hid the later legal Takeoff after " +
                                      std::to_string(expanded) + " states");

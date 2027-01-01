@@ -53,7 +53,7 @@ void case798()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::moving_destination);
-    const bool connected = traceMovingConnection(router, request, false,
+    const bool connected = visitMovingConnection(router, request, false,
                                                  MovingForwardProbe::before_endpoint_relocation);
     require(connected && active.finish(connected), "the placed Fanout missed the remote driver's free wider Takeoff");
     require(work(Engine::moving_destination) - before <= 25,

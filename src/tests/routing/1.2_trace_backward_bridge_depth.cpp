@@ -30,7 +30,7 @@ static void checkShorterApproach()
         return reached == dst && path && path->depth == 4 &&
                path->previous->previous->previous->bridge.node == 9;
     };
-    const bool found = pnr::visitBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
+    const bool found = pnr::visitAllBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
         [] { return false; }, pnr::CrossbarTransit::bridged, {4, &cutoff});
     require(found && calls == 1, "a deeper approach to JOINT 3 hid the four-relay path via JOINT 9");
 }
@@ -69,7 +69,7 @@ static void checkSkippedPredecessor(bool cycle)
     std::vector<int> chain;
     bool cutoff = false;
     // Collect the exact chain in signal order, including any unwanted extra callbacks.
-    // Called by visitBackwardTransit() for the two depth limits below.
+    // Called by visitAllBackwardTransit() for the two depth limits below.
     // The ordered predecessor links cannot be recovered from a membership mask.
     const auto accept = [&](int reached, const pnr::CrossbarPath *path)
     {
@@ -81,7 +81,7 @@ static void checkSkippedPredecessor(bool cycle)
     // Called by checkSkippedPredecessor() before and at the first feasible depth.
     const auto search = [&](size_t limit)
     {
-        return pnr::visitBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
+        return pnr::visitAllBackwardTransit(cb, reverse, nullptr, {}, src, {}, {}, accept,
             [] { return false; }, pnr::CrossbarTransit::bridged, {limit, &cutoff});
     };
     require(!search(expected.size() - 1) && cutoff && chain.empty(), "over-depth chain reached the DST");
@@ -119,7 +119,7 @@ static void checkReverseRelayOrder()
         }
         return dst == other && path && path->depth == 1 && path->bridge.node == 140;
     };
-    require(pnr::visitBackwardTransit(cb, reverse, &directions, {1, 0}, src, {}, {}, reject_first,
+    require(pnr::visitAllBackwardTransit(cb, reverse, &directions, {1, 0}, src, {}, {}, reject_first,
                 [] { return false; }, pnr::CrossbarTransit::bridged, {3, nullptr}) && calls == 2,
             "a rejected DST was retried through another relay or hid the next direction");
 }
@@ -175,9 +175,9 @@ void case12BridgeDepth()
             return false;
         };
         const bool accepted = backward
-            ? pnr::visitBackwardTransit(*tile.cb_type, reverse, nullptr, {-2, 0}, onward.jump,
+            ? pnr::visitAllBackwardTransit(*tile.cb_type, reverse, nullptr, {-2, 0}, onward.jump,
                                         {}, {}, reject, stopped)
-            : pnr::visitForwardTransit(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
+            : pnr::visitAllForwardTransit(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
                               {}, {}, tile.cb_type->dst_src.get(anchor_node).nodes, reject, stopped);
         require(!accepted && calls == 1 && checks <= check_limit,
                 "a rejected exit caused repeated visits in the same Crossbar scan");
@@ -187,7 +187,7 @@ void case12BridgeDepth()
     // Another branch already requested a deeper STEP. Only this pass can use our exits.
     bool cutoff = true;
     int checks = 0;
-    const bool bridged = pnr::visitForwardTransit(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
+    const bool bridged = pnr::visitAllForwardTransit(*tile.cb_type, {2, 0}, CB_NODE_DST, anchor_node,
         {}, {}, {}, [](int, const pnr::CrossbarPath *) { return true; },
         [&] { ++checks; return false; }, pnr::CrossbarTransit::bridged, {}, {1, &cutoff});
     require(!bridged && cutoff && checks <= lanes + 3,
@@ -196,9 +196,9 @@ void case12BridgeDepth()
     std::vector<int> reached;
     const auto before = tile.cb.joint_busy.nodes;
     // Reject the first driver lane and check the parent's live chain during both visits.
-    // Called by the backward Takeoff probe while the relay's localBackwardSearch() is active.
+    // Called by the backward Takeoff probe while the relay's visitAllLocalBackward() is active.
     // Each layer occupies a distinct JOINT in the six-level chain.
-    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    const auto trace = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         sink, index, [&](Tile &candidate, int src, pnr::BackwardTakeoffChoice &choice)
         {
             if (candidate.coord != source)

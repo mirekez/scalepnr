@@ -57,7 +57,7 @@ void checkPlacedTakeoffKeepsForwardBounds(bool moving)
         auto &router = mesh.router;
         router.moving_stage = router.moving_trunks_stage = true;
         router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
-        require(pnr::route_detail::traceMovingConnection(router, task, false),
+        require(pnr::route_detail::visitMovingConnection(router, task, false),
                 "Moving failed to Ground the free Takeoff inside the Forward bounds");
         expectPath(mesh.route(task), expected);
     }

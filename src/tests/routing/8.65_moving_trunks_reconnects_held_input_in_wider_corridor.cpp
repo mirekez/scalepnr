@@ -89,7 +89,7 @@ void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
     if (held_sink)
         router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    require(active.finish(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation)),
+    require(active.finish(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation)),
             "the placed Fanout missed a free wider Takeoff after its narrow proof exhausted");
     if (held_sink)
     {

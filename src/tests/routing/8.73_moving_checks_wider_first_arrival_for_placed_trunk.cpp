@@ -25,7 +25,7 @@ void case873()
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto forward_before = work(Engine::moving_destination);
     const auto backward_before = work(Engine::backward_join);
-    const bool connected = traceMovingConnection(router, request, false);
+    const bool connected = visitMovingConnection(router, request, false);
     require(active.finish(connected), "the placed trunk missed its wider first Takeoff");
     require(work(Engine::moving_destination) == forward_before,
             "the placed trunk traced forward before checking its wider Takeoff");

@@ -73,7 +73,7 @@ void checkRemoteOccupiedTakeoffWork(bool reconnecting_moved_output)
         router.moving_input_cells.insert(request.from);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const auto before = work(Engine::moving_destination);
-    require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(!visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "an occupied exit reached the disconnected placed sink");
     const auto expanded = work(Engine::moving_destination) - before;
     if (reconnecting_moved_output)

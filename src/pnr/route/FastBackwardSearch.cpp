@@ -57,11 +57,11 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
             return resolveBackwardSources(index, {at.x, at.y, node}, true) ? SearchStep::done : SearchStep::stop;
         return SearchStep::expand;
     };
-    return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, may_feed);
+    return visitAllLocalNodes(*tile.cb_type, LocalSearchDirection::input, CB_NODE_SRC, source.src, may_feed);
 }
 
 // Check whether an exact DST has an eligible physical ingress in the active lease view.
-// Called by TraceRouteBackward::fastBackwardSearch() at the direction switch.
+// Called by TraceRouteBackward::visitAllFastBackward() at the direction switch.
 bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, int dst,
                           BackwardResolveIndex &index, RouteSearchBudget *budget,
                           bool free_only, const RouteOvershoot &overshoot)
@@ -74,8 +74,8 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
     if (local_incoming.contains({at.x, at.y, fpga::CB_NODE_DST, dst}))
         return true;
     // Check every resolved predecessor against the live leases and Takeoff bounds.
-    // Called by visitIncomingJumpsByAngle() when the exact DST has no dedicated LOCAL ingress.
-    return visitIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, anchor, dst), driver.coord - at,
+    // Called by visitAllIncomingJumpsByAngle() when the exact DST has no dedicated LOCAL ingress.
+    return visitAllIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, anchor, dst), driver.coord - at,
                               [&](const auto &source, CrossbarTransit)
     {
         if (!source.tile)
@@ -94,7 +94,7 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
 } // namespace
 
 // Keep the ordinary held relocation pass in the original driver-to-sink corridor.
-// Called by TraceRouteBackward::fastBackwardSearch() and TraceRouteBackward::tryBlockedTakeoff().
+// Called by TraceRouteBackward::visitAllFastBackward() and TraceRouteBackward::tryBlockedTakeoff().
 static bool outsideNarrowHeldCorridor(const RouteOvershoot &overshoot,
                                       const RoutePlacementBounds *placement_bounds,
                                       fpga::Coord source_hint, fpga::Coord tile)
@@ -130,7 +130,7 @@ bool TraceRouteBackward::HopLeases::reacquire()
 }
 
 // Offer the reached Takeoff once and keep fixed placement information after refusal.
-// Called by fastBackwardSearch() and tryBlockedTakeoff().
+// Called by visitAllFastBackward() and tryBlockedTakeoff().
 bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
                                             RouteSearchBudget *budget,
                                             const TracePathLeases *trace_leases)
@@ -154,7 +154,7 @@ bool TraceRouteBackward::acceptReachedDriver(const BackwardTakeoffRoute &route,
 }
 
 // A fixed retrace can probe only the routing Tiles that expose the chosen driver.
-// Called by TraceRouteBackward::fastBackwardSearch() and tryBlockedTakeoff() before pausing for placement.
+// Called by TraceRouteBackward::visitAllFastBackward() and tryBlockedTakeoff() before pausing for placement.
 // The mapped outputs can belong to several different Tiles with separate node banks.
 static bool mayProbeDriverTile(const TraceRouteBackward &trace, const fpga::Tile &tile)
 {
@@ -166,7 +166,7 @@ static bool mayProbeDriverTile(const TraceRouteBackward &trace, const fpga::Tile
 }
 
 // Check the intermediate Takeoff nodes after reserving one step for the JUMP.
-// Called by fastBackwardSearch() and tryBlockedTakeoff() for free and occupied Takeoffs.
+// Called by visitAllFastBackward() and tryBlockedTakeoff() for free and occupied Takeoffs.
 static bool takeoffFits(const BackwardTakeoffChoice &takeoff, LocalSearchDepth depth)
 {
     return depth.allows(takeoff.local_edges.empty()
@@ -175,7 +175,7 @@ static bool takeoffFits(const BackwardTakeoffChoice &takeoff, LocalSearchDepth d
 }
 
 // Try occupied departures that fit the remaining depth and driver placement corridor.
-// Called by TraceRouteBackward::fastBackwardSearch() before and after trying a predecessor.
+// Called by TraceRouteBackward::visitAllFastBackward() before and after trying a predecessor.
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
@@ -189,7 +189,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
     --depth.remaining;
     const auto stopped = [&] { return docking->searchStopped() || (trace_leases && !trace_leases->available); };
     // Test a single source without restarting the incoming search.
-    // Called for the known source or by visitIncomingJumpsByAngle().
+    // Called for the known source or by visitAllIncomingJumpsByAngle().
     const auto try_source = [&](const BackwardResolveSource &candidate, CrossbarTransit)
     {
         const auto *source = &candidate;
@@ -245,12 +245,12 @@ bool TraceRouteBackward::tryBlockedTakeoff(
     };
     if (known_source)
         return !stopped() && try_source(*known_source, CrossbarTransit::direct);
-    return visitIncomingJumpsByAngle(incomingJumps(index, arrival_tile, arrival_dst),
+    return visitAllIncomingJumpsByAngle(incomingJumps(index, arrival_tile, arrival_dst),
                               source_hint - arrival_tile.coord, try_source, stopped);
 }
 
 // Check whether a mapped driver is within the five-Tile Takeoff window.
-// Called by TraceRouteBackward::fastBackwardSearch().
+// Called by TraceRouteBackward::visitAllFastBackward().
 // A fixed resource can expose its output on more than one routing Tile.
 bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 {
@@ -262,7 +262,7 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 }
 
 // Join an exact reverse DST within the approach allowance and remaining root hops.
-// Called by TraceRouteBackward::fastBackwardSearch() at the direction switch and while checking direct predecessors.
+// Called by TraceRouteBackward::visitAllFastBackward() at the direction switch and while checking direct predecessors.
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                BackwardTakeoffRoute &result,
@@ -446,7 +446,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 }
 
 // Narrow the retained origins to those that can include the predecessor within the current overshoot.
-// Called before TraceRouteBackward::fastBackwardSearch() opens a retained predecessor's Crossbar.
+// Called before TraceRouteBackward::visitAllFastBackward() opens a retained predecessor's Crossbar.
 bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord sink,
                                                int overshoot_tiles)
 {
@@ -465,7 +465,7 @@ bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord
 }
 
 // Check whether the exact retained origin can supply the complete suffix within the allowed corridor.
-// Called by TraceRouteBackward::fastBackwardSearch() before accepting the retained route.
+// Called by TraceRouteBackward::visitAllFastBackward() before accepting the retained route.
 bool TraceRouteBackward::RetainedBounds::contains(fpga::Coord anchor) const
 {
     return lowest.x <= anchor.x && anchor.x <= highest.x &&
@@ -473,7 +473,7 @@ bool TraceRouteBackward::RetainedBounds::contains(fpga::Coord anchor) const
 }
 
 // Recognize a forward JUMP that crosses the fixed input and goes too far on the other side.
-// Called by TraceRouteBackward::fastBackwardSearch() during Moving Trunks, including the unplaced driver search.
+// Called by TraceRouteBackward::visitAllFastBackward() during Moving Trunks, including the unplaced driver search.
 static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord sink,
                                   const RouteOvershoot &overshoot)
 {
@@ -492,7 +492,7 @@ static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord
 }
 
 // Pick a direct retained DST or order a free approach using live occupancy and active path marks.
-// Called by TraceRouteBackward::fastBackwardSearch() for remote retained Landing with hops left.
+// Called by TraceRouteBackward::visitAllFastBackward() for remote retained Landing with hops left.
 // A DST can have multiple resolved incoming JUMPs whose locations and leases vary independently.
 static int preferredRetainedPredecessor(
     fpga::Tile &tile, const NodeMask &direct_arrivals, const NodeMask &free_arrivals,
@@ -510,9 +510,9 @@ static int preferredRetainedPredecessor(
     // Compare live incoming JUMPs that lead into one free direct predecessor.
     // Called for each free direct DST by preferredRetainedPredecessor().
     // Each JUMP has a different physical origin, distance and lease.
-    visitDestinationsByAngle(*tile.cb_type, nullptr, source_hint - tile.coord, free_arrivals, [&](int dst)
+    visitAllDestinationsByAngle(*tile.cb_type, nullptr, source_hint - tile.coord, free_arrivals, [&](int dst)
     {
-        return visitIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, tile, dst), source_hint - tile.coord,
+        return visitAllIncomingJumpsByAngle(TraceRouteBackward::incomingJumps(index, tile, dst), source_hint - tile.coord,
                                   [&](const auto &source, CrossbarTransit)
         {
             if (!source.tile || source.tile->cb.src_busy.nodes.testBit(source.src) ||
@@ -538,7 +538,7 @@ static int preferredRetainedPredecessor(
 }
 
 // Write the active reverse edges and Landing in driver-to-sink order.
-// Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
+// Called by visitAllFastPathsToAnchor() and visitBackwardToTakeoff().
 std::vector<fpga::Wire> BackwardArrival::suffix() const
 {
     std::vector<fpga::Wire> path;
@@ -548,9 +548,9 @@ std::vector<fpga::Wire> BackwardArrival::suffix() const
 }
 
 // Search incoming JUMPs and their bridges once per root depth pass.
-// Called by IngressVisitor::operator(), traceFromLanding(), reverseFastSearchToAnchor(),
-// searchReplacementPath(), searchBackwardComponent() and recursively by fastBackwardSearch().
-bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
+// Called by IngressVisitor::operator(), visitBackwardFromLanding(), visitAllFastPathsToAnchor(),
+// visitAllReplacementPaths(), visitAllBackwardComponentNodes() and recursively by visitAllFastBackward().
+bool TraceRouteBackward::visitAllFastBackward(const BackwardRequest &request)
 {
     if (const auto *component = std::get_if<std::reference_wrapper<const BackwardComponent>>(&request))
     {
@@ -559,7 +559,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         if (!tile.cb_type || from.node < 0 || from.node >= CB_MAX_NODES)
             return false;
         // A rejected child leaves the link status of its siblings unchanged.
-        // Called by traverseLocalNodes() after traversing the Crossbar predecessors of a node.
+        // Called by visitAllLocalNodes() after traversing the Crossbar predecessors of a node.
         const auto follow_links = [&](fpga::CBNodeNameType type, int node)
         {
             if (jumps >= max_jumps)
@@ -581,12 +581,12 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
                     {
                         const BackwardComponent next{index, {source, before, input}, child_links, enter, follow,
                                                      jumps + (before == fpga::CB_NODE_SRC), max_jumps};
-                        done = fastBackwardSearch(std::cref(next));
+                        done = visitAllFastBackward(std::cref(next));
                     }
                 });
             return done;
         };
-        return traverseLocalNodes(*tile.cb_type, LocalSearchDirection::input, from.type, from.node,
+        return visitAllLocalNodes(*tile.cb_type, LocalSearchDirection::input, from.type, from.node,
             [&](fpga::CBNodeNameType kind, int id) { return enter(tile, kind, id, links, jumps); }, follow_links);
     }
     if (const auto *probe = std::get_if<IncomingJumps>(&request))
@@ -594,7 +594,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         RouteSearchBudget budget{"fastBackwardSearch"};
         if (!RouteSearchBudget::enterSearch(&budget))
             return false;
-        return visitIncomingJumpsByAngle(incomingJumps(probe->index, probe->tile, probe->dst), probe->angle,
+        return visitAllIncomingJumpsByAngle(incomingJumps(probe->index, probe->tile, probe->dst), probe->angle,
             [&](const BackwardResolveSource &source, CrossbarTransit transit)
         {
             if (!budget.consumeState())
@@ -630,11 +630,12 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
     const bool fixed_takeoffs_only = !fixed_driver_tiles.empty() && !docking->hasDriver() &&
         !docking->blocked_driver_probe && !docking->placement_allowed;
     // With no placement work, poll stage cancellation at the same interval as enterExpansion().
-    const bool poll_stage = !fixed_takeoffs_only || step.depth == 0 || (pass.result.expanded & 15u) == 0;
+    const bool at_root = step.depth == pass.landing_depth;
+    const bool poll_stage = !fixed_takeoffs_only || at_root || (pass.result.expanded & 15u) == 0;
     step.stopped = step.remaining_expansions == 0 || (poll_stage && docking->searchStopped());
     if (pass.endpoint && !step.stopped && !InputRepairBudget::expand())
         step.stopped = pass.result.expansion_limit_reached = true;
-    if (step.stopped || !RouteSearchBudget::enterExpansion(pass.root_budget, step.depth == 0, pass.result.expanded))
+    if (step.stopped || !RouteSearchBudget::enterExpansion(pass.root_budget, at_root, pass.result.expanded))
     {
         pass.result.expansion_limit_reached |= step.remaining_expansions == 0;
         retain_failure(pass.result, arrival_tile, arrival_dst, reverse_edges,
@@ -779,8 +780,8 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
     RouteSearchBudget *probe_parent_budget =
         engine == RouteSearchEngine::moving_trunk ? pass.root_budget : nullptr;
     bool checked_direct_takeoff = false;
-    // Check placement and enter localBackwardSearch() with the predecessor's heading and active leases.
-    // Called synchronously by visitIncomingJumpsByAngle() for each source and transit phase.
+    // Check placement and enter visitAllLocalBackward() with the predecessor's heading and active leases.
+    // Called synchronously by visitAllIncomingJumpsByAngle() for each source and transit phase.
     const auto follow = [&](const BackwardResolveSource &candidate, CrossbarTransit transit)
     {
         const auto *source = &candidate;
@@ -812,7 +813,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         {
             predecessor_bounds = *step.retained_bounds;
             // Check the new JUMP and its remaining retained origins under one overshoot bound.
-            // Called for the active corridor and an eligible retry in fastBackwardSearch().
+            // Called for the active corridor and an eligible retry in visitAllFastBackward().
             const auto reaches_origin = [&](RetainedBounds &bounds, int allowance)
             {
                 return !jumpOvershootsTarget(tile.coord, arrival_tile.coord, pass.ingress.tile->coord, allowance) &&
@@ -927,7 +928,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         }
 
         // Complete one free Takeoff with the current reverse path held on the stack.
-        // Called by backward fastBackwardSearch() once per eligible incoming SRC.
+        // Called by backward visitAllFastBackward() once per eligible incoming SRC.
         const auto try_free_slot = [&]()
         {
             BackwardTakeoffChoice takeoff;
@@ -1030,7 +1031,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         auto untried_direct_arrivals = remote_retained
             ? direct_arrivals & ~state.dst_busy.nodes : NodeMask{};
         // Test a predecessor and restore its temporary path and leases on every return.
-        // Called by fastBackwardSearch() for the preferred approach and by localBackwardSearch() for transit.
+        // Called by visitAllFastBackward() for the preferred approach and by visitAllLocalBackward() for transit.
         const auto visit_predecessor = [&](int dst, const CrossbarPath *path)
         {
             const size_t next_depth = step.depth + 1 + (path ? path->depth : 0);
@@ -1162,7 +1163,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
                     .placement_bounds = step.placement_bounds ? &predecessor_placement : nullptr,
                     .retained_branch_has_work_share = step.retained_branch_has_work_share || share_retained_work,
                     .bridge_work = share_bridge_work ? &approach_work : nullptr, .leases = leases};
-                return fastBackwardSearch(BackwardRoute{pass, tile, dst, next});
+                return visitAllFastBackward(BackwardRoute{pass, tile, dst, next});
             };
             // Keep each typed bridge lease in its recursive frame and suspend it for a real move.
             // Called by visit_predecessor() and recursively for each bridge node.
@@ -1218,7 +1219,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         if (preferred >= 0 && !search_stopped() && visit_predecessor(preferred, nullptr))
             return true;
         const LocalSearchDepth remaining{pass.depth_limit - step.depth - 1, &pass.cutoff};
-        if (visitBackwardTransit(*tile.cb_type, *masks, backwardDirections(pass.index, tile),
+        if (visitAllBackwardTransit(*tile.cb_type, *masks, backwardDirections(pass.index, tile),
                 predecessor_hint - tile.coord, source->src, blocked_locals, blocked_joints,
                 [&](int dst, const CrossbarPath *path)
                 {
@@ -1229,8 +1230,8 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         {
             const auto unchecked = masks->source_joints.get(source->src).nodes & ~blocked_joints;
             // Check each exhausted JOINT against the incoming links before learning a deadend.
-            // Called by visitSearchNodes() after direct and bridged predecessors failed.
-            visitSearchNodes(*tile.cb_type, fpga::CB_NODE_JOINT, unchecked, [&](int joint)
+            // Called by visitAllSearchNodes() after direct and bridged predecessors failed.
+            visitAllSearchNodes(*tile.cb_type, fpga::CB_NODE_JOINT, unchecked, [&](int joint)
             {
                 if (search_stopped())
                     return true;
@@ -1243,13 +1244,13 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
             return false;
         const auto stopped_local = [&] { return search_stopped() || docking->searchStopped(); };
         // Verify deadends across dedicated links only for the live Crossbar.
-        // Called by localBackwardSearch() after exhausting a JOINT.
+        // Called by visitAllLocalBackward() after exhausting a JOINT.
         const auto exhausted_joint = [&](int joint)
         {
             if (&state == &tile.cb)
                 markJointDstDeadend(tile, joint, &pass.index, pass.root_budget);
         };
-        return localBackwardSearch(TakeoffViaLocal{tile, source->src, state, *masks,
+        return visitAllLocalBackward(TakeoffViaLocal{tile, source->src, state, *masks,
             blockedTransitLocals(tile, &state) | tile.pin_state.leased_nodes,
             fpga::packedInputJointReservations(tile), *pass.root_budget, stopped_local,
             exhausted_joint, visit_predecessor, remaining});
@@ -1262,7 +1263,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
         {
             return pass.endpoint->admit(arrival, source) && pass.endpoint->probe(arrival, source);
         };
-        if (visitIncomingJumpsByAngle(incoming, step.source_hint - arrival_tile.coord, probe, search_stopped))
+        if (visitAllIncomingJumpsByAngle(incoming, step.source_hint - arrival_tile.coord, probe, search_stopped))
             return true;
         if (arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst))
         {
@@ -1270,7 +1271,7 @@ bool TraceRouteBackward::fastBackwardSearch(const BackwardRequest &request)
             return false;
         }
     }
-    if (visitIncomingJumpsByAngle(incoming,
+    if (visitAllIncomingJumpsByAngle(incoming,
                            step.source_hint - arrival_tile.coord, follow, search_stopped, CrossbarTransit::all))
         return true;
 

@@ -44,7 +44,7 @@ static void checkPlacedDriverToOccupiedLanding()
     router.moving_stage = router.route_preemption_enabled = true;
     router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    const bool routed = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
+    const bool routed = visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(active.finish(routed), "the held Fanout missed the occupied Landing from its placed driver");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(sibling_task), trunk);
@@ -92,7 +92,7 @@ static void checkRemoteBranches(bool two_branches)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the independent free Takeoff did not complete the placed connection");
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {

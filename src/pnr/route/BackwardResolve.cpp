@@ -17,7 +17,7 @@ std::span<const BackwardResolveSource> indexedBackwardSources(
 }
 
 // Prepare immutable connectivity views before entering recursive tracing.
-// Called by TraceRouteBackward::run(), routeFanoutConnection(), fastSearchCanReachStart(), landing_detail::proveExactLanding(), routeBackwardToInput() and Landing tests.
+// Called by TraceRouteBackward::visitBackward(), routeFanoutConnection(), fastSearchCanReachStart(), landing_detail::proveExactLanding(), visitBackwardToInput() and Landing tests.
 // Each indexed arrival has its own source Tile and node to register.
 void RouteEndpoints::prepareBackwardTrace(BackwardResolveIndex &index)
 {
@@ -106,8 +106,8 @@ BackwardResolveIndex buildBackwardResolveIndex(
                 ++result.mapping_scan_count;
                 if (entries.empty()) continue;
                 // Index each in-bounds physical source once per destination.
-                // Called by visitForwardJumpTargets() for explicit fixture topology.
-                visitForwardJumpTargets(device, *source, src, [&](const fpga::TileJumpTarget &target)
+                // Called by visitAllForwardJumpTargets() for explicit fixture topology.
+                visitAllForwardJumpTargets(device, *source, src, [&](const fpga::TileJumpTarget &target)
                 {
                     const auto c = target.tile->coord;
                     if (!withinSearchWindow(c, center, radius)) return false;
@@ -168,7 +168,7 @@ BackwardSources resolveBackwardSources(const BackwardResolveIndex &index,
 }
 
 // Visit the exact incoming physical arcs used by reverse tracing.
-// Called by searchBackwardComponent(), traceMovingConnectionImpl() and backwards_resolve.cpp.
+// Called by visitAllBackwardComponentNodes(), visitMovingConnectionImpl() and backwards_resolve.cpp.
 void visitBackwardPhysicalSources(
     BackwardResolveIndex &index, fpga::Coord at, fpga::CBNodeNameType type,
     int node, const VisitIncomingSource &visit)
@@ -177,7 +177,7 @@ void visitBackwardPhysicalSources(
     {
         if (const auto sources =
                 resolveBackwardSources(index, {at.x, at.y, node}, true))
-            visitSearchRange(0, sources->size(), [&](size_t at)
+            visitAllSearchRange(0, sources->size(), [&](size_t at)
             {
                 const auto &source = (*sources)[at];
                 if (source.tile)
@@ -186,7 +186,7 @@ void visitBackwardPhysicalSources(
             });
     }
 
-    visitIncomingLocalLinks(index, at, type, node, [&](const LocalSearchNode &source)
+    visitAllIncomingLocalLinks(index, at, type, node, [&](const LocalSearchNode &source)
     {
         visit(source.tile->coord, source.type, source.node);
         return false;

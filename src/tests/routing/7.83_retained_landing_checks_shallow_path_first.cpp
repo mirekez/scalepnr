@@ -43,7 +43,7 @@ void case783()
     trace.retained_anchors = &anchors;
     trace.engine = Engine::backward_join;
     trace.max_expansions = 200;
-    const auto route = trace.run(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr);
+    const auto route = trace.visitBackward(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr);
     require(route.success && route.completed_from_anchor, "the deep corridor hid the shallow retained route");
     require(route.expansions_used < 20,
             "the long first corridor made the retained search spend " + std::to_string(route.expansions_used) + " states");

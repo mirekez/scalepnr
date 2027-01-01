@@ -74,7 +74,7 @@ static void checkDisplacedTakeoffIsTriedOnce()
     router.moving_input_cells.insert(&source);
     pnr::RouteDesign::ActiveRouteRequest enclosing(router, parent, true);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    require(!active.finish(traceMovingConnection(router, request, true,
+    require(!active.finish(visitMovingConnection(router, request, true,
                                                 MovingForwardProbe::before_endpoint_relocation)),
             "the blocked placed Fanout acquired a route");
     const auto full_allowance = std::format("states_used={} ", full_search_states_per_hop);

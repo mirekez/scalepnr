@@ -26,17 +26,17 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
             ? SearchStep::done : SearchStep::expand;
     };
     const LocalPathSearch output{remote, available, exhausted, true};
-    require(!localForwardSearch(LocalPinWalk{output, source}), "local output search left the source Crossbar");
+    require(!visitAllLocalForward(LocalPinWalk{output, source}), "local output search left the source Crossbar");
     RouteSearchBudget short_budget{"limited dedicated link", 2};
-    require(!followDedicatedOutputs(mesh.device, 1, output, source, short_budget) && !short_budget.states_left,
+    require(!visitAllDedicatedOutputs(mesh.device, 1, output, source, short_budget) && !short_budget.states_left,
             "entering the second Crossbar refilled the forward state allowance");
     RouteSearchBudget full_budget{"dedicated link", 4};
-    require(followDedicatedOutputs(mesh.device, 1, output, source, full_budget) && !full_budget.states_left,
+    require(visitAllDedicatedOutputs(mesh.device, 1, output, source, full_budget) && !full_budget.states_left,
             "forward search missed the four-node dedicated path");
 
     RouteSearchBudget from_dst{"dedicated link via a relay", 5};
     const LocalNodePath arrival{{&relay, CB_NODE_DST, 66}, nullptr};
-    require(followDedicatedOutputs(mesh.device, 1, output, arrival, from_dst) && !from_dst.states_left,
+    require(visitAllDedicatedOutputs(mesh.device, 1, output, arrival, from_dst) && !from_dst.states_left,
             "forward search lost the relay between the incoming DST and dedicated link");
 
     // Require the exact incoming DST on the remote Tile.
@@ -48,30 +48,30 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     };
     const LocalPathSearch backward{ingress, available, exhausted};
     auto index = buildBackwardResolveIndex(mesh.device, sink.coord, 1);
-    require(!localBackwardSearch(LocalPinWalk{backward, input}), "local input search left the sink Crossbar");
-    require(!followDedicatedInputs(index, 0, backward, input), "reverse search ignored its radius");
-    require(followDedicatedInputs(index, 1, backward, input), "reverse search missed the remote DST");
+    require(!visitAllLocalBackward(LocalPinWalk{backward, input}), "local input search left the sink Crossbar");
+    require(!visitAllDedicatedInputs(index, 0, backward, input), "reverse search ignored its radius");
+    require(visitAllDedicatedInputs(index, 1, backward, input), "reverse search missed the remote DST");
 
     auto &driver = mesh.tile({5, 7});
     // The dedicated link is one Tile long. The driver is three Tiles from the input.
     auto jumps = buildBackwardResolveIndex(mesh.device, sink.coord, 3);
     const auto &outputs = driver.cb_type->local_src.get(output_local).nodes;
     // Prove the incoming JUMP separately from the following dedicated LOCAL link.
-    // Called by fastForwardSearch() for each reachable target of the driver output.
+    // Called by visitAllFastForward() for each reachable target of the driver output.
     const auto check_reverse = [&](int src, const TileJumpTarget &target)
     {
         if (target.tile != &relay || target.dst_node != 66)
             return false;
         // Require the reverse traversal to identify the exact live departure.
-        // Called by fastBackwardSearch() from the forward JUMP callback.
+        // Called by visitAllFastBackward() from the forward JUMP callback.
         const auto match = [&](const BackwardResolveSource &from, CrossbarTransit)
         {
             return from.tile == &driver && from.src == src;
         };
-        return TraceRouteBackward{}.fastBackwardSearch(TraceRouteBackward::IncomingJumps{
+        return TraceRouteBackward{}.visitAllFastBackward(TraceRouteBackward::IncomingJumps{
             jumps, relay, 66, driver.coord - relay.coord, match, [] { return false; }});
     };
-    require(TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
+    require(TraceRouteForward{}.visitAllFastForward(TraceRouteForward::DirectJumps{
                 driver, relay.coord - driver.coord, outputs, check_reverse}),
             "the two JUMP directions disagree about the driver of the dedicated link");
 
@@ -89,12 +89,12 @@ static void checkDedicatedLinkBoundary(Mesh &mesh, fpga::Tile &relay, fpga::Tile
     require(!relay.cb_type->local_by_local.get(75).empty() &&
             mesh.device.resolveLocalTargets(relay, 75).empty(),
             "expected a dedicated link for a different neighboring Crossbar type");
-    require(!unmatched.run(&relay, CB_NODE_LOCAL, 75, sink.coord, 0) && unmatched.expanded == 1,
+    require(!unmatched.visitForward(&relay, CB_NODE_LOCAL, 75, sink.coord, 0) && unmatched.expanded == 1,
             "a link for a different neighbor started an extra Crossbar scan");
 
     TraceRouteForward trace;
     trace.docking = &endpoints;
-    require(trace.run(&relay, CB_NODE_LOCAL, 74, sink.coord, 0) && trace.fragments.size() == 3 &&
+    require(trace.visitForward(&relay, CB_NODE_LOCAL, 74, sink.coord, 0) && trace.fragments.size() == 3 &&
             trace.fragments.front().from == relay.coord && trace.fragments.front().to == sink.coord &&
             trace.fragments.back().to_node == secondary_local,
             "forward trace failed to retain the dedicated edge and both local edges");

@@ -91,7 +91,7 @@ static void checkPlacedTakeoffLanding(bool overshooting_shortcut, bool free_take
         enclosing_move.emplace(router, enclosing_task, true);
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const auto before = work(Engine::backward_join);
-    const bool complete = traceMovingConnection(router, task, true);
+    const bool complete = visitMovingConnection(router, task, true);
     const auto expansions = work(Engine::backward_join) - before;
     require(request.finish(complete), "the expected Landing path was missed after " +
                                      std::to_string(expansions) + " reverse states");

@@ -189,7 +189,7 @@ void runSparseRoutingLookupsRegression()
     for (int dx = -7; dx <= 7; ++dx) {
         for (int dy = -7; dy <= 7; ++dy) {
             int visits = 0;
-            pnr::visitSourcesByAngle(cb, {dx, dy}, cb.local_src.get(5).nodes, [&](int candidate) {
+            pnr::visitAllSourcesByAngle(cb, {dx, dy}, cb.local_src.get(5).nodes, [&](int candidate) {
                 require(candidate == src, "sparse lookup selected the wrong SRC");
                 ++visits;
                 return false;
@@ -254,7 +254,7 @@ void checkResolvedForwardRows()
         require(row.size() == expected.size(), "invalid or duplicate destination survived population");
         size_t visited = 0;
         // Compare a forward continuation against the original Crossbar-relative lookup.
-        // Called by visitForwardJumpTargets() for each destination in check().
+        // Called by visitAllForwardJumpTargets() for each destination in check().
         const auto visit = [&](const TileJumpTarget& jump) {
             require(visited < expected.size(), "forward search repeated a destination");
             const auto& original = expected[visited];
@@ -265,10 +265,10 @@ void checkResolvedForwardRows()
                     "forward search changed a resolved Tile, DST, wire or traversal order");
             return false;
         };
-        require(!pnr::visitForwardJumpTargets(device, from, 12, visit, [] { return false; }) &&
+        require(!pnr::visitAllForwardJumpTargets(device, from, 12, visit, [] { return false; }) &&
                 visited == expected.size(), "forward search skipped a resolved destination");
         visited = 0;
-        require(!pnr::visitForwardJumpTargets(device, from, 12, visit, [&] { return visited == 1; }) &&
+        require(!pnr::visitAllForwardJumpTargets(device, from, 12, visit, [&] { return visited == 1; }) &&
                 visited == 1, "forward search ignored cancellation between destinations");
     };
     check(physical, physical_targets);

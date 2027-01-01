@@ -49,7 +49,7 @@ void case22AttemptBudget()
     Route prefix;
     size_t takeoff_work = 32;
     // Simulate a child that completes under the enclosing connection deadline.
-    // Called by TraceRouteForward::fastForwardSearch() after releasing its temporary leases.
+    // Called by TraceRouteForward::visitAllFastForward() after releasing its temporary leases.
     const auto finish_child = [&](std::span<const Wire>)
     {
         wait_past_deadline();
@@ -107,7 +107,7 @@ void case22AttemptBudget()
 
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
-    const auto run = [&] { return trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0); };
+    const auto run = [&] { return trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0); };
     {
         using Budget = pnr::RouteSearchBudget;
         const auto allowance = std::chrono::seconds(Budget::Connection::timeoutSeconds());
@@ -180,7 +180,7 @@ void case22AttemptBudget()
     // Called for the timeout and the stage cancellation control.
     const auto scan = [&]
     {
-        return pnr::routeForwardToPlacement(starts, docking, 64, nullptr, {}, sink,
+        return pnr::visitForwardToPlacement(starts, docking, 64, nullptr, {}, sink,
             nullptr, nullptr, {}, pnr::RouteSearchEngine::moving_destination, 8, true);
     };
     require(expect_timeout(scan) && sink_probes == 1,
@@ -203,7 +203,7 @@ void case22AttemptBudget()
         wait_past_deadline();
         return true;
     };
-    require(expect_timeout([&] { pnr::visitLocalPinPaths(crossbar, pnr::LocalSearchDirection::input,
+    require(expect_timeout([&] { pnr::visitAllLocalPinPaths(crossbar, pnr::LocalSearchDirection::input,
                 input_local, anchor_node, {}, slow_local); }),
             "LOCAL search accepted a result after its root deadline");
     require(pnr::findLocalPinPath(crossbar, pnr::LocalSearchDirection::input,
@@ -223,14 +223,14 @@ void case22AttemptBudget()
         [](const pnr::LocalNodePath &, const pnr::LocalSearchNode &) { return true; },
         [](const pnr::LocalNodePath &) {}, false};
     const pnr::LocalNodePath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
-    require(expect_timeout([&] { pnr::localBackwardSearch(pnr::LocalPinWalk{endpoint, root}); }),
+    require(expect_timeout([&] { pnr::visitAllLocalBackward(pnr::LocalPinWalk{endpoint, root}); }),
             "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;
-    require(pnr::localBackwardSearch(pnr::LocalPinWalk{endpoint, root}), "a new typed endpoint search inherited the previous timeout");
+    require(pnr::visitAllLocalBackward(pnr::LocalPinWalk{endpoint, root}), "a new typed endpoint search inherited the previous timeout");
     auto nested_endpoint = endpoint;
     nested_endpoint.dst_callback_runs_nested_search = true;
     delay_typed = true;
-    require(pnr::localBackwardSearch(pnr::LocalPinWalk{nested_endpoint, root}),
+    require(pnr::visitAllLocalBackward(pnr::LocalPinWalk{nested_endpoint, root}),
             "the typed ingress timer counted a separate backward trace");
 
     mesh.audit();

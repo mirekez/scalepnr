@@ -89,7 +89,7 @@ struct RouteSearchStack
     // Called by RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::repairTaskGapsImpl(),
     // RouteDesign::routeDesign(), RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
     // RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(), RouteSearchStack::resume(),
-    // extendPartialRoute(), rotateFanoutBranch() and traceMovingConnection().
+    // extendPartialRoute(), rotateFanoutBranch() and visitMovingConnection().
     void clear();
     // Reconcile the saved cursors with the retained prefix and destination.
     // Called by extendPartialRoute(), with calls in moving_test.cpp.
@@ -147,7 +147,7 @@ struct RouteDesign
     // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
     // RouteDesign::moveUnfinishedTrunk(), RouteDesign::preemptTakeoff(),
     // TaskCongestionDiagnostic::TaskCongestionDiagnostic(),
-    // TaskCongestionDiagnostic::~TaskCongestionDiagnostic() and traceMovingConnection(), with calls in
+    // TaskCongestionDiagnostic::~TaskCongestionDiagnostic() and visitMovingConnection(), with calls in
     // arena_test.cpp.
     void rememberFailureDecision(std::string decision);
     // Emit chronological retained decisions, identifying any deliberately dropped history.
@@ -380,7 +380,7 @@ struct RouteDesign
     // Check whether the live request may preempt a route in this stage.
     // Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
     // RouteDesign::preemptTakeoff(), RouteDesign::rememberCutRoute(), RouteDesign::unrouteSourceTree() and
-    // traceMovingConnection().
+    // visitMovingConnection().
     bool canCutRoutes() const;
     // Check whether the active requester has displaced a route that needs repair.
     // Called by RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving().
@@ -532,7 +532,7 @@ struct RouteDesign
     // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
     // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
     // installRetainedFork(), repairFromRetainedFork(),
-    // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
+    // visitFixedConnection(), visitMovingConnection() and visitTrunkLanding(), with calls in
     // destination_direct_move.cpp and moving_test.cpp,
     // also exercised by 2.3_trace_forward_moving_destination.cpp.
     bool routeStageSearchCancelled();
@@ -553,7 +553,7 @@ struct RouteDesign
     // Create a bounded backward RouteEndpoints index backed by the router's shared connectivity cache.
     // Called by RouteDesign::failRouting(), RouteDesign::driverMoving(),
     // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(),
-    // auditMovingInputFailure(), traceFixedConnection() and traceMovingConnection(), with
+    // auditMovingInputFailure(), visitFixedConnection() and visitMovingConnection(), with
     // calls in 1.4_trace_docking_5x5.cpp, 3.3_endpoint_preemption_proof.cpp, 6.1_close_nearby_gap.cpp,
     // moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp and source_local_output.cpp.
     //
@@ -610,7 +610,7 @@ struct RouteDesign
     // RouteDesign::routeMovingConnections(), RouteDesign::repairCutRoute(),
     // RouteDesign::retireCompletedMovingTasks(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl(),
     // RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(), RouteDesign::unrouteSourceTree() and
-    // traceMovingConnection(), with calls in 10.1_const_competing_local_paths.cpp, 2.2_trace_forward.cpp,
+    // visitMovingConnection(), with calls in 10.1_const_competing_local_paths.cpp, 2.2_trace_forward.cpp,
     // 4.2_docking_driver_preemption.cpp, 7.4_moving_destination_to_io.cpp,
     // 7.6_unattempted_fanout_at_placed_sink.cpp, 8.1_moving_source_find_place_preemption.cpp,
     // 8.2_moving_source_fix_inputs.cpp, 8.3_moving_trunks_move_landing_preemption.cpp,
@@ -944,7 +944,7 @@ struct RouteDesign
                     MovingConnectionFailure *parent_failure = nullptr, bool *needs_child_moves = nullptr);
     // Free one exact landing path atomically, trying later paths after rejection.
     // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(),
-    // traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
+    // visitFixedConnection(), visitMovingConnection() and visitTrunkLanding(), with calls in
     // landing_preemption.cpp and partial_preemption.cpp.
     //
     // A non-null preview_releases performs only validation and returns the cut footprint; it does not mutate
@@ -972,7 +972,7 @@ struct RouteDesign
     using TakeoffMoveAttempts = absl::flat_hash_set<std::tuple<const rtl::Net *, size_t,
         const fpga::Tile *, int, const fpga::Tile *, int, int, int>>;
     // Prove a replacement for the occupied departure before installing the requester.
-    // Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff tests.
+    // Called by visitFixedConnection(), visitMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff tests.
     static bool preemptTakeoff(
         RouteDesign *router, const fpga::Wire &takeoff, const RouteTask &task,
         bool allow_complete_victim,
@@ -1144,7 +1144,7 @@ struct RouteSearchReport;
 // Trace fixed endpoints whose mapped inputs admit local search or full Landing.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and
 // extendPartialRoute(), with calls in Mesh.cpp and fanout_gap_replay.cpp.
-bool traceFixedConnection(
+bool visitFixedConnection(
     fpga::Tile &from, fpga::Tile &to, int from_pos, rtl::Inst &dst_inst,
     const std::string &to_port, std::vector<fpga::Wire> &wire, int iteration_limit,
     bool start_from_dst, const std::string &start_dst_wire, bool *complete,
@@ -1190,12 +1190,12 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
 // 7.14_moving_checks_later_landing_before_detour.cpp,
 // 7.15_moving_branches_from_inter_tile_jump.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
-bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
+bool visitMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true,
                            MovingForwardProbe probe = MovingForwardProbe::normal);
 // Check a moved input before its retained tip starts a full continuation.
 // Called by RouteDesign::routeNetTaskImpl() for inputs held at their new placement.
-std::optional<bool> traceMovingInputBeforeContinuation(RouteDesign &router,
+std::optional<bool> visitMovingInputBeforeContinuation(RouteDesign &router,
     RouteDesign::RouteTask &task, MovingForwardProbe probe);
 class TaskCongestionDiagnostic
 {

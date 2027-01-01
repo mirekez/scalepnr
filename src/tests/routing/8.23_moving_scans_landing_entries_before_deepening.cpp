@@ -29,7 +29,7 @@ static void checkDisconnectedScan(Mesh &mesh, const Task &task)
     trace.moving_work_left = &work_left;
     const auto route = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
-        return trace.run(sink, NodeMask{0, 1} << input_local, task.from->coord,
+        return trace.visitBackward(sink, NodeMask{0, 1} << input_local, task.from->coord,
                                      index, nullptr, nullptr, {}, nullptr);
     });
     require(!route.success && route.expansion_limit_reached && work_left == 0 &&

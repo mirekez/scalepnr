@@ -52,7 +52,7 @@ static void checkWiderPlacedTakeoff(bool held_sink)
     if (held_sink)
         router.moving_input_cells.insert(request.to);
     const auto wider_before = work(Engine::moving_trunk);
-    require(traceMovingConnection(router, request, false, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, false, MovingForwardProbe::before_endpoint_relocation),
             "the existing output could not reach the sink through the wider corridor");
     require(router.routeTaskIsComplete(request) && request.from->coord == driver && request.to->coord == sink,
             "the wider Takeoff must complete with both endpoints held");

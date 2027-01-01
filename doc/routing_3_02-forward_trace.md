@@ -89,9 +89,9 @@ additional work, the trace can resume at the affected depth without
 the first-JUMP limit. See [3.11. Fast search](routing_3_11-fast_search.md)
 for the general rules on depth and work limits.
 
-**Locations.** `TraceRouteForward::run()` in `TraceRouteForward.cpp:38–297`
+**Locations.** `TraceRouteForward::visitForward()` in `TraceRouteForward.cpp:38–297`
 sets up the root and determines the order and depth of STEP attempts.
-`TraceRouteForward.h:240–272` defines `ForwardPass`, `ForwardStep` and `ForwardRoute`. `fastForwardSearch()`
+`TraceRouteForward.h:240–272` defines `ForwardPass`, `ForwardStep` and `ForwardRoute`. `visitAllFastForward()`
 dispatches the request in `FastForwardSearch.cpp:280–338`, sharing the
 pass across continuations and carrying branch state in `ForwardStep`.
 
@@ -120,7 +120,7 @@ fragment cannot supply a starting anchor.
 
 **Locations.** `RouteMoving.cpp:1537–1696, 1740–1750` defines
 `movingConnectedPrefixSize()` and `movingBranchAnchorDst()`.
-`traceMovingConnectionImpl()` gathers and orders the anchors in
+`visitMovingConnectionImpl()` gathers and orders the anchors in
 `RouteMoving.cpp:2171–2207, 2307–2322`.
 
 #### 3.2.2.2. Starting from an unfinished fanout of a moving sink
@@ -147,7 +147,7 @@ without acquiring independent ownership of its wiring.
 
 **Locations.** `sinkMoving()` collects and ranks starts in
 `RouteMoving.cpp:7974–8147, 8166–8249`. It rechecks them at
-`RouteMoving.cpp:9157–9198`, calls `routeForwardToPlacement()` at
+`RouteMoving.cpp:9157–9198`, calls `visitForwardToPlacement()` at
 `RouteMoving.cpp:9253–9268` and tries fallback starts at
 `RouteMoving.cpp:9704–9764`. See `RouteMoving.cpp:5289–5344, 10269–10337`
 for prefix validation and installation, including `forkAfter()` for
@@ -175,7 +175,7 @@ The caller can divide the remaining work among starts and skip anchors
 that are no longer valid. The first accepted start in a pass wins; the
 trace does not compare every successful route to find the shortest one.
 
-**Locations.** `routeForwardToPlacement()` iterates over starts in
+**Locations.** `visitForwardToPlacement()` iterates over starts in
 `TraceRouteForward.cpp:384–473`. In `RouteMoving.cpp:2646–2701, 2803–2895`,
 the mapped-sink caller prepares the work allowance and runs the short and
 deeper passes. `RouteMoving.cpp:4296–4309, 4648–4674` covers the driver
@@ -207,7 +207,7 @@ the trace checks transit restrictions and the remaining STEP depth
 before requesting exits. A reserved input LOCAL can serve as a terminal
 but not as an intermediate node for a non-root continuation.
 
-**Locations.** `fastForwardSearch()` checks visits, occupancy, completion
+**Locations.** `visitAllFastForward()` checks visits, occupancy, completion
 and depth in `FastForwardSearch.cpp:333–419, 431–582`. See
 `RouteEndpoints.cpp:107–114, 125–128` for `canContinueIn()` and
 `blocksReservedTransit()`.
@@ -270,11 +270,11 @@ dedicated LOCAL-to-LOCAL connection after the ordinary departures fail.
 This connection need not pass through a SRC.
 
 **Locations.** `FastForwardSearch.cpp:943–966, 992–1067, 1071–1148`
-contains `depart`, the terminal callback, `searchForwardCrossbar` and
-the call to `followDedicatedOutputs()`. `depart` invokes `follow_jump()`
+contains `depart`, the terminal callback, `visitAllForwardCrossbarPaths` and
+the call to `visitAllDedicatedOutputs()`. `depart` invokes `follow_jump()`
 before returning to the Crossbar search. `tryLocalTerminal()` is defined
 in `TraceRouteForward.cpp:333–364`. See `LocalSearch.cpp:1239–1279, 1773–1797`
-for the relay search and `localForwardSearch()` dispatch.
+for the relay search and `visitAllLocalForward()` dispatch.
 
 ### 3.2.5. Following outgoing JUMPs
 
@@ -301,7 +301,7 @@ last permitted depth cannot finish the route and can request a deeper
 attempt.
 
 **Locations.** `FastForwardSearch.cpp:631–939` defines `follow_jump` and
-`follow_target`. `visitForwardJumpTargets()` in `FastSearchDevice.cpp:28–53`
+`follow_target`. `visitAllForwardJumpTargets()` in `FastSearchDevice.cpp:28–53`
 enumerates the physical targets.
 
 ### 3.2.6. Joining a fixed anchor
@@ -358,7 +358,7 @@ before searching.
 **Locations.** `proveTransitReturn()` in `RoutePreemption.cpp:4854–5021`
 checks the detour and publishes the validated routes. See
 `RoutePreemption.cpp:5025–5313` for endpoint selection and detour reuse in
-`replacePreemptionVictims()`. `searchReplacementPath()` builds the projected
+`replacePreemptionVictims()`. `visitAllReplacementPaths()` builds the projected
 state and runs Forward in `FastSearchReplacement.cpp:29–221, 392–464`.
 
 #### 3.2.6.2. Borrowing an existing terminal connection
@@ -433,7 +433,7 @@ it releases the path to `A.SRC` and can try another departure from
 `A.DST` while work remains.
 
 **Locations.** `FastForwardSearch.cpp:677–932` contains `follow_target`,
-including `advance`, which calls `fastForwardSearch()` recursively,
+including `advance`, which calls `visitAllFastForward()` recursively,
 and the cleanup of rejected paths.
 `TraceRouteForward.h:38–114, 252–265` defines `LeaseScope` and `ForwardStep`.
 
@@ -590,7 +590,7 @@ Even a marked SRC may still lead to an acceptable terminal anchor.
 including `canFinishJump()` and `markDeadend()`. See
 `FastForwardSearch.cpp:609–641, 917–956, 1035–1065` for failure reuse,
 `depart` and the `DepartureResult::change_path` relay retries in
-`searchForwardCrossbar`. See
+`visitAllForwardCrossbarPaths`. See
 `LocalSearch.cpp:1239–1279, 1773–1797` for the Forward relay search.
 
 ### 3.2.10. Search completion and failure
@@ -634,9 +634,9 @@ consumed across the STEP attempts.
 **Locations.** `TraceRouteForward.h:140–167` defines `partial_anchor`,
 `partial_dst`, the status flags and counters. `FastForwardSearch.cpp:372–386, 402–419, 443–489, 560–582`
 handles work limits, joins, terminal rejection and depth cutoff.
-`RouteEndpoints.cpp:136–204` appends terminal wires. `TraceRouteForward::run()`
+`RouteEndpoints.cpp:136–204` appends terminal wires. `TraceRouteForward::visitForward()`
 finalizes `success`, `timed_out`, `budget_exhausted` and `cancelled`
-in `TraceRouteForward.cpp:272–297`. `routeForwardToPlacement()` combines
+in `TraceRouteForward.cpp:272–297`. `visitForwardToPlacement()` combines
 work across starts in `TraceRouteForward.cpp:427–473`.
 
 ### 3.2.11. What if the net already has routed fragments on the path Forward search tries?

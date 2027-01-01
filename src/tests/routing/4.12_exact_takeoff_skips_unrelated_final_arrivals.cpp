@@ -95,7 +95,7 @@ void case412()
             std::to_string(takeoff_allowance - direct_work_left) + " states for unrelated arrivals");
 
     size_t work_left = takeoff_allowance;
-    const auto route = pnr::traceBackwardToTakeoff(
+    const auto route = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, takeoff_allowance, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
         nullptr, {}, nullptr, {}, &work_left, driver, {.held_sink = sink}, takeoff_allowance, 4);

@@ -11,7 +11,7 @@ struct TraceRouteForward::ForwardPruning
     int final_src;
 
     // Bound the remaining JUMPs and check connectivity to a unique final SRC within this STEP.
-    // Called by TraceRouteForward::fastForwardSearch() before descending into a transit DST.
+    // Called by TraceRouteForward::visitAllFastForward() before descending into a transit DST.
     // Physical JUMP neighbors are Tile pointers with coordinates outside the Crossbar masks.
     bool canFinish(const fpga::Tile &tile, int dst, size_t remaining, bool first_jump) const
     {

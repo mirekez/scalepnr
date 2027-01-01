@@ -1964,7 +1964,7 @@ const std::array<CBType::AngleBucket, 224>& CBType::angleOrder(Coord angle)
 }
 
 // Return the numeric lookup tables for the requested heading.
-// Called by anglePriorityRank(), visitSourcesByAngle(), visitForwardJoinNodes(), visitRankedDstRow() and orderBackwardIncoming().
+// Called by anglePriorityRank(), visitAllSourcesByAngle(), visitAllForwardJoinNodes(), visitAllRankedDstRow() and orderBackwardIncoming().
 const CBType::OrderedJumpIds& CBType::orderedJumpIds(Coord angle)
 {
     return jumpOrder(angle).ids;

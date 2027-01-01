@@ -31,7 +31,7 @@ static void checkMarkedJumpToAlternateLanding()
         return true;
     }};
     docking.terminal_tiles = mapped;
-    const auto traced = pnr::routeForwardToPlacement(
+    const auto traced = pnr::visitForwardToPlacement(
         {{&driver, output_local, CB_NODE_LOCAL}}, docking, 0, nullptr, {},
         preferred, nullptr, nullptr, {}, Engine::moving_destination);
     require(traced.success, "learned transit mark blocked Landing on the alternate mapped Crossbar");
@@ -77,7 +77,7 @@ static void checkForwardDeadline()
         {&mesh.tile(source), output_local, fpga::CB_NODE_LOCAL},
         {&mesh.tile(source), secondary_local, fpga::CB_NODE_LOCAL}};
     pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "fixed input trace");
-    const auto result = pnr::routeForwardToPlacement(starts, docking, 4096, nullptr, {}, sink,
+    const auto result = pnr::visitForwardToPlacement(starts, docking, 4096, nullptr, {}, sink,
         nullptr, nullptr, {}, Engine::moving_destination, 200, true);
     require(mesh.router.route_stage_deadline_expired && result.cancelled && !result.success,
             "the stage deadline was missed inside forward transit");
@@ -136,7 +136,7 @@ void case23()
     }};
     const auto before = work(Engine::moving_destination);
     std::ostringstream decisions;
-    const auto trace = pnr::routeForwardToPlacement(
+    const auto trace = pnr::visitForwardToPlacement(
         {{&m.tile(branch), anchor_node, fpga::CB_NODE_DST}}, placement,
         0, &decisions, {}, old, nullptr, nullptr, {}, Engine::moving_destination);
     require(trace.success && trace.anchor == 0,

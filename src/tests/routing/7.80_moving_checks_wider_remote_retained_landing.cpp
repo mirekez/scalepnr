@@ -60,7 +60,7 @@ static void checkRemoteRetainedLanding(bool wide, bool nested = false, bool exha
     if (nested)
         enclosing.emplace(router, retained, true);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    const bool complete = traceMovingConnection(router, request, true,
+    const bool complete = visitMovingConnection(router, request, true,
                                                 MovingForwardProbe::before_endpoint_relocation);
     require(active.finish(complete), "the placed Fanout missed its free remote Landing");
     const auto retry = wide ? "wider_retry=true " : "wider_retry=false ";
@@ -134,7 +134,7 @@ static void checkRetainedHeadingAfterLongJump()
     trace.max_expansions = 10;
     size_t work_left = trace.max_expansions;
     trace.moving_work_left = &work_left;
-    const auto result = trace.run(mesh.tile(sink), input, nearby, index, nullptr,
+    const auto result = trace.visitBackward(mesh.tile(sink), input, nearby, index, nullptr,
                                   nullptr, {}, nullptr, 2);
     require(result.success && result.completed_from_anchor && result.anchor_id == 1,
             "the backward trace kept aiming at a retained DST outside the corridor");

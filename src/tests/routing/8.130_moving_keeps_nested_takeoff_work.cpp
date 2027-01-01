@@ -52,7 +52,7 @@ void case8130()
     trace.engine = Engine::moving_trunk;
     trace.max_expansions = allowance;
     trace.moving_work_left = &work_left;
-    const auto route = trace.run(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 8);
+    const auto route = trace.visitBackward(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 8);
     require(route.success && route.completed_from_anchor && route.anchor_id == 0,
             "nested direct predecessors exhausted their shares before finding the free turn");
     require(work_left > 0 && route.expansions_used == allowance - work_left,

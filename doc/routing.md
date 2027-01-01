@@ -17,10 +17,10 @@ Use four blocking search functions for signal routing.
 
 | Function | Responsibility |
 |---|---|
-| `fastForwardSearch()` | Choose outgoing JUMPs by angle toward the sink and recurse at each reached DST. |
-| `fastBackwardSearch()` | Choose incoming JUMPs by angle toward the driver and recurse through their SRCs. |
-| `localForwardSearch()` | Follow successor arcs through LOCALs and JOINTs in one Crossbar. |
-| `localBackwardSearch()` | Follow predecessor arcs through LOCALs and JOINTs in one Crossbar. |
+| `visitAllFastForward()` | Choose outgoing JUMPs by angle toward the sink and recurse at each reached DST. |
+| `visitAllFastBackward()` | Choose incoming JUMPs by angle toward the driver and recurse through their SRCs. |
+| `visitAllLocalForward()` | Follow successor arcs through LOCALs and JOINTs in one Crossbar. |
+| `visitAllLocalBackward()` | Follow predecessor arcs through LOCALs and JOINTs in one Crossbar. |
 
 Only the fast engines choose JUMP order. They try direct exits first.
 A path through one JOINT consumes one additional depth level. The local
@@ -407,7 +407,7 @@ sink callback may inspect such an arrival without accepting the Tile
 as a placement site. The preferred-site search temporarily disables
 this inspection.
 
-At a reached Crossbar, the trace calls `searchMappedPin()` to check the
+At a reached Crossbar, the trace calls `visitAllMappedPinPaths()` to check the
 local path and invoke the packing callback. The callback retraces
 the route with the proposed position fixed and reconnects the
 affected inputs and outputs. A refusal consumes the current choice.
@@ -430,12 +430,12 @@ Trace backward from the mapped input through the loaded incoming JUMPs. Prioriti
 the same direction. Use existing numeric mappings, not wire-name lookups.
 
 At an SRC, try the directly connected DSTs first. For indirect transit,
-`visitRankedDstRow()` reads `CBType::dsts_reaching_src` in angle order,
+`visitAllRankedDstRow()` reads `CBType::dsts_reaching_src` in angle order,
 skipping the direct DSTs. Crossbar population includes paths through
 arbitrary LOCAL and JOINT chains in this table. The table describes
 connectivity without considering leases.
 
-For one selected DST, `localBackwardSearch()` checks the live LOCAL and
+For one selected DST, `visitAllLocalBackward()` checks the live LOCAL and
 JOINT rows against the blocked nodes and remaining STEP depth. It calls
 the next JUMP while the current path is still on the stack. Acceptance
 ends the search. Refusal advances to the next DST. If STEP stopped a
@@ -983,7 +983,7 @@ selected trunk takes ownership.
 # 4. Remote Fanouts with fixed endpoints
 
 Start the forward trace at the mapped output LOCALs.
-Use `localForwardSearch()` for indirect SRCs inside each Crossbar. The trace
+Use `visitAllLocalForward()` for indirect SRCs inside each Crossbar. The trace
 keeps both placements and all completed sibling leases in place.
 A blocked JUMP stays occupied. The forward trace records the SRC and DST
 together. If the trace switches direction first, the backward Landing check
@@ -1137,7 +1137,7 @@ for future searches.
 ## 10.2. Numeric masks and resolved JUMPs
 
     **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
-    Forward and backward searches share ordered arrays of SRC offsets and DST directions for each heading. The forward search iterates offsets and lanes directly. When a route fails, the loop checks the next lane against current occupancy. For a typed arrival, visitForwardRelays() tries JOINTs and then LOCALs after the direct SRCs fail. For a filtered SRC mask, compact Crossbars use a 256-bit mask of the ranks present in that row, while wide Crossbars scan the ordered offsets directly.
+    Forward and backward searches share ordered arrays of SRC offsets and DST directions for each heading. The forward search iterates offsets and lanes directly. When a route fails, the loop checks the next lane against current occupancy. For a typed arrival, visitAllForwardRelays() tries JOINTs and then LOCALs after the direct SRCs fail. For a filtered SRC mask, compact Crossbars use a 256-bit mask of the ranks present in that row, while wide Crossbars scan the ordered offsets directly.
     Population resolves each SRC against the actual target Tile and its valid DSTs. It keeps the first wire annotation for each distinct (Tile, DST) in the loaded order.
     Forward tracing iterates `dst_by_src` directly. Backward tracing reads `src_by_dst`. Both tables use offsets from the current Tile, including attached resource Tiles.
     Two Tiles need distinct CBTypes if their incoming or outgoing JUMPs differ. Until deferred types are active, the loader retains the original mappings for later resolution.
@@ -1472,7 +1472,7 @@ for future searches.
         A cycle by itself cannot supply the input.
 
         A dedicated LOCAL link can lead to a disconnected chain.
-        `followDedicatedInputs()` follows the link to its source Tile and
+        `visitAllDedicatedInputs()` follows the link to its source Tile and
         resumes local search there. The placement check needs to reach
         the driving output or a DST with an incoming JUMP.
 

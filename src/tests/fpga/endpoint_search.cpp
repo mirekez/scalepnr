@@ -1387,7 +1387,7 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
             "two-joint Landing did not retain the exact blocked terminal and its live lease");
     // Source-moving reverse proofs must agree: a free DST and final joint
     // do not make an entry free when its other required joint is occupied.
-    const auto reverse = pnr::routeBackwardToInput(
+    const auto reverse = pnr::visitBackwardToInput(
         *tile, bit(pin), tile->coord, 5,
         [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
         nullptr, {}, nullptr, nullptr);
@@ -1460,7 +1460,7 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
   std::vector<fpga::CBState> independent_start;
   for (int x = 0; x < 4; ++x)
     independent_start.push_back(device.getTile(x, 0)->cb);
-  auto independent = pnr::routeBackwardToTakeoff(
+  auto independent = pnr::visitBackwardToTakeoff(
       *source, bit(input_pin), input_driver->coord, 8, 4, 0, input_probe);
   require(independent.success && independent.source_src == east,
           "collision fixture did not select the shared SRC independently");
@@ -1478,7 +1478,7 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
 
   size_t full_path_checks = 0;
   pnr::BackwardTakeoffRoute input;
-  auto output = pnr::routeBackwardToTakeoff(
+  auto output = pnr::visitBackwardToTakeoff(
       *target, bit(output_pin), source->coord, 8, 4, 0, {},
       nullptr, {}, 32768, 0, 8, nullptr, nullptr, {},
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice,
@@ -1505,7 +1505,7 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
             if (wire.jump >= 0) state.src_busy.nodes.setBit(wire.jump);
           }
         }
-        input = pnr::routeBackwardToTakeoff(
+        input = pnr::visitBackwardToTakeoff(
             *source, bit(input_pin), input_driver->coord, 8, 4, 0,
             input_probe, nullptr, {}, 32768, 0, 8, &trial);
         return input.success;
@@ -1566,7 +1566,7 @@ void moving_source_explores_free_continuations()
         choice = {local, -1, -1};
         return tile.coord.x == 5 - hops;
       };
-      auto route = pnr::routeBackwardToTakeoff(
+      auto route = pnr::visitBackwardToTakeoff(
           *target, bit(pin), {0, 0}, 0, 6, -1, probe, nullptr, {},
           budget == 1 ? 1 : 0, 0, budget == 2 ? 2 : 0,
           nullptr, nullptr);
@@ -1598,7 +1598,7 @@ void moving_source_explores_free_continuations()
         // merely because no deeper placements had been discovered yet.
         const size_t offset = route.probe_offset_used + route.probe_candidates_scanned;
         probes = 0;
-        auto resumed = pnr::routeBackwardToTakeoff(
+        auto resumed = pnr::visitBackwardToTakeoff(
             *target, bit(pin), {0, 0}, 0, 6, -1, probe, nullptr, {},
             0, offset, 2, nullptr, nullptr);
         require(resumed.success && resumed.source_tile == device.getTile(5 - hops, 0) &&
@@ -1633,7 +1633,7 @@ void backward_search_trace_records_free_busy_and_probe_results() {
     return tile.coord.x == 1;
   };
   auto run = [&]() {
-    return pnr::routeBackwardToTakeoff(*device.getTile(3, 0), bit(pin), {0, 0},
+    return pnr::visitBackwardToTakeoff(*device.getTile(3, 0), bit(pin), {0, 0},
                                      0, 4, -1, probe);
   };
   auto plain = run();
@@ -1692,7 +1692,7 @@ void backward_closed_cycle_preserves_deadend_masks() {
   auto &left = *device.getTile(0, 0);
   auto &right = *device.getTile(1, 0);
   int probes = 0;
-  const auto exhausted = pnr::routeBackwardToTakeoff(
+  const auto exhausted = pnr::visitBackwardToTakeoff(
       right, bit(pin), left.coord, 0, 2, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
         ++probes;
@@ -1711,7 +1711,7 @@ void backward_closed_cycle_preserves_deadend_masks() {
       "closed reverse cycle leaked speculative leases");
 
   int repeated_probe_calls = 0;
-  const auto repeated = pnr::routeBackwardToTakeoff(
+  const auto repeated = pnr::visitBackwardToTakeoff(
       right, bit(pin), left.coord, 0, 2, -1,
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
         ++repeated_probe_calls;
@@ -1750,7 +1750,7 @@ void moving_source_probes_before_exhausting_reverse_component()
       device.tile_grid[i].cb = clean_route[i];
   };
   int probes = 0;
-  auto route = pnr::routeBackwardToTakeoff(
+  auto route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
@@ -1765,7 +1765,7 @@ void moving_source_probes_before_exhausting_reverse_component()
 
   near_target->cb.dst_busy.nodes.setBit(0);
   probes = 0;
-  route = pnr::routeBackwardToTakeoff(
+  route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
@@ -1780,7 +1780,7 @@ void moving_source_probes_before_exhausting_reverse_component()
 
   restore_route();
   probes = 0;
-  route = pnr::routeBackwardToTakeoff(
+  route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &tile, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
@@ -1802,7 +1802,7 @@ void moving_source_probes_before_exhausting_reverse_component()
   restore_route();
   near_target->cb.dst_busy.nodes.setBit(0);
   bool cancelled = false;
-  route = pnr::routeBackwardToTakeoff(
+  route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
         cancelled = true;
@@ -1840,17 +1840,17 @@ void moving_source_reverse_search_depth_is_ten_hops() {
   for (int distance : {10, 11}) {
     auto *target = fpga::Device::current().getTile(distance, 0);
     const bool expected = distance == 10;
-    auto takeoff = pnr::routeBackwardToTakeoff(
+    auto takeoff = pnr::visitBackwardToTakeoff(
         *target, bit(pin), source->coord, depth, 12,
         pnr::movingSourcePlacementRadius(), source_probe, nullptr, {}, 0, 0,
         pnr::movingSourceProbeLimit());
     auto prefix = pnr::visitLanding({*target, bit(pin)},
         anchors,
         {.max_depth = depth, .radius = 12, .max_expansions = 0});
-    auto input = pnr::routeBackwardToInput(
+    auto input = pnr::visitBackwardToInput(
         *target, bit(pin), source->coord, 12, source_probe, nullptr, {},
         nullptr, nullptr, depth);
-    auto anchored_input = pnr::routeBackwardToInput(
+    auto anchored_input = pnr::visitBackwardToInput(
         *target, bit(pin), source->coord, 12, source_probe, nullptr, {},
         nullptr, &anchors, depth);
     for (const auto *result : {&takeoff, &prefix, &input, &anchored_input}) {
@@ -1863,7 +1863,7 @@ void moving_source_reverse_search_depth_is_ten_hops() {
       }
     }
     // Establish that rejection is the new depth policy, not broken topology.
-    auto unrestricted = pnr::routeBackwardToInput(
+    auto unrestricted = pnr::visitBackwardToInput(
         *target, bit(pin), source->coord, 12, source_probe, nullptr, {},
         nullptr, nullptr);
     require(unrestricted.success, "reference linear route is not connected");
@@ -1890,7 +1890,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   require(source && target, "backward takeoff test grid is incomplete");
   int probes = 0;
   bool probed_destination_side = false;
-  pnr::BackwardTakeoffRoute route = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, 0,
       [&](fpga::Tile &tile, int src,
           pnr::BackwardTakeoffChoice &choice) {
@@ -1927,7 +1927,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   // Check: a stage deadline can stop a speculative reverse search before it
   // scans placement candidates or mutates any routing state.
   probes = 0;
-  pnr::BackwardTakeoffRoute cancelled = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute cancelled = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, 0,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
         ++probes;
@@ -1940,7 +1940,7 @@ void backward_route_stops_at_first_legal_takeoff() {
 
   // Check: one difficult source probe yields at its explicit expansion budget
   // so later Moving Trunks tasks cannot be starved by one reverse search.
-  pnr::BackwardTakeoffRoute bounded = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute bounded = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, 0,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
       nullptr, {}, 1);
@@ -1956,7 +1956,7 @@ void backward_route_stops_at_first_legal_takeoff() {
 
   // Check: a deepest frontier stopped by max_depth still resolves and reports
   // its incoming edge; a zero diagnostic must not masquerade as missing topology.
-  pnr::BackwardTakeoffRoute depth_bounded = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute depth_bounded = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 1, 4, 0,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; });
   require(!depth_bounded.success && depth_bounded.diagnostic_depth == 1 &&
@@ -1969,7 +1969,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   // reports its concrete DST-to-local attempt for terminal visualization.
   target->cb.local_busy.nodes.setBit(pin);
   pnr::BackwardTakeoffRoute blocked_diagnostic =
-      pnr::routeBackwardToTakeoff(
+      pnr::visitBackwardToTakeoff(
           *target, bit(pin), source->coord, 8, 4, 0,
           [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
             return false;
@@ -1989,7 +1989,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   fpga::Tile *frontier_source = fpga::Device::current().getTile(2, 0);
   require(frontier_source, "bounded backward frontier tile missing");
   probes = 0;
-  pnr::BackwardTakeoffRoute frontier_route = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute frontier_route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, 0,
       [&](fpga::Tile &tile, int src,
           pnr::BackwardTakeoffChoice &choice) {
@@ -2006,7 +2006,7 @@ void backward_route_stops_at_first_legal_takeoff() {
 
   // Check: the same proven frontier is accepted when the caller explicitly
   // grants a neighborhood that contains it.
-  frontier_route = pnr::routeBackwardToTakeoff(
+  frontier_route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, 2,
       [&](fpga::Tile &tile, int src,
           pnr::BackwardTakeoffChoice &choice) {
@@ -2052,7 +2052,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   require(source && target, "branched backward frontier grid is incomplete");
   probes = 0;
   pnr::BackwardTakeoffRoute equal_frontier_route =
-      pnr::routeBackwardToTakeoff(
+      pnr::visitBackwardToTakeoff(
           *target, bit(pin), source->coord, 8, 4, 2,
           [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
             ++probes;
@@ -2078,7 +2078,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   for (const auto &tile : fpga::Device::current().tile_grid)
     clean_frontier.push_back(tile.cb);
   probes = 0;
-  pnr::BackwardTakeoffRoute unrestricted = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute unrestricted = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &tile, int src,
           pnr::BackwardTakeoffChoice &choice) {
@@ -2101,7 +2101,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   // An unrestricted search can accept a legal takeoff at the current hop.
   // It must return that complete suffix without invoking further probes.
   probes = 0;
-  pnr::BackwardTakeoffRoute first_legal = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute first_legal = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
@@ -2121,7 +2121,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   require(source && target, "long backward takeoff grid is incomplete");
   probes = 0;
   pnr::BackwardTakeoffRoute after_rejected_prefix =
-      pnr::routeBackwardToTakeoff(
+      pnr::visitBackwardToTakeoff(
           *target, bit(pin), source->coord, 0, 72, -1,
           [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
             ++probes;
@@ -2138,7 +2138,7 @@ void backward_route_stops_at_first_legal_takeoff() {
               after_rejected_prefix.remaining_frontier > 0,
           "bounded backward placement probing did not expose its remaining "
           "candidate window");
-  after_rejected_prefix = pnr::routeBackwardToTakeoff(
+  after_rejected_prefix = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
@@ -2156,7 +2156,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   // only usable source behind many such routing-only frontier nodes.
   int frontier_callbacks = 0;
   int placement_probes = 0;
-  pnr::BackwardTakeoffRoute sparse_candidates = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute sparse_candidates = pnr::visitBackwardToTakeoff(
       *target, bit(pin), target->coord, 0, 72, -1,
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
         ++frontier_callbacks;
@@ -2183,7 +2183,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   target = fpga::Device::current().getTile(3, 0);
   require(source && target, "owned-prefix backward takeoff grid is incomplete");
   source->cb.src_busy.nodes |= bit(east);
-  pnr::BackwardTakeoffRoute self_blocked = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute self_blocked = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
         if (&tile != source || src != east) {
@@ -2204,7 +2204,7 @@ void backward_route_stops_at_first_legal_takeoff() {
           "blocked reverse-frontier grid is incomplete");
   blocked_tile->cb.dst_busy.nodes.setBit(0);
   pnr::BackwardTakeoffRoute blocked_frontier =
-      pnr::routeBackwardToTakeoff(
+      pnr::visitBackwardToTakeoff(
           *target, bit(pin), source->coord, 8, 4, -1,
           [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
             return false;
@@ -2221,7 +2221,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   target = fpga::Device::current().getTile(3, 0);
   size_t ordinary_probes = 0;
   size_t preferred_probes = 0;
-  pnr::BackwardTakeoffRoute preferred_takeoff = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute preferred_takeoff = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
         ++ordinary_probes;
@@ -2253,7 +2253,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   pnr::BackwardTakeoffStateView replacement_view;
   replacement_view.emplace(source, source->cb);
   replacement_view.at(source).src_busy.nodes &= ~bit(east);
-  pnr::BackwardTakeoffRoute replaceable = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute replaceable = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
         if (&tile != source || src != east) {
@@ -2329,7 +2329,7 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
   target->incoming_dst_nodes = bit(physical_dst);
   target->cb.dst_busy.nodes.setBit(physical_dst);
 
-  pnr::BackwardTakeoffRoute route = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute route = pnr::visitBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 2, -1,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; });
 
@@ -2476,7 +2476,7 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
           "input anchors lost the private prefix or included the old terminal");
   auto reject_second_takeoff = [](fpga::Tile &, int,
                                   pnr::BackwardTakeoffChoice &) { return false; };
-  auto proof = pnr::routeBackwardToInput(*target_tile, bit(pin), {1, 0}, 5,
+  auto proof = pnr::visitBackwardToInput(*target_tile, bit(pin), {1, 0}, 5,
                                         reject_second_takeoff, nullptr, {},
                                         nullptr, &anchors);
   // Check: a complete suffix is found without allocating a second takeoff or
@@ -2514,14 +2514,14 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
               bounded.diagnostic_fragments.front().from == bounded.failure_tile->coord &&
               bounded.diagnostic_fragments.back().local == pin,
           "the capped backward search did not report its deepest suffix");
-  auto proof = pnr::routeBackwardToInput(*target, bit(pin), anchor->coord,
+  auto proof = pnr::visitBackwardToInput(*target, bit(pin), anchor->coord,
                                         width, {}, nullptr, {}, nullptr, &anchors);
   require(proof.success && proof.completed_from_anchor && proof.expanded > 4096 &&
               !proof.expansion_limit_reached,
           "input validation still rejects a reachable driver at a fixed cutoff");
   // Check: removing the local cutoff does not remove the stage's cancellation.
   size_t polls = 0;
-  auto cancelled = pnr::routeBackwardToInput(
+  auto cancelled = pnr::visitBackwardToInput(
       *target, bit(pin), anchor->coord, width, {}, nullptr,
       [&]() { return ++polls > 3; }, nullptr, &anchors);
   require(!cancelled.success && cancelled.expanded <= 3 &&
@@ -2556,7 +2556,7 @@ void moving_input_proof_keeps_its_incomplete_owned_prefix() {
     anchors.try_emplace(std::pair{anchor, 0}, keep);
   }
   size_t takeoff_probes = 0;
-  auto proof = pnr::routeBackwardToInput(*target, bit(pin), driver->coord, 5,
+  auto proof = pnr::visitBackwardToInput(*target, bit(pin), driver->coord, 5,
       [&](fpga::Tile &tile, int, pnr::BackwardTakeoffChoice &) {
         if (&tile == driver) {
           ++takeoff_probes;
@@ -2590,7 +2590,7 @@ void backward_failure_reports_last_congestion_with_connected_path() {
   auto *target = device.getTile(4, 0);
   const int src = encodedJump(1, 0);
   blocked->cb.src_busy.nodes.setBit(src);
-  auto result = pnr::routeBackwardToTakeoff(
+  auto result = pnr::visitBackwardToTakeoff(
       *target, bit(20), {0, 0}, 0, 5, 0,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; });
   // The blocked predecessor is the congestion tile, not the free frontier
@@ -2660,7 +2660,7 @@ void combinatorial_search_allows_three_tile_visits_and_rejects_fourth() {
 
   // The chain alternates between right and left through distinct destination nodes.
   // Each Tile accepts three visits before the fourth visit to the right Tile is rejected.
-  pnr::BackwardTakeoffRoute route = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute route = pnr::visitBackwardToTakeoff(
       *right, bit(pin), left->coord, 0, 2, -1,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
       nullptr, {}, 0, 0, 64);
@@ -3164,7 +3164,7 @@ void backward_endpoint_leases() {
     const auto &live = projected ? view.at(&relay) : relay.cb;
     for (int mode = 0; mode < 3; ++mode) {
       bool reached = false;
-      const auto result = pnr::routeBackwardToTakeoff(sink, bit(pin), driver.coord, 8, 3, -1,
+      const auto result = pnr::visitBackwardToTakeoff(sink, bit(pin), driver.coord, 8, 3, -1,
           [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
             if (&tile != &driver || src != driver_src) return false;
             reached = true;

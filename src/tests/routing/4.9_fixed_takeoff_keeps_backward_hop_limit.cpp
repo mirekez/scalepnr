@@ -27,7 +27,7 @@ void checkFixedTakeoffHopLimit(size_t hop_limit, bool occupied_takeoff)
         {
             return first.from == driver && first.to == detour && first.jump == expected[1].jump;
         };
-    const auto route = pnr::traceBackwardToTakeoff(
+    const auto route = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 256, {}, Engine::moving_trunk, {}, {&fixed, 1}, approve_takeoff,
         nullptr, {}, nullptr, {}, nullptr, driver, {}, 256, hop_limit);
@@ -77,7 +77,7 @@ void checkBackwardStepsBeforeTakeoff(bool switch_early, bool short_alternative, 
     // The direction-preferred final JUMP leads to a detour beyond the first eleven-JUMP pass.
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 12);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
-    const auto route = pnr::traceBackwardToTakeoff(
+    const auto route = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, 512, {}, Engine::backward_join, {}, {&fixed, 1}, {},
         nullptr, {}, nullptr, {}, nullptr, driver);

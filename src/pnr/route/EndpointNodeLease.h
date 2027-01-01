@@ -15,8 +15,8 @@ struct EndpointNodeLease
     bool active = true;
 
     // Reserve the node until this frame returns, preserving prior occupancy.
-    // Called by visitTakeoff(), reverseFastSearchToAnchor(), routeBackwardToTakeoff(),
-    // withEndpointPathLeases(), withTransitLeases() and localBackwardSearch().
+    // Called by visitTakeoff(), visitAllFastPathsToAnchor(), visitBackwardToTakeoff(),
+    // withEndpointPathLeases(), withTransitLeases() and visitAllLocalBackward().
     EndpointNodeLease(NodeMask &occupied, int node)
         : occupied(occupied), node(node), was_busy(occupied.testBit(node))
     {

@@ -54,7 +54,7 @@ void case769()
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the retained tree left the driver's remaining free Takeoff unsearched");
     require(request.from->coord == source && request.to->coord == sink && !router.route_stage_failed,
             "the placed Fanout changed placement or failed the stage");

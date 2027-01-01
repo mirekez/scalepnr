@@ -29,7 +29,7 @@ auto runIsolatedMovingTrace(pnr::RouteDesign &router, std::string_view name, Sea
 }
 
 // Exercise a placed Moving trace as its own timed connection.
-// Called by the 8.x fixtures that invoke traceMovingConnection() outside task dispatch.
+// Called by the 8.x fixtures that invoke visitMovingConnection() outside task dispatch.
 bool tracePlacedMovingFixture(pnr::RouteDesign &router, pnr::RouteDesign::RouteTask &task,
                               bool allow_complete_victim = true,
                               pnr::route_detail::MovingForwardProbe probe = pnr::route_detail::MovingForwardProbe::normal);

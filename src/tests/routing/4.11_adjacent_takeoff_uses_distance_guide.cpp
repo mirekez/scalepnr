@@ -35,7 +35,7 @@ static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(endpoint), NodeMask{0, 1} << output_local};
     constexpr size_t takeoff_allowance = 250;
     size_t work_left = takeoff_allowance;
-    const auto route = pnr::traceBackwardToTakeoff(
+    const auto route = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, endpoint, index, {}, {},
         nullptr, nullptr, takeoff_allowance, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
         nullptr, {}, nullptr, {}, &work_left, endpoint, overshoot, takeoff_allowance, 5);

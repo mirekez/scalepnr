@@ -40,7 +40,7 @@ void case16()
     trace.max_expansions = 512;
     NodeMask pins;
     pins.setBit(input_local);
-    const auto route = trace.run(mesh.tile(sink), pins, arrival, index,
+    const auto route = trace.visitBackward(mesh.tile(sink), pins, arrival, index,
                                  nullptr, nullptr, {}, nullptr, 12);
 
     require(route.success && route.completed_from_anchor && route.anchor_id == 0,

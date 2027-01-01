@@ -1783,6 +1783,15 @@ set_property(SOURCE src/pnr/route/RoutePreemption.cpp APPEND PROPERTY
 set_property(SOURCE src/pnr/route/RouteDump.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS
         "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_ROUTE_DESIGN>>:SCALEPNR_ROUTE_DESIGN_DUMP>")
+# Device routing is also required by targets created later in subdirectories.
+set(SCALEPNR_DEVICE_ROUTE_SOURCES
+    src/pnr/route/FastSearchDevice.cpp src/pnr/route/FastForwardSearch.cpp
+    src/pnr/route/FastBackwardSearch.cpp src/pnr/route/RouteEndpoints.cpp
+    src/pnr/route/RouteLanding.cpp src/pnr/route/BackwardResolve.cpp
+    src/pnr/route/RouteAnchorJoins.cpp src/pnr/route/FastSearchReplacement.cpp
+    src/pnr/route/RouteHelpers.cpp src/pnr/route/RoutePreemption.cpp
+    src/pnr/route/TraceRouteForward.cpp src/pnr/route/RouteDiagnostic.cpp
+    src/pnr/route/RouteDump.cpp src/pnr/route/TraceRouteBackward.cpp)
 get_property(scalepnr_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 find_package(Threads REQUIRED)
 foreach(target IN LISTS scalepnr_targets)
@@ -1802,11 +1811,7 @@ foreach(target IN LISTS scalepnr_targets)
     endif()
     if("src/fpga/Wire.cpp" IN_LIST target_sources)
         # Only targets that route through a Device need the inter-Tile search callbacks.
-        foreach(route_source FastSearchDevice FastForwardSearch FastBackwardSearch RouteEndpoints RouteLanding
-                BackwardResolve RouteAnchorJoins FastSearchReplacement
-                RouteHelpers RoutePreemption TraceRouteForward
-                RouteDiagnostic RouteDump TraceRouteBackward)
-            set(route_file "src/pnr/route/${route_source}.cpp")
+        foreach(route_file IN LISTS SCALEPNR_DEVICE_ROUTE_SOURCES)
             if(NOT route_file IN_LIST target_sources)
                 target_sources(${target} PRIVATE ${route_file})
             endif()

@@ -79,7 +79,7 @@ void checkLaterLanding(bool direct, bool relocate, bool typed = false)
     std::string reason;
     const bool complete = relocate
         ? mesh.router.moveSinkAndReconnect(pending, nullptr, &pending, &reason)
-        : pnr::route_detail::traceMovingConnection(mesh.router, pending);
+        : pnr::route_detail::visitMovingConnection(mesh.router, pending);
     require(complete, "the retained tree already reaches the input's Landing entry: " + reason);
     require(load.coord == target, "Moving selected a different destination placement");
     const auto expanded = work(Engine::moving_destination) - before;
@@ -127,7 +127,7 @@ void checkNearbySourceExit(bool typed)
 
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(mesh.router, task),
+    require(pnr::route_detail::visitMovingConnection(mesh.router, task),
             "the mapped source has a Takeoff that grounds in one physical hop");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= 8, "the source's nearby exit took " +

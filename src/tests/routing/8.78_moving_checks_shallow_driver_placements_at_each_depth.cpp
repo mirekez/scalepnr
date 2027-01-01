@@ -26,7 +26,7 @@ static void checkHeldPlacementCorridor(fpga::Coord relocated, std::optional<fpga
     const auto route = runIsolatedMovingTrace(mesh.router, request.net_name, [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), NodeMask{0, 1} << input_local, original, index,
             [&](Tile &, int, pnr::BackwardTakeoffChoice &choice)
             {
@@ -110,7 +110,7 @@ static void checkExternalPlacementDepth(bool blocked)
     size_t remaining = moving_trace_budget;
     const auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), NodeMask{0, 1} << input_local, origin, index,
             [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {
@@ -169,7 +169,7 @@ void case878()
     const auto route = runIsolatedMovingTrace(mesh.router, request.net_name, [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), NodeMask{0, 1} << input_local, origin, index,
             [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {

@@ -13,8 +13,8 @@ incoming JUMP from `A.SRC_7` and determine what can drive that SRC in A.
 Both searches need the path through `A.JOINT_2`. Only the JUMP has a
 direction in the Tile grid.
 
-`TraceRouteForward::run()` and `TraceRouteBackward::run()` arrange the
-attempts. `fastForwardSearch()` and `fastBackwardSearch()` perform the
+`TraceRouteForward::visitForward()` and `TraceRouteBackward::visitBackward()` arrange the
+attempts. `visitAllFastForward()` and `visitAllFastBackward()` perform the
 blocking JUMP searches. They use [local search](routing_3_12-local_search.md)
 for paths inside a Crossbar. See [Forward tracing](routing_3_02-forward_trace.md)
 and [Backward tracing](routing_3_01-backward_trace.md) for the endpoint
@@ -43,8 +43,8 @@ a predecessor DST. When it finds `A.DST_4`, it can recurse there before
 returning to the incoming JUMP visitor at B. The caller receives the
 completed route in signal order.
 
-**Locations.** `FastForwardSearch.cpp` (`fastForwardSearch()`, `depart`,
-`follow_target`) and `FastBackwardSearch.cpp` (`fastBackwardSearch()`,
+**Locations.** `FastForwardSearch.cpp` (`visitAllFastForward()`, `depart`,
+`follow_target`) and `FastBackwardSearch.cpp` (`visitAllFastBackward()`,
 `follow`, `visit_predecessor`, `advance`).
 
 ### 3.11.2. Choosing the heading and ordering JUMPs
@@ -78,7 +78,7 @@ checks that the SRC is still allowed before invoking its callback.
 
 **Locations.** `src/fpga/Crossbar.cpp` (`jumpBucketBefore()`,
 `buildJumpOrders()`, `CBType::directionIndex()`, `CBType::orderedJumpIds()`)
-and `FastSearch.cpp` (`sourceLanes()`, `visitSourcesByAngle()`).
+and `FastSearch.cpp` (`sourceLanes()`, `visitAllSourcesByAngle()`).
 The `fpga.angle_priority` regression checks ordering and nested callbacks.
 
 ### 3.11.3. Resolving the other end of a JUMP
@@ -88,7 +88,7 @@ Tile and DST it can reach. Conversely, knowing the arrival Tile does
 not identify which SRCs feed a particular DST.
 
 **Solution.** Forward search selects an SRC in the current Crossbar.
-On a device with resolved JUMP tables, `visitForwardJumpTargets()` reads
+On a device with resolved JUMP tables, `visitAllForwardJumpTargets()` reads
 the `dst_by_src` row for that SRC and offers its targets individually.
 A callback can reject one target and accept another. The encoded SRC
 offset supplies a priority. The resolved entry supplies the actual
@@ -108,10 +108,10 @@ Which DSTs in A can drive this SRC? The next section describes that
 Crossbar check. A DST elsewhere in B cannot replace `B.DST_9` in this
 JUMP.
 
-**Locations.** `FastSearchDevice.cpp` (`visitForwardJumpTargets()`),
+**Locations.** `FastSearchDevice.cpp` (`visitAllForwardJumpTargets()`),
 `TraceRouteBackward.cpp` (`incomingJumps()`), `BackwardResolve.cpp`
 and `FastSearch.cpp` (`incomingRank()`, `orderBackwardIncoming()`,
-`visitIncomingJumpsByAngle()`).
+`visitAllIncomingJumpsByAngle()`).
 
 ### 3.11.4. Direct departures and paths through relays
 
@@ -121,16 +121,16 @@ is directly accessible. Which one gets the first attempt?
 **Solution.** At an ordinary Forward arrival the search tries direct
 departures first. Each group has its own angle order. If direct departures
 fail and the search can continue, it checks eligible terminal LOCALs
-and asks `localForwardSearch()` for indirect exits. The fast engine
+and asks `visitAllLocalForward()` for indirect exits. The fast engine
 selects an SRC from the reachable mask and receives the path to it.
 An exact join can give direct JUMPs to the requested DST an earlier
 opportunity. A root already at an SRC starts with that SRC.
 
 In reverse, the search can try all incoming JUMPs for direct transit
 before trying them for transit through relays. At each upstream SRC,
-`visitBackwardTransit()` reads the direct DSTs first. For indirect transit
+`visitAllBackwardTransit()` reads the direct DSTs first. For indirect transit
 it excludes the direct row from the possible predecessors, chooses a
-DST by angle and asks `localBackwardSearch()` for a path to that DST.
+DST by angle and asks `visitAllLocalBackward()` for a path to that DST.
 
 A DST can occur in several incoming direction masks. The visitor marks
 it tried before calling the continuation. It checks any remaining DSTs
@@ -141,11 +141,11 @@ In the example, a direct `A.DST_6 -> A.SRC_7` gets its turn before
 `A.DST_4 -> A.JOINT_2 -> A.SRC_7`. A refusal of the first path leaves
 the second one available.
 
-**Locations.** `FastForwardSearch.cpp` (`searchForwardCrossbar`),
+**Locations.** `FastForwardSearch.cpp` (`visitAllForwardCrossbarPaths`),
 `FastBackwardSearch.cpp` (`follow`, `preferredRetainedPredecessor()`),
-`FastSearch.cpp` (`visitForwardTransit()`, `visitBackwardTransit()`,
-`visitRankedDstRow()`) and `LocalSearch.cpp` (`followToSrcs()`,
-`followToDst()`).
+`FastSearch.cpp` (`visitAllForwardTransit()`, `visitAllBackwardTransit()`,
+`visitAllRankedDstRow()`) and `LocalSearch.cpp` (`visitAllRelaysToSrcs()`,
+`visitAllRelaysToDst()`).
 
 ### 3.11.5. Selecting the depth of a STEP pass
 
@@ -164,7 +164,7 @@ limit    = min(pass * STEP, maximum depth supplied by the caller)
 
 The ordinary schedule starts with pass one and can reach pass ten.
 A resumed search starts at the pass covering the requested initial depth.
-After a failed pass, `iterativeFastSearch()` deepens only if the pass
+After a failed pass, `visitAllFastSearchDepths()` deepens only if the pass
 reported a cutoff, the caller's maximum has not been reached and the
 search is still allowed to run. An exhausted set of choices ends the
 schedule. Increasing depth grants no extra states or time.
@@ -199,7 +199,7 @@ would repeat work within the first pass. The test checks both the final
 route and the exact expansion count. The first accepted path within a
 pass still depends on departure order.
 
-**Locations.** `FastSearch.cpp` (`fastSearchStep()`, `iterativeFastSearch()`),
+**Locations.** `FastSearch.cpp` (`fastSearchStep()`, `visitAllFastSearchDepths()`),
 `TraceRouteCommon.h` (`routeSearchDepth()`), `LocalSearch.h`
 (`LocalSearchDepth::allows()`) and `2.2_trace_forward_depth.cpp`
 (`checkBridgedSteps()`).
@@ -250,7 +250,7 @@ committing more work to one of them.
 
 For a movable endpoint, the old position guides the angle. A possible
 new placement can be on the starting Tile. When the caller requests
-nearby placements, `searchPlacementByStep()` first uses the starting Tile
+nearby placements, `visitAllPlacementDepths()` first uses the starting Tile
 as the depth target. This gives an increment of one, up to the smaller
 of ten and the ordinary STEP minus one. If this search still reports a
 cutoff, the ordinary schedule continues towards the original heading.
@@ -263,10 +263,10 @@ complete Landing before a deeper branch spends the remaining work.
 If needed, the trace resumes at the interrupted STEP. All these calls
 share the remaining root budget and timer.
 
-**Locations.** `TraceRouteForward.cpp` (`TraceRouteForward::run()`,
+**Locations.** `TraceRouteForward.cpp` (`TraceRouteForward::visitForward()`,
 `trace_root`, `trace_steps`), `TraceRouteBackward.cpp`
 (`IngressVisitor::operator()`) and `TraceRouteCommon.h`
-(`searchPlacementByStep()`).
+(`visitAllPlacementDepths()`).
 
 ### 3.11.8. Excluding impossible approaches to an exact DST
 
@@ -321,7 +321,7 @@ STEP changes neither the overshoot allowance nor the visit limit.
 
 **Locations.** `FastSearch.h` (`RouteOvershoot` and the default allowances),
 `FastSearch.cpp` (`jumpOvershootsTarget()`, `RouteOvershoot::rejects()`),
-`RouteTileVisit.h` and `RouteVisitLimit.h`. See `traceFixedConnection()`
+`RouteTileVisit.h` and `RouteVisitLimit.h`. See `visitFixedConnection()`
 in `RouteDesign.cpp` for a caller that checks for a wider retry.
 
 ### 3.11.10. Requests that stop before a complete route
@@ -361,7 +361,7 @@ component or clock traversal each have their own completion condition.
 departure requests above and `visitTakeoff()`. `FastForwardSearch.cpp:175–300`
 resolves them. For directional requests see `TraceRouteForward.h`
 (`ForwardRequest`), `TraceRouteBackward.h` (`BackwardRequest`), `FastSearchTree.h`,
-`FastSearchDevice.cpp` (`fastSearchCanReachStart()`, `searchClockTree()`),
+`FastSearchDevice.cpp` (`fastSearchCanReachStart()`, `visitAllClockTreePaths()`),
 `RouteMoving.cpp` (`routeOutTry()`) and the two directional fast engines.
 
 ### 3.11.11. Distinguishing a depth cutoff from exhausted work

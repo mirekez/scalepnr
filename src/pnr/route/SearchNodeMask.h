@@ -35,7 +35,7 @@ bool packSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
 }
 
 // Use the Crossbar's mask width and keep sparse numeric fixtures readable.
-// Called by forEachSearchNode().
+// Called by visitAllMaskedSearchNodes().
 template<typename Visit>
 bool visitSearchMask(const fpga::CBType &type, fpga::CBNodeNameType kind,
                      const NodeMask &source, int begin, int end, Visit &&visit)
@@ -57,10 +57,10 @@ bool visitSearchMask(const fpga::CBType &type, fpga::CBNodeNameType kind,
 }
 
 // Visit eligible nodes in numeric order and pass the external ID to the caller.
-// Called by localBackwardSearch() and localForwardSearch(), its terminal table and the fast bridge search.
+// Called by visitAllLocalBackward() and visitAllLocalForward(), its terminal table and the fast bridge search.
 // Every surviving node must be tested until the caller accepts one.
 template<typename Visit>
-bool forEachSearchNode(const fpga::CBType &type, fpga::CBNodeNameType kind,
+bool visitAllMaskedSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
                        const NodeMask &source, Visit &&visit,
                        int start = 0)
 {
@@ -82,7 +82,7 @@ int firstSearchNode(const fpga::CBType &type, fpga::CBNodeNameType kind,
                     const NodeMask &source, int start, Eligible &&eligible)
 {
     int result = -1;
-    forEachSearchNode(type, kind, source, [&](int node)
+    visitAllMaskedSearchNodes(type, kind, source, [&](int node)
     {
         if (!eligible(node))
             return false;

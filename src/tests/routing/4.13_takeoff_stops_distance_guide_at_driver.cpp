@@ -30,7 +30,7 @@ void case413()
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
     constexpr size_t allowance = 250;
     size_t work_left = allowance;
-    const auto route = pnr::traceBackwardToTakeoff(
+    const auto route = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
         nullptr, nullptr, allowance, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
         nullptr, {}, nullptr, {}, &work_left, driver, {.held_sink = sink}, allowance, 12);

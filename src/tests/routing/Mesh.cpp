@@ -90,7 +90,7 @@ bool tracePlacedMovingFixture(pnr::RouteDesign &router, Task &task, bool allow_c
 {
     return runIsolatedMovingTrace(router, task.net_name, [&]
     {
-        return pnr::route_detail::traceMovingConnection(router, task, allow_complete_victim, probe);
+        return pnr::route_detail::visitMovingConnection(router, task, allow_complete_victim, probe);
     });
 }
 
@@ -673,7 +673,7 @@ bool fixedTrace(Mesh &mesh, const Task &task, Coord start, int node, Route &rout
                 bool from_dst, bool preempt)
 {
     bool complete = false;
-    return pnr::route_detail::traceFixedConnection(
+    return pnr::route_detail::visitFixedConnection(
         mesh.tile(start), *task.to->tile, node, *task.to, task.to_port,
         route, 80, from_dst, {}, &complete, &mesh.router.route_stats,
         &mesh.router, task.net, from_dst, task.from, task.from_port,

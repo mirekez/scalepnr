@@ -74,7 +74,7 @@ static void checkHeldFanoutLanding(bool hold_driver, bool nested_in_fanouts)
     router.route_progress_stage = nested_in_fanouts ? FANOUT_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(hold_driver ? request.from : request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
+    const bool connected = visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected && active.finish(connected), hold_driver
         ? "the moved output missed a paired Landing at its placed driver"
         : "the held input missed a paired Landing while its branch was incomplete");

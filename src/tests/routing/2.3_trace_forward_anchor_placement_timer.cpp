@@ -53,7 +53,7 @@ void checkPlacementTimer(bool marked, bool log_decisions)
     };
 
     std::ostringstream decisions;
-    auto traced = pnr::routeForwardToPlacement(
+    auto traced = pnr::visitForwardToPlacement(
         {{&driver, output_local, CB_NODE_LOCAL}}, endpoints, 32,
         log_decisions ? &decisions : nullptr, {}, sink, nullptr, nullptr, {},
         Engine::moving_destination);

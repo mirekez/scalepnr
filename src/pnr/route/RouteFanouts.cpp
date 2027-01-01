@@ -5,6 +5,7 @@
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "RouteEndpoints.h"
+#include "RouteLanding.h"
 #include "LocalSearch.h"
 #include "FastSearch.h"
 #include "RouteDiagnostic.h"
@@ -196,7 +197,7 @@ bool hasCompleteFanoutSeedBinding(rtl::Inst &inst, const std::string &port)
 }
 
 // Find complete Fanout seeds through the router's physical source index.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and visitMovingConnection().
 std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
     RouteDesign &router, rtl::Inst &inst, const std::string &port,
     rtl::Inst **seed_inst, std::string *seed_port,
@@ -557,7 +558,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // The legacy Fanout backstep below may pop a sole takeoff on failure; that
     // is not a legal way to reject a recursive Moving connection attempt.
     if (moving_stage || moving_trunks_stage || !moving_input_cells.empty())
-        return traceMovingConnection(*this, task, true, probe);
+        return visitMovingConnection(*this, task, true, probe);
     bool route_complete = false;
     if (!existing_route || existing_route->empty())
         task.search.clear();
@@ -1504,24 +1505,9 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 // A free typed ingress can Ground even when none of the
                 // compact entries can. Keep the normal order in that case.
                 auto index = backwardResolveIndex(tile.coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
-                RouteEndpoints::prepareBackwardTrace(index);
-                RouteEndpoints landing;
-                const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
-                landing.search_cancel = &cancelled;
-                BackwardTakeoffRoute proof;
-                bool stopped = false;
-                size_t remaining = full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
-                // Record only that a free suffix exists, without committing the candidate.
-                // Called by visitLanding() while the ingress leases are held.
-                const auto found_ingress = [&](const BackwardTerminalIngress &)
-                {
-                    proof.success = true;
-                    return true;
-                };
-                visitLanding({tile, pins, unavailable},
-                             FreeLandingIngress{landing, exact->tile->coord, index, found_ingress},
-                             {.result = proof, .stopped = stopped, .remaining_expansions = remaining});
-                if (!proof.success && !stopped && remaining && !routeStageSearchCancelled())
+                const size_t work = full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
+                if (landing_detail::canRuleOutFreeIngress({tile, pins, unavailable}, exact->tile->coord,
+                        index, work, [&] { return routeStageSearchCancelled(); }))
                 {
                     if (debug_fanout_net ||
                         routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
@@ -1745,7 +1731,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         const auto trace_started = profile_fanout ? scalepnr::ElapsedClock::now()
                                                   : scalepnr::ElapsedClock::time_point{};
         size_t branch_work = branch_limit;
-        const bool traced = route_detail::traceFixedConnection(
+        const bool traced = route_detail::visitFixedConnection(
                 *branch.tile, *to_route_tile, branch.local, *task.to,
                 task.to_port, wire, fanout_depth_limit,
                 branch.start_from_dst, branch.dst_wire,
@@ -1829,7 +1815,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             return *result;
     }
 
-    if (traceMovingConnection(*this, task, true, probe))
+    if (visitMovingConnection(*this, task, true, probe))
         return true;
 
     if (branches.empty())
@@ -2058,7 +2044,7 @@ bool attachSharedDestinationLocalFanout(
                                 return false;
                             }
 
-                            const bool shares_terminal = visitLocalPinPaths(
+                            const bool shares_terminal = visitAllLocalPinPaths(
                                 *to_route_tile->cb_type, LocalSearchDirection::input,
                                 pin, terminal.local, {}, [&](LocalPath entry)
                                 {
@@ -2094,7 +2080,7 @@ bool attachSharedDestinationLocalFanout(
                         // Called for each free mapped pin during compact Landing reuse.
                         free_pins.for_each_set_bit([&](int pin)
                         {
-                            return visitLocalPinPaths(*to_route_tile->cb_type, LocalSearchDirection::input,
+                            return visitAllLocalPinPaths(*to_route_tile->cb_type, LocalSearchDirection::input,
                                 pin, terminal.local, {}, [&](LocalPath path)
                                 {
                                     const int shared_joint = path.joint2 >= 0 ? path.joint2 : path.joint;
@@ -2122,7 +2108,7 @@ bool attachSharedDestinationLocalFanout(
                 {
                     const NodeMask reserved = fpga::packedInputJointReservations(
                         *to_route_tile, task.to, task.to_port);
-                    // Enumerate retained prefixes only. visitLocalPinPaths() chooses every new arc.
+                    // Enumerate retained prefixes only. visitAllLocalPinPaths() chooses every new arc.
                     for (size_t end = fragment_index; end > 1; --end)
                     {
                         const Wire &edge = base[end - 1];

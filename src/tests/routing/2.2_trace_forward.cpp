@@ -28,7 +28,7 @@ void checkLocalLandingFromOutput(bool moving)
 
     auto &router = mesh.router;
     router.moving_trunks_stage = moving;
-    const bool routed = moving ? pnr::route_detail::traceMovingConnection(router, task)
+    const bool routed = moving ? pnr::route_detail::visitMovingConnection(router, task)
                                : router.routeNetTask(task);
     require(routed, "the mapped output did not Ground through its free JOINT");
     const auto &path = mesh.route(task);
@@ -347,12 +347,12 @@ void checkOtherAnchorsWithinExpansionLimit()
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
     trace.max_expansions = pnr::route_detail::fixed_trace_budget;
-    require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
+    require(!trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
                 trace.budget_exhausted && trace.expansions_used == trace.max_expansions,
             "the first anchor exhausted the root's state allowance");
 
     trace.max_expansions = 4096;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
             "the trace skipped the distinct anchor while it still had states");
     const auto distinct_anchor_cost = trace.expansions_used;
     auto &loaded = mesh.tile(source).cb_type->dst_by_src[takeoff.jump];
@@ -363,7 +363,7 @@ void checkOtherAnchorsWithinExpansionLimit()
     require(mesh.tile(source).cb_type->dst_by_src.get(takeoff.jump).size() == 2,
             "population kept a duplicate Tile and DST");
     trace.max_expansions = distinct_anchor_cost;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
             "a duplicate physical anchor spent the states needed for the distinct anchor");
     expectPath(trace.fragments, expected);
     trace.fragments.insert(trace.fragments.begin(), expected.front());

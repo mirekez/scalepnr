@@ -7,19 +7,15 @@ find_program(SCALEPNR_YOSYS NAMES yosys HINTS "${CMAKE_SOURCE_DIR}/.conda/bin")
 if(NOT SCALEPNR_YOSYS)
     message(FATAL_ERROR "Yosys not found. Install yosys or set SCALEPNR_YOSYS=/path/to/yosys; use SCALEPNR_SYNTH_PLACING_TESTS=OFF to disable this suite.")
 endif()
-set(sources ${PLACING_PUZZLE_SOURCES})
+set(sources ${PLACING_PUZZLE_SOURCES} ${SCALEPNR_DEVICE_ROUTE_SOURCES})
+list(REMOVE_DUPLICATES sources)
 list(REMOVE_ITEM sources src/tests/puzzle/placing_puzzle.cpp)
 list(TRANSFORM sources PREPEND "${CMAKE_SOURCE_DIR}/")
 add_executable(placing_synth_test placing_synth.cpp ${sources} "${CMAKE_SOURCE_DIR}/src/pnr/pnr.cpp")
 target_sources(placing_synth_test PRIVATE
     "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/LocalSearch.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearchDevice.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastForwardSearch.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastBackwardSearch.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteDump.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteFanouts.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteHelpers.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteMoving.cpp"
     )
 target_compile_definitions(placing_synth_test PRIVATE

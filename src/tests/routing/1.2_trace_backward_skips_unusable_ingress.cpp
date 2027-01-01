@@ -33,7 +33,7 @@ void checkIngress(bool incoming, bool busy)
     if (busy)
         mesh.tile(sink).cb.dst_busy.nodes.setBit(arrival);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    const auto trace = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;
@@ -97,7 +97,7 @@ void checkDedicatedLocalIngress(bool incoming)
     if (incumbent)
         mesh.store(*incumbent, incumbent_route);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    const auto trace = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;
@@ -154,7 +154,7 @@ void checkLargeDisconnectedLocalIngress()
     }
     mesh.finalize();
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    const auto trace = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [](Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
         {}, nullptr, nullptr, 2000);
     require(!trace.success && trace.free_terminal_ingress_disconnected && trace.expanded == 0,
@@ -202,7 +202,7 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
     mesh.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    const auto trace = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;
@@ -228,7 +228,7 @@ void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
         fixed_trace.fixed_driver_retrace = true;
         fixed_trace.max_expansions = fixed_root_limit;
         fixed_trace.moving_work_left = &scan_remaining;
-        const auto limited = fixed_trace.run(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        const auto limited = fixed_trace.visitBackward(mesh.tile(sink), NodeMask{0, 1} << input_local,
                                              source, index, nullptr, nullptr, {}, nullptr);
         const auto spent = scan_allowance - scan_remaining;
         require(!limited.success && limited.expansion_limit_reached && spent == fixed_root_limit,

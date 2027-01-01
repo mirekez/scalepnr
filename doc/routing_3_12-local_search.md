@@ -9,9 +9,9 @@ DST_4 -> JOINT_2 -> LOCAL_8 -> SRC_7
                        +-----> LOCAL_9  (input pin)
 ```
 
-From `DST_4`, `localForwardSearch()` can find the path to the exit
+From `DST_4`, `visitAllLocalForward()` can find the path to the exit
 `SRC_7` or extend an existing route to the input `LOCAL_9`. From the
-input, `localBackwardSearch()` can follow the predecessors of `LOCAL_9`
+input, `visitAllLocalBackward()` can follow the predecessors of `LOCAL_9`
 to find the arrival `DST_4`. From `SRC_7` it can check whether that
 same DST can drive the exit.
 
@@ -48,8 +48,8 @@ For example, a Fanout can count the exits of a possible branch using
 the relay path so it can hold the right nodes while following the JUMP.
 
 **Locations.** `LocalSearch.h` (`ForwardLocalRequest`,
-`BackwardLocalRequest`) and `LocalSearch.cpp` (`localForwardSearch()`,
-`localBackwardSearch()`). See `countAvailableForkExits()` in
+`BackwardLocalRequest`) and `LocalSearch.cpp` (`visitAllLocalForward()`,
+`visitAllLocalBackward()`). See `countAvailableForkExits()` in
 `RouteFanouts.cpp` for the branch check.
 
 ### 3.12.2. Reading the Crossbar in either direction
@@ -59,11 +59,11 @@ arc from a JOINT to a LOCAL does not imply that the signal can travel
 from that LOCAL to the JOINT.
 
 **Solution.** A node is identified by its Tile, type and number.
-`CrossbarTraversal::visitSuccessors()` reads the outgoing rows for the
+`CrossbarTraversal::visitAllSuccessors()` reads the outgoing rows for the
 given type. For example, the `joint_local` row for `JOINT_2` identifies
 the LOCALs it can drive. In the example it contains `LOCAL_8`.
 
-`CrossbarTraversal::predecessors()` reads the ordered incoming entries
+`CrossbarTraversal::visitAllPredecessors()` reads the ordered incoming entries
 for the requested node when the derived tables are valid. Otherwise
 it checks the corresponding forward rows for the requested destination.
 At `LOCAL_8` it can return `JOINT_2` because that JOINT feeds the LOCAL.
@@ -76,8 +76,8 @@ Each bank has 256 bits on a small Crossbar and 1,024 on a large one.
 A node missing from an older capture's bank table is tracked separately
 by its type and number.
 
-**Locations.** `LocalSearch.cpp` (`CrossbarTraversal::visitSuccessors()`,
-`CrossbarTraversal::predecessors()`, `forwardSearchMasks()`) and
+**Locations.** `LocalSearch.cpp` (`CrossbarTraversal::visitAllSuccessors()`,
+`CrossbarTraversal::visitAllPredecessors()`, `forwardSearchMasks()`) and
 `LocalPathTraversal.h` (`CrossbarVisits::visit()`).
 
 ### 3.12.3. Finding indirect SRCs in Forward transit
@@ -87,7 +87,7 @@ chains can lead to the same SRC. Exploring every chain would repeat the
 same JUMP search. Following the first long chain could also hide a
 shorter path to that SRC.
 
-**Solution.** `followToSrcs()` starts with the blocked LOCALs and JOINTs
+**Solution.** `visitAllRelaysToSrcs()` starts with the blocked LOCALs and JOINTs
 and excludes the starting node if it belongs to either group.
 `reachableTransitExits()` adds the available adjacent relays at depth
 one. `tryJoint()` expands all relays at the current depth before it
@@ -111,8 +111,8 @@ that JOINT, the one-relay path would supply the parent of `SRC_7`.
 The fast engine would still decide when to try `SRC_7` relative to
 the other exits.
 
-**Locations.** `FastSearch.cpp` (`visitForwardTransit()`) and
-`LocalSearch.cpp` (`followToSrcs()`, `reachableTransitExits()`,
+**Locations.** `FastSearch.cpp` (`visitAllForwardTransit()`) and
+`LocalSearch.cpp` (`visitAllRelaysToSrcs()`, `reachableTransitExits()`,
 `appendTransitNodes()`, `tryJoint()`, `ExitParents`).
 
 ### 3.12.4. Checking a selected DST in Backward transit
@@ -121,9 +121,9 @@ the other exits.
 The fast engine has selected a possible predecessor DST by angle.
 Can this DST reach that SRC with the current leases and remaining depth?
 
-**Solution.** `visitBackwardTransit()` handles direct DSTs separately.
-For each indirect candidate it asks `localBackwardSearch()` to check
-that specific pair. `followToDst()` reads the LOCALs and JOINTs driven
+**Solution.** `visitAllBackwardTransit()` handles direct DSTs separately.
+For each indirect candidate it asks `visitAllLocalBackward()` to check
+that specific pair. `visitAllRelaysToDst()` reads the LOCALs and JOINTs driven
 by the selected DST and the predecessor rows leading into the SRC.
 
 For example, suppose `DST_4` drives `JOINT_2` and `LOCAL_8` feeds
@@ -153,8 +153,8 @@ the same JOINT reached afterwards, since only the latter path can now
 finish at a DST.
 
 **Locations.** `FastBackwardSearch.cpp` (`follow`, `visit_predecessor`),
-`FastSearch.cpp` (`visitBackwardTransit()`) and `LocalSearch.cpp`
-(`followToDst()`, `followViaLocal()`).
+`FastSearch.cpp` (`visitAllBackwardTransit()`) and `LocalSearch.cpp`
+(`visitAllRelaysToDst()`, `visitAllTakeoffLocalRelays()`).
 
 ### 3.12.5. Charging local paths to the same STEP
 
@@ -182,7 +182,7 @@ uses one JOINT for Takeoff and one for Landing. With the JUMP between
 them it also requires depth three. The terminal input pin adds no level.
 
 **Locations.** `LocalSearch.h` (`LocalSearchDepth`), `LocalSearch.cpp`
-(`followToSrcs()`, `followToDst()`, `reachMappedPin()`, `visitLocalPath()`)
+(`visitAllRelaysToSrcs()`, `visitAllRelaysToDst()`, `visitAllMappedPinNodes()`, `visitAllLocalPaths()`)
 and `TraceRouteCommon.h` (`routeSearchDepth()`).
 
 ### 3.12.6. Searching from a mapped pin
@@ -191,12 +191,12 @@ and `TraceRouteCommon.h` (`routeSearchDepth()`).
 reachable JUMP node or require a particular endpoint. A long path must
 not claim a shared relay before a shorter path reaches it.
 
-**Solution.** `searchMappedPin()` requests an SRC for an output and a
-DST for an input. `searchLocalEndpoint()` can instead specify the type
+**Solution.** `visitAllMappedPinPaths()` requests an SRC for an output and a
+DST for an input. `visitAllLocalEndpoints()` can instead specify the type
 and number of the endpoint. A negative endpoint number matches any
 node of the requested type.
 
-`reachMappedPin()` starts with the mapped LOCAL. Each call processes
+`visitAllMappedPinNodes()` starts with the mapped LOCAL. Each call processes
 one depth and builds the next level from the available nodes. It keeps
 the parent paths alive while processing their children. A checked mask
 for each node type prevents a later path from processing the same node
@@ -207,8 +207,8 @@ This works when reaching a node by its first available path is sufficient.
 When a later input can force the caller to change an earlier assignment,
 the router needs the path-dependent check in the next section.
 
-**Locations.** `LocalSearch.cpp` (`searchMappedPin()`,
-`searchLocalEndpoint()`, `reachMappedPin()`) and `LocalSearch.h`
+**Locations.** `LocalSearch.cpp` (`visitAllMappedPinPaths()`,
+`visitAllLocalEndpoints()`, `visitAllMappedPinNodes()`) and `LocalSearch.h`
 (`MappedPinSearch`, `LocalNodePath`).
 
 ### 3.12.7. Backtracking through a pin path
@@ -242,7 +242,7 @@ inside the DST callback before the outer walk resumes. When requested,
 the outer walk pauses its own timer for this callback. An interrupted
 walk reports the interruption to the caller.
 
-**Locations.** `LocalSearch.cpp` (`walkPin()`, `visitLocalPath()`),
+**Locations.** `LocalSearch.cpp` (`visitAllPinPaths()`, `visitAllLocalPaths()`),
 `LocalPathTraversal.h` (`CrossbarVisits`) and `RouteMoving.cpp`
 (`ground_next`, `try_paths`). Regression `3.2_landing_via_local_relay`
 checks both sibling reassignment and refusal of a repeated ordinary exit.
@@ -270,7 +270,7 @@ SRC. An ordinary rejection proceeds to the next departure.
 
 **Locations.** `LocalSearch.cpp` (`withTransitLeases()`),
 `EndpointNodeLease.h`, `FastForwardSearch.cpp` (`depart`,
-`searchForwardCrossbar`) and `FastBackwardSearch.cpp`
+`visitAllForwardCrossbarPaths`) and `FastBackwardSearch.cpp`
 (`visit_predecessor`).
 
 ### 3.12.9. Compact Takeoff and Landing paths
@@ -284,7 +284,7 @@ the two endpoints in one transit wire with zero, one or two JOINT
 identifiers. Paths with intermediate LOCALs or more than two JOINTs
 require individual route edges.
 
-`matchCompactPin()` tests the direct connection first.
+`visitAllCompactPinPaths()` tests the direct connection first.
 It excludes blocked JOINTs from the sets adjacent to the two ends.
 Their intersection gives the one-JOINT paths. An arc from a JOINT in
 the first set to one in the second gives a two-JOINT path.
@@ -298,7 +298,7 @@ the first set to one in the second gives a two-JOINT path.
 In shortest-first order the one-JOINT alternatives precede the two-JOINT
 ones. The caller can also request order by first JOINT. The ordinary
 visitor consumes a terminal JOINT before calling the continuation.
-`visitCompactLandingEntries()` requests all paths for a selected DST,
+`visitAllCompactLandingEntries()` requests all paths for a selected DST,
 so two alternatives can share their last JOINT. The caller checks the
 leases and can refuse one alternative while accepting the next.
 
@@ -309,8 +309,8 @@ occupied resource requires [preemption](routing_3_05-preempt_route.md)
 before the route can take it.
 
 **Locations.** `LocalSearch.h` (`LocalPath`, `LocalPathOrder`) and
-`LocalSearch.cpp` (`matchCompactPin()`, `visitLocalPinPaths()`,
-`findLocalPinPath()`, `visitCompactLandingEntries()`, `selectTakeoffPath()`).
+`LocalSearch.cpp` (`visitAllCompactPinPaths()`, `visitAllLocalPinPaths()`,
+`findLocalPinPath()`, `visitAllCompactLandingEntries()`, `selectTakeoffPath()`).
 See [Landing](routing_3_03-landing_route.md) and
 [Takeoff](routing_3_04-takeoff_route.md) for endpoint selection.
 
@@ -352,10 +352,10 @@ feeding the relay, Moving must choose the other placement. A link
 listed for a different neighboring Crossbar type must not start a
 search at all.
 
-**Locations.** `FastSearchDevice.cpp` (`followDedicatedOutputs()`,
-`followDedicatedInputs()`, `searchLinkedCrossbars()`),
+**Locations.** `FastSearchDevice.cpp` (`visitAllDedicatedOutputs()`,
+`visitAllDedicatedInputs()`, `visitAllLinkedCrossbars()`),
 `FastForwardSearch.cpp` (the neighbor check) and `LocalSearch.cpp`
-(`visitLocalPath()`).
+(`visitAllLocalPaths()`).
 
 ### 3.12.11. Deciding whether a JOINT can reach a DST
 
@@ -382,8 +382,8 @@ backward pin walks can exclude marked JOINTs. Landing can supply the
 JOINTs reached from free physical arrivals for a live check. Moving
 can also disable the exclusion when testing sibling assignments.
 
-**Locations.** `FastSearchDevice.cpp` (`searchLinkedCrossbars()`,
-`markJointDstDeadend()`), `LocalSearch.cpp` (`visitLocalPath()`),
+**Locations.** `FastSearchDevice.cpp` (`visitAllLinkedCrossbars()`,
+`markJointDstDeadend()`), `LocalSearch.cpp` (`visitAllLocalPaths()`),
 `RouteLanding.cpp` and `RouteMoving.cpp`.
 
 ### 3.12.12. Extending a branch and checking a component
@@ -400,9 +400,9 @@ in signal order. The caller can extend the branch from the chosen root
 without copying its existing prefix.
 
 For a component check the caller supplies the admission and stopping
-rules. `traverseLocalArcs()` exposes the parent chain.
-`traverseLocalNodes()` passes just the node type and number.
-`visitAdjacentLocalNodes()` limits the visit to the immediate neighbors.
+rules. `visitAllLocalArcs()` exposes the parent chain.
+`visitAllLocalNodes()` passes just the node type and number.
+`visitAllAdjacentLocalNodes()` limits the visit to the immediate neighbors.
 A caller exploring a cyclic component must exclude already visited
 nodes in its admission callback.
 
@@ -411,8 +411,8 @@ keeps separate visited masks and prefers LOCAL successors. Once it
 reaches a target, it can return the JOINTs on the accepted path.
 JOINTs explored on rejected branches are left out.
 
-**Locations.** `LocalSearch.cpp` (`reachNearestInput()`, `walkComponent()`,
-`visitLocalRow()`, `findConstantInputPath()`) and `LocalSearch.h`
+**Locations.** `LocalSearch.cpp` (`reachNearestInput()`, `visitAllLocalComponentArcs()`,
+`visitAllLocalRow()`, `findConstantInputPath()`) and `LocalSearch.h`
 (`InputExtension`, `LocalReachability`). See
 [Trunks and Fanouts](routing_3_06-trunks_fanouts.md) and
 [Const routing](routing_3_09-const_routing.md).

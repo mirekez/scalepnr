@@ -41,7 +41,7 @@ inline bool tracePlacedMovingConnection(
     } setting{router, router.route_preemption_enabled};
     router.route_preemption_enabled &= allow_preemption;
     pnr::RouteDesign::ActiveRouteRequest repair(router, task, true);
-    return repair.finish(pnr::route_detail::traceMovingConnection(router, task, allow_complete_victim));
+    return repair.finish(pnr::route_detail::visitMovingConnection(router, task, allow_complete_victim));
 }
 
 // A real source-routing trace retried the same register CE placement for

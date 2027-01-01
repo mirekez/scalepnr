@@ -1158,7 +1158,7 @@ void fpga::releaseRouteLeases(
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(),
 // RouteDesign::routeNetTaskImpl(), RouteRepair::repairFromSource(),
 // Tech::basic_string::char_traits::allocator::readDesignState(), attachSharedDestinationLocalFanout(),
-// routeTaskTree(), routeTaskTreeBatch() and traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp,
+// routeTaskTree(), routeTaskTreeBatch() and visitMovingConnection(), with calls in Mesh.cpp, arena_test.cpp,
 // basic_landing_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
@@ -1466,7 +1466,7 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
 // Tech::basic_string::char_traits::allocator::readDesignState(), attachNetRoute(),
 // attachSharedDestinationLocalFanout(), groundFromSiblingAnchor(), installRetainedFork(),
 // refreshNetRouteTiles(), retargetNetRouteBindings(), routeTaskTree(), routeTaskTreeBatch() and
-// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_landing_detour.cpp,
+// visitMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_landing_detour.cpp,
 // cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
@@ -2586,7 +2586,7 @@ bool fpga::unrouteNetRouteFromNode(rtl::Net &net, size_t route_binding_index,
 
 // Give a completed replacement ownership of a anchor released by a cut.
 // Called by RouteDesign::sinkMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
-// extendPartialRoute() and traceMovingConnection(), with calls in moving_test.cpp.
+// extendPartialRoute() and visitMovingConnection(), with calls in moving_test.cpp.
 void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
 {
     const int dst = routeAnchorDst(departure);
@@ -2656,7 +2656,7 @@ bool eraseRouteSuffix(rtl::Net &net, size_t binding_index, size_t first,
 
 // Retain an exact fragment prefix and release only its suffix leases.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeNetTaskImpl(),
-// RouteDesign::tryCompleteMovingSourcePrefix(), traceMovingConnection(), trimNetRouteToTakeoff() and
+// RouteDesign::tryCompleteMovingSourcePrefix(), visitMovingConnection(), trimNetRouteToTakeoff() and
 // unrouteLastRouteStep(), with calls in moving_test.cpp and truncated_shared_prefix.cpp.
 bool fpga::truncateNetRoute(rtl::Net &net, size_t route_binding_index,
                             size_t keep_fragments)
@@ -3923,8 +3923,8 @@ bool leasePreparedJump(CBState &cb, int dst, int src, int joint, int joint2,
 }
 
 // Lease the selected path, restoring the original occupancy on failure.
-// Called by sinkMoving(), driverMoving(), tryCompleteMovingSourcePrefix(), traceFixedConnection(),
-// traceMovingConnectionImpl(), attachSharedDestinationLocalFanout(), commitPreparedRouteWithPreemption() and tests.
+// Called by sinkMoving(), driverMoving(), tryCompleteMovingSourcePrefix(), visitFixedConnection(),
+// visitMovingConnectionImpl(), attachSharedDestinationLocalFanout(), commitPreparedRouteWithPreemption() and tests.
 bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment, bool preemption_probe)
 {
     // A later edit on a crossing net must never save these new leases as original occupancy.
@@ -4146,7 +4146,7 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment, bool
 
 
 // Check leases with the cuts projected, then save live occupancy only for an actual preemption.
-// Called by sinkMoving(), driverMoving(), installRetainedFork(), traceFixedConnection(), traceMovingConnectionImpl() and tests.
+// Called by sinkMoving(), driverMoving(), installRetainedFork(), visitFixedConnection(), visitMovingConnectionImpl() and tests.
 bool commitPreparedRouteWithPreemption(
     std::vector<Wire> &route, const std::vector<fpga::RouteCutNode> &cuts,
     const std::function<bool()> &preempt, size_t *failed_fragment)
@@ -4392,7 +4392,7 @@ void RouteDesign::finishWatchdogAttempt(const RouteTask &task, bool counted)
 // Check whether the live request may preempt a route in this stage.
 // Called by RouteDesign::sinkMoving(), RouteDesign::preemptLandingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::rememberCutRoute(), RouteDesign::unrouteSourceTree() and
-// traceMovingConnection().
+// visitMovingConnection().
 bool RouteDesign::canCutRoutes() const
 {
     return active_route_request && !route_stage_failed;
@@ -4663,7 +4663,7 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
     RouteSearchBudget budget("localSearchReplacementInput", 64);
     RouteSearchBudget::enterSearch(&budget);
     // Stop at a retained origin or a free arrival under the proposed releases.
-    // Called by traverseLocalArcs() for each predecessor of the incumbent input.
+    // Called by visitAllLocalArcs() for each predecessor of the incumbent input.
     const auto visit = [&](const LocalArcPath &arc)
     {
         if (!arc.parent)
@@ -4683,7 +4683,7 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
         return SearchStep::expand;
     };
     seen[CB_NODE_LOCAL].setBit(pin);
-    return traverseLocalArcs(*tile.cb_type, LocalSearchDirection::input, {CB_NODE_LOCAL, pin}, visit);
+    return visitAllLocalArcs(*tile.cb_type, LocalSearchDirection::input, {CB_NODE_LOCAL, pin}, visit);
 }
 
 // Locate the earliest dependent fork to retain the downstream route.
@@ -4992,11 +4992,11 @@ static bool proveTransitReturn(const std::vector<NetRouteRef> &victims,
                             3 * route_detail::full_search_states_per_hop / 2);
     const auto before = probe;
     // Check the transit allowance on every node and share the replacement scan's clock.
-    // Called by fastSearchReplacement() while reconnecting the retained tail.
+    // Called by visitAllFastReplacementPaths() while reconnecting the retained tail.
     const auto stopped = [&] { return probe == 0 || scan_stopped(); };
     const size_t depth_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
     ReplacementProofWork diagnostic_work;
-    const bool found = fastSearchReplacement(start, end, binding, released, reserved,
+    const bool found = visitAllFastReplacementPaths(start, end, binding, released, reserved,
         overshoot, path, probe, stopped, depth_limit,
         diagnose ? &diagnostic_work : nullptr, std::move(tail_visits));
     work_left -= before - probe;
@@ -5055,7 +5055,7 @@ static bool replacePreemptionVictims(
     RouteSearchBudget::NodeProbeTimer cancellation_probes;
     bool proof_interrupted = false;
     // Check work and stack on every node and poll the caller for cancellation every 64 probes.
-    // Called by the victim, pin and prefix scans and fastSearchReplacement().
+    // Called by the victim, pin and prefix scans and visitAllFastReplacementPaths().
     const auto stopped = [&]
     {
         if (!work_left || proof_interrupted || !routeSearchHasStackRoom() || InputRepairBudget::stopped())
@@ -5254,7 +5254,7 @@ static bool replacePreemptionVictims(
                     const auto before = work_left;
                     ReplacementProofWork detail;
                     const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
-                    const bool joined = fastSearchReplacement(proof.first, last, binding, released, reserved,
+                    const bool joined = visitAllFastReplacementPaths(proof.first, last, binding, released, reserved,
                         bounds, proof.route, work_left, stopped, std::numeric_limits<size_t>::max(),
                         diagnose ? &detail : nullptr, tail_visits, shared_detours);
                     if (diagnose)
@@ -5851,7 +5851,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
             return false;
         const size_t work_before = work;
         // Keep the whole search inside the enclosing move's time limit.
-        // Called by fastSearchReplacement() and by planReconnections() between output candidates.
+        // Called by visitAllFastReplacementPaths() and by planReconnections() between output candidates.
         const auto stop = [&] { return router.routeStageSearchCancelled(); };
         std::vector<FixedDriverTakeoff> takeoffs;
         for (auto *tile : routeTileCandidates(*source, port, true, &last.tile))
@@ -5978,7 +5978,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 // A single tree join must leave work for the output LOCALs.
                 trace.max_expansions = std::min(moving_trace_budget, (work + 1) / 2);
                 trace.moving_work_left = &work;
-                auto result = trace.run(*target, {}, nearest->anchor.tile, index, nullptr, &ingress, {}, nullptr);
+                auto result = trace.visitBackward(*target, {}, nearest->anchor.tile, index, nullptr, &ingress, {}, nullptr);
                 if (result.success && result.completed_from_anchor)
                 {
                     const auto &start = starts.at(result.anchor_id);
@@ -6068,7 +6068,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                         // join. Its failure cannot prove that splitting the tree is safe.
                         if (nearby_fork)
                             return false;
-                        auto result = traceBackwardToTakeoff(*target, {}, source->coord, index,
+                        auto result = visitBackwardTraceToTakeoff(*target, {}, source->coord, index,
                             {}, stop, nullptr, trace_steps ? &std::cerr : nullptr,
                             std::min(work, moving_trace_budget), {}, RouteSearchEngine::moving_trunk, {}, takeoffs, {},
                             &ingress, {}, nullptr, {}, &work, source->coord);
@@ -6085,7 +6085,7 @@ bool MovedSourceTrunks::planReconnections(RouteDesign &router, const std::vector
                 const bool found = pins.for_each_set_bit([&](int local)
                 {
                     const ReplacementEndpoint start{tile->coord, CB_NODE_LOCAL, local};
-                    return fastSearchReplacement(start, last, binding, released, reserved, {},
+                    return visitAllFastReplacementPaths(start, last, binding, released, reserved, {},
                         trunk.prefix, work, stop, std::numeric_limits<size_t>::max(), nullptr, visits);
                 });
                 if (found || !work || stop())
@@ -6391,7 +6391,7 @@ static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span
 }
 
 // Prove each Takeoff replacement, sharing the driver relocation trial across suffixes.
-// Called by traceFixedConnection(), traceMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff regressions.
+// Called by visitFixedConnection(), visitMovingConnectionImpl(), routeFanoutConnection(), sinkMoving(), driverMoving() and Takeoff regressions.
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
@@ -6829,7 +6829,7 @@ bool RouteDesign::preemptTakeoff(
 // Return the occupied DST and JOINTs of one exact Landing path.
 // Called by RouteDesign::preemptLandingTerminal(), with calls in basic_landing_detour.cpp, fanout_gap_replay.cpp and source_fallback_precedence.cpp.
 // Collect every occupied node between the incoming JUMP and the free input pin.
-// Called by preemptLandingTerminal(), trunkLandingCuts() and traceMovingConnectionImpl().
+// Called by preemptLandingTerminal(), trunkLandingCuts() and visitMovingConnectionImpl().
 // Each cut must retain its node type and number for the individual owner lookup.
 std::vector<fpga::RouteCutNode>
 landingTerminalCuts(Tile &tile, const LandingTerminalPath &entry)
@@ -7013,7 +7013,7 @@ static bool validLandingEdges(const Tile &tile, int pin, const LandingTerminalPa
 }
 
 // Validate each occupied Landing owner once and prove its complete replacement before preemption.
-// Called by driverMoving(), traceFixedConnection(), traceMovingConnectionImpl(), visitTrunkLanding() and Landing regressions.
+// Called by driverMoving(), visitFixedConnection(), visitMovingConnectionImpl(), visitTrunkLanding() and Landing regressions.
 LandingTerminalPath RouteDesign::preemptLandingTerminal(
     Tile &tile, int local, NodeMask incoming_dsts, NodeMask unavailable_joints,
     const RouteTask &task, const LandingTerminalPath &required_path,

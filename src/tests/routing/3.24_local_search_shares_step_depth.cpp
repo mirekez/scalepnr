@@ -33,7 +33,7 @@ static void checkLandingDepth(bool blocked)
     {
         if (tile.coord != sink || dst != anchor_node)
             return false;
-        return searchMappedPin(tile, input_local, LocalSearchDirection::input,
+        return visitAllMappedPinPaths(tile, input_local, LocalSearchDirection::input,
             [&](const LocalSearchNode &node)
             {
                 if (node.type == CB_NODE_DST)
@@ -51,11 +51,11 @@ static void checkLandingDepth(bool blocked)
     TraceRouteForward trace;
     trace.docking = &endpoints;
     trace.max_hops = needed - 1;
-    require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
+    require(!trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
             "Landing spent depth already used by the JUMP");
     require(trace.fragments.empty(), "depth rejection retained fragments");
     trace.max_hops = needed;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
             "a depth cutoff prevented the deeper retry");
     require(route_detail::routeSearchDepth(trace.fragments) == needed,
             "the retry did not use the shortest available Landing");
@@ -82,7 +82,7 @@ static void checkReverseDepth()
     // Called twice by checkReverseDepth() with different maximum depths.
     const auto attempt = [&](size_t limit)
     {
-        return traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        return visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
             source, index, [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
             {
                 choice.local = output_local;
@@ -125,7 +125,7 @@ static void checkLocalTakeoff(size_t limit, bool cancel = false)
     int calls = 0;
     bool cutoff = false;
     // Verify the relay types while the actual Takeoff chain is leased.
-    // Called by localBackwardSearch() when the DST can be reached within STEP.
+    // Called by visitAllLocalBackward() when the DST can be reached within STEP.
     const auto verify = [&](int reached, const CrossbarPath *path)
     {
         ++calls;
@@ -138,7 +138,7 @@ static void checkLocalTakeoff(size_t limit, bool cancel = false)
             return !cancel;
         });
     };
-    const bool found = localBackwardSearch(TakeoffViaLocal{tile, src, tile.cb, reverse, {}, {}, budget,
+    const bool found = visitAllLocalBackward(TakeoffViaLocal{tile, src, tile.cb, reverse, {}, {}, budget,
         [&] { return cancel && calls != 0; }, [](int) {}, verify, {limit, &cutoff}});
     require(limit < 5 ? !found && cutoff && !calls : found == !cancel && calls == 1,
             "the long approach prevented a shorter LOCAL Takeoff");
@@ -176,7 +176,7 @@ static void checkPinShortcut(bool backward)
         .exhausted = [](const LocalNodePath &) {}, .depth = {4, &cutoff}};
     const LocalNodePath root{{&tile, CB_NODE_LOCAL, backward ? 5 : 0}, nullptr};
     const LocalPinWalk walk{search, root};
-    const bool reached = backward ? localBackwardSearch(walk) : localForwardSearch(walk);
+    const bool reached = backward ? visitAllLocalBackward(walk) : visitAllLocalForward(walk);
     require(cutoff && reached, "a depth-limited JOINT detour hid the direct LOCAL arc");
 }
 
@@ -229,7 +229,7 @@ static void checkLinkedShortcut()
         TraceRouteForward trace;
         trace.docking = &endpoints;
         trace.max_hops = limit;
-        const bool reached = trace.run(&tile, CB_NODE_LOCAL, first, remote);
+        const bool reached = trace.visitForward(&tile, CB_NODE_LOCAL, first, remote);
         require(reached == (limit == 3) && trace.fragments.size() == (limit == 3 ? 4 : 0),
                 "forward trace lost the dedicated link after the JOINT detour or exceeded STEP");
     }

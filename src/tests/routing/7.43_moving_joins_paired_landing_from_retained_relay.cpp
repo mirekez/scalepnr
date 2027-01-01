@@ -61,7 +61,7 @@ void checkPairedLanding(bool protected_owner)
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest repair(router, branch, true);
     const auto before = work(Engine::backward_join);
-    const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true);
+    const bool completed = pnr::route_detail::visitMovingConnection(router, branch, true);
     require(work(Engine::backward_join) - before < 512, "the two-jump proof exhausted its allowance");
     require(completed == !protected_owner, "the paired Landing used the wrong owner policy");
     require(repair.finish(completed) == completed, "Repair could not finish the displaced transit");
@@ -130,7 +130,7 @@ void checkHeldPairedLandingBeyondShortApproaches()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(branch.to);
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
-    const bool completed = traceMovingConnection(router, branch, true,
+    const bool completed = visitMovingConnection(router, branch, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(completed, "the held fanout missed its wider approach to the occupied incoming JUMP");
     require(request.finish(completed), "the held fanout and transit owner must finish together");
@@ -211,7 +211,7 @@ void checkReservedLandingAfterFreeTrace(bool crowded_terminal)
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
     const auto before = work(Engine::backward_join);
-    const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
+    const bool completed = pnr::route_detail::visitMovingConnection(router, branch, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     const auto expanded = work(Engine::backward_join) - before;
     require(completed, "the free trace hid the reserved Landing proof after " +
@@ -314,7 +314,7 @@ void checkRetainedLandingWithOccupiedJoint(bool overshooting_corridor)
     router.route_preemption_enabled = router.fanout_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
     const auto before = work(Engine::backward_join);
-    const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
+    const bool completed = pnr::route_detail::visitMovingConnection(router, branch, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     require(completed, "the retained route could not use the free arrival behind an occupied Landing JOINT");
     require(!overshooting_corridor || work(Engine::backward_join) - before < 6000,
@@ -375,7 +375,7 @@ void checkRetainedLandingContinuesAfterRefusal()
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
     const auto before = work(Engine::backward_join);
-    require(pnr::route_detail::traceMovingConnection(router, branch, true,
+    require(pnr::route_detail::visitMovingConnection(router, branch, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint), "neither retained route passed replacement proof");
     const auto expanded = work(Engine::backward_join) - before;
     require(request.finish(true), "the retained route and its replacement did not finish together");

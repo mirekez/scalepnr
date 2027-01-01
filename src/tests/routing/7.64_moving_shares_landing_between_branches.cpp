@@ -45,7 +45,7 @@ void case764()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::backward_join);
     const auto before_forward = work(Engine::moving_destination);
-    require(traceMovingConnection(router, request), "the closer branch consumed the farther branch's Landing work");
+    require(visitMovingConnection(router, request), "the closer branch consumed the farther branch's Landing work");
     require(work(Engine::backward_join) - before <= 5 * full_search_states_per_hop,
             "the retained branches exceeded the shared Landing allowance");
     require(work(Engine::moving_destination) - before_forward <= 16,

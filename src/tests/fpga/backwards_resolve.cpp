@@ -335,7 +335,7 @@ static void shortHopPriority()
                     choice.local = local;
                     return true;
                 };
-                auto result = pnr::traceBackwardToTakeoff(*target, bit(local),
+                auto result = pnr::visitBackwardTraceToTakeoff(*target, bit(local),
                     center + fpga::Coord{aim.x * 5, aim.y * 5}, index, probe);
                 // Busy shorter hops are filtered before the first free probe.
                 require(result.success && result.source_tile == candidates[blocked],
@@ -424,7 +424,7 @@ static void destinationForwardChildRetry()
         approaches.push_back(tile.coord);
         return pnr::RouteEndpoints::ApproachResult::continue_trace;
     };
-    auto result = pnr::routeForwardToPlacement(
+    auto result = pnr::visitForwardToPlacement(
         {{root, root_dst, fpga::CB_NODE_DST}}, docking,
         {}, &decisions, {}, target->coord);
     require(approaches == std::vector<fpga::Coord>{root->coord, dead->coord, good->coord},
@@ -473,7 +473,7 @@ static void destinationForwardLocalTerminal()
     addMapping(device, 3, source->coord, src, target->coord, {dst}, target->cb_type->type_id);
     for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
     auto trace = [&](bool accepts_terminal) {
-        return pnr::routeForwardToPlacement({{source, output, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
+        return pnr::visitForwardToPlacement({{source, output, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                 if (!accepts_terminal || &tile != target || local != input) return false;
                 fpga::Wire pin;
                 pin.type = fpga::Wire::WIRE_TILE_PIN;
@@ -510,7 +510,7 @@ static void destinationForwardLocalTerminal()
     target->input_local_reservations.erase(input);
     auto direct_accepts = [&] {
         int callbacks = 0;
-        auto direct = pnr::routeForwardToPlacement({{target, input, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile&, int, std::vector<fpga::Wire>&) {
+        auto direct = pnr::visitForwardToPlacement({{target, input, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile&, int, std::vector<fpga::Wire>&) {
                 ++callbacks;
                 return true;
             }}, {}, nullptr, {}, target->coord);
@@ -573,7 +573,7 @@ static void destinationForwardResolvedLocalSource()
                 "remote LOCAL link reached the sink during fast transit");
         return false;
     }};
-    const auto result = pnr::routeForwardToPlacement(
+    const auto result = pnr::visitForwardToPlacement(
         {{&source, output, fpga::CB_NODE_LOCAL}}, docking, {}, nullptr, {},
         target.coord);
     require(!result.success && !result.cancelled && result.expanded == 2 &&
@@ -627,7 +627,7 @@ static void sourceMovingTrace()
         constexpr size_t first_pass_departures = 7;
         constexpr size_t full_chain = 9;
         const size_t expansion_limit = full_chain + (path_kind ? first_pass_departures : 0);
-        auto result = pnr::traceBackwardToTakeoff(*target, bit(local), {1, 1}, index,
+        auto result = pnr::visitBackwardTraceToTakeoff(*target, bit(local), {1, 1}, index,
             [&](fpga::Tile& tile, int node, pnr::BackwardTakeoffChoice& choice) {
                 require(node == src, "relocation probed an unrelated SRC");
                 probes.push_back(tile.coord);
@@ -727,7 +727,7 @@ static void sourceMovingTrace()
         }
         if (blocked == 4) relay.cb.joint_busy.nodes.setBit(joint);
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 3);
-        const auto result = pnr::traceBackwardToTakeoff(target, bit(0), source.coord, index,
+        const auto result = pnr::visitBackwardTraceToTakeoff(target, bit(0), source.coord, index,
             [&](fpga::Tile &tile, int node, pnr::BackwardTakeoffChoice &choice) {
                 require(node == src, "relay trace selected an unknown departure");
                 choice.local = 0;
@@ -814,7 +814,7 @@ static void typedSourceIngress()
         const auto before = liveStates();
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 3);
         int probes = 0;
-        const auto result = pnr::traceBackwardToTakeoff(target, bit(0), source.coord,
+        const auto result = pnr::visitBackwardTraceToTakeoff(target, bit(0), source.coord,
             index, [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
                 ++probes;
                 require(&tile == &source && src == 71,
@@ -916,7 +916,7 @@ static void typedSourceIngress()
                 "moving fixture lost the resolved LOCAL predecessor");
         int polls = 0;
         std::ostringstream decisions;
-        const auto result = pnr::traceBackwardToTakeoff(target, bit(0), source.coord, index,
+        const auto result = pnr::visitBackwardTraceToTakeoff(target, bit(0), source.coord, index,
             [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {
                 require(&tile == &source && src == 71,
@@ -987,7 +987,7 @@ static void backwardMidtraceLocalChain()
         cb.rebuildOutgoingSrcs();
 
     auto index = pnr::buildBackwardResolveIndex(device, target.coord, 8);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         target, bit(0), source.coord, index,
         [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
@@ -1017,7 +1017,7 @@ static void backwardMidtraceLocalChain()
             "fixed Takeoff could not reach a resolved DST seven Tiles away");
     const auto trace_fixed = [&]
     {
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             target, bit(0), source.coord, index, {}, {}, nullptr, nullptr, 100,
             {}, pnr::RouteSearchEngine::trace_backward, {}, {&fixed, 1});
     };
@@ -1138,7 +1138,7 @@ static void backwardRemoteLocalReservation()
         };
         auto trace = [&] {
             auto index = pnr::buildBackwardResolveIndex(device, target.coord, 3);
-            return pnr::traceBackwardToTakeoff(target, bit(0), source.coord, index,
+            return pnr::visitBackwardTraceToTakeoff(target, bit(0), source.coord, index,
                 [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
                     if (&tile != &source || src != 11) return false;
                     choice.local = 5;
@@ -1208,7 +1208,7 @@ static void backwardChildReturn()
 
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 4);
         std::vector<int> probed;
-        const auto result = pnr::traceBackwardToTakeoff(target, bit(0),
+        const auto result = pnr::visitBackwardTraceToTakeoff(target, bit(0),
             source.coord, index,
             [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
                 probed.push_back(src);
@@ -1298,7 +1298,7 @@ static void backwardRejectedPlacementPreservesSource()
         }
 
     };
-    const auto limited = pnr::traceBackwardToTakeoff(
+    const auto limited = pnr::visitBackwardTraceToTakeoff(
         target, bit(0), {0, 0}, index,
         [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
         {}, nullptr, nullptr, 1);
@@ -1309,7 +1309,7 @@ static void backwardRejectedPlacementPreservesSource()
     check_leases();
 
     std::vector<int> probes;
-    const auto exhausted = pnr::traceBackwardToTakeoff(
+    const auto exhausted = pnr::visitBackwardTraceToTakeoff(
         target, bit(0), {0, 0}, index,
         [&](fpga::Tile &, int src, pnr::BackwardTakeoffChoice &)
         {
@@ -1326,7 +1326,7 @@ static void backwardRejectedPlacementPreservesSource()
     // Rejecting a driver placement does not exhaust this SRC's forward
     // continuation. A later legal placement can use the same physical path.
     bool offered_common = false;
-    const auto fresh = pnr::traceBackwardToTakeoff(
+    const auto fresh = pnr::visitBackwardTraceToTakeoff(
         target, bit(0), {0, 0}, index,
         [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
@@ -1378,7 +1378,7 @@ static void backwardLocalSuccessorReturn()
         int polls = 0;
         std::vector<int> probes;
         std::ostringstream decisions;
-        const auto result = pnr::traceBackwardToTakeoff(target, bit(0),
+        const auto result = pnr::visitBackwardTraceToTakeoff(target, bit(0),
             source.coord, index,
             [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
                 probes.push_back(src);

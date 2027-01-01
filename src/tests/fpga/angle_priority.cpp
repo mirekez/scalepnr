@@ -99,7 +99,7 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     std::vector<int> seen;
     const auto record = [&](int src) { seen.push_back(src); return false; };
     const auto running = [] { return false; };
-    require(!pnr::visitSourcesByAngle(cb, {-20, 0}, exits, record, running) &&
+    require(!pnr::visitAllSourcesByAngle(cb, {-20, 0}, exits, record, running) &&
             seen == std::vector<int>{west_short, west_long},
             "blocking search lost or repeated an angle-ranked source");
 
@@ -118,7 +118,7 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     remapped.ensureDerivedMasks();
     const auto remapped_exits = remapped.sourceMask(fpga::CB_NODE_LOCAL, selected_local);
     seen.clear();
-    require(!pnr::visitSourcesByAngle(remapped, {0, -8}, remapped_exits, record, running) &&
+    require(!pnr::visitAllSourcesByAngle(remapped, {0, -8}, remapped_exits, record, running) &&
             seen == std::vector<int>{encoded_north, encoded_west, unranked},
             "remapped SRCs lost encoded priority or repeated an exhausted exit");
     require(remapped.dst_by_src.get(seen.front()).front().delta == north_anchor,
@@ -155,7 +155,7 @@ void testTypedAvailabilityMasks()
         const auto run = [&]
         {
             seen.clear();
-            return pnr::visitSourcesByAngle(cb, {10, 0}, available, [&](int src)
+            return pnr::visitAllSourcesByAngle(cb, {10, 0}, available, [&](int src)
             {
                 seen.push_back(src);
                 if (src == east)
@@ -223,7 +223,7 @@ void testForwardBridgePriority()
     const auto collect = [&](NodeMask locals, NodeMask joints, NodeMask sources)
     {
         std::vector<Choice> choices;
-        pnr::visitForwardTransit(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, locals, joints, sources,
+        pnr::visitAllForwardTransit(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, locals, joints, sources,
             [&](int src, const pnr::CrossbarPath *path)
             {
                 auto &nodes = choices.emplace_back(src, std::vector<int>{}).second;
@@ -248,7 +248,7 @@ void testForwardBridgePriority()
             "an occupied SRC or leased LOCAL prevented the free direct fallback");
 
     std::vector<size_t> depths;
-    const bool found = pnr::iterativeFastSearch({1, 1}, {3, 2}, 100,
+    const bool found = pnr::visitAllFastSearchDepths({1, 1}, {3, 2}, 100,
         [&](size_t limit, bool &cutoff)
         {
             depths.push_back(limit);
@@ -259,7 +259,7 @@ void testForwardBridgePriority()
             "depth passes did not widen by 1.5 times the square distance");
 
     depths.clear();
-    require(!pnr::iterativeFastSearch({4, 4}, {4, 4}, 100,
+    require(!pnr::visitAllFastSearchDepths({4, 4}, {4, 4}, 100,
                 [&](size_t limit, bool &cutoff)
                 {
                     depths.push_back(limit);
@@ -270,7 +270,7 @@ void testForwardBridgePriority()
             "depth passes did not stop when their shared allowance ran out");
 
     depths.clear();
-    pnr::iterativeFastSearch({0, 0}, {2, 0}, 100,
+    pnr::visitAllFastSearchDepths({0, 0}, {2, 0}, 100,
         [&](size_t limit, bool &cutoff)
         {
             depths.push_back(limit);
@@ -282,7 +282,7 @@ void testForwardBridgePriority()
 
     const auto reverse_masks = pnr::CrossbarTraversal::backwardMasks(cb);
     std::vector<Choice> reverse;
-    pnr::visitBackwardTransit(cb, reverse_masks, nullptr, {22, -6}, south_west, {}, {},
+    pnr::visitAllBackwardTransit(cb, reverse_masks, nullptr, {22, -6}, south_west, {}, {},
         [&](int dst, const pnr::CrossbarPath *path)
         {
             auto &nodes = reverse.emplace_back(dst, std::vector<int>{}).second;
@@ -294,7 +294,7 @@ void testForwardBridgePriority()
                 {direct_reverse_dst, {}}, {arrival, {south_local}}},
             "reverse transit retried a rejected DST through another LOCAL");
     unsigned offers = 0;
-    require(pnr::visitBackwardTransit(cb, reverse_masks, nullptr, {22, -6}, south_west,
+    require(pnr::visitAllBackwardTransit(cb, reverse_masks, nullptr, {22, -6}, south_west,
                 bit(south_local), {}, [&](int dst, const pnr::CrossbarPath *path)
         {
             ++offers;
@@ -322,7 +322,7 @@ void testRejectedNodes()
     for (auto direction : {pnr::LocalSearchDirection::input, pnr::LocalSearchDirection::output})
     {
         std::vector<int> offered;
-        const bool found = pnr::visitLocalPinPaths(cb, direction, local,
+        const bool found = pnr::visitAllLocalPinPaths(cb, direction, local,
             direction == pnr::LocalSearchDirection::input ? dst : src, {},
             [&](pnr::LocalPath path)
             {
@@ -342,7 +342,7 @@ void checkForwardOrder(const fpga::CBType &type, fpga::Coord angle, const NodeMa
                        const std::vector<uint16_t> &expected)
 {
     size_t index = 0;
-    pnr::visitSourcesByAngle(type, angle, sources, [&](int src)
+    pnr::visitAllSourcesByAngle(type, angle, sources, [&](int src)
     {
         require(index < expected.size() && src == expected[index], "unexpected SRC in forward search");
         ++index;
@@ -481,7 +481,7 @@ void testOrderedDirections()
                 if (delta == fpga::Coord{0, 0} || delta.x == -8 || delta.y == -8)
                     expected.push_back(src);
             }
-            require(!pnr::visitSourcesByAngle(type, angle, all, record, running) && actual == expected,
+            require(!pnr::visitAllSourcesByAngle(type, angle, all, record, running) && actual == expected,
                     "forward search skipped, repeated or reordered an encoded SRC");
             actual.clear();
             expected.clear();
@@ -490,7 +490,7 @@ void testOrderedDirections()
             for (const auto &bucket : buckets)
                 expected.push_back(fpga::CBType::hopDirectionIndex({bucket.dx, bucket.dy}));
             if (x || y) expected.push_back(zero);
-            require(!pnr::visitDestinationsByAngle(type, &directions, angle, arrivals, record, running) &&
+            require(!pnr::visitAllDestinationsByAngle(type, &directions, angle, arrivals, record, running) &&
                         actual == expected, "backward search changed the DST direction order");
         }
 }
@@ -509,24 +509,24 @@ void testForwardIterationAfterRejection()
         std::vector<int> visited;
         const auto running = [] { return false; };
         // Reject the first lane, block a sibling and enter a different heading before resuming.
-        // Called by visitSourcesByAngle() in the outer search.
+        // Called by visitAllSourcesByAngle() in the outer search.
         const auto resume = [&](int src)
         {
             visited.push_back(src);
             if (src == east)
             {
                 available.clearBit(east + 1);
-                require(pnr::visitSourcesByAngle(type, {-1, 0}, available,
+                require(pnr::visitAllSourcesByAngle(type, {-1, 0}, available,
                     [&](int nested) { return nested == west; }, running),
                     "nested search failed to reach the opposite SRC");
             }
             return src == east + 15;
         };
-        require(pnr::visitSourcesByAngle(type, {1, 0}, available, resume, running) &&
+        require(pnr::visitAllSourcesByAngle(type, {1, 0}, available, resume, running) &&
                     visited == std::vector<int>{east, east + 15},
                 "resumed search lost its lane, accepted a blocked SRC or continued after success");
         visited.clear();
-        require(!pnr::visitSourcesByAngle(type, {1, 0}, available,
+        require(!pnr::visitAllSourcesByAngle(type, {1, 0}, available,
                     [&](int src) { visited.push_back(src); return false; },
                     [&] { return !visited.empty(); }) && visited == std::vector<int>{east},
                 "a cancelled search offered a second lane");
@@ -553,7 +553,7 @@ void testSparseDestinations()
     west.setBit(4095);
     std::vector<int> visited;
     // Clear a later lane in this word and the only candidate in a different word.
-    // Called by visitDestinationsByAngle() in testSparseDestinations().
+    // Called by visitAllDestinationsByAngle() in testSparseDestinations().
     const auto visit = [&](int dst)
     {
         visited.push_back(dst);
@@ -564,12 +564,12 @@ void testSparseDestinations()
         }
         return false;
     };
-    require(!pnr::visitDestinationsByAngle(type, &directions, {1, 0}, available, visit,
+    require(!pnr::visitAllDestinationsByAngle(type, &directions, {1, 0}, available, visit,
                 [] { return false; }) && visited == std::vector<int>{5, 3075, 4095},
             "a cleared or overlapping DST was offered again, or a high DST was lost");
 }
 
-// Check direct SRC priority, live occupancy and the handoff to visitForwardRelays().
+// Check direct SRC priority, live occupancy and the handoff to visitAllForwardRelays().
 // Called by main().
 void testForwardNodeOrder()
 {
@@ -584,7 +584,7 @@ void testForwardNodeOrder()
     using Node = std::pair<fpga::CBNodeNameType, int>;
     std::vector<Node> seen;
     // Block the next lane during a rejected departure and accept the first LOCAL.
-    // Called by visitForwardJoinNodes() and visitForwardRelays() below.
+    // Called by visitAllForwardJoinNodes() and visitAllForwardRelays() below.
     const auto follow = [&](fpga::CBNodeNameType kind, int node)
     {
         seen.emplace_back(kind, node);
@@ -594,17 +594,17 @@ void testForwardNodeOrder()
     };
     const auto running = [] { return false; };
     const pnr::LocalSearchNode arrival{&tile, fpga::CB_NODE_DST, dst};
-    require(pnr::visitForwardJoinNodes(arrival, {1, 0}, follow, running) &&
+    require(pnr::visitAllForwardJoinNodes(arrival, {1, 0}, follow, running) &&
                 seen == std::vector<Node>{{fpga::CB_NODE_SRC, east}, {fpga::CB_NODE_SRC, east + 2},
                                           {fpga::CB_NODE_SRC, west}, {fpga::CB_NODE_JOINT, joint},
                                           {fpga::CB_NODE_LOCAL, local}},
             "typed search lost SRC priority, visited a busy lane or reordered internal nodes");
     seen.clear();
-    require(!pnr::visitForwardJoinNodes(arrival, {1, 0}, follow, [&] { return !seen.empty(); }) &&
+    require(!pnr::visitAllForwardJoinNodes(arrival, {1, 0}, follow, [&] { return !seen.empty(); }) &&
                 seen == std::vector<Node>{{fpga::CB_NODE_SRC, east}},
             "a cancelled departure continued into another SRC or local search");
     seen.clear();
-    require(!pnr::visitForwardJoinNodes({&tile, fpga::CB_NODE_SRC, east}, {1, 0}, follow, running) &&
+    require(!pnr::visitAllForwardJoinNodes({&tile, fpga::CB_NODE_SRC, east}, {1, 0}, follow, running) &&
                 seen == std::vector<Node>{{fpga::CB_NODE_JOINT, joint}},
             "starting at a SRC lost the outgoing JOINT");
 }
@@ -653,7 +653,7 @@ static void testSingleIncomingDirection()
         .jumps = jumps, .arrival = {4, 4},
         .tile_at = [](fpga::Device *, fpga::Coord at) { return at == source.coord ? &source : nullptr; }};
     std::vector<int> lanes;
-    const bool found = pnr::visitIncomingJumpsByAngle(incoming, {0, 1}, [&](const auto &candidate, auto)
+    const bool found = pnr::visitAllIncomingJumpsByAngle(incoming, {0, 1}, [&](const auto &candidate, auto)
     {
         require(candidate.tile == &source && candidate.route_jump == candidate.src,
                 "incoming search lost the exact source");
@@ -691,14 +691,14 @@ static void testLoadedIncomingAngleOrder()
     bool cancelled = false;
     const auto stopped = [&] { return cancelled; };
     // Reject all direct departures and accept the second bridged callback.
-    // Called by visitIncomingJumpsByAngle() with a nested search at a different angle.
+    // Called by visitAllIncomingJumpsByAngle() with a nested search at a different angle.
     const auto accept = [&](const pnr::BackwardResolveSource &source, pnr::CrossbarTransit pass)
     {
         const bool direct = pass == pnr::CrossbarTransit::direct;
         seen.push_back(direct ? source.src : -source.src);
         if (direct && source.src == 100)
         {
-            require(pnr::visitIncomingJumpsByAngle(incoming, {0, -1}, [&](const auto &nested, auto)
+            require(pnr::visitAllIncomingJumpsByAngle(incoming, {0, -1}, [&](const auto &nested, auto)
             {
                 seen.push_back(nested.src);
                 return true;
@@ -707,11 +707,11 @@ static void testLoadedIncomingAngleOrder()
         }
         return !direct && source.src == 5;
     };
-    require(pnr::visitIncomingJumpsByAngle(incoming, {-6, 0}, accept, stopped, pnr::CrossbarTransit::all) &&
+    require(pnr::visitAllIncomingJumpsByAngle(incoming, {-6, 0}, accept, stopped, pnr::CrossbarTransit::all) &&
             seen == std::vector<int>{100, 9, 5, 9, -100, -5},
             "nested search lost the original heading, phase or continuation");
     seen.clear();
-    require(!pnr::visitIncomingJumpsByAngle(incoming, {-6, 0}, [&](const auto &source, auto)
+    require(!pnr::visitAllIncomingJumpsByAngle(incoming, {-6, 0}, [&](const auto &source, auto)
     {
         seen.push_back(source.src);
         cancelled = true;

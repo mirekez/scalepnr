@@ -22,13 +22,13 @@ void case15()
 
     auto incoming = pnr::buildBackwardResolveIndex(mesh.device, sink, width);
     // Accept only the mapped driver output on the short branch.
-    // Called by traceBackwardToTakeoff() at each physical Takeoff candidate.
+    // Called by visitBackwardTraceToTakeoff() at each physical Takeoff candidate.
     const auto probe = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == driver && src == expected[1].jump;
     };
-    auto result = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    auto result = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
                                             source_hint, incoming, probe);
     require(result.expanded > 1, "the Backward trace did not explore the first corridor");
     require(result.success, "the Backward trace failed to resume at the shorter Takeoff");

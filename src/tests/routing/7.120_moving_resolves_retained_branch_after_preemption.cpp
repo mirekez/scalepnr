@@ -56,7 +56,7 @@ void case7120()
     router.moving_input_cells.insert(&target);
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
     pnr::MovingRollback movement(&request.cuts);
-    require(traceMovingConnection(router, branch, true, MovingForwardProbe::protected_endpoint),
+    require(visitMovingConnection(router, branch, true, MovingForwardProbe::protected_endpoint),
             "could not join the occupied Landing by moving the other driver");
     require(request.finish(true), "the paired Landing must finish both routes");
     require(victim_driver.coord == moved_driver_at, "the occupied owner must move its driver");

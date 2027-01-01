@@ -277,14 +277,14 @@ values in different node types do not identify the same resource.
 | `SRC` | Source of a physical forward jump |
 | `DST` | Destination of a physical forward jump |
 
-`visitClockTreeEdges()` enumerates outgoing edges in two steps. First,
-`visitAdjacentLocalNodes()` supplies the adjacent nodes in the same
-Crossbar. `localForwardSearch()` exposes one edge at a time. Next, a
+`visitAllClockTreeEdges()` enumerates outgoing edges in two steps. First,
+`visitAllAdjacentLocalNodes()` supplies the adjacent nodes in the same
+Crossbar. `visitAllLocalForward()` exposes one edge at a time. Next, a
 LOCAL can follow an explicit LOCAL target, or an SRC can follow a forward
 jump to its physical DST. A dedicated LOCAL transition does not require
 an intermediate SRC-to-DST jump.
 
-Both individual and batch searches enter `searchClockTree()` with a set
+Both individual and batch searches enter `visitAllClockTreePaths()` with a set
 of starting nodes and two callbacks:
 
 - `reached(current)` inspects the current node. It can finish the search,
@@ -292,7 +292,7 @@ of starting nodes and two callbacks:
 - `admit(current, next)` examines a proposed edge. On acceptance it
   records the child's first predecessor and its path history.
 
-`searchClockTree()` passes a clock layer to `fastForwardSearch()`. Every
+`visitAllClockTreePaths()` passes a clock layer to `visitAllFastForward()`. Every
 starting node is at distance zero. The engine checks stack space,
 processes one distance layer and collects admitted children for the next
 recursive call. The layers exist only for the duration of this blocking

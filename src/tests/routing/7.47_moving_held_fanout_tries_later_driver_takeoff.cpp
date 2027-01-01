@@ -53,7 +53,7 @@ static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
+    require(visitMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
             "the first driver anchor exhausted the placed search for a held Fanout sink");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= fixed_trace_budget + 60,
@@ -107,7 +107,7 @@ static void checkLandingWorkForLaterTakeoff()
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::backward_join);
-    require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
+    require(visitMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
             "near driver anchors spent all Landing work before the free detour");
     require(work(Engine::backward_join) - before <= 5 * full_search_states_per_hop,
             "the later Takeoff exceeded the held Fanout's Landing allowance");
@@ -153,7 +153,7 @@ static void checkShortRouteThroughSharedTakeoff()
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
+    require(visitMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
             "the shared first anchor exhausted its allowance before the four-JUMP route");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= fixed_trace_budget,
@@ -198,7 +198,7 @@ static void checkExhaustedTakeoffIsNotRepeated()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
-    require(!traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation),
+    require(!visitMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation),
             "the only path required a fourth Tile visit");
     const auto attempted = std::ranges::count_if(router.failure_decisions, [](const auto &event)
     {

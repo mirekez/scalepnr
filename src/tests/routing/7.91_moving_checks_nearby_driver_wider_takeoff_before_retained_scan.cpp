@@ -38,7 +38,7 @@ void case791()
     router.route_preemption_enabled = false;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto wider_before = work(Engine::moving_trunk);
-    const bool connected = traceMovingConnection(router, request, false,
+    const bool connected = visitMovingConnection(router, request, false,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(active.finish(connected), "the placed Fanout missed the nearby driver's free wider Takeoff");
     require(work(Engine::moving_trunk) - wider_before <= full_search_states_per_hop / 2,

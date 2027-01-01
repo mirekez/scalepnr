@@ -34,8 +34,8 @@
 namespace pnr
 {
 // Trace an exact Takeoff at caller depth or schedule a whole Forward search under one shared budget.
-// Called by searchReplacementPath(), visitTakeoff(), routeForwardToPlacement(), traceFixedConnection(), traceMovingConnection() and Forward replay tests.
-bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
+// Called by visitAllReplacementPaths(), visitTakeoff(), visitForwardToPlacement(), visitFixedConnection(), visitMovingConnection() and Forward replay tests.
+bool TraceRouteForward::visitForward(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
                             bool share_arrival_visit, size_t first_jump_work,
                             const fpga::Coord *forward_origin,
@@ -105,7 +105,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                                .same_tile_depth = share_arrival_visit ? 2u : 1u,
                                .first_jump_work = first_jumps.limit ? &first_jumps : nullptr,
                                .placement_bounds = placement_bounds};
-        return fastForwardSearch(ForwardRoute{pass, {tile, type, node}, root});
+        return visitAllFastForward(ForwardRoute{pass, {tile, type, node}, root});
     };
     if (join_tile && !projection)
     {
@@ -197,7 +197,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         if (!success && !cancelled && deepen)
         {
             // Check short replacement Landings before doubling the first STEP and run each depth once.
-            // Called by iterativeFastSearch() for whole-route Forward and placement passes.
+            // Called by visitAllFastSearchDepths() for whole-route Forward and placement passes.
             const auto trace_deeper = [&](size_t hops, bool &reached_limit)
             {
                 // A short detour past the first STEP can reach a replacement Landing
@@ -217,7 +217,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                 return found;
             };
             // Keep one timer across all STEP passes for this start.
-            // Called by both placement and fixed endpoint searches in run().
+            // Called by both placement and fixed endpoint searches in visitForward().
             const auto stop_depths = [&]
             {
                 return cancelled || RouteSearchBudget::expired(&budget) || (projection && projection->stopped());
@@ -230,10 +230,10 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             const auto trace_steps = [&](size_t depth)
             {
                 if (check_nearby_placements)
-                    route_detail::searchPlacementByStep(tile->coord, depth_target, limit, trace_deeper, stop_depths,
+                    route_detail::visitAllPlacementDepths(tile->coord, depth_target, limit, trace_deeper, stop_depths,
                         depth >= hop_step ? depth : 0, std::max(size_t{1}, depth));
                 else
-                    iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper, stop_depths, depth);
+                    visitAllFastSearchDepths(tile->coord, depth_target, limit, trace_deeper, stop_depths, depth);
             };
             trace_steps(0);
             if (extend_first_jump_work && first_jumps.limited_depth && !success &&
@@ -250,7 +250,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                 // Use the short placement depths still missing from this root.
                 if (placement_bounds && engine == RouteSearchEngine::moving_destination &&
                     previous && previous < 10 && previous + 1 < resume)
-                    iterativeFastSearch(tile->coord, tile->coord, resume - 1, trace_deeper,
+                    visitAllFastSearchDepths(tile->coord, tile->coord, resume - 1, trace_deeper,
                                         stop_depths, previous + 1);
                 if (!success && !stop_depths())
                     trace_steps(resume);
@@ -285,9 +285,9 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
 }
 
 // Ask the caller for bounded Landing from a reached endpoint-window candidate.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 // Accept the endpoint-window Landing only while the root search has time.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 RouteEndpoints::ApproachResult TraceRouteForward::finishApproach(
     fpga::Tile &tile, fpga::CBNodeNameType type, int node,
     bool terminal_only, size_t cursor, RouteSearchBudget *budget)
@@ -317,7 +317,7 @@ RouteEndpoints::ApproachResult TraceRouteForward::finishApproach(
 }
 
 // Try this one LOCAL as an endpoint, leaving combinatorial completion to RouteEndpoints.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
                                          fpga::CBNodeNameType arrival_type,
                                          int arrival, int local,
@@ -352,7 +352,7 @@ bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
 }
 
 // Forward blockers to the optional log without changing the search proof.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 void TraceRouteForward::blocked(
     fpga::Tile &tile, const char *reason,
     std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes)
@@ -362,15 +362,15 @@ void TraceRouteForward::blocked(
 }
 
 // Give each forward root fresh counters and report the work across all anchors.
-// Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in
+// Called by RouteDesign::sinkMoving() and visitMovingConnection(), with calls in
 // 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
 //
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
 // Divide the connection's Forward work among its starts and apply each start's own limit.
-// Called by RouteDesign::sinkMoving(), traceMovingConnectionImpl(), try_held_cut() and Forward routing fixtures.
+// Called by RouteDesign::sinkMoving(), visitMovingConnectionImpl(), try_held_cut() and Forward routing fixtures.
 TraceRouteForward
-routeForwardToPlacement(const RouteStartNodes &starts,
+visitForwardToPlacement(const RouteStartNodes &starts,
                         const RouteEndpoints &docking, size_t max_expansions,
                         std::ostream *decisions,
                         const RouteDiagnostic::Observer &observe,
@@ -420,7 +420,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         diagnostic.attempt(i);
         const auto [tile, node, type] = starts[i];
         trace.anchor = i;
-        trace.run(tile, type, node, aim, prefix_size ? prefix_size(i) : 0, false,
+        trace.visitForward(tile, type, node, aim, prefix_size ? prefix_size(i) : 0, false,
                   first_jump_work, nullptr, takeoff_landing);
         total_expansions_used += trace.expansions_used;
         total_expanded += trace.expanded;

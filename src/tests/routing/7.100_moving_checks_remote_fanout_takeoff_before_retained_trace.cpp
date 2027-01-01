@@ -45,7 +45,7 @@ static void checkRemoteFanoutTakeoff(bool held_trunk_input)
     router.route_preemption_enabled = false;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto wider_before = work(Engine::moving_trunk);
-    const bool connected = traceMovingConnection(router, request, false,
+    const bool connected = visitMovingConnection(router, request, false,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(active.finish(connected), "the placed remote Fanout missed the free Takeoff");
     const auto phase = held_trunk_input ? "phase=source_held_arrivals" : "phase=source_remote_fanout_arrivals";

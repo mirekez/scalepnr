@@ -41,7 +41,7 @@ void case12RootTimeout()
                             const pnr::RouteEndpoints::PlacementAllowed &placement = {})
     {
         auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-        return pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local, slow, index,
+        return pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local, slow, index,
             [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {
                 choice.local = output_local;

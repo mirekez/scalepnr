@@ -20,7 +20,7 @@ struct JumpDistance
     }
 
     // Keep the fixed endpoint and the two axis scales for one search.
-    // Called by searchReplacementPath() and TraceRouteForward::run().
+    // Called by visitAllReplacementPaths() and TraceRouteForward::visitForward().
     JumpDistance(fpga::Coord destination, fpga::Coord span)
         : sink(destination), scale_x(scale(span.x)), scale_y(scale(span.y)) {}
 
@@ -37,7 +37,7 @@ struct JumpDistance
     }
 
     // A diagonal JUMP can advance on both axes, so only the larger lower bound is guaranteed.
-    // Called by searchReplacementPath() and TraceRouteForward::fastForwardSearch().
+    // Called by visitAllReplacementPaths() and TraceRouteForward::visitAllFastForward().
     size_t minDistance(fpga::Coord at) const
     {
         const fpga::Coord delta = sink - at;

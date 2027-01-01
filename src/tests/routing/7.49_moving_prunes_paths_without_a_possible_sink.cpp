@@ -34,7 +34,7 @@ void case749()
     pnr::TraceRouteForward trace;
     trace.docking = &endpoint;
     trace.engine = Engine::moving_destination;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
             "the placement trace lost its other branch after pruning an empty destination range");
     require(trace.expanded == 5 && trace.edge_checks == 5,
             "the trace entered a Tile after its JUMPs excluded every possible sink");

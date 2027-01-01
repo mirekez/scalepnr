@@ -18,7 +18,7 @@ void case826()
     mesh.finalize();
 
     // Accept the two Takeoff exits of the installed driver.
-    // Called by traceBackwardToTakeoff() while comparing the two corridors.
+    // Called by visitBackwardTraceToTakeoff() while comparing the two corridors.
     const pnr::BackwardTakeoffProbe driver = [&](Tile &tile, int src,
                                                   pnr::BackwardTakeoffChoice &choice)
     {
@@ -29,7 +29,7 @@ void case826()
     auto trace = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), NodeMask{0, 1} << input_local, old_heading, index,
             driver, stop, nullptr, nullptr, 32768, {}, Engine::moving_trunk,
             {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, source);

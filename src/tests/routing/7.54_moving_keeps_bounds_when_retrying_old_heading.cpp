@@ -36,7 +36,7 @@ void case754()
     pnr::TraceRouteForward trace;
     trace.docking = &endpoint;
     trace.engine = Engine::moving_destination;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, old_heading),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, old_heading),
             "the old heading hid the legal route to the new sink");
     trace.fragments.insert(trace.fragments.begin(), expected.front());
     expectPath(trace.fragments, expected);

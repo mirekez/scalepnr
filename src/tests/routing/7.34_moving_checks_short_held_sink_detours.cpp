@@ -237,7 +237,7 @@ static void skipsDisconnectedProtectedConnection(bool retain_trunk)
     router.route_preemption_enabled = retain_trunk;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(!traceMovingConnection(router, task, false, MovingForwardProbe::protected_endpoint),
+    require(!visitMovingConnection(router, task, false, MovingForwardProbe::protected_endpoint),
             "the protected connection crossed disconnected components");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= fixed_trace_budget,
@@ -275,7 +275,7 @@ static void checkNearbyProtectedTakeoff()
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
-    require(traceMovingConnection(router, input, true, MovingForwardProbe::protected_endpoint),
+    require(visitMovingConnection(router, input, true, MovingForwardProbe::protected_endpoint),
             "the nearby protected input missed the free six-JUMP Takeoff");
     // Verify the fixed-endpoint proof completed.
     // Called by any_of() for the recorded Moving decisions.

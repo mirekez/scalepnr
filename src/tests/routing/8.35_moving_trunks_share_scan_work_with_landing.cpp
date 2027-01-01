@@ -32,14 +32,14 @@ static void checkSharedMovingScanAllowance(bool typed_landing)
     auto index = buildBackwardResolveIndex(mesh.device, sink, 20);
     const NodeMask pins = NodeMask{0, 1} << input_local;
     // Accept the exact Takeoff from the placed driver at the end of the route.
-    // Passed to traceBackwardToTakeoff() for both scan allowances.
+    // Passed to visitBackwardTraceToTakeoff() for both scan allowances.
     const auto probe = [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
         return tile.coord == source && src == expected[1].jump;
     };
     // Expose one legal driver Tile through the Moving placement interface.
-    // Passed to traceBackwardToTakeoff() for both scan allowances.
+    // Passed to visitBackwardTraceToTakeoff() for both scan allowances.
     const auto place = [&](Tile &tile) { return tile.coord == source; };
     // Keep the per-root allowance unchanged while varying the remaining scan work.
     // Called by checkSharedMovingScanAllowance() with and without sufficient scan work.
@@ -48,7 +48,7 @@ static void checkSharedMovingScanAllowance(bool typed_landing)
         return runIsolatedMovingTrace(mesh.router, task.net_name, [&]
         {
             const BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-            return traceBackwardToTakeoff(mesh.tile(sink), pins, source, index,
+            return visitBackwardTraceToTakeoff(mesh.tile(sink), pins, source, index,
                 probe, stop, nullptr, nullptr, route_detail::full_search_states_per_hop, place,
                 Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &scan_work);
         });

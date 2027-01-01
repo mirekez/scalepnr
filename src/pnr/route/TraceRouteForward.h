@@ -52,7 +52,7 @@ struct TraceRouteForward
         bool diagnostic_added = false;
 
         // Save the diagnostic Tile snapshot for this forward hop.
-        // Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
+        // Called by TraceRouteForward::visitAllFastForward() and TraceRouteForward::tryLocalTerminal().
         LeaseScope(fpga::Tile &tile, RouteDiagnostic *diagnostic,
                    TraceRouteForward &trace)
             : tile(tile), diagnostic(diagnostic)
@@ -62,7 +62,7 @@ struct TraceRouteForward
         }
 
         // Reserve a node and remember whether its lease was already present.
-        // Called by TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
+        // Called by TraceRouteForward::visitAllFastForward() and TraceRouteForward::tryLocalTerminal().
         void lease(NodeMask &mask, int node)
         {
             if (node < 0)
@@ -101,7 +101,7 @@ struct TraceRouteForward
         }
 
         // Release temporary hop leases and remove this hop's diagnostic snapshot.
-        // Called on scope exit in TraceRouteForward::fastForwardSearch() and TraceRouteForward::tryLocalTerminal().
+        // Called on scope exit in TraceRouteForward::visitAllFastForward() and TraceRouteForward::tryLocalTerminal().
         ~LeaseScope()
         {
             release();
@@ -133,7 +133,7 @@ struct TraceRouteForward
     const TakeoffPathAccept *accept_join = nullptr;
     // Optional check after the first JUMP of a suffix from an occupied Takeoff.
     const TakeoffPathAccept *accept_first_jump = nullptr;
-    // Report paired leases to the caller without changing occupancy during fastForwardSearch.
+    // Report paired leases to the caller without changing occupancy during visitAllFastForward.
     using BlockedJump = absl::FunctionRef<void(fpga::Tile &, int, fpga::Tile &, int)>;
     const BlockedJump *blocked_jump = nullptr;
     bool allow_interior_return = false;
@@ -169,15 +169,15 @@ struct TraceRouteForward
     std::vector<fpga::Wire> fragments;
 
     // Run one angle-led trace from the start of a Tile/CB.
-    // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
-    bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
+    // Called by visitForwardToPlacement(), visitFixedConnection() and visitMovingConnection(), with calls in fanout_gap_replay.cpp.
+    bool visitForward(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
              fpga::Coord aim, size_t prefix_size = 0, bool share_arrival_visit = false,
              size_t first_jump_work = 0, const fpga::Coord *forward_origin = nullptr,
              TakeoffLandingBudget *takeoff_landing = nullptr,
              bool *hop_cutoff = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     void rememberExhaustion(fpga::Coord coord, fpga::CBNodeNameType type,
                             int node, size_t depth);
 
@@ -204,32 +204,32 @@ struct TraceRouteForward
     static bool markDeadend(fpga::Tile &tile, int src);
 
     // A marked exit remains a candidate only for an eligible next-hop endpoint.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     // A jump may reach different Tiles and only one may admit the requested terminal.
     bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim,
                        RouteSearchBudget *placement_budget) const;
 
     // Failure replay can read the marks that were visible to the original walk.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     bool markedForTransit(fpga::Tile &tile, int src) const;
     // Report a newly learned mark without deriving it from failed placement probes.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     void recordDeadend(fpga::Tile &tile, int src, size_t depth, size_t cursor);
 
     // Report an occupied node without changing deadend proof.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     void
     blocked(fpga::Tile &tile, const char *reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes);
 
     // Check one selected LOCAL terminal without a same-Tile recursive call.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
                           int arrival, int local, bool terminal_only,
                           size_t cursor, RouteSearchBudget *budget, LocalSearchDepth depth);
 
     // Ask the caller for bounded Landing from a reached endpoint-window candidate.
-    // Called by TraceRouteForward::fastForwardSearch().
+    // Called by TraceRouteForward::visitAllFastForward().
     RouteEndpoints::ApproachResult finishApproach(
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
@@ -282,14 +282,14 @@ struct TraceRouteForward
     };
     using ForwardRequest = std::variant<ForwardRoute, DirectJumps,
         std::reference_wrapper<const ClockLayer>>;
-    bool fastForwardSearch(const ForwardRequest &request);
+    bool visitAllFastForward(const ForwardRequest &request);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
-// Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in
+// Called by RouteDesign::sinkMoving() and visitMovingConnection(), with calls in
 // 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
-TraceRouteForward routeForwardToPlacement(
+TraceRouteForward visitForwardToPlacement(
     const RouteStartNodes &starts, const RouteEndpoints &docking,
     size_t max_expansions = 0, std::ostream *decisions = nullptr,
     const RouteDiagnostic::Observer &observe = {},

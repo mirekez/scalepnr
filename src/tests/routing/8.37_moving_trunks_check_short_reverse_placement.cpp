@@ -19,7 +19,7 @@ size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected,
     auto routed = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        return pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
             source_hint, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {
                 choice.local = output_local;
@@ -132,7 +132,7 @@ void checkTakeoffBeforeChargingBeyondHopLimit()
     const auto landing = pnr::RouteEndpoints::compactIngress(target, input_local, {terminal_dst, -1, -1});
     auto route = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
-        return trace.run(target, NodeMask{0, 1} << input_local, old_driver, index, nullptr,
+        return trace.visitBackward(target, NodeMask{0, 1} << input_local, old_driver, index, nullptr,
                                &landing, {}, nullptr, 2);
     });
     require(route.success, "two-JUMP placement exhausted " + std::to_string(route.expansions_used) + " states");

@@ -4,7 +4,7 @@ namespace routing_engines
 {
 void checkMovedFanoutTree(bool allow_child_moves);
 
-// Force visitLocalPinPaths() to extend the shared prefix even when Moving retained both remote branches.
+// Force visitAllLocalPinPaths() to extend the shared prefix even when Moving retained both remote branches.
 // Called by case8163() independently of the placement selected by the full replay.
 static void checkLocalFanouts()
 {

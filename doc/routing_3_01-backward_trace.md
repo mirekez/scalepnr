@@ -51,10 +51,10 @@ identifies the possible attachment points before the search, but the search
 can determine which one to use (see 3.1.5). In case 3, it is the driver's
 placement, not just the attachment point, that the search must find.
 
-**Locations.** `traceBackwardToTakeoff()` in `TraceRouteBackward.cpp:635–675`
+**Locations.** `visitBackwardTraceToTakeoff()` in `TraceRouteBackward.cpp:635–675`
 configures the fixed and moving driver cases. Callers reusing a route set
-`retained_anchors` before calling `run()` (see 3.1.5). In `FastBackwardSearch.cpp`,
-`fastBackwardSearch()` tests these anchors (630–676), `tryForwardJoin()`
+`retained_anchors` before calling `visitBackward()` (see 3.1.5). In `FastBackwardSearch.cpp`,
+`visitAllFastBackward()` tests these anchors (630–676), `tryForwardJoin()`
 connects a fixed driver (267–419) and `follow()` probes moving driver
 placements (847–956).
 
@@ -86,8 +86,9 @@ it for two kinds of searches.
   smaller of ten times its STEP and the caller's hop limit.
 
 The Takeoff, backward path and Landing must all fit the current depth.
-After subtracting the Landing depth, pass both the current depth and
-the maximum for this ingress to the backward search. If Takeoff runs
+Both the current STEP limit and the maximum for this ingress include
+the Landing. Start the reverse trace at the depth already used by
+the Landing relays, so each relay counts exactly once. If Takeoff runs
 out of depth before that maximum, it can request another STEP even
 when the backward path itself has no more branches to try. Regression
 4.9 checks this with an external Landing alternative.
@@ -102,18 +103,17 @@ when supplied.
 
 Other searches can deepen at one ingress, try a short retained branch first or
 test moving placements by STEP. The ordinary moved-input probe keeps its
-four-hop limit even on a wider retry. Fanout uses its own Landing visitor to
-check whether a free ingress exists, using the exact branch coordinate as a
-source hint. This check does not establish a connection to the branch.
+four-hop limit even on a wider retry. Fanout checks whether a free ingress exists
+before ordering its branches. The branch coordinate guides that check;
+finding an ingress does not prove a connection to the branch.
 
-**Locations.** In `TraceRouteBackward.cpp`, `TraceRouteBackward::run()` (428–627)
-determines the order and depth of search attempts. `IngressVisitor::operator()`
-handles each ingress (259–422). `RouteLanding.cpp:527–580, 822–910`
-implements `visitLeasedIngress()` and the `visitFreeLanding()` resolver.
-`run()` requests free ingresses through `visitLanding()` with
-`FreeLandingIngress` at `TraceRouteBackward.cpp:591–595`. The visitor
-deducts the Landing depth before calling `fastBackwardSearch()` (317–339).
-See `traceFixedConnection()` in `RouteDesign.cpp:2663–2688` for the moved-input
+**Locations.** In `TraceRouteBackward.cpp`, `visitBackward()` schedules
+the STEP passes, `IngressVisitor::operator()` applies the per-ingress
+limits and `visitBackwardFromLanding()` initializes the recursive depth.
+In `RouteLanding.cpp`, `visitAllLandingEntries()` orders the mapped pins
+and arrivals, `visitLeasedIngress()` holds the active path and
+`canRuleOutFreeIngress()` implements the Fanout check.
+See `visitFixedConnection()` in `RouteDesign.cpp:2663–2688` for the moved-input
 limit and `routeFanoutConnection()` in `RouteFanouts.cpp:1513–1533` for the
 ingress check and branch ordering.
 
@@ -145,9 +145,9 @@ path. Stack and Tile visit limits restrict further recursion. Cancellation or
 exhaustion of the shared work allowance stops the search without accepting a
 route.
 
-**Locations.** `TraceRouteBackward::run()` prepares the distance bound in
-`TraceRouteBackward.cpp:463–488` using `visitForwardTileNeighbors()` in
-`FastSearchDevice.cpp:58–83`. `TraceRouteBackward::fastBackwardSearch()` checks
+**Locations.** `TraceRouteBackward::visitBackward()` prepares the distance bound in
+`TraceRouteBackward.cpp:463–488` using `visitAllForwardTileNeighbors()` in
+`FastSearchDevice.cpp:58–83`. `TraceRouteBackward::visitAllFastBackward()` checks
 the current arrival in `FastBackwardSearch.cpp:525–753` and the depth required
 by each predecessor in `FastBackwardSearch.cpp:1005–1062`.
 
@@ -189,7 +189,7 @@ predecessors at the same arrival while work remains.
 **Locations.** `ROUTE_DIRECTION_SWITCH_DISTANCE` in `src/fpga/Wire.h:24` sets the
 window; `withinSearchWindow()` in `FastSearch.cpp:370–374` checks both
 axes. In `FastBackwardSearch.cpp`, `nearFixedDriver()` (256–263) and
-`mayFeedTakeoffAnchor()` (65) screen nearby arrivals. `fastBackwardSearch()`
+`mayFeedTakeoffAnchor()` (65) screen nearby arrivals. `visitAllFastBackward()`
 handles nearby completion (677–730) and the direct opportunity outside
 the window (879–893). `tryForwardJoin()` (267–419) implements Takeoff
 using a bounded Forward search from the mapped output to the exact DST.
@@ -216,9 +216,9 @@ connection: if an incoming Tile matches a driver, the search ignores the mark.
 
 **Locations.** `TraceRouteBackward.cpp:101–113, 143–154, 158–179` implements
 `incomingJumps()`, `isDeadend()` and `markDeadend()`, respectively.
-`fastBackwardSearch()` defines `follow()` and dispatches the incoming sources
+`visitAllFastBackward()` defines `follow()` and dispatches the incoming sources
 in `FastBackwardSearch.cpp:756–760, 1223–1249`. The ordering is implemented by
-`visitIncomingJumpsByAngle()` in `FastSearch.cpp:197–234`.
+`visitAllIncomingJumpsByAngle()` in `FastSearch.cpp:197–234`.
 
 ### 3.1.5. Joining a retained route
 
@@ -249,14 +249,14 @@ active. Rejection ends this branch at the anchor. The search refreshes its
 projected occupancy before returning, so other branches can still be tried
 with the updated occupancy.
 
-**Locations.** `traceMovingConnectionImpl()` collects anchors using
+**Locations.** `visitMovingConnectionImpl()` collects anchors using
 `movingConnectedPrefixSize()` and `movingBranchAnchorDst()` in
 `RouteMoving.cpp:2160–2207`. See `claim_landing()` in `RouteMoving.cpp:3259–3325`
 and the retained-candidate callbacks in `RouteMoving.cpp:3497–3517, 3590–3617`.
-`traceFixedConnection()` supplies the single-anchor example in
+`visitFixedConnection()` supplies the single-anchor example in
 `RouteDesign.cpp:2646–2662`. `planReconnections()` in
 `RoutePreemption.cpp:5907–5931` passes all eligible arrivals, using the nearest
-connected DST only as a guide. `fastBackwardSearch()` in
+connected DST only as a guide. `visitAllFastBackward()` in
 `FastBackwardSearch.cpp:630–676` checks `retained_anchors`, calls
 `accept_retained_candidate` when supplied and records `anchor_id` and
 `completed_from_anchor` on success.
@@ -278,10 +278,10 @@ and work allowance.
 
 **Locations.** In `FastBackwardSearch.cpp`, `follow()` starts at line 756,
 `visit_predecessor()` at line 1005 and the preferred, ordinary and dedicated
-LOCAL paths are dispatched at lines 1171–1221. See `visitBackwardTransit()`
-in `FastSearch.cpp:268–297` and `localBackwardSearch()` in
+LOCAL paths are dispatched at lines 1171–1221. See `visitAllBackwardTransit()`
+in `FastSearch.cpp:268–297` and `visitAllLocalBackward()` in
 `LocalSearch.cpp:1801–1815`. The latter dispatches `BackwardRelays` to
-`followToDst()` and `TakeoffViaLocal` to `followViaLocal()` in
+`visitAllRelaysToDst()` and `TakeoffViaLocal` to `visitAllTakeoffLocalRelays()` in
 `LocalSearch.cpp:1095–1234, 1350–1448`, respectively.
 
 ### 3.1.7. Trying a predecessor and backtracking
@@ -308,7 +308,7 @@ the trace can try another predecessor, another Crossbar path or another
 incoming JUMP.
 
 **Locations.** In `FastBackwardSearch.cpp:1005–1169`,
-`TraceRouteBackward::fastBackwardSearch()` defines `visit_predecessor()`.
+`TraceRouteBackward::visitAllFastBackward()` defines `visit_predecessor()`.
 Its `advance()` callback makes the recursive call and `follow_bridge()` chains
 the temporary leases (`FastBackwardSearch.cpp:1122–1158`).
 
@@ -381,7 +381,7 @@ do not form an accepted route.
 the collected fragments and appends the ingress suffix. `BackwardTakeoffRoute`
 records `success`, `fragments`, `completed_from_anchor`, `anchor_id`,
 `expansions_used` and `expansion_limit_reached`. See `retain_failure()`
-and `TraceRouteBackward::run()` in `TraceRouteBackward.cpp:215–228, 428–627`
+and `TraceRouteBackward::visitBackward()` in `TraceRouteBackward.cpp:215–228, 428–627`
 for `diagnostic_fragments`, `failure_tile` and `failure_dst`.
 In `FastBackwardSearch.cpp`, see
 `acceptReachedDriver()` (134–154), `tryForwardJoin()` (267–419) and the
@@ -391,36 +391,23 @@ accounts for branch-local work around `advance()` in
 
 ### 3.1.10. Landing: supplying the missing suffix
 
-**Problem.** The caller already has a path from the driver to a specified
-anchor. How can it complete the connection to the mapped input LOCAL
-without routing the existing prefix again?
+**Problem.** How can Backward tracing complete a route without
+rebuilding the part the caller already owns?
 
-**Solution.** [Landing](routing_3_03-landing_route.md) must connect the
-exact end of the existing prefix to the input LOCAL.
+**Solution.** [Backward Landing (§3.3.2)](routing_3_03-landing_route.md#332-landing-by-backward-tracing)
+searches from the mapped input LOCAL to the end `P` of the caller's
+prefix. With zero prefix edges, `P` is the driver output LOCAL. With
+a prefix ending at `B.DST`, the search must connect to that DST, not
+just reach Tile B. In either case the caller keeps the prefix and
+receives the missing suffix. If several retained endpoints are
+eligible, the choice of attachment point follows §3.1.5.
 
-```text
-Driver output LOCAL ───────── B.DST ───────── input LOCAL
-                     existing prefix  missing suffix
-```
-
-For example, suppose the prefix ends at `B.DST`. Landing can find a
-usable ingress to the input LOCAL, but that ingress alone does not
-complete the route. It must also establish a path from `B.DST` to the
-ingress. A path from another DST in B would leave a gap between the
-prefix and the suffix.
-
-The caller keeps its prefix and needs only the new suffix. If several
-retained anchors are eligible instead of one specified anchor, the
-choice of attachment point follows §3.1.5.
-
-**Locations.** In `RouteAnchorJoins.cpp`, `proveExactLanding()` (740–788)
-calls `reverseFastSearchToAnchor()` (284) for a specified anchor.
-`traceFromLanding()` (109–127) passes the selected ingress, remaining
-depth and shared work allowance to `fastBackwardSearch()`. For retained
-anchors, `matchRetainedLanding()` (1513–1523) calls
-`routeBackwardToTakeoff()`. See §§3.3.3–3.3.4 of
-[Landing](routing_3_03-landing_route.md) for arrival screening, exact
-joins and retained anchors.
+**Locations.** In `RouteAnchorJoins.cpp`, `proveExactLanding()` supplies
+the physical endpoint and `matchRetainedLanding()` resolves eligible
+retained endpoints. In `TraceRouteBackward.cpp`, `visitBackwardFromLanding()`
+starts `visitAllFastBackward()` with the leased ingress and shared work
+allowance. See [Backward Landing (§3.3.2)](routing_3_03-landing_route.md#332-landing-by-backward-tracing)
+for the search from the mapped input to `P`.
 
 ### 3.1.11. What if the net already has routed fragments on the path Backward search tries?
 

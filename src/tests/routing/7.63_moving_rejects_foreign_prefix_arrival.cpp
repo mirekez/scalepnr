@@ -50,7 +50,7 @@ static void checkPrefixArrival(bool typed)
             "the retained boundary borrowed a DST owned by an unrelated driver");
 
     mesh.router.moving_stage = true;
-    require(traceMovingConnection(mesh.router, requester), "could not use the free departure from the requester");
+    require(visitMovingConnection(mesh.router, requester), "could not use the free departure from the requester");
     expectPath(mesh.route(requester), expected);
     expectPath(mesh.route(owner), occupied);
     mesh.audit();

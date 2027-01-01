@@ -63,7 +63,7 @@ static void checkRemotePlacedProbe(bool from_retained, bool expect_disconnection
     router.route_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const auto before = work(Engine::moving_destination);
-    require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(!visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed Fanout unexpectedly reached the isolated sink");
     const auto phase = expect_disconnection
         ? "CONNECTION_SKIP phase=source_exit reason=disconnected_landing"

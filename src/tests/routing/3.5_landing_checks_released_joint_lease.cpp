@@ -33,7 +33,7 @@ void case35()
     // Called for the leased, reserved, and available compact entries.
     const auto trace = [&](const NodeMask &reserved)
     {
-        return pnr::traceBackwardToTakeoff(target, pins, source, index, {}, {},
+        return pnr::visitBackwardTraceToTakeoff(target, pins, source, index, {}, {},
             nullptr, nullptr, 256, {}, Engine::trace_backward, {}, {&fixed, 1}, {}, nullptr, reserved);
     };
     const auto requester_reservations =

@@ -41,7 +41,7 @@ using route_detail::ROUTE_POS_TRANSIT;
 using route_detail::ROUTE_POS_FORK;
 
 // Check whether a marked JUMP can Ground at a mapped or placeable endpoint.
-// Called by TraceRouteForward::canFinishJump() and TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::canFinishJump() and TraceRouteForward::visitAllFastForward().
 bool canGroundMarkedAnchor(const RouteEndpoints &docking, fpga::Tile &tile,
                             fpga::Coord aim, RouteSearchBudget *placement_budget)
 {
@@ -62,21 +62,21 @@ bool TraceRouteForward::isDeadend(fpga::Tile &tile, int src,
 {
     if (src < 0 || !tile.cb.src_deadend.nodes.testBit(src))
         return false;
-    return !visitForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
+    return !visitAllForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
     {
         return target.tile && isDestinationRouteTile(*target.tile, destination);
     }, [] { return false; });
 }
 
 // Keep a marked JUMP if any resolved anchor can finish the connection.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 // Each physical anchor can lead to a different Crossbar and packing result.
 // Check all destinations before skipping a marked SRC.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
                                       fpga::Coord aim, RouteSearchBudget *placement_budget) const
 {
-    return visitForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
+    return visitAllForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
     {
         return target.tile && canGroundMarkedAnchor(*docking, *target.tile, aim, placement_budget);
     }, [] { return false; });
@@ -109,7 +109,7 @@ bool TraceRouteForward::markDeadend(fpga::Tile &tile, int src)
     if (src < 0 || tile.cb.src_deadend.nodes.testBit(src))
         return false;
     bool reached = false;
-    const bool live = visitForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
+    const bool live = visitAllForwardJumpTargets(fpga::Device::current(), tile, src, [&](const fpga::TileJumpTarget &target)
     {
         reached = true;
         if (!target.tile || !target.tile->cb_type)
@@ -130,7 +130,7 @@ bool TraceRouteForward::markDeadend(fpga::Tile &tile, int src)
 }
 
 // Failure replay can read the marks that were visible to the original walk.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 bool TraceRouteForward::markedForTransit(fpga::Tile &tile, int src) const
 {
     if (!tile.cb.src_deadend.nodes.testBit(src))
@@ -141,7 +141,7 @@ bool TraceRouteForward::markedForTransit(fpga::Tile &tile, int src) const
 }
 
 // Report a newly learned mark without deriving it from failed placement probes.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 void TraceRouteForward::recordDeadend(fpga::Tile &tile, int src, size_t depth,
                                       size_t cursor)
 {
@@ -163,7 +163,7 @@ void TraceRouteForward::recordDeadend(fpga::Tile &tile, int src, size_t depth,
 }
 
 // Record the deepest exhausted hop for failure reporting.
-// Called by TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::visitAllFastForward().
 void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
                                            fpga::CBNodeNameType type,
                                            int node, size_t depth)
@@ -181,7 +181,7 @@ static bool visitTakeoffSources(const TakeoffSources &request, RouteSearchBudget
     const auto &[owner, kind, node] = from;
     auto &tile = *owner;
     // Stop selecting SRCs once the current Takeoff has exhausted its budget.
-    // Called by visitTakeoffSources() and visitSourcesByAngle().
+    // Called by visitTakeoffSources() and visitAllSourcesByAngle().
     const auto stopped = [&] { return cancel() || !budget.states_left || RouteSearchBudget::expired(&budget); };
     if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES || stopped())
         return false;
@@ -219,14 +219,14 @@ static bool visitTakeoffSources(const TakeoffSources &request, RouteSearchBudget
     for (int src : *connected)
         if (!excluded_srcs.testBit(src))
             sources.setBit(src);
-    return visitSourcesByAngle(*tile.cb_type, angle, sources, try_src, stopped);
+    return visitAllSourcesByAngle(*tile.cb_type, angle, sources, try_src, stopped);
 }
 
 // Follow typed output paths using the caller's projected resource checks.
 // Called by visitTakeoff() for TakeoffMappedPath.
 bool takeoff_detail::visitMappedPaths(const TakeoffMappedPath &request)
 {
-    return searchMappedPin(request.tile, request.local, LocalSearchDirection::output,
+    return visitAllMappedPinPaths(request.tile, request.local, LocalSearchDirection::output,
                            request.available, request.visit, request.depth);
 }
 
@@ -236,7 +236,7 @@ bool takeoff_detail::visitDirectArrivals(const TakeoffDirectArrivals &request)
 {
     const auto &tile = request.tile;
     const auto sources = tile.cb_type->local_src.get(request.local).nodes & ~tile.cb.src_busy.nodes;
-    return TraceRouteForward{}.fastForwardSearch(TraceRouteForward::DirectJumps{
+    return TraceRouteForward{}.visitAllFastForward(TraceRouteForward::DirectJumps{
         tile, request.angle, sources, request.visit, request.stopped});
 }
 
@@ -261,15 +261,15 @@ bool takeoff_detail::visitFirstJumps(const TakeoffJump &request)
     if (!RouteSearchBudget::enterSearch(&budget))
         return false;
     // Cancel the SRC and target scans together when their caller stops.
-    // Called by visitTakeoffSources() and visitForwardJumpTargets().
+    // Called by visitTakeoffSources() and visitAllForwardJumpTargets().
     const auto cancelled = [&] { return stopped() || !budget.states_left || RouteSearchBudget::expired(&budget); };
     const Coord angle = aim.x >= 0 && aim.y >= 0 ? aim - tile.coord : Coord{0, 0};
     return visitTakeoffSources({from, angle, {}, -1, cancelled, [&](int src, LocalPath path)
     {
         auto decision = TakeoffDecision::skip;
         // Materialize the exact Takeoff selected by selectTakeoffPath().
-        // Called by visitForwardJumpTargets() while its departure remains active.
-        visitForwardJumpTargets(Device::current(), tile, src, [&](const TileJumpTarget &target)
+        // Called by visitAllForwardJumpTargets() while its departure remains active.
+        visitAllForwardJumpTargets(Device::current(), tile, src, [&](const TileJumpTarget &target)
         {
             if (!budget.consumeState() || !target.tile || !target.tile->cb_type || target.dst_node < 0 ||
                 jumpOvershootsTarget(tile.coord, target.tile->coord, aim, overshoot_tiles) ||
@@ -300,9 +300,9 @@ bool takeoff_detail::visitFirstJumps(const TakeoffJump &request)
 }
 
 // Trace angle-ranked exits and keep typed departures from shared relays unowned.
-// Called by run(), reverseFastSearchToAnchor(), takeoff_detail::visitDirectArrivals(),
-// driverMoving(), searchClockTree(), fastForwardSearch() and direct traversal tests.
-bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
+// Called by visitForward(), visitAllFastPathsToAnchor(), takeoff_detail::visitDirectArrivals(),
+// driverMoving(), visitAllClockTreePaths(), visitAllFastForward() and direct traversal tests.
+bool TraceRouteForward::visitAllFastForward(const ForwardRequest &request)
 {
     if (const auto *clock = std::get_if<std::reference_wrapper<const ClockLayer>>(&request))
     {
@@ -316,7 +316,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             if (action == SearchStep::done)
                 return true;
             if (action == SearchStep::expand)
-                visitClockTreeEdges(device, current, [&](const TreeSearchNode &child)
+                visitAllClockTreeEdges(device, current, [&](const TreeSearchNode &child)
                 {
                     if (admit(current, child))
                         next.push_back(child);
@@ -324,7 +324,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                 });
         }
         const ClockLayer layer{device, next, reached, admit};
-        return !next.empty() && fastForwardSearch(std::cref(layer));
+        return !next.empty() && visitAllFastForward(std::cref(layer));
     }
     if (const auto *probe = std::get_if<DirectJumps>(&request))
     {
@@ -332,14 +332,14 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         if (!RouteSearchBudget::enterSearch(&budget))
             return false;
         // Stop both the ordered SRC scan and its individual JUMP continuations.
-        // Called by visitSourcesByAngle() and visitForwardJumpTargets().
+        // Called by visitAllSourcesByAngle() and visitAllForwardJumpTargets().
         const auto stopped = [&]
         {
             return probe->stopped() || !budget.states_left || RouteSearchBudget::expired(&budget);
         };
-        return visitSourcesByAngle(*probe->tile.cb_type, probe->angle, probe->sources, [&](int src)
+        return visitAllSourcesByAngle(*probe->tile.cb_type, probe->angle, probe->sources, [&](int src)
         {
-            return visitForwardJumpTargets(fpga::Device::current(), probe->tile, src, [&](const auto &target)
+            return visitAllForwardJumpTargets(fpga::Device::current(), probe->tile, src, [&](const auto &target)
             {
                 if (!budget.consumeState())
                     return false;
@@ -357,7 +357,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     if (!routeSearchHasStackRoom() || (projection && projection->stopped()))
         return false;
     // Compute the current expansion offset from this root's remaining states.
-    // Called by fastForwardSearch() for the current STEP and branch boundaries.
+    // Called by visitAllFastForward() for the current STEP and branch boundaries.
     const auto used = [&] { return max_expansions - net_budget->states_left; };
     if (!RouteSearchBudget::enterExpansion(net_budget, step.depth == 1, used()))
     {
@@ -457,7 +457,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         ((!mapped && !projection) || std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
     bool lost_arrival = false;
     // Offer one packed terminal and undo its fragments on rejection.
-    // Called by fastForwardSearch() for the first slot and any remaining slots at a dead end.
+    // Called by visitAllFastForward() for the first slot and any remaining slots at a dead end.
     const auto try_terminal = [&]()
     {
         if (projection)
@@ -542,7 +542,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
 
     // Check the endpoint window before trying fast exits.
     // Test each mapped sink independently before pausing for reverse Landing.
-    // Called by fastForwardSearch() on transit Tiles during a placed Forward trace.
+    // Called by visitAllFastForward() on transit Tiles during a placed Forward trace.
     const bool check_approach = !mapped || probe_terminal ||
         std::ranges::any_of(docking->terminal_tiles, [&](const auto *target)
         {
@@ -612,7 +612,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                (step.expansion_end < max_expansions && used() >= step.expansion_end) ||
                (projection ? projection->stopped() : probe_timer.expired(net_budget));
     };
-    // Open placement already checks the complete local path from the root through searchMappedPin().
+    // Open placement already checks the complete local path from the root through visitAllMappedPinPaths().
     // A terminal accepted outside that callback would skip installation and incident routing.
     const bool probe_local_terminal = !docking->commit_reached_sink && terminal_within_bounds && docking->hasLocalTerminal() &&
         (docking->terminal_tiles.empty() ||
@@ -645,7 +645,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         return false;
     };
     // Try each resolved destination once within this depth pass.
-    // Called by the SRC, ordered direct, and bridged phases of fastForwardSearch().
+    // Called by the SRC, ordered direct, and bridged phases of visitAllFastForward().
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
                                  size_t branch_end, bool exact_join_only = false,
                                  bool *check_departure = nullptr)
@@ -684,14 +684,14 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         const bool needs_mapped_anchor =
             only_mapped_anchor || (docking->require_mapped_last_anchor && jump_depth == limit);
         // Nested sink routing can claim this SRC before the next target.
-        // Called by visitForwardJumpTargets() before resolving each JUMP.
+        // Called by visitAllForwardJumpTargets() before resolving each JUMP.
         const auto stop_targets = [&]
         {
             return stopped() || (branch_end != step.expansion_end && used() >= branch_end) ||
                    (trace_leases && tile.cb.src_busy.nodes.testBit(src));
         };
         // Enter the next Tile with the current branch and Crossbar path leased.
-        // Called by visitForwardJumpTargets() for each physical target.
+        // Called by visitAllForwardJumpTargets() for each physical target.
         const auto follow_target = [&](const fpga::TileJumpTarget &target)
         {
             if (projection && projection->work)
@@ -894,7 +894,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                     .placement_bounds = step.placement_bounds ? &anchor_bounds : nullptr,
                     .share_direct_work = step.first_jump_work && step.first_jump_work->share_arrival_work,
                     .leases = active_leases, .landing_depends_on_departure = check_departure};
-                return fastForwardSearch(ForwardRoute{pass, {target.tile, fpga::CB_NODE_DST, target.dst_node}, next});
+                return visitAllFastForward(ForwardRoute{pass, {target.tile, fpga::CB_NODE_DST, target.dst_node}, next});
             };
             // Hold each typed bridge lease in its own recursive scope.
             // Called below for a Moving departure and recursively for the remaining bridges.
@@ -950,7 +950,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             fragments.resize(path_begin);
             return false;
         };
-        if (visitForwardJumpTargets(fpga::Device::current(), tile, src, follow_target, stop_targets))
+        if (visitAllForwardJumpTargets(fpga::Device::current(), tile, src, follow_target, stop_targets))
             return true;
         pass_cutoff |= branch_end < step.expansion_end && used() == branch_end;
         if (!projection && !pass.accept_transit && !stopped() && !exact_join_only)
@@ -959,7 +959,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     };
 
     // Keep branch accounting and recursive leases in the current trace frame.
-    // Called by searchForwardCrossbar() for direct and bridged departures.
+    // Called by visitAllForwardCrossbarPaths() for direct and bridged departures.
     const auto depart = [&](int src, const CrossbarPath *path, bool exact, bool more_direct)
     {
         size_t branch_end = step.expansion_end;
@@ -975,7 +975,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             ? DepartureResult::change_path : DepartureResult::rejected;
     };
     // Test a reached LOCAL within the same STEP.
-    // Called by searchForwardCrossbar() when a local terminal is eligible.
+    // Called by visitAllForwardCrossbarPaths() when a local terminal is eligible.
     const auto terminal = [&](int local)
     {
         return tryLocalTerminal(tile, type, arrival, local, step.terminal_only, cursor, net_budget,
@@ -985,11 +985,11 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     if (probe_local_terminal)
         visit_terminal.emplace(terminal);
     // Skip an indirect exit when every physical target is already excluded.
-    // Called by searchForwardCrossbar() for projected routes.
+    // Called by visitAllForwardCrossbarPaths() for projected routes.
     const auto allow_bridge = [&](int src)
     {
         // Check projected reachability before searching for a relay to this SRC.
-        // Called by visitForwardJumpTargets() for each resolved JUMP.
+        // Called by visitAllForwardJumpTargets() for each resolved JUMP.
         const auto usable = [&](const fpga::TileJumpTarget &target)
         {
             if (overshoot.rejects(pass.start, tile.coord, target.tile->coord, pass.destination))
@@ -998,7 +998,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             const BackwardResolveKey key{target.tile->coord.x, target.tile->coord.y, target.dst_node};
             return allows_target(target, key, pass.depth_limit - step.depth, step.cutoff);
         };
-        if (visitForwardJumpTargets(fpga::Device::current(), tile, src, usable, stopped))
+        if (visitAllForwardJumpTargets(fpga::Device::current(), tile, src, usable, stopped))
             return true;
         if (projection->work)
             ++projection->work->skipped_bridged_exits;
@@ -1008,8 +1008,8 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     if (projection)
         filter.emplace(allow_bridge);
     // Try direct departures and terminals before reading reservations for reachable relays.
-    // Called by fastForwardSearch() with the current heading, leases and departure callback.
-    const auto searchForwardCrossbar = [&]
+    // Called by visitAllFastForward() with the current heading, leases and departure callback.
+    const auto visitAllForwardCrossbarPaths = [&]
     {
         const auto &cb_type = *tile.cb_type;
         const auto &excluded = root ? root_exclusions : empty_mask;
@@ -1018,7 +1018,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         const LocalSearchDepth depth{pass.depth_limit - step.depth, &step.cutoff};
         const auto masks = forwardSearchMasks(cb_type, from.type, from.node);
         // Rank exits by a short physical connection without excluding unobserved paths.
-        // Called by direct() and visitForwardTransit() for the first state of an exact Takeoff join.
+        // Called by direct() and visitAllForwardTransit() for the first state of an exact Takeoff join.
         const auto preferred_source = [&](const NodeMask &sources) -> int
         {
             if (!join_tile || projection || pass.accept_transit || direct_join_only ||
@@ -1044,7 +1044,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             // Called by preferred_source() for the initial exits and each queued DST.
             const auto inspect = [&](fpga::Tile &at, int src, int first_src)
             {
-                return visitForwardJumpTargets(fpga::Device::current(), at, src,
+                return visitAllForwardJumpTargets(fpga::Device::current(), at, src,
                     [&](const fpga::TileJumpTarget &target)
                     {
                         if (target.tile == join_tile && target.dst_node == join_dst)
@@ -1060,7 +1060,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                         return false;
                     }, stopped);
             };
-            visitSourcesByAngle(cb_type, angle, sources,
+            visitAllSourcesByAngle(cb_type, angle, sources,
                 [&](int src) { return inspect(tile, src, src); }, stopped);
             while (preferred < 0 && !queue.empty() && !stopped())
             {
@@ -1077,7 +1077,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         };
 
         // Offer other physical targets of the exact SRC during the ordinary pass.
-        // Called by searchForwardCrossbar() for exact and general departures.
+        // Called by visitAllForwardCrossbarPaths() for exact and general departures.
         const auto direct = [&](bool exact)
         {
             auto sources = masks.sources & ~excluded_sources & ~excluded;
@@ -1091,7 +1091,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                 if (stopped())
                     return false;
             }
-            return visitSourcesByAngle(cb_type, angle, sources, [&](int src)
+            return visitAllSourcesByAngle(cb_type, angle, sources, [&](int src)
             {
                 if (step.share_direct_work)
                     sources.clearBit(src);
@@ -1109,7 +1109,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
         if (only_mapped_anchor || stopped())
             return false;
         bool terminal_accepted = false;
-        if (visit_terminal && visitSearchNodes(cb_type, fpga::CB_NODE_LOCAL,
+        if (visit_terminal && visitAllSearchNodes(cb_type, fpga::CB_NODE_LOCAL,
                 masks.locals & ~(tile.cb.local_busy.nodes | tile.pin_state.leased_nodes),
                 [&](int local)
                 {
@@ -1121,10 +1121,10 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             return terminal_accepted;
         if (cb_type.dst_by_src.values.empty() || (masks.locals == empty_mask && masks.joints == empty_mask))
             return false;
-        return visitForwardTransit(cb_type, angle, from.type, from.node, blockedTransitLocals(tile, view),
+        return visitAllForwardTransit(cb_type, angle, from.type, from.node, blockedTransitLocals(tile, view),
             state.joint_busy.nodes | fpga::packedInputJointReservations(tile), excluded_sources | excluded,
             // Exclude one conflicting relay only when a Landing depended on that path.
-            // Called by localForwardSearch() through the bridged departure search.
+            // Called by visitAllLocalForward() through the bridged departure search.
             // Each relay exclusion can expose a different internal path to the same SRC.
             [&](int src, const CrossbarPath *path)
             {
@@ -1137,12 +1137,12 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                     auto joints = state.joint_busy.nodes | fpga::packedInputJointReservations(tile);
                     (relay->bridge.type == fpga::CB_NODE_LOCAL ? locals : joints).setBit(relay->bridge.node);
                     // Recheck only this departure when Landing rejected a particular relay chain.
-                    // Called by localForwardSearch() with the conflicting relay excluded.
+                    // Called by visitAllLocalForward() with the conflicting relay excluded.
                     const auto exact = [&](const NodeMask &exits, absl::FunctionRef<bool(int)> follow)
                     {
                         return !stopped() && exits.testBit(src) && follow(src);
                     };
-                    if (localForwardSearch(ForwardRelays{cb_type, from.type, from.node, locals, joints, exact,
+                    if (visitAllLocalForward(ForwardRelays{cb_type, from.type, from.node, locals, joints, exact,
                             [&](int exit, const CrossbarPath *alternative)
                             {
                                 return depart(exit, alternative, false, false) == DepartureResult::accepted;
@@ -1152,10 +1152,10 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
                 return false;
             }, stopped, CrossbarTransit::bridged, filter, depth, preferred_source);
     };
-    if (searchForwardCrossbar())
+    if (visitAllForwardCrossbarPaths())
         return pass.accept_transit || success;
     // A dedicated link can start at a relay beyond the arrival LOCAL.
-    // Called by fastForwardSearch() before the fixed-terminal walk.
+    // Called by visitAllFastForward() before the fixed-terminal walk.
     // Each successor has different onward arcs and physical neighbors.
     const auto can_reach_link = [&]
     {
@@ -1183,7 +1183,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
     {
         // Direct departures and ordinary terminals have already had their turn.
         // Offer each remote terminal while the dedicated link is still on the stack.
-        // Called by followDedicatedOutputs() inside the forward trace.
+        // Called by visitAllDedicatedOutputs() inside the forward trace.
         const auto enter = [&](const LocalNodePath &path)
         {
             const auto &node = path.node;
@@ -1212,7 +1212,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             return inputLocalReserved(*node.tile, node.node) ? SearchStep::stop : SearchStep::expand;
         };
         // Admit free dedicated relays within the trace's overshoot limits.
-        // Called by visitLocalPath() before descending to a JOINT or LOCAL.
+        // Called by visitAllLocalPaths() before descending to a JOINT or LOCAL.
         const auto available = [&](const LocalNodePath &path, const LocalSearchNode &node)
         {
             if (stopped() || used() >= step.expansion_end)
@@ -1230,7 +1230,7 @@ bool TraceRouteForward::fastForwardSearch(const ForwardRequest &request)
             .exhausted = [](const LocalNodePath &) {}, .count_root = false, .stopped = stopped,
             .depth = {pass.depth_limit - (step.depth - 1), &step.cutoff}};
         const auto before = fragments.size();
-        if (followDedicatedOutputs(fpga::Device::current(), std::numeric_limits<int>::max(), links,
+        if (visitAllDedicatedOutputs(fpga::Device::current(), std::numeric_limits<int>::max(), links,
                               {{&tile, type, arrival}, nullptr}, *net_budget))
             return success = true;
         fragments.resize(before);

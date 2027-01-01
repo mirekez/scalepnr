@@ -64,7 +64,7 @@ void checkShortBackwardTakeoff()
     pnr::RouteDesign::ActiveRouteRequest active(router, task, false);
     const auto forward_work = work(Engine::moving_destination);
     const auto backward_work = work(Engine::backward_join);
-    const bool connected = traceMovingConnection(router, task, false);
+    const bool connected = visitMovingConnection(router, task, false);
     require(connected, "the four-JUMP placed Trunk did not complete");
     require(work(Engine::moving_destination) - forward_work < fixed_trace_budget / 4,
             "the placed Trunk traced deeply forward before checking the short Takeoff");
@@ -148,7 +148,7 @@ void checkWiderBackwardTakeoff(bool occupied_landing_probe)
     pnr::RouteDesign::ActiveRouteRequest active(router, task, false);
     const auto backward_before = work(Engine::backward_join);
     const auto wider_before = work(Engine::moving_trunk);
-    require(active.finish(traceMovingConnection(router, task, occupied_landing_probe)),
+    require(active.finish(visitMovingConnection(router, task, occupied_landing_probe)),
             "the placed Trunk missed the wider Landing identified by the short probe");
     if (owner)
     {

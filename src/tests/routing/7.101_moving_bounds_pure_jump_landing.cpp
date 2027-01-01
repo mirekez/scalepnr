@@ -55,7 +55,7 @@ void case7101()
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    const bool connected = traceMovingConnection(router, request, true,
+    const bool connected = visitMovingConnection(router, request, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(active.finish(connected), "the bounded check missed the available occupied Landing");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)

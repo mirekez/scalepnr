@@ -232,7 +232,7 @@ static void relocateWhileJoiningRetainedBranch()
     const RouteTaskObserver::Callback callback = move_storage;
     const auto *previous = std::exchange(RouteTaskObserver::current, &callback);
     const on_return restore([&] { RouteTaskObserver::current = previous; });
-    const bool done = traceMovingConnection(router, branch, true);
+    const bool done = visitMovingConnection(router, branch, true);
     require(!old_storage.empty(), "the displaced owner did not enter Moving");
     require(done && active.finish(done), "retained Landing failed after moving the owner");
     require(signal.routes.at(seed_index).route_index != 0, "the child did not change the route slot");

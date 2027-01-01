@@ -573,7 +573,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
 
     std::optional<RouteNode> target;
     // Stop at the first reachable clock endpoint.
-    // Called by searchClockTree() for each node in distance order.
+    // Called by visitAllClockTreePaths() for each node in distance order.
     const auto reached = [&](const RouteNode &current)
     {
         if (deadend(current))
@@ -585,7 +585,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
         return pnr::SearchStep::done;
     };
     // Retain one admissible clock predecessor with its Tile visit history.
-    // Called by searchClockTree() for each outgoing edge.
+    // Called by visitAllClockTreePaths() for each outgoing edge.
     const auto admit = [&](const RouteNode &current, const RouteNode &next)
     {
         const auto key = nodeKey(next);
@@ -600,7 +600,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
         search_parent.emplace(key, ParentEdge{current, true, visit_root});
         return true;
     };
-    if (pnr::searchClockTree(device, starts, reached, admit))
+    if (pnr::visitAllClockTreePaths(device, starts, reached, admit))
     {
         RouteNode cursor = *target;
         std::vector<RouteNode> added;
@@ -645,7 +645,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
 
             ++by_type[node.tile->cb_type->name];
             if (terminals.size() < 32 &&
-                !pnr::visitClockTreeEdges(device, node, [](const RouteNode &) { return true; }))
+                !pnr::visitAllClockTreeEdges(device, node, [](const RouteNode &) { return true; }))
             {
                 terminals.push_back(describeNode(node));
             }
@@ -1331,7 +1331,7 @@ bool routeTaskTreeBatch(fpga::Device &device,
         }
 
         // Select the first reachable endpoint for each unconnected clock sink.
-        // Called by searchClockTree() in routeTaskTreeBatch().
+        // Called by visitAllClockTreePaths() in routeTaskTreeBatch().
         // One node may serve several tasks whose endpoint indices differ.
         const auto reached = [&](const RouteNode &current)
         {
@@ -1356,7 +1356,7 @@ bool routeTaskTreeBatch(fpga::Device &device,
             return candidate_count == targetable_tasks ? pnr::SearchStep::done : pnr::SearchStep::expand;
         };
         // Record the first free path to each new node of the shared clock tree.
-        // Called by searchClockTree() for each outgoing edge.
+        // Called by visitAllClockTreePaths() for each outgoing edge.
         const auto admit = [&](const RouteNode &current, const RouteNode &next)
         {
             const auto key = nodeKey(next);
@@ -1372,7 +1372,7 @@ bool routeTaskTreeBatch(fpga::Device &device,
             return true;
         };
         if (candidate_count < targetable_tasks)
-            pnr::searchClockTree(device, starts, reached, admit);
+            pnr::visitAllClockTreePaths(device, starts, reached, admit);
 
         if (retained || candidate_selected.front() >= 0)
         {
@@ -1754,8 +1754,8 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
     tree.root_endpoint.resource_tile->pin_state.lease(tree.root_endpoint.local);
     size_t outgoing_count = 0;
     // Count outgoing arcs without constructing a second tree.
-    // Called by visitClockTreeEdges() for the selected root diagnostic.
-    pnr::visitClockTreeEdges(device, tree.root, [&](const RouteNode &)
+    // Called by visitAllClockTreeEdges() for the selected root diagnostic.
+    pnr::visitAllClockTreeEdges(device, tree.root, [&](const RouteNode &)
     {
         ++outgoing_count;
         return false;

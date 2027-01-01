@@ -87,7 +87,7 @@ static void checkWiderRemoteTrunk(bool displaced_output, RemotePath path = Remot
     {
         pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
         const auto probe = displaced_output ? MovingForwardProbe::displaced_output_trunk : MovingForwardProbe::normal;
-        const bool complete = traceMovingConnection(router, request, true, probe);
+        const bool complete = visitMovingConnection(router, request, true, probe);
         require(complete && active.finish(complete), displaced_output
             ? "the displaced output missed the free wider corridor"
             : "the placed trunk missed the free wider corridor");

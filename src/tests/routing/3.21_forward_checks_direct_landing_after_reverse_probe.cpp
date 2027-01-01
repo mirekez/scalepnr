@@ -63,7 +63,7 @@ static void checkDirectLanding(bool mapped)
     trace.docking = &endpoints;
     trace.engine = Engine::moving_destination;
     trace.max_hops = 4;
-    require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink),
+    require(trace.visitForward(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink),
             "Moving discarded the last direct JUMP after the reverse Landing probe failed");
     require(tried_reverse, "the reachable relay did not try reverse Landing");
     require(tried_unmapped == !mapped && reversed_outside_window == !mapped,

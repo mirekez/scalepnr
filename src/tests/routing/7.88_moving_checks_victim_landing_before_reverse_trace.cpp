@@ -69,7 +69,7 @@ void checkVictimLanding(bool alternative)
     if (!alternative)
         require(work(Engine::preemption_replacement) == before,
                 "the complete requester proof traced to a disconnected victim input");
-    const bool connected = pnr::route_detail::traceMovingConnection(router, request, true,
+    const bool connected = pnr::route_detail::visitMovingConnection(router, request, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     require(connected == alternative, "Landing preview made the wrong decision for the owner input");
     require(active.finish(connected) == connected, "the request and its owner did not finish together");

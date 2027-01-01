@@ -179,7 +179,7 @@ struct Device
     Tile* getTile(int x, int y);
     Tile* getTile(Coord coord) const;
     // Check whether both directions have exact Tile offsets for the current grid.
-    // Called by nextJumpTarget() and visitForwardJumpTargets().
+    // Called by nextJumpTarget() and visitAllForwardJumpTargets().
     bool hasResolvedJumpTables() const
     {
         return reverse_topology_ready && !deferred_cb_types_pending && neighbor_grid == tile_grid.data();

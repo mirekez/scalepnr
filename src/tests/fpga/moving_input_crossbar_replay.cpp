@@ -300,7 +300,7 @@ struct ReplayMesh
                 "placed endpoint lost its captured routing Tile");
 
         const auto before = pnr::routeSearchCounts();
-        const bool routed = pnr::route_detail::traceMovingConnection(router, task);
+        const bool routed = pnr::route_detail::visitMovingConnection(router, task);
         const auto after = pnr::routeSearchCounts();
         if (const auto reservation = landing.input_local_reservations.find(sink_local);
             reservation != landing.input_local_reservations.end())

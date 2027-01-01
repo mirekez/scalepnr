@@ -38,7 +38,7 @@ void case311()
     size_t allowance = pnr::route_detail::full_search_states_per_hop + 128;
     Route route;
     bool complete = false;
-    const bool routed = pnr::route_detail::traceFixedConnection(
+    const bool routed = pnr::route_detail::visitFixedConnection(
         mesh.tile(source), mesh.tile(sink), output_local, *task.to, task.to_port,
         route, 80, false, {}, &complete, &mesh.router.route_stats, &mesh.router,
         task.net, false, task.from, task.from_port, task.net_name, pins,

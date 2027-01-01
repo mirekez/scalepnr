@@ -51,7 +51,7 @@ void case770()
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    const auto routed = traceMovingConnection(router, request);
+    const auto routed = visitMovingConnection(router, request);
     require(active.finish(routed), "free Landing exhausted the allowance and skipped the occupied Takeoff");
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "the occupied Takeoff's owner was not reconnected inside the request");

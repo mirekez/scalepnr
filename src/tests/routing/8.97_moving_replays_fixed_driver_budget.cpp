@@ -99,7 +99,7 @@ void case897()
 
     const auto route = runIsolatedMovingTrace(router, "captured fixed driver", [&]
     {
-        return pnr::traceBackwardToTakeoff(sink, pins, numeric::coord(search["hint"]), index,
+        return pnr::visitBackwardTraceToTakeoff(sink, pins, numeric::coord(search["hint"]), index,
             driver, [&] { return router.routeStageSearchCancelled(); }, nullptr, nullptr,
             root_limit, fixed_site, Engine::moving_trunk, {}, takeoffs,
             {}, nullptr, numeric::mask(search["reserved"]), &takeoff_work, {}, &work, source,

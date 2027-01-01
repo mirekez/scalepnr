@@ -27,12 +27,12 @@ void checkTypedRelay()
         choice.local = output_local;
         return tile.coord == source && src == proposed[1].jump;
     };
-    const auto traced = pnr::traceBackwardToTakeoff(m.tile(sink), pins, source, index, free_probe);
+    const auto traced = pnr::visitBackwardTraceToTakeoff(m.tile(sink), pins, source, index, free_probe);
     require(traced.success, "reverse fast transit could not cross the two-LOCAL relay");
     expectPath(traced.fragments, proposed);
     const pnr::FixedDriverTakeoff fixed{&m.tile(source), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         m.tile(sink), pins, source, index, {}, {}, nullptr, nullptr, 256, {},
         Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && work(Engine::forward_join) > before &&
@@ -67,7 +67,7 @@ void checkTakeoffLeavesBudgetForAnotherEntry()
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     constexpr size_t trace_allowance = 4096;
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, trace_allowance, {}, Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && result.expanded > 1 && result.expansions_used <=
@@ -89,7 +89,7 @@ void checkTakeoffSharesTraceAllowance(size_t allowance, bool connects)
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::forward_join);
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, allowance, {}, Engine::trace_backward, {}, {&fixed, 1});
     const auto join_work = work(Engine::forward_join) - before;

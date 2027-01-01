@@ -295,7 +295,7 @@ void moving_source_local_output_regression() {
     if (occupied) {
       auto index=router.backwardResolveIndex(f.sink->coord,100);
       NodeMask pin;pin.setBit(80);
-      const auto blocked=pnr::traceBackwardToTakeoff(f.tile({22,7}),pin,
+      const auto blocked=pnr::visitBackwardTraceToTakeoff(f.tile({22,7}),pin,
           f.source->coord,index,
           [](fpga::Tile&,int,pnr::BackwardTakeoffChoice&) { return false; });
       const auto& cut=blocked.blocked_reverse_cut;

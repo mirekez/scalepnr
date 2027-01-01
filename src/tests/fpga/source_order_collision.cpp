@@ -85,7 +85,7 @@ struct Fixture {
     std::vector<uint16_t> trace(fpga::CBNodeNameType role, fpga::Coord angle = sink - source)
     {
         std::vector<uint16_t> seen;
-        pnr::visitForwardJoinNodes({&tile, role, endpoint}, angle, [&](fpga::CBNodeNameType kind, int node) {
+        pnr::visitAllForwardJoinNodes({&tile, role, endpoint}, angle, [&](fpga::CBNodeNameType kind, int node) {
             require(kind == fpga::CB_NODE_SRC, "unexpected internal node in direct topology");
             require(!cb.dst_by_src.get(node).empty(), "departure has no JUMP");
             seen.push_back(node);

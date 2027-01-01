@@ -43,7 +43,7 @@ void checkLocalRelayLanding(bool owned_relay, size_t docking_budget)
     NodeMask pins;
     pins.setBit(input_local);
     bool complete = false;
-    const bool routed = pnr::route_detail::traceFixedConnection(
+    const bool routed = pnr::route_detail::visitFixedConnection(
         mesh.tile(source), mesh.tile(sink), output_local, *task.to, task.to_port,
         result, 80, false, {}, &complete, &mesh.router.route_stats, &mesh.router,
         task.net, false, task.from, task.from_port, task.net_name, pins,
@@ -135,7 +135,7 @@ void checkBackwardLandingDistance(int distance, bool connects)
         choice.local = output_local;
         return tile.coord == source && src == jump.jump;
     };
-    const auto result = pnr::traceBackwardToTakeoff(
+    const auto result = pnr::visitBackwardTraceToTakeoff(
         mesh.tile(sink), pins, source, index, takeoff);
     require(result.success == connects, "backward Landing used the wrong LOCAL link distance");
     if (connects)
@@ -292,7 +292,7 @@ void checkLongEndpointPath(bool extra_joint)
 }
 
 // Reject a path that consumes the only JOINT for a second input and retry through the same LOCAL.
-// Called by case32() to check localBackwardSearch() and localForwardSearch() in both directions.
+// Called by case32() to check visitAllLocalBackward() and visitAllLocalForward() in both directions.
 // Distinguish sibling input assignment from an ordinary rejected Takeoff.
 // Called by case32().
 // The two signal assignments exercise different held JOINTs and recursive callbacks.
@@ -336,7 +336,7 @@ void checkCompetingLocalPaths()
     int attempts = 0;
     int required_joint = shared;
     // Keep the first path's JOINT unavailable while searching for the sibling's entry.
-    // Called by localBackwardSearch() and localForwardSearch() at each node along an input path.
+    // Called by visitAllLocalBackward() and visitAllLocalForward() at each node along an input path.
     const auto try_input = [&](const LocalNodePath &path)
     {
         if (path.node.type != CB_NODE_DST)
@@ -356,7 +356,7 @@ void checkCompetingLocalPaths()
                 entry.node.node == second_dst ? SearchStep::done : SearchStep::stop;
         };
         const LocalPathSearch second{finish, available, exhausted, false};
-        return localBackwardSearch(LocalPinWalk{second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr}})
+        return visitAllLocalBackward(LocalPinWalk{second, {{&tile, CB_NODE_LOCAL, sibling}, nullptr}})
             ? SearchStep::done : SearchStep::stop;
     };
     LocalPathSearch input{try_input, free, exhausted, false};
@@ -365,7 +365,7 @@ void checkCompetingLocalPaths()
     for (int choice : {shared, other})
     {
         required_joint = choice;
-        require(localBackwardSearch(LocalPinWalk{input, {{&tile, CB_NODE_LOCAL, sink}, nullptr}}),
+        require(visitAllLocalBackward(LocalPinWalk{input, {{&tile, CB_NODE_LOCAL, sink}, nullptr}}),
                 "input search failed to reconsider a shared LOCAL after a sibling conflict");
     }
     require(attempts == 3, "expected one rejected and two accepted input paths");
@@ -384,7 +384,7 @@ void checkCompetingLocalPaths()
         return SearchStep::stop;
     };
     const LocalPathSearch forward{takeoff, free, exhausted, false};
-    require(!localForwardSearch(LocalPinWalk{forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}}) &&
+    require(!visitAllLocalForward(LocalPinWalk{forward, {{&tile, CB_NODE_LOCAL, output}, nullptr}}) &&
             takeoffs == 1 && choices.testBit(shared) != choices.testBit(other),
             "a rejected SRC was retried through a different JOINT");
 }
@@ -437,7 +437,7 @@ void checkTypedSearchNodeBanks(bool wide)
     };
     const pnr::LocalPathSearch search{enter,
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
-    require(!pnr::localBackwardSearch(pnr::LocalPinWalk{search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}}) && arrivals == 1,
+    require(!pnr::visitAllLocalBackward(pnr::LocalPinWalk{search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}}) && arrivals == 1,
             "a rejected typed DST was offered again via a second JOINT");
     require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == (wide ? 270 : 0) &&
                 type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0) &&
@@ -459,17 +459,17 @@ void checkTypedSearchNodeBanks(bool wide)
     NodeMask available = sources;
     std::vector<int> visited;
     // Occupy a remaining lane before rejecting the first choice.
-    // Called by visitSourcesByAngle() in each mask width.
-    require(!pnr::visitSourcesByAngle(type, {0, 1}, available, [&](int src)
+    // Called by visitAllSourcesByAngle() in each mask width.
+    require(!pnr::visitAllSourcesByAngle(type, {0, 1}, available, [&](int src)
         {
             visited.push_back(src);
             available.clearBit(second_src);
             return false;
         }, [] { return false; }) && visited == std::vector<int>{first_src, third_src},
-        "visitSourcesByAngle changed lane order or retried a consumed or newly occupied SRC");
+        "visitAllSourcesByAngle changed lane order or retried a consumed or newly occupied SRC");
 
     visited.clear();
-    require(pnr::visitSearchNodes(type, CB_NODE_SRC, sources, [&](int src)
+    require(pnr::visitAllSearchNodes(type, CB_NODE_SRC, sources, [&](int src)
         {
             visited.push_back(src);
             return src == second_src;

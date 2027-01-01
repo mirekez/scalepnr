@@ -149,7 +149,7 @@ static void checkReplacementDeadline()
     // Called by checkReplacementDeadline() for the expired root and the fresh control.
     const auto search = [&](bool delay)
     {
-        return pnr::fastSearchReplacement({start, CB_NODE_LOCAL, output_local}, {sink, CB_NODE_LOCAL, input_local},
+        return pnr::visitAllFastReplacementPaths({start, CB_NODE_LOCAL, output_local}, {sink, CB_NODE_LOCAL, input_local},
             binding, {}, {}, {}, route, work_left, [&]
             {
                 if (delay)

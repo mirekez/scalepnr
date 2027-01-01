@@ -20,7 +20,7 @@ public:
 
     // Use the current replacement allowance, cap its use for a nested probe, or start a new one.
     // Called by RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
-    // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
+    // visitMovingConnectionImpl() and checkPlacedReplacementBudget().
     explicit RouteReplacementBudget(size_t work, Limit limit = Limit::inherit)
         : parent(current), remaining(work)
     {
@@ -35,7 +35,7 @@ public:
 
     // Return the reserved work after charging the work consumed in a capped probe.
     // Called on scope exit in RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
-    // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
+    // visitMovingConnectionImpl() and checkPlacedReplacementBudget().
     ~RouteReplacementBudget()
     {
         if (reserved)
@@ -54,7 +54,7 @@ public:
     }
 
     // Report when the active transit replacement allowance has no states left.
-    // Called by the occupied Landing and Takeoff probes in traceMovingConnectionImpl() and by preemptTakeoff().
+    // Called by the occupied Landing and Takeoff probes in visitMovingConnectionImpl() and by preemptTakeoff().
     static bool exhausted()
     {
         return current && *current == 0;

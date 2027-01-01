@@ -59,7 +59,7 @@ static void checkHeldArrivalDepth(bool extra_jump)
     router.moving_input_cells.insert(request.to);
     require(!router.routeTaskIsComplete(request), "the fixture needs an incomplete Fanout binding");
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
+    const bool connected = visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected && active.finish(connected), "the held partial Fanout missed its alternate mapped Takeoff");
     // Match the outcome to its search phase after the whole connection finishes.
     // Called by checkHeldArrivalDepth() to distinguish the two depth limits.

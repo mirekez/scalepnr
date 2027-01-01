@@ -214,7 +214,7 @@ void source_input_dependency_invalidation_regression() {
     auto index=router.backwardResolveIndex({2,0},16);
     NodeMask pins; pins.setBit(63);
     auto trace=[&] {
-        return pnr::traceBackwardToTakeoff(f.tile({2,0}),pins,{6,0},index,
+        return pnr::visitBackwardTraceToTakeoff(f.tile({2,0}),pins,{6,0},index,
             [&](fpga::Tile& tile,int src,pnr::BackwardTakeoffChoice& choice) {
                 return router.routeInputSourceTry(*f.control,"O",tile,src,choice);
             });

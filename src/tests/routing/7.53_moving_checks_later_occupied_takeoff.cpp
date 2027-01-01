@@ -350,7 +350,7 @@ void case753()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
-    const bool complete = traceMovingConnection(router, task, true,
+    const bool complete = visitMovingConnection(router, task, true,
                                                MovingForwardProbe::before_endpoint_relocation);
     require(request.finish(complete), "an expensive occupied anchor prevented the later Takeoff proof");
     require(work(Engine::moving_destination) - before <= 2 * full_search_states_per_hop,

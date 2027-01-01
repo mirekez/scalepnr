@@ -28,7 +28,7 @@ void case14()
     directions[CBType::hopDirectionIndex({1, 0})].nodes.setBit(short_arrival);
     directions[CBType::hopDirectionIndex({-1, 0})].nodes.setBit(deep_arrival);
     int checks = 0, offers = 0;
-    const bool accepted = pnr::visitBackwardTransit(crossbar, reverse, &directions, {1, 0}, src, {}, {},
+    const bool accepted = pnr::visitAllBackwardTransit(crossbar, reverse, &directions, {1, 0}, src, {}, {},
         [&](int dst, const pnr::CrossbarPath *path)
         {
             ++offers;
@@ -43,7 +43,7 @@ void case14()
     // Called on the main thread and on the reduced-stack worker in case14().
     auto search = [&]
     {
-        pnr::visitBackwardTransit(crossbar, reverse, &directions, {-1, 0}, src, {}, {},
+        pnr::visitAllBackwardTransit(crossbar, reverse, &directions, {-1, 0}, src, {}, {},
             [&](int dst, const pnr::CrossbarPath *path)
             {
                 return pnr::withTransitLeases(state, path, [&]

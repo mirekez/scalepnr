@@ -46,7 +46,7 @@ void case799()
     router.moving_input_cells.insert(request.from);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto wider_before = work(Engine::moving_trunk);
-    const bool connected = traceMovingConnection(router, request, true,
+    const bool connected = visitMovingConnection(router, request, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(active.finish(connected), "the moved output could not reach its placed sink");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)

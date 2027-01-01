@@ -16,7 +16,7 @@ static void checkProductionOvershoot(int distance, bool reachable)
                                      {sink.x + distance, 4}, {23, 5}, {17, 5}, {11, 5}, sink});
     mesh.finalize();
     // Accept only the dedicated sink arrival at the end of the eight JUMPs.
-    // Called from TraceRouteForward::fastForwardSearch().
+    // Called from TraceRouteForward::visitAllFastForward().
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -31,7 +31,7 @@ static void checkProductionOvershoot(int distance, bool reachable)
     trace.engine = Engine::moving_destination;
     require(trace.overshoot.tiles == 22 && pnr::held_route_overshoot_tiles == 22,
             "ordinary and held routes must have a 22-Tile overshoot limit");
-    require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink) == reachable,
+    require(trace.visitForward(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink) == reachable,
             "incorrect overshoot decision at " + std::to_string(distance) + " Tiles");
     if (reachable)
     {
@@ -68,7 +68,7 @@ void case24()
     mesh.finalize();
 
     // Accept the final JUMP only when it reaches the expected sink DST.
-    // Called by TraceRouteForward::fastForwardSearch() in the five-Tile fixture.
+    // Called by TraceRouteForward::visitAllFastForward() in the five-Tile fixture.
     pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
     {
         if (tile.coord != sink || dst != anchor_node)
@@ -82,7 +82,7 @@ void case24()
     trace.docking = &endpoint;
     trace.engine = Engine::moving_destination;
     trace.overshoot.tiles = 5;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
             "the overshooting SRC hid the next Takeoff");
     // The first two levels reach the relay. The next STEP can also cross the final JUMP.
     require(trace.edge_checks == 5,

@@ -90,7 +90,7 @@ bool pnr::route_detail::passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Ins
 }
 
 // Resolve the moving placement owner of a driver, including a generated passthrough.
-// Called by traceFixedConnection(), traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(), collectMovedConnections(), routeTaskOrFail(), routeWithDriverMoving() and driverMoving().
+// Called by visitFixedConnection(), visitMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(), collectMovedConnections(), routeTaskOrFail(), routeWithDriverMoving() and driverMoving().
 rtl::Inst *pnr::route_detail::movingSourcePlacementOwner(rtl::Inst *driver)
 {
     return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
@@ -105,7 +105,7 @@ namespace pnr
 {
 
 // Materialize an ordinary LOCAL-to-LOCAL path inside one Crossbar.
-// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
+// Called by visitFixedConnection(), visitMovingConnection() and groundLocalTrunk().
 bool appendLocalLanding(Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<Wire> &path)
 {
@@ -188,7 +188,7 @@ bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming
         return false;
 
     std::array<NodeMask, CB_NODE_DST> visited{};
-    return traverseLocalNodes(cb, LocalSearchDirection::input, CB_NODE_LOCAL, local,
+    return visitAllLocalNodes(cb, LocalSearchDirection::input, CB_NODE_LOCAL, local,
         [&](CBNodeNameType type, int node)
         {
             if (type == CB_NODE_DST)
@@ -614,7 +614,7 @@ bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding)
 // RouteDesign::unrouteSourceTree(), TaskCongestionDiagnostic::definition(),
 // attachSharedDestinationLocalFanout(), completeIndexedFanoutSeedBindings(), completeSourceBindings(),
 // hasCompleteSourceExitBinding(), incompleteMovingSourceBindings(), reuseCompletedMovedInput() and
-// traceMovingConnection().
+// visitMovingConnection().
 //
 // Missing endpoints never form a valid shared source tree.
 bool samePhysicalSource(const rtl::Inst *left, const std::string &left_port,
@@ -844,7 +844,7 @@ std::vector<const fpga::Pin *> matchingPins(const fpga::SiteModel &site,
 }
 
 // Recognize an input or output package buffer by cell type.
-// Called by RouteDesign::routeFanoutConnection(), traceFixedConnection() and traceMovingConnection().
+// Called by RouteDesign::routeFanoutConnection(), visitFixedConnection() and visitMovingConnection().
 bool isIOBEndpoint(const rtl::Inst &inst)
 {
     return inst.cell_ref.peer && (inst.cell_ref.peer->type == "IBUF" ||
@@ -937,7 +937,7 @@ bool supportsOutputLocalNodes(const Tile &tile, NodeMask nodes)
 
 // Resolve the physical routing Tile and return its incoming DST mask.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
-// routeTileHasIncomingForLocalNodes(), traceFixedConnection(), traceMovingConnection() and
+// routeTileHasIncomingForLocalNodes(), visitFixedConnection(), visitMovingConnection() and
 // visitTrunkLanding().
 NodeMask incomingDstMaskForRouteTile(Tile &tile)
 {
@@ -1009,7 +1009,7 @@ bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const Tile &tile)
 }
 
 // A resource Tile and its mapped routing CB identify the same destination.
-// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::visitAllFastForward().
 bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination)
 {
     if (anchor.coord == destination)
@@ -1181,7 +1181,7 @@ bool routeIsComplete(const std::vector<Wire> &route)
 // Count Crossbar fragments in a stored route.
 // Called by RouteDesign::logRouteTaskDecision(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
-// dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask() and traceFixedConnection().
+// dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask() and visitFixedConnection().
 size_t routeCrossbarFragments(const std::vector<Wire> *route)
 {
     if (!route)
@@ -1291,7 +1291,7 @@ static bool consumeTypedJump(const Wire &hop, std::span<const Wire> &edges)
 }
 
 // Compare complete Moving candidates without changing fragment ownership or allocating a second route.
-// Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
+// Called by visitMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
 // A compact JUMP can correspond to several directed edges, so the two spans advance independently.
 bool samePhysicalPath(std::span<const Wire> left, std::span<const Wire> right)
 {
@@ -1498,7 +1498,7 @@ std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
 }
 
 // Reuse the stored annotation of an ingress DST while building RouteEndpoints hops.
-// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedLandingEntries().
+// Called by visitAllFastPathsToAnchor(), visitBackwardToTakeoff(), terminalWires() and visitTypedLandingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst)
 {
     if (const auto *name = tile.cb_type->internedNodeName(fpga::CB_NODE_DST, dst))
@@ -1567,7 +1567,7 @@ size_t countDeadendTiles()
 namespace pnr
 {
 // Encode a directed transition between two typed RouteEndpoints nodes as a wire.
-// Called by appendLocalEndpointEdges(), reverseFastSearchToAnchor() and Landing diagnostics.
+// Called by appendLocalEndpointEdges(), visitAllFastPathsToAnchor() and Landing diagnostics.
 fpga::Wire typedEndpointEdge(const LocalSearchNode &from, const LocalSearchNode &to)
 {
     return makeRouteEdge(from.tile->coord, from.type, from.node, to.tile->coord, to.type, to.node);
@@ -1592,7 +1592,7 @@ std::optional<LocalPath> RouteEndpoints::compactEndpointPath(const LocalNodePath
 }
 
 // Emit the exact internal arcs in physical route order.
-// Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
+// Called by visitMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
 void RouteEndpoints::appendLocalEndpointEdges(const LocalNodePath &path,
                                         LocalSearchDirection direction,
                                         std::vector<fpga::Wire> &edges)
@@ -1650,7 +1650,7 @@ bool combinatorialRouteVisitsValid(const std::vector<Wire> &route, unsigned max_
 }
 
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
-// Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
+// Called by visitFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and endpoint_search.cpp.
 bool materializeBlockedTakeoff(const BlockedTakeoff &bridge,
                               ReverseJoinResult &result)
 {
@@ -1723,7 +1723,7 @@ NodeMask &RouteEndpoints::terminalMask(fpga::CBState &state, fpga::CBNodeNameTyp
 }
 
 // Count consecutive physical entrances in a retained prefix or tail once.
-// Called by searchReplacementPath() for the prefix and proveTransitReturn() for the tail.
+// Called by visitAllReplacementPaths() for the prefix and proveTransitReturn() for the tail.
 // Counting a new entrance requires the preceding fragment's last Crossbar.
 bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previous,
                                 ReplacementTileVisits &visits)

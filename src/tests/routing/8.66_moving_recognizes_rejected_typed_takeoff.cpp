@@ -31,7 +31,7 @@ void case866()
         return runIsolatedMovingTrace(mesh.router, "typed Takeoff replay", [&]
         {
             const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-            return pnr::traceBackwardToTakeoff(
+            return pnr::visitBackwardTraceToTakeoff(
                 mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, stop,
                 nullptr, nullptr, 256, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
                 nullptr, {}, nullptr, accept, nullptr, driver);

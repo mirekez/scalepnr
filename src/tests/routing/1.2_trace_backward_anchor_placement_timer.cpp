@@ -37,8 +37,8 @@ void checkAnchorPlacementTimer(bool occupied)
     bool delayed = false;
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     // Accept the selected driver and delay its first anchor-related placement query.
-    // Passed to traceBackwardToTakeoff() as the driver probe and placement callback.
-    auto traced = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    // Passed to visitBackwardTraceToTakeoff() as the driver probe and placement callback.
+    auto traced = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;

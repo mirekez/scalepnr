@@ -773,7 +773,7 @@ static void fixed_trace_stops_before_remote_takeoff()
     bool complete = false;
     const auto trace = [&]
     {
-        return pnr::route_detail::traceFixedConnection(
+        return pnr::route_detail::visitFixedConnection(
             source_tile, sink_tile, 10, sink, "I0", route, 20, false, {},
             &complete, &router.route_stats, &router, &signal.net, false,
             &signal.driver, "O", task.net_name, NodeMask{0, 1} << 80,
@@ -1091,7 +1091,7 @@ void directional_deadend_destination_regression()
         pnr::TraceRouteForward trace;
         trace.docking = &docking;
         require(
-            trace.run(&source, fpga::CB_NODE_LOCAL, 50,
+            trace.visitForward(&source, fpga::CB_NODE_LOCAL, 50,
                       mode >= 3 ? Coord{4, 1} : goal) ==
                 (mode == 1 || mode >= 3),
             "forward trace did not distinguish terminal and transit deadends");
@@ -1146,7 +1146,7 @@ void directional_deadend_destination_regression()
             pnr::TraceRouteForward trace;
             trace.docking = &docking;
             const bool expected = !marked || place_in_middle;
-            require(trace.run(&f.tile({0, 1}), fpga::CB_NODE_LOCAL, 50, {3, 1}) == expected,
+            require(trace.visitForward(&f.tile({0, 1}), fpga::CB_NODE_LOCAL, 50, {3, 1}) == expected,
                     "Moving confused placement eligibility with free transit");
             require(probes == (expected ? 1u : 0u),
                     "Moving called placement before checking eligibility");
@@ -1227,19 +1227,19 @@ void backward_dst_deadends_regression()
         choice.local = 50;
         return tile.coord == Coord{0, 1} && src == 10;
     };
-    auto result = pnr::traceBackwardToTakeoff(sink, NodeMask{0, 1} << 90,
+    auto result = pnr::visitBackwardTraceToTakeoff(sink, NodeMask{0, 1} << 90,
                                               {0, 1}, index, probe);
     require(!result.success, "backward angle trace ignored a DST deadend");
     sink.cb.dst_deadend.nodes = {};
     middle.cb.dst_deadend.nodes = {};
     middle.cb.src_deadend.nodes.setBit(20);
     f.tile({0, 1}).cb.src_deadend.nodes.setBit(10);
-    result = pnr::traceBackwardToTakeoff(sink, NodeMask{0, 1} << 90, {0, 1},
+    result = pnr::visitBackwardTraceToTakeoff(sink, NodeMask{0, 1} << 90, {0, 1},
                                          index, probe);
     require(result.success,
             "backward angle trace incorrectly used SRC deadends");
     middle.cb.dst_deadend.nodes.setBit(11);
-    result = pnr::traceBackwardToTakeoff(sink, NodeMask{0, 1} << 90, {4, 1},
+    result = pnr::visitBackwardTraceToTakeoff(sink, NodeMask{0, 1} << 90, {4, 1},
                                          index, probe);
     require(result.success,
             "reverse destination exception used the old angle hint");
@@ -1270,7 +1270,7 @@ void backward_dst_deadends_regression()
                 choice.local = place_in_middle ? 51 : 50;
                 return true;
             };
-            const auto traced = pnr::traceBackwardToTakeoff(
+            const auto traced = pnr::visitBackwardTraceToTakeoff(
                 transit.tile({2, 1}), NodeMask{0, 1} << 90, {3, 1}, reverse,
                 driver, {}, nullptr, nullptr, 32768,
                 [&](Tile &tile) { return tile.coord == endpoint; });
@@ -1310,7 +1310,7 @@ void takeoff_dst_deadends_regression()
             choice.local = mode >= 2 ? 51 : 50;
             return tile.coord == goal && src == (mode >= 2 ? 20 : 10);
         };
-        auto result = pnr::routeBackwardToTakeoff(
+        auto result = pnr::visitBackwardToTakeoff(
             sink, NodeMask{0, 1} << 90, mode == 3 ? Coord{4, 1} : goal, 16, 5,
             5, probe, &index);
         require(result.success == (mode != 1),

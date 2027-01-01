@@ -319,7 +319,7 @@ void case71()
         return true;
     }};
     const auto before = work(Engine::moving_destination);
-    const auto trace = pnr::routeForwardToPlacement(
+    const auto trace = pnr::visitForwardToPlacement(
         {{&m.tile(branch), anchor_node, fpga::CB_NODE_DST}}, placement,
         0, nullptr, {}, old, nullptr, nullptr, {}, Engine::moving_destination);
     require(trace.success && trace.anchor == 0 && work(Engine::moving_destination) > before,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <absl/container/flat_hash_map.h>
+#include "RouteLanding.h"
 #include "Device.h"
 #include "RouteEndpoints.h"
 #include "FastSearch.h"
@@ -37,7 +39,7 @@ struct BackwardArrival
     const BackwardTerminalIngress &ingress;
 
     // Materialize a route only for an accepted endpoint or a diagnostic.
-    // Called by reverseFastSearchToAnchor() and routeBackwardToTakeoff().
+    // Called by visitAllFastPathsToAnchor() and visitBackwardToTakeoff().
     std::vector<fpga::Wire> suffix() const;
 };
 
@@ -80,19 +82,19 @@ struct TraceRouteBackward
     static bool isDeadend(fpga::Tile &tile, int dst, fpga::Coord destination,
                           const BackwardResolveIndex &index);
     // Propagate only persistent reverse DST marks; occupancy may later change.
-    // Called by TraceRouteBackward::fastBackwardSearch(), with calls in fanout_gap_replay.cpp.
+    // Called by TraceRouteBackward::visitAllFastBackward(), with calls in fanout_gap_replay.cpp.
     static bool markDeadend(fpga::Tile &tile, int dst,
                             const BackwardResolveIndex &index);
     // Log the backward trace Tile, DST and target coordinates.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     static void debug_trace(std::ostream *out, fpga::Tile &tile, int dst,
                             fpga::Coord source_hint);
     // Log the result of probing a candidate Takeoff SRC.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     static void debug_probe(std::ostream *out, fpga::Tile &tile, int src,
                             bool accepted);
     // Report the exact DST where the branch reached the current depth limit.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     static void debug_depth_limit(std::ostream *out, fpga::Tile &tile,
                                   int dst, size_t depth);
 
@@ -113,7 +115,7 @@ struct TraceRouteBackward
         bool leased = true;
 
         // Reserve an available node bit and remember which mask this hop changed.
-        // Called by TraceRouteBackward::fastBackwardSearch().
+        // Called by TraceRouteBackward::visitAllFastBackward().
         void lease(NodeMask &mask, int node)
         {
             if (node >= 0 && !mask.testBit(node))
@@ -125,7 +127,7 @@ struct TraceRouteBackward
         }
 
         // Clear the node leases that this backward hop acquired.
-        // Called on scope exit in TraceRouteBackward::fastBackwardSearch().
+        // Called on scope exit in TraceRouteBackward::visitAllFastBackward().
         // The recorded bits can belong to different masks and must be cleared on their owning Tiles.
         ~HopLeases()
         {
@@ -137,7 +139,7 @@ struct TraceRouteBackward
     };
 
     // Write the one accepted or diagnostic route into its caller-owned buffer.
-    // Called by TraceRouteBackward::fastBackwardSearch(), TraceRouteBackward::retain_failure() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by TraceRouteBackward::visitAllFastBackward(), TraceRouteBackward::retain_failure() and TraceRouteBackward::tryBlockedTakeoff().
     static void writeSuffix(std::vector<fpga::Wire> &path,
                             const std::vector<fpga::Wire> &reverse_edges,
                             const TerminalIngress &ingress)
@@ -147,7 +149,7 @@ struct TraceRouteBackward
     }
 
     // Retain the longest failed suffix for diagnostics and cancellation.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     static void retain_failure(BackwardTakeoffRoute &result, fpga::Tile &tile,
                                int dst,
                                const std::vector<fpga::Wire> &reverse_edges,
@@ -161,7 +163,7 @@ struct TraceRouteBackward
         const BackwardResolveSource &source;
 
         // Build the reverse trace edge using the selected LOCAL, JOINTs and Takeoff status.
-        // Called by TraceRouteBackward::fastBackwardSearch() and TraceRouteBackward::tryBlockedTakeoff().
+        // Called by TraceRouteBackward::visitAllFastBackward() and TraceRouteBackward::tryBlockedTakeoff().
         fpga::Wire operator()(int local, int joint, int joint2,
                               bool takeoff_edge = false) const
         {
@@ -191,25 +193,25 @@ struct TraceRouteBackward
     };
 
     // Prepend the exact typed Takeoff arcs and physical first jump to a traced suffix.
-    // Called by TraceRouteBackward::fastBackwardSearch() and TraceRouteBackward::tryBlockedTakeoff().
+    // Called by TraceRouteBackward::visitAllFastBackward() and TraceRouteBackward::tryBlockedTakeoff().
     static void prependTakeoff(std::vector<fpga::Wire> &path, const EdgeBuilder &edge,
                                const BackwardTakeoffChoice &takeoff);
 
     // Read the immutable direction views prepared for a reverse hop.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     static const DirectionMasks *backwardDirections(
         const BackwardResolveIndex &index, const fpga::Tile &tile);
     // Borrow the incoming JUMPs for one Tile and DST.
-    // Called by isDeadend(), markDeadend(), fastBackwardSearch(), tryBlockedTakeoff(), endpoint joins and replacement search.
+    // Called by isDeadend(), markDeadend(), visitAllFastBackward(), tryBlockedTakeoff(), endpoint joins and replacement search.
     static BackwardIncoming incomingJumps(const BackwardResolveIndex &index,
                                                  const fpga::Tile &arrival, int dst);
     // Read direct inverse masks already prepared for this immutable CB type.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     static const BackwardCrossbarMasks *
     reverseMasks(const BackwardResolveIndex &index, const fpga::CBType &type);
 
     // A nearby fixed driver can complete at the anchor without reverse transit.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     // A fixed resource can expose its output on more than one routing Tile.
     bool nearFixedDriver(const fpga::Tile &anchor) const;
     // Keep separate free and occupied Takeoff work for the current DST.
@@ -220,7 +222,7 @@ struct TraceRouteBackward
     };
 
     // Charge a fixed Takeoff to both the connection and the current bridged approach.
-    // Called by TraceRouteBackward::fastBackwardSearch() at an exact direction switch.
+    // Called by TraceRouteBackward::visitAllFastBackward() at an exact direction switch.
     bool tryForwardJoin(fpga::Tile &anchor, int dst,
                         BackwardTakeoffRoute &result, const TerminalIngress &ingress,
                         size_t &remaining_expansions, size_t *takeoff_work_left,
@@ -252,6 +254,7 @@ struct TraceRouteBackward
         BackwardTakeoffStateView *path_states = nullptr;
         BackwardRouteDepth *route_depth = nullptr;
         const BackwardEndpoint *endpoint = nullptr;
+        size_t landing_depth = 0;
     };
 
     struct BackwardStep
@@ -286,13 +289,13 @@ struct TraceRouteBackward
     };
     using BackwardRequest = std::variant<BackwardRoute, IncomingJumps,
         std::reference_wrapper<const BackwardComponent>>;
-    bool fastBackwardSearch(const BackwardRequest &request);
+    bool visitAllFastBackward(const BackwardRequest &request);
 
     bool acceptReachedDriver(const BackwardTakeoffRoute &route, RouteSearchBudget *budget,
                              const TracePathLeases *trace_leases);
 
     // Finish only at the driver on an occupied first jump.
-    // Called by TraceRouteBackward::fastBackwardSearch().
+    // Called by TraceRouteBackward::visitAllFastBackward().
     // Each occupied Takeoff candidate needs an independent physical proof and cancellation check.
     bool tryBlockedTakeoff(fpga::Tile &arrival_tile, int arrival_dst,
                            fpga::Coord source_hint, BackwardResolveIndex &index,
@@ -304,29 +307,89 @@ struct TraceRouteBackward
                            const TracePathLeases *trace_leases = nullptr,
                            LocalSearchDepth depth = {});
 
-    // Bind the attempt context once at RouteEndpoints's ingress boundary.
+    // One depth attempt on a leased suffix. A placement probe may spend only a
+    // share of the root budget, so its remaining states are borrowed separately.
+    struct LandingDepth
+    {
+        RouteSearchBudget &budget;
+        size_t &work;
+        size_t limit;
+        size_t root_limit;
+        bool &cutoff;
+        size_t landing_depth;
+        bool entering_tile = false;
+        const RetainedBounds *retained_bounds = nullptr;
+        const RoutePlacementBounds *placement_bounds = nullptr;
+        const BackwardEndpoint *endpoint = nullptr;
+    };
+
+    // Bind the caller's endpoint resolution and search state, independent of
+    // the number of edges in the retained prefix.
     struct IngressVisitor
     {
         TraceRouteBackward &trace;
         fpga::Coord source_hint;
         BackwardResolveIndex &index;
-        std::ostream *decisions;
+        std::ostream *decisions = nullptr;
         BackwardTakeoffRoute &result;
         bool &stopped;
-        size_t *takeoff_work_left;
-        size_t hop_limit;
-        size_t nearby_takeoff_limit;
-        BackwardTakeoffStateView *path_states;
-        bool prefer_shallow_placement;
+        size_t *takeoff_work_left = nullptr;
+        size_t hop_limit = std::numeric_limits<size_t>::max();
+        size_t nearby_takeoff_limit = 0;
+        BackwardTakeoffStateView *path_states = nullptr;
+        bool prefer_shallow_placement = false;
         BackwardRouteDepth *route_depth = nullptr;
-        // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
-        // Passed by TraceRouteBackward::run() to visitLanding().
-        bool operator()(const BackwardTerminalIngress &ingress, size_t *shared_ingress_work = nullptr) const;
+
+        // A STEP owns one allowance per external DST across all its suffixes.
+        struct StepWork
+        {
+            const fpga::Tile &target;
+            size_t &remaining;
+            absl::flat_hash_map<std::pair<const fpga::Tile *, int>, size_t> &by_dst;
+            bool &limit_reached;
+            size_t checkpoint = remaining;
+        };
+
+        // A physical endpoint borrows the live search budget, including work
+        // already spent screening arrivals. It is not a prefix-length flag.
+        struct EndpointBudget
+        {
+            RouteSearchBudget &budget;
+            bool &cutoff;
+            const BackwardEndpoint &endpoint;
+        };
+        const EndpointBudget *endpoint_budget = nullptr;
+
+        void chargeLanding(StepWork &step) const;
+        bool visitIngress(const BackwardTerminalIngress &ingress, size_t depth,
+                          StepWork *step) const;
+
+        // The admission policy holds the terminal leases throughout this call.
+        // Neither the caller nor an admission adapter binds a reverse search.
+        template<class Admission>
+        void visitLanding(const landing_detail::LandingEntryPass &pass,
+                          const Admission &admission, StepWork *step = nullptr) const
+        {
+            const auto visit = [&](const BackwardTerminalIngress &ingress, size_t depth)
+            {
+                return visitIngress(ingress, depth, step);
+            };
+            landing_detail::visitAllLeasedIngresses(pass, admission, visit);
+            if (step)
+                chargeLanding(*step);
+        }
+
+        // Run the same reverse search while the caller still holds the suffix.
+        bool visitAtDepth(const BackwardTerminalIngress &ingress, const LandingDepth &depth) const;
+
+        // Schedule depth attempts when resolving the driver during the search.
+        bool visitScheduledIngress(const BackwardTerminalIngress &ingress, size_t landing_depth,
+                                   size_t *shared_ingress_work = nullptr) const;
     };
 
     // Establish one attempt context with the sink's packing reservations.
-    // Called by traceBackwardToTakeoff().
-    BackwardTakeoffRoute run(fpga::Tile &target, NodeMask pins,
+    // Called by visitBackwardTraceToTakeoff().
+    BackwardTakeoffRoute visitBackward(fpga::Tile &target, NodeMask pins,
                              fpga::Coord source_hint,
                              BackwardResolveIndex &index,
                              std::ostream *decisions,
@@ -344,7 +407,7 @@ struct TraceRouteBackward
 // fanout_gap_replay.cpp, source_boundary_restarts.cpp and source_local_output.cpp.
 //
 // Recursive ingress attempts share one explicit expansion allowance.
-BackwardTakeoffRoute traceBackwardToTakeoff(
+BackwardTakeoffRoute visitBackwardTraceToTakeoff(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
     BackwardResolveIndex &index, const BackwardTakeoffProbe &probe,
     const BackwardTakeoffCancel &cancel = {},

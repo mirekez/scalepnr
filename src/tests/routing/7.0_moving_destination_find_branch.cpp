@@ -205,7 +205,7 @@ void checkBranchRootBudgets()
     const auto prefix = [](size_t index) { return index + 2; };
     const auto trace = [&](bool share)
     {
-        return pnr::routeForwardToPlacement(starts, docking, 6, nullptr, {}, target,
+        return pnr::visitForwardToPlacement(starts, docking, 6, nullptr, {}, target,
                                             nullptr, nullptr, prefix, Engine::moving_destination,
                                             std::numeric_limits<size_t>::max(), share);
     };

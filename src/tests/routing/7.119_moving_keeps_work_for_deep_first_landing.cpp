@@ -59,7 +59,7 @@ static void checkDeepMovingPlacement(bool competing_takeoff)
         {
             return tile.coord == selected || tile.coord == alternate;
         };
-        const auto trace = pnr::routeForwardToPlacement(
+        const auto trace = pnr::visitForwardToPlacement(
             {{&mesh.tile(source), output_local, CB_NODE_LOCAL}}, endpoints,
             pnr::route_detail::moving_trace_budget, nullptr, {}, original,
             nullptr, nullptr, {}, Engine::moving_destination, 10, false,

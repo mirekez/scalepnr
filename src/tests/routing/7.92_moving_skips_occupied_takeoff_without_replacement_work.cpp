@@ -53,7 +53,7 @@ void checkOccupiedTakeoffAfterLanding(bool replacement_spent, bool nested_trunk_
     }
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const auto before = work(Engine::moving_destination);
-    const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
+    const bool connected = visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected == !replacement_spent, "the placed probe made the wrong decision for the occupied Takeoff");
     if (replacement_spent)
     {

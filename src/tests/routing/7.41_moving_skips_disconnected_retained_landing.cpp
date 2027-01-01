@@ -112,7 +112,7 @@ void checkRetainedLanding(bool occupied_approach, bool compact_component = false
     const auto before = work(Engine::moving_destination);
     const auto before_landing = work(Engine::backward_join);
     pnr::RouteDesign::ActiveRouteRequest repair(router, request, true);
-    const bool routed = repair.finish(pnr::route_detail::traceMovingConnection(router, request));
+    const bool routed = repair.finish(pnr::route_detail::visitMovingConnection(router, request));
     const bool skipped = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_landing");
@@ -204,7 +204,7 @@ void checkPackedLandingReservation(bool reserve_joint)
     router.moving_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+    const bool routed = active.finish(pnr::route_detail::visitMovingConnection(router, request, true,
         pnr::route_detail::MovingForwardProbe::before_endpoint_relocation));
     const bool skipped = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
@@ -265,7 +265,7 @@ void checkSeparateDriverLanding(bool occupied_exit = false)
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::backward_join);
     using pnr::route_detail::MovingForwardProbe;
-    require(!active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+    require(!active.finish(pnr::route_detail::visitMovingConnection(router, request, true,
                     MovingForwardProbe::before_endpoint_relocation)),
             "the branch route exceeded the per-Tile visit limit");
     const bool skipped_driver = std::ranges::any_of(router.failure_decisions, [](const auto &event)
@@ -306,7 +306,7 @@ static void checkSeparateDriverWiderLanding()
     auto &router = mesh.router;
     router.moving_stage = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    require(active.finish(traceMovingConnection(router, request, true,
+    require(active.finish(visitMovingConnection(router, request, true,
                                                 MovingForwardProbe::before_endpoint_relocation)),
             "the backward Takeoff missed the six-Tile overshoot");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
@@ -341,7 +341,7 @@ void checkRetainedLandingJumpBounds(int turn_x, bool expect_connection)
     router.moving_stage = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     using pnr::route_detail::MovingForwardProbe;
-    const bool connected = active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+    const bool connected = active.finish(pnr::route_detail::visitMovingConnection(router, request, true,
                                            MovingForwardProbe::before_endpoint_relocation));
     require(connected == expect_connection, "the placed route used an incompatible JUMP overshoot");
     const bool skipped_retained = std::ranges::any_of(router.failure_decisions, [](const auto &event)
@@ -407,7 +407,7 @@ void checkWiderOccupiedLanding(bool connected)
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::backward_join);
-    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+    const bool routed = active.finish(pnr::route_detail::visitMovingConnection(router, request, true,
         pnr::route_detail::MovingForwardProbe::before_endpoint_relocation));
     require(routed == connected, "the wider occupied Landing reachability result was incorrect");
     if (!connected)
@@ -491,7 +491,7 @@ void checkLaterOccupiedLanding(bool protected_first)
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::backward_join);
-    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request));
+    const bool routed = active.finish(pnr::route_detail::visitMovingConnection(router, request));
     require(routed, "the disconnected occupied arrival hid the reachable later arrival");
     const auto expanded = work(Engine::backward_join) - before;
     require(expanded < (protected_first ? 110 : 800),
@@ -540,7 +540,7 @@ void checkOccupiedTakeoffLandingComponent(bool direct_landing_required)
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(
+    const bool routed = active.finish(pnr::route_detail::visitMovingConnection(
         router, request, true, MovingForwardProbe::before_endpoint_relocation));
     const bool direct_scan = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
@@ -589,7 +589,7 @@ static void checkPackedLandingComponent()
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    require(!active.finish(pnr::route_detail::traceMovingConnection(router, request)),
+    require(!active.finish(pnr::route_detail::visitMovingConnection(router, request)),
             "the Fanout used a JOINT reserved by the other input");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {

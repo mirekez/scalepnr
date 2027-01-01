@@ -30,7 +30,7 @@ namespace pnr
 // Find the movable placement represented by a logical routing endpoint.
 // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedDestinationImpl(),
 // RouteDesign::performMovingRelocation(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeNetTaskImpl(),
-// RouteDesign::routeTaskOrFail() and traceMovingConnection().
+// RouteDesign::routeTaskOrFail() and visitMovingConnection().
 // The physical placement owner is reached through the generated endpoint's connections.
 rtl::Inst *movingPlacementTarget(rtl::Inst *inst);
 
@@ -270,7 +270,7 @@ inline int movingSourcePlacementRadius()
 }
 
 // Bound source-placement growth and short fixed-endpoint traces during Moving.
-// Called by RouteDesign::tryCompleteMovingSourcePrefix() and traceMovingConnection(),
+// Called by RouteDesign::tryCompleteMovingSourcePrefix() and visitMovingConnection(),
 // with calls in docking_test.cpp and moving_test.cpp.
 //
 // Fixed-driver input repair uses ordinary completion's hop bound. Count hops, not tiles.
@@ -1644,7 +1644,7 @@ std::vector<rtl::Inst *> generatedPassthroughNeighbors(rtl::Inst &inst);
 // Called by RouteDesign::sinkMoving().
 bool allIncidentRoutesComplete(rtl::Inst &inst);
 // Return only the contiguous, live fabric starting at the stationary driver's actual output.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeNetTaskImpl() and visitMovingConnection().
 size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding);
 // Derive the Moving attempt limit from the active cell count.
 // Called by RouteDesign::routeDesign().

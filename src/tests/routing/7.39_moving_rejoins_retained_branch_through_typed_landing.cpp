@@ -41,7 +41,7 @@ static void checkRetainedDetour(bool remote)
     auto &router = mesh.router;
     router.moving_stage = true;
     const auto before = work(Engine::backward_join);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the Fanout missed the seven-Tile detour to its retained DST");
     const size_t allowance = remote ? 5 * full_search_states_per_hop : 2 * initial_moving_placement_states;
     require(work(Engine::backward_join) - before <= allowance,
@@ -93,7 +93,7 @@ static void checkNearbyRetainedReturn(bool other_anchor_on_sink)
     auto &router = mesh.router;
     router.moving_stage = true;
     const auto before = work(Engine::backward_join);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the Fanout missed the seven-Tile return from its neighboring retained DST");
     require(work(Engine::backward_join) - before <= full_search_states_per_hop,
             "the neighboring return exceeded the shared Landing allowance");
@@ -131,7 +131,7 @@ static void checkNearBranchBeforeRemoteLanding()
     mesh.store(seed, trunk);
     auto &router = mesh.router;
     router.moving_stage = true;
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the nearby retained branch could not complete the placed Fanout");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(seed), trunk);
@@ -201,7 +201,7 @@ void case739()
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(router, request),
+    require(pnr::route_detail::visitMovingConnection(router, request),
             "the Fanout could not join its retained branch through typed Landing");
     require(work(Engine::moving_destination) - before < 100,
             "the placed proof explored the disconnected corridor before checking Landing");

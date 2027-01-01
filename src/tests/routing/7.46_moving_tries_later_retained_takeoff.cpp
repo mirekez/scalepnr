@@ -51,7 +51,7 @@ void case746()
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the first retained Takeoff used all work for the placed Fanout");
     require(work(Engine::moving_destination) - before <= full_search_states_per_hop + 40,
             "Moving destinations exhausted the corridor before trying the later retained exit");

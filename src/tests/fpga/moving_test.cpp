@@ -1307,7 +1307,7 @@ void moving_input_uses_mapped_io_endpoint()
             "mapped-I/O fixture has no real output endpoint");
     auto&& index = router.backwardResolveIndex({6, 0}, 6);
     auto run = [&]() {
-        return pnr::routeBackwardToInput(mesh.tile(6), bit(400), {0, 0}, 6,
+        return pnr::visitBackwardToInput(mesh.tile(6), bit(400), {0, 0}, 6,
             [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
                 return router.routeInputSourceTry(driver, "O", tile, src, choice);
             }, &index, {}, nullptr, nullptr);
@@ -1365,7 +1365,7 @@ void moving_nested_input_keeps_outer_window()
         require(inner.device == outer.device && inner.device &&
                     !pnr::resolveBackwardSources(inner, key),
                 "nested window lost its bounds or duplicated shared connectivity");
-        const auto result = pnr::routeBackwardToInput(mesh.tile(0), bit(400), {1, 0}, 1,
+        const auto result = pnr::visitBackwardToInput(mesh.tile(0), bit(400), {1, 0}, 1,
             probe(70), &inner, {}, nullptr, nullptr);
         require(result.success, "nested input fixture failed to route");
     }
@@ -1374,7 +1374,7 @@ void moving_nested_input_keeps_outer_window()
     const auto after = pnr::resolveBackwardSources(outer, key);
     require(after && after->size() == 1 && after->front().tile == &mesh.tile(3),
             "nested input search removed the outer continuation");
-    const auto result = pnr::routeBackwardToInput(mesh.tile(6), bit(400), {1, 0}, 6,
+    const auto result = pnr::visitBackwardToInput(mesh.tile(6), bit(400), {1, 0}, 6,
         probe(10), &outer, {}, nullptr, nullptr);
     require(result.success && result.source_tile == &mesh.tile(1),
             "outer search could not resume after its nested input proof");
@@ -1445,7 +1445,7 @@ void moving_forward_observer_work()
         for(auto& cb:mesh.types)cb.rebuildOutgoingSrcs();
         mesh.tile(1).incoming_dst_nodes|=bit(11);
         size_t observers=0,probes=0,copied_states=0;bool ordered=true;std::ostringstream decisions;
-        const auto result=pnr::routeForwardToPlacement({{&mesh.tile(0),7, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto& tile,int dst,bool,auto& terminal) {
+        const auto result=pnr::visitForwardToPlacement({{&mesh.tile(0),7, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto& tile,int dst,bool,auto& terminal) {
                 ordered &= observers==probes+1;
                 ++probes;
                 if(accept)terminal={crossbar(tile.coord,tile.coord,dst,-1,-1,1),tilePin(tile.coord,400)};
@@ -1554,7 +1554,7 @@ void moving_snapshot_lookup_work()
         pnr::TraceRouteForward result;
         try
         {
-            result = pnr::routeForwardToPlacement(
+            result = pnr::visitForwardToPlacement(
                 {{&mesh.tile(0), 7, fpga::CB_NODE_DST}},
                 pnr::RouteEndpoints{
                     [&](fpga::Tile &tile, int dst, bool, auto &terminal)
@@ -1750,7 +1750,7 @@ void moving_remote_local_reservation()
                 "remote LOCAL trace leaked a speculative or packed-input lease");
     };
     auto trace = [&] {
-        return pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, auto& terminal) {
+        return pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, auto& terminal) {
                 if (tile.coord.x != 2 || dst != 8) return false;
                 terminal = {crossbar(tile.coord, tile.coord, dst, -1, -1, 1),
                             tilePin(tile.coord, 40)};
@@ -1769,7 +1769,7 @@ void moving_remote_local_reservation()
     require(!warm.success,
             "initialized packed LOCAL reservation was bypassed");
 
-    auto own_terminal = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }, [&](fpga::Tile& tile, int local, auto& terminal) {
+    auto own_terminal = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }, [&](fpga::Tile& tile, int local, auto& terminal) {
             if (&tile != &mesh.tile(1) || local != 20) return false;
             auto pin = tilePin(tile.coord, local);
             pin.setPinDirection(fpga::TILE_PIN_INPUT);
@@ -1810,7 +1810,7 @@ void moving_forward_growth_visits_only_reached_tiles() {
     mesh.tile(0).cb.src_deadend.nodes = bit(10);
     mesh.tile(2).cb.src_deadend.nodes = bit(99);
     for (int attempt = 0; attempt < 2; ++attempt) {
-        auto blocked = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>& terminal) {
+        auto blocked = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>& terminal) {
                 if (tile.coord.x != 4) return false;
                 terminal = {crossbar(tile.coord, tile.coord, dst, -1, -1, 1),
                             tilePin(tile.coord, 21)};
@@ -1823,7 +1823,7 @@ void moving_forward_growth_visits_only_reached_tiles() {
     mesh.tile(0).cb.src_deadend.nodes.clearBit(10);
     std::vector<int> reached;
     std::vector<std::pair<fpga::Tile*, fpga::CBState>> baseline;
-    auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>& terminal) {
+    auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>& terminal) {
             reached.push_back(tile.coord.x);
             if (tile.coord.x != 4) return false;
             require(mesh.tile(0).cb.src_busy.nodes.testBit(10) &&
@@ -1850,11 +1850,11 @@ void moving_forward_growth_visits_only_reached_tiles() {
                 mesh.tile(2).cb.dst_busy.nodes == NodeMask{} &&
                 mesh.tile(2).cb.src_busy.nodes == NodeMask{},
             "forward placement search leaked temporary route leases");
-    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }}, 1);
+    result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }}, 1);
     require(result.budget_exhausted && !result.success && result.expanded == 1,
             "forward Moving ignored its recursive visit budget");
     mesh.tile(2).cb.src_busy.nodes = bit(13);
-    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int, bool, std::vector<fpga::Wire>&) {
+    result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int, bool, std::vector<fpga::Wire>&) {
             return tile.coord.x == 4;
         }});
     require(!result.success && mesh.tile(2).cb.src_busy.nodes == bit(13),
@@ -1884,7 +1884,7 @@ void moving_forward_internal_local_controls() {
         bool threw = false;
         pnr::TraceRouteForward result;
         try {
-            result = pnr::routeForwardToPlacement({{&root, 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int, bool, auto&) {
+            result = pnr::visitForwardToPlacement({{&root, 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int, bool, auto&) {
                     if (tile.coord.x == 1 && mode == 4) throw std::runtime_error("probe_911");
                     return tile.coord.x == 2;
                 }}, mode == 5 ? 2 : 0);
@@ -1943,7 +1943,7 @@ void moving_forward_limits_tile_entrances() {
     mesh.edge(2, 6, 16, 3, 7); // second visit to tile 3 is legal
     mesh.edge(3, 7, 17, 0, 8); // independent second visit to tile 0
     bool reached_third = false, reached_fourth = false;
-    auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
+    auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
             reached_third |= tile.coord.x == 0 && dst == 4;
             reached_fourth |= tile.coord.x == 0 && dst == 10;
             return tile.coord.x == 0 && dst == 10;
@@ -1951,7 +1951,7 @@ void moving_forward_limits_tile_entrances() {
     require(!result.success && reached_third && !reached_fourth &&
                 result.tile_visit_rejects == 1 && result.expanded <= 20,
             "Moving did not offer the third entrance and reject the fourth");
-    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}},
+    result = pnr::visitForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}},
         pnr::RouteEndpoints{[](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&)
         { return tile.coord.x == 0 && dst == 4; }});
     require(result.success, "Moving failed to Ground at the legal third Tile entrance");
@@ -1959,7 +1959,7 @@ void moving_forward_limits_tile_entrances() {
                 mesh.tile(0).cb.src_busy.nodes == NodeMask{},
             "revisited Moving path left speculative occupancy");
     bool reached_sibling = false;
-    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
+    result = pnr::visitForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
             reached_sibling |= tile.coord.x == 0 && dst == 8;
             return tile.coord.x == 0 && dst == 8;
         }});
@@ -1982,7 +1982,7 @@ void moving_forward_limits_tile_entrances() {
         }};
     pnr::TraceRouteForward continuation;
     continuation.docking = &docking;
-    require(continuation.run(&mesh.tile(0), fpga::CB_NODE_DST, 0, {-1, -1}, prefix.size()) &&
+    require(continuation.visitForward(&mesh.tile(0), fpga::CB_NODE_DST, 0, {-1, -1}, prefix.size()) &&
                 revisited_root && continuation.expanded <= 19,
             "Moving lost a legal second Tile entrance on the active continuation");
     // Both successful probes restore temporary leases, including on CBs that
@@ -2005,7 +2005,7 @@ void moving_forward_exhaustion_reports_every_exit() {
     mesh.tile(5).cb.src_busy.nodes = bit(10);
     mesh.tile(7).cb.dst_busy.nodes = bit(7);
     std::ostringstream decisions;
-    const auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }}, {}, &decisions);
+    const auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }}, {}, &decisions);
     require(!result.success && !result.cancelled && result.expanded == 6,
             "blocked forward search did not exhaust exactly six states");
     const auto text = decisions.str();
@@ -2071,7 +2071,7 @@ void moving_forward_trace_has_compact_path_storage() {
             require(setrlimit(RLIMIT_AS, &limit) == 0, "cannot set search memory budget");
             size_t probes = 0;
             constexpr size_t state_limit = 16384;
-            const auto result = pnr::routeForwardToPlacement(
+            const auto result = pnr::visitForwardToPlacement(
                 {{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}},
                 pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++probes; return false; }},
                 state_limit);
@@ -2096,7 +2096,7 @@ void moving_forward_trace_has_compact_path_storage() {
             }
             const size_t cancellation_limit = 128;
             size_t cancelled_probes = 0;
-            const auto cancelled = pnr::routeForwardToPlacement({{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++cancelled_probes; return false; }}, cancellation_limit);
+            const auto cancelled = pnr::visitForwardToPlacement({{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++cancelled_probes; return false; }}, cancellation_limit);
             require(cancelled.budget_exhausted && !cancelled.success &&
                         cancelled_probes <= cancellation_limit,
                     "compact trace did not stop at its visit budget");
@@ -2126,7 +2126,7 @@ void moving_forward_trace_never_restarts_depth() {
                 mesh.types[0].rebuildOutgoingSrcs();
             }
             size_t probes = 0;
-            const auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++probes; return false; }});
+            const auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++probes; return false; }});
             // Rejecting every placement must exhaust the path, not rebuild it
             // once per depth. Probe counts alone missed the production bug.
             require(!result.success && !result.cancelled &&
@@ -2206,7 +2206,7 @@ void moving_forward_trace_has_linear_work()
         const size_t trace_frames = layers + 1;
         const size_t unique_edges = width + (layers - 1) * width * width;
         // A successful fresh trace must still follow one selected branch.
-        auto fresh = pnr::routeForwardToPlacement(
+        auto fresh = pnr::visitForwardToPlacement(
             {{&mesh.tile(0), root, fpga::CB_NODE_DST}},
             pnr::RouteEndpoints{[&](fpga::Tile &tile, int, bool, auto &)
                          { return tile.coord.x >= 1 + (layers - 1) * width; }});
@@ -2214,7 +2214,7 @@ void moving_forward_trace_has_linear_work()
                     fresh.edge_checks == layers,
                 "fresh forward trace did not reach its selected endpoint");
         size_t attempts = 0;
-        auto cancelled = pnr::routeForwardToPlacement(
+        auto cancelled = pnr::visitForwardToPlacement(
             {{&mesh.tile(0), root, fpga::CB_NODE_DST}},
             pnr::RouteEndpoints{[&](auto &, int, bool, auto &)
                          {
@@ -2234,7 +2234,7 @@ void moving_forward_trace_has_linear_work()
             ++ineligible_probes;
             return false;
         };
-        auto rejected = pnr::routeForwardToPlacement(
+        auto rejected = pnr::visitForwardToPlacement(
             {{&mesh.tile(0), root, fpga::CB_NODE_DST}}, transit_only);
         // Four root jumps plus four-by-four jumps at each later layer give
         // 68 edges. Each edge adds one Tile frame, including LOCAL relays.
@@ -2275,7 +2275,7 @@ void moving_forward_trace_has_linear_work()
     mesh.types[1].rebuildOutgoingSrcs();
     size_t repeats = 0;
     std::ostringstream decisions;
-    auto result = pnr::routeForwardToPlacement(
+    auto result = pnr::visitForwardToPlacement(
         {{&mesh.tile(0), 7, fpga::CB_NODE_DST}},
         pnr::RouteEndpoints{[&](fpga::Tile &tile, int dst, bool, auto &)
                      {
@@ -2298,7 +2298,7 @@ void moving_forward_trace_has_linear_work()
     // Once the old prefix is gone, the same DST can use that SRC in a fresh
     // attempt. No permanent failure mark may survive the temporary trace.
     mesh.tile(1).cb.dst_busy.nodes = bit(10);
-    auto fresh = pnr::routeForwardToPlacement(
+    auto fresh = pnr::visitForwardToPlacement(
         {{&mesh.tile(1), 10, fpga::CB_NODE_DST}},
         pnr::RouteEndpoints{[&](fpga::Tile &tile, int, bool, auto &)
                      { return tile.coord.x == 2; }});
@@ -2337,7 +2337,7 @@ void moving_backward_preserves_deadend_masks() {
             return false;
         };
         auto run = [&](const pnr::BackwardTakeoffCancel &cancel = {}, int depth = 0) {
-            return pnr::routeBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, depth, 8, 8,
+            return pnr::visitBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, depth, 8, 8,
                 probe, nullptr, cancel);
         };
         if (mode == 0) {
@@ -2382,14 +2382,14 @@ void moving_backward_preserves_deadend_masks() {
     mesh.types[2].local_src[200].nodes = bit(102);
     mesh.types[2].rebuildOutgoingSrcs();
     size_t probes = 0;
-    auto result = pnr::routeBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, 0, 8, 8,
+    auto result = pnr::visitBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, 0, 8, 8,
         [&](auto&, int, auto&) { ++probes; return false; }, nullptr, {}, 0, 0, 2);
     // After two rejected placements the budget stops the recursive search.
     // The remaining-frontier flag means another candidate was available.
     require(!result.success && probes == 2 && result.failed_states == 0 &&
                 result.remaining_frontier != 0,
             "probe-budget interruption lost an unexamined reverse candidate");
-    auto fresh = pnr::routeBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, 0, 8, 8,
+    auto fresh = pnr::visitBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, 0, 8, 8,
         [&](fpga::Tile &tile, int, pnr::BackwardTakeoffChoice &choice) {
             choice.local = 200;
             return tile.coord.x == 2;
@@ -2412,7 +2412,7 @@ void moving_forward_trace_preserves_anchor_order() {
         {0, 7}, {2, 20}, {6, 30}, {3, 21}, {6, 31},
         {1, 8}, {4, 22}, {6, 32}, {5, 23}, {6, 33}};
     std::vector<std::pair<int, int>> actual;
-    const auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}, {&mesh.tile(1), 8, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
+    const auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}, {&mesh.tile(1), 8, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
             actual.emplace_back(tile.coord.x, dst);
             // Each anchor's endpoint must see only its own temporary path.
             if (tile.coord.x == 6)
@@ -2449,7 +2449,7 @@ void moving_forward_local_bridge_keeps_anchor_frame() {
     mesh.types[0].rebuildOutgoingSrcs();
     mesh.edge(3, 10, 13, 4, 11);
     std::vector<int> probes;
-    const auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int, bool, auto&) {
+    const auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int, bool, auto&) {
             probes.push_back(tile.coord.x);
             if (tile.coord.x != 4) return false;
             // Only the selected local bridge is leased, not the blocked jump.
@@ -2488,7 +2488,7 @@ void moving_forward_deep_recursion_resumes_local_state() {
             type.rebuildOutgoingSrcs();
             for (auto& tile : device.tile_grid) tile.cb_type = tile.cb.type = &type;
             device.getTile(0, 0)->cb.dst_busy.nodes = bit(7);
-            const auto result = pnr::routeForwardToPlacement({{device.getTile(0, 0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](fpga::Tile& tile, int, bool, auto&) { return tile.coord.x == depth; }});
+            const auto result = pnr::visitForwardToPlacement({{device.getTile(0, 0), 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](fpga::Tile& tile, int, bool, auto&) { return tile.coord.x == depth; }});
             // Each recursive call must retain its cursor through the full chain.
             require(result.success && result.fragments.size() == depth &&
                         result.expanded == depth + 1 && result.edge_checks == depth,
@@ -2532,7 +2532,7 @@ void moving_forward_paths_preserve_metadata()
         mesh.types[1].dst_local[4091].nodes = bit(400);
         mesh.types[1].rebuildOutgoingSrcs();
         type.rebuildOutgoingSrcs();
-        const auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 4095, from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
+        const auto result = pnr::visitForwardToPlacement({{&mesh.tile(0), 4095, from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
                 if (&tile != &mesh.tile(1)) return false;
                 require(dst == 4091 && mesh.tile(0).cb.src_busy.nodes == bit(4092) &&
                             mesh.tile(0).cb.joint_busy.nodes == bit(4094),
@@ -3664,7 +3664,7 @@ void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
     for (int x = 0; x < 8; ++x) before.push_back(mesh.tile(x).cb);
     // Prove the original branch cannot grow: both exits are leased and the
     // remaining free exit lands on an occupied DST. No recursive child exists.
-    auto initial = pnr::routeForwardToPlacement({{&mesh.tile(1), 19, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }});
+    auto initial = pnr::visitForwardToPlacement({{&mesh.tile(1), 19, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }});
     require(!initial.success && initial.expanded == 1, "initial branch is not blocked");
     pnr::RouteDesign router;
     router.fpga = &fpga::Device::current();
@@ -3936,7 +3936,7 @@ void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = 
         task.net_name = "blocked_probe";
         router.recordRouteTaskFailure(task, {2, 2}, fpga::CB_NODE_SRC, 8);
         if (destination_failure) {
-            const auto result = pnr::routeForwardToPlacement({{tile, 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }});
+            const auto result = pnr::visitForwardToPlacement({{tile, 7, fpga::CB_NODE_DST}}, pnr::RouteEndpoints{[](auto&, int, bool, auto&) { return false; }});
             if (pnr::movingFailureRequiresExit(result.success))
                 router.failRouting(&task, "Moving destinations failed: forward search exhausted");
             // Any retry or advancement to another task is a regression.

@@ -73,7 +73,7 @@ static void checkPairedReverseLanding(bool protect_owner, bool retained_on_sink 
     router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::backward_join);
-    const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::protected_endpoint);
+    const bool connected = visitMovingConnection(router, request, true, MovingForwardProbe::protected_endpoint);
     require(connected != protect_owner, protect_owner ? "the protected final JUMP was displaced"
                                                      : "the reverse trace missed the retained paired Landing");
     require(active.finish(connected) == connected, "the paired Landing left unfinished routing work");

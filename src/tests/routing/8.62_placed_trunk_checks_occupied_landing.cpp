@@ -43,7 +43,7 @@ void case862()
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::moving_trunk);
-    const bool connected = traceMovingConnection(router, request, true);
+    const bool connected = visitMovingConnection(router, request, true);
     require(connected && active.finish(connected), "the distant occupied Landing did not complete");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {

@@ -33,7 +33,7 @@ static void checkBridgedSteps()
     trace.docking = &endpoint;
     // STEP 14 visits the root and seven arrivals. STEP 28 visits the root and all nine.
     trace.max_expansions = 8 + 10;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink) &&
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink) &&
                 trace.expansions_used == 18 && trace.edge_checks == 16,
             "a JOINT restarted depth passes inside the forward chain");
     expectPath(trace.fragments, expected);
@@ -80,7 +80,7 @@ void case22Depth()
     };
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
-    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0),
+    require(trace.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0),
             "forward trace did not try the later root exit within the first depth pass");
     const size_t initial_limit = 3 * (height - 1) / 2 + 1;
     require(trace.expanded == 2,
@@ -91,12 +91,12 @@ void case22Depth()
     detour.docking = &docking;
     detour.root_exclusions.setBit(expected[1].jump);
     detour.max_expansions = initial_limit + 1;
-    require(!detour.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0) &&
+    require(!detour.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0) &&
             detour.budget_exhausted && detour.expansions_used == initial_limit + 1,
             "the next depth pass received a fresh state allowance");
 
     detour.max_expansions = 1000;
-    require(detour.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0) &&
+    require(detour.visitForward(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0) &&
             detour.expanded > initial_limit + 500,
             "the second depth pass did not finish the long branch");
     require(detour.fragments.size() > 512,

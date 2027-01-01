@@ -43,7 +43,7 @@ void checkTwoJumpPlacement()
         return true;
     }};
     endpoint.placement_allowed = [&](Tile &tile) { return tile.coord == selected; };
-    const auto traced = pnr::routeForwardToPlacement({{&mesh.tile(driver), output_local, CB_NODE_LOCAL}},
+    const auto traced = pnr::visitForwardToPlacement({{&mesh.tile(driver), output_local, CB_NODE_LOCAL}},
         endpoint, 0, nullptr, {}, old, nullptr, nullptr, {}, Engine::moving_destination,
         100, false, 2000);
     require(traced.success && traced.expanded < 32,
@@ -89,7 +89,7 @@ void checkThreeJumpPlacement()
     }};
     endpoint.placement_allowed = [&](Tile &tile) { return tile.coord == selected; };
     constexpr size_t anchor_allowance = 2000;
-    const auto traced = pnr::routeForwardToPlacement({{&mesh.tile(driver), output_local, CB_NODE_LOCAL}},
+    const auto traced = pnr::visitForwardToPlacement({{&mesh.tile(driver), output_local, CB_NODE_LOCAL}},
         endpoint, 32768, nullptr, {}, old, nullptr, nullptr, {}, Engine::moving_destination,
         200, false, anchor_allowance);
     require(traced.success && traced.expanded < anchor_allowance,

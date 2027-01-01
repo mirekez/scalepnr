@@ -419,7 +419,7 @@ struct SourceRouteBinding
 bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
                                    const rtl::NetRouteBinding *current);
 // Find complete Fanout seeds through the router's physical source index.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and visitMovingConnection().
 std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
     RouteDesign &router, rtl::Inst &inst, const std::string &port,
     rtl::Inst **seed_inst = nullptr, std::string *seed_port = nullptr,

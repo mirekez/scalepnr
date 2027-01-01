@@ -45,7 +45,7 @@ void checkTransit(bool backward, int constant_root, int required_joint)
     if (backward)
     {
         auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-        auto result = pnr::traceBackwardToTakeoff(
+        auto result = pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), NodeMask{0, 1} << input_local, source, index,
             [&](Tile &takeoff, int src, pnr::BackwardTakeoffChoice &choice)
             {

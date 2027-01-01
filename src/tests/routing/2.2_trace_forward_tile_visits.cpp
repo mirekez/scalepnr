@@ -123,7 +123,7 @@ void case22TileVisits()
 
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
-    require(trace.run(&mesh.tile(hub), CB_NODE_LOCAL, output_local, sink, 0),
+    require(trace.visitForward(&mesh.tile(hub), CB_NODE_LOCAL, output_local, sink, 0),
             "trace lost the sibling continuation after refusing the fourth Tile entrance");
     require(trace.tile_visit_rejects == 1, "trace entered the hub a fourth time");
     expectPath(trace.fragments, expected);

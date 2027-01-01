@@ -267,7 +267,7 @@ void checkFreePath(Mesh &mesh)
         const auto next = path[i + 1];
         if (node.tile == next.tile)
         {
-            require(pnr::CrossbarTraversal::visitSuccessors(*tile.cb_type, node.kind, node.number,
+            require(pnr::CrossbarTraversal::visitAllSuccessors(*tile.cb_type, node.kind, node.number,
                 [&](CBNodeNameType kind, int number)
                 { return kind == next.kind && number == next.number; }), "missing captured Crossbar arc");
         }

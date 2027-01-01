@@ -18,7 +18,7 @@ void case827()
 
     bool offered_illegal_driver = false;
     // Supply two valid placements whose traced suffixes have different physical bounds.
-    // Called by traceBackwardToTakeoff() at an eligible Takeoff.
+    // Called by visitBackwardTraceToTakeoff() at an eligible Takeoff.
     const auto place_driver = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
@@ -34,7 +34,7 @@ void case827()
     auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), NodeMask{0, 1} << input_local, old_heading, index,
             place_driver, stop, nullptr, nullptr, 2000, [&](Tile &tile)
             {

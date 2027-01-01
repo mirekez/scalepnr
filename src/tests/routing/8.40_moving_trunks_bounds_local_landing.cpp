@@ -56,7 +56,7 @@ void checkLocalLandingOvershoot(int detour, int allowance, bool expected)
     NodeMask inputs;
     inputs.setBit(input_local);
     // Accept the only Takeoff after Landing offers its exact incoming DST.
-    // Passed to traceBackwardToTakeoff() in checkLocalLandingOvershoot().
+    // Passed to visitBackwardTraceToTakeoff() in checkLocalLandingOvershoot().
     const auto probe = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
     {
         choice.local = output_local;
@@ -66,7 +66,7 @@ void checkLocalLandingOvershoot(int detour, int allowance, bool expected)
     const auto result = runIsolatedMovingTrace(mesh.router, task.net_name, [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return mesh.router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(
+        return pnr::visitBackwardTraceToTakeoff(
             mesh.tile(sink), inputs, source_hint, index, probe, stop, nullptr, nullptr, 2000, {},
             Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, driver,
             {.tiles = allowance, .wider_anchor_seen = &wider_anchor_seen,

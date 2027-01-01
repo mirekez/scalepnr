@@ -48,7 +48,7 @@ void checkInterTileAnchor(bool relocate, bool bridged)
     std::string reason;
     const bool complete = relocate
         ? mesh.router.moveSinkAndReconnect(pending, nullptr, &pending, &reason)
-        : pnr::route_detail::traceMovingConnection(mesh.router, pending);
+        : pnr::route_detail::visitMovingConnection(mesh.router, pending);
     require(complete, "Moving missed the retained inter-Tile anchor: " + reason);
     require(sink.coord == selected, "Moving selected a different destination placement");
     const auto &completed = mesh.route(pending);

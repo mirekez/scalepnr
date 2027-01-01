@@ -337,8 +337,8 @@ isolation can be invalid when joined to its retained prefix and tail.
 **Locations.** `RoutePreemption.cpp`: `previewNetRouteCuts()`,
 `addRouteNodes()`, `proveTransitReturn()` and
 `replacePreemptionVictims()`.
-`FastSearchReplacement.cpp`: `searchReplacementPath()` and
-`fastSearchReplacement()`.
+`FastSearchReplacement.cpp`: `visitAllReplacementPaths()` and
+`visitAllFastReplacementPaths()`.
 
 ### 3.5.7. Proving a replacement path
 
@@ -411,8 +411,8 @@ The traversal itself is described in
 **Locations.** `RoutePreemption.cpp`: `replacementMayEnterSink()`,
 `proveTransitReturn()`, `replacePreemptionVictims()` and
 `proveConstCanUseOtherWay()`.
-`FastSearchReplacement.cpp`: `fastSearchReplacement()` and
-`searchReplacementPath()`.
+`FastSearchReplacement.cpp`: `visitAllFastReplacementPaths()` and
+`visitAllReplacementPaths()`.
 `RouteReplacementBudget.h`: `RouteReplacementBudget`.
 
 ### 3.5.8. Sharing replacements between affected branches
@@ -457,7 +457,7 @@ independent leased copy of the detour on every binding.
 **Locations.** `RoutePreemption.cpp`: `samePhysicalFragment()`,
 `replacePreemptionVictims()`, `compactReplacementBranches()` and
 `publishVictimRoutes()`.
-`FastSearchReplacement.cpp`: `searchReplacementPath()`.
+`FastSearchReplacement.cpp`: `visitAllReplacementPaths()`.
 
 ### 3.5.9. Moving displaced endpoints
 

@@ -110,7 +110,7 @@ static void checkRetainedLanding(bool seven_tiles)
     enclosing.net_name = "enclosing_move";
     pnr::RouteDesign::ActiveRouteRequest move(router, enclosing, true);
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
-    require(request.finish(traceMovingConnection(router, task)),
+    require(request.finish(visitMovingConnection(router, task)),
             "a nested trunk skipped the occupied Landing reachable from its retained DST");
     require(move.finish(true), "the enclosing move did not finish both routes");
     expectPath(mesh.route(task), expected);
@@ -188,7 +188,7 @@ static void checkMappedTakeoffWithoutRetainedBranch()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const auto before = work(Engine::moving_trunk);
-    require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
+    require(visitMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
             "the held trunk ignored occupied Landing reachable from its mapped output");
     require(work(Engine::moving_trunk) - before <= full_search_states_per_hop / 4,
             "the occupied Landing proof exceeded the reserved Takeoff work");

@@ -24,7 +24,7 @@ public:
     std::unordered_map<int, size_t> shortest_prefix;
 
     // Allocate the wide banks only for a large Crossbar.
-    // Called by localBackwardSearch() and localForwardSearch() and the fast search when it first enters a Tile.
+    // Called by visitAllLocalBackward() and visitAllLocalForward() and the fast search when it first enters a Tile.
     explicit CrossbarVisits(fpga::CBType &type)
     {
         if (!type.node_banks_valid)
@@ -34,7 +34,7 @@ public:
     }
 
     // Keep a node marked during descent and, for a completed scan, across sibling paths.
-    // Called by localBackwardSearch() and localForwardSearch(), visitLocalPath(), searchLinkedCrossbars() and markJointDstDeadend().
+    // Called by visitAllLocalBackward() and visitAllLocalForward(), visitAllLocalPaths(), visitAllLinkedCrossbars() and markJointDstDeadend().
     template<typename Visit>
     bool visit(const LocalSearchNode &node, Visit &&then, const bool *keep = nullptr)
     {

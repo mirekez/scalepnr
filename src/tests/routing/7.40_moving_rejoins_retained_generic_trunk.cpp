@@ -56,7 +56,7 @@ void checkRetainedGenericTrunk(size_t stage)
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = stage;
     const auto before = work(Engine::moving_destination);
-    const bool complete = pnr::route_detail::traceMovingConnection(router, request);
+    const bool complete = pnr::route_detail::visitMovingConnection(router, request);
     require(complete, "the Generic trunk could not resume from its retained prefix");
     if (stage == pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX)
         require(work(Engine::moving_destination) - before < 100,

@@ -51,7 +51,7 @@ void case745()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(router, task),
+    require(pnr::route_detail::visitMovingConnection(router, task),
             "Moving lost the later Landing approach");
     require(work(Engine::moving_destination) - before <= 20,
             "Moving followed the branching corridor after Landing failed");

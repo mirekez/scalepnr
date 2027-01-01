@@ -350,7 +350,7 @@ void checkFreePath(Device &device, const DetourCapture &capture)
         const auto &next = path[i + 1];
         if (node.kind != CB_NODE_SRC || next.kind != CB_NODE_DST)
         {
-            const bool connected = pnr::CrossbarTraversal::visitSuccessors(
+            const bool connected = pnr::CrossbarTraversal::visitAllSuccessors(
                 *tile.cb_type, node.kind, node.id,
                 [&](CBNodeNameType kind, int id) { return kind == next.kind && id == next.id; });
             require(connected, "nine-jump witness has a disconnected Crossbar arc");
@@ -430,7 +430,7 @@ void case12Detour()
     auto &destination = *device.getTile(sink.tile.x, sink.tile.y);
     const auto trace = [&](Engine engine)
     {
-        return pnr::traceBackwardToTakeoff(destination, NodeMask{0, 1} << sink.id,
+        return pnr::visitBackwardTraceToTakeoff(destination, NodeMask{0, 1} << sink.id,
             capture.aim, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
             {
                 if (tile.coord != driver.tile ||

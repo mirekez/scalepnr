@@ -37,7 +37,7 @@ static void checkOccupiedReverseArrival()
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     size_t blocked_probes = 0;
-    auto traced = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    auto traced = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;
@@ -78,8 +78,8 @@ static void checkEarlierIngressLimit()
     constexpr size_t ingress_limit = 6;
     size_t scan_work = 64;
     // Accept Takeoff only at the exact original driver.
-    // Passed by checkEarlierIngressLimit() to traceBackwardToTakeoff().
-    const auto result = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+    // Passed by checkEarlierIngressLimit() to visitBackwardTraceToTakeoff().
+    const auto result = pnr::visitBackwardTraceToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;
@@ -224,7 +224,7 @@ void case12()
     m.arc(sink, CB_NODE_DST, off_angle_dst, CB_NODE_LOCAL, input_local);
     m.finalize();
     auto index = pnr::buildBackwardResolveIndex(m.device, sink, 10);
-    const auto traced = pnr::traceBackwardToTakeoff(
+    const auto traced = pnr::visitBackwardTraceToTakeoff(
         m.tile(sink), NodeMask{0, 1} << input_local, source, index,
         [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {

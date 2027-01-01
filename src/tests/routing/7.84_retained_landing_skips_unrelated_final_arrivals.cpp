@@ -39,7 +39,7 @@ void case784()
     trace.retained_anchors = &anchors;
     trace.engine = Engine::backward_join;
     std::ostringstream decisions;
-    const auto single_jump = trace.run(sink_tile, {}, retained, index, &decisions, &ingress, {}, nullptr, 1);
+    const auto single_jump = trace.visitBackward(sink_tile, {}, retained, index, &decisions, &ingress, {}, nullptr, 1);
     require(!single_jump.success && single_jump.fragments.empty(),
             "a single JUMP cannot reach the retained arrival through the relay");
     require(single_jump.expanded == 1,
@@ -47,7 +47,7 @@ void case784()
     require(!decisions.str().contains("RETAINED_BACKWARD_PREDECESSOR"),
             "the last hop traced Crossbar paths on a Tile without a retained arrival");
 
-    const auto two_jumps = trace.run(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 2);
+    const auto two_jumps = trace.visitBackward(sink_tile, {}, retained, index, nullptr, &ingress, {}, nullptr, 2);
     require(two_jumps.success && two_jumps.completed_from_anchor && two_jumps.anchor_id == 0,
             "the relay must remain eligible for a deeper Landing proof");
     expectPath(two_jumps.fragments, expected);

@@ -106,13 +106,13 @@ void case887()
     const pnr::FixedTakeoffPreemptionProbe preemption = [](const Wire &, bool)
     { return false; };
     // Keep the fixed-driver search's callback configuration while rejecting occupied Takeoffs.
-    // Passed to traceBackwardToTakeoff() to verify the recorded free route.
+    // Passed to visitBackwardTraceToTakeoff() to verify the recorded free route.
     const auto fixed_site = [&](Tile &tile) { return &tile == fixed.front().tile; };
     startMovingStageTimers(router);
     auto result = runIsolatedMovingTrace(router, "Example 1 fixed-driver replay", [&]
     {
         const pnr::BackwardTakeoffCancel stop = [&] { return router.routeStageSearchCancelled(); };
-        return pnr::traceBackwardToTakeoff(*sink, pins, hint, index,
+        return pnr::visitBackwardTraceToTakeoff(*sink, pins, hint, index,
             placed_driver, stop, nullptr, nullptr, search["expand"].asUInt64(), fixed_site,
             Engine::moving_trunk, blocked_driver, fixed, preemption, nullptr, reserved,
             nullptr, {}, &work, source, overshoot, search["takeofflimit"].asUInt64());

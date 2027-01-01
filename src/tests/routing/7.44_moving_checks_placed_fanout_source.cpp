@@ -44,7 +44,7 @@ void checkPlacedFanoutSource(bool source_reachable, int takeoff_local = output_l
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
-    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request));
+    const bool routed = active.finish(pnr::route_detail::visitMovingConnection(router, request));
     // Record whether Moving searched from the fixed driver after testing Landing.
     // Called by any_of() for the request's recorded connection events.
     const bool source_traced_forward = std::ranges::any_of(router.failure_decisions, [](const auto &event)

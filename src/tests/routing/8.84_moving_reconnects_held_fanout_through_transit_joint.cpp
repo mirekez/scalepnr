@@ -66,7 +66,7 @@ static void checkHeldFanoutTransitJoint(bool has_detour)
     router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, stable, false);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
-    const bool complete = traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
+    const bool complete = visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation);
     require(complete == has_detour, has_detour ? "the held Fanout missed its occupied Landing JOINT"
                                              : "the held Fanout took a JOINT without a replacement");
     require(active.finish(complete) == complete, "the held Fanout left an incomplete replacement");

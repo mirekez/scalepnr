@@ -44,7 +44,7 @@ void case767()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, task, true);
     const auto before = work(Engine::backward_join);
-    require(!traceMovingConnection(router, task, false, MovingForwardProbe::before_endpoint_relocation),
+    require(!visitMovingConnection(router, task, false, MovingForwardProbe::before_endpoint_relocation),
             "Landing connected the placed sink to the unrelated Takeoff");
     require(task.from->coord == source && task.to->coord == old_sink,
             "the placed probe moved an endpoint");

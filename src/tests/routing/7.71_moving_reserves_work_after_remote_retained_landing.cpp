@@ -48,7 +48,7 @@ void case771()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the remote retained probe left no usable route at the placed sink");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(trunk_task), trunk);

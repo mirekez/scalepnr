@@ -69,7 +69,7 @@ void checkReturningLanding()
     pins.setBit(input_local);
     bool complete = false;
     Route route;
-    require(pnr::route_detail::traceFixedConnection(mesh.tile(departure), mesh.tile(sink), anchor_node,
+    require(pnr::route_detail::visitFixedConnection(mesh.tile(departure), mesh.tile(sink), anchor_node,
                 *task.to, task.to_port, route, 80, true, {}, &complete, &mesh.router.route_stats,
                 &mesh.router, task.net, true, task.from, task.from_port, task.net_name, pins,
                 false, nullptr, false, false, &tried, prefix) && complete,

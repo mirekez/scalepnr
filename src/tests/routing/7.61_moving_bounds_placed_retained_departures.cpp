@@ -45,7 +45,7 @@ static void checkRetainedDepartureWork(bool use_joints)
     auto &router = mesh.router;
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
-    require(traceMovingConnection(router, task), "placed routing missed the later retained departure");
+    require(visitMovingConnection(router, task), "placed routing missed the later retained departure");
     require(work(Engine::moving_destination) - before <= full_search_states_per_hop + 40,
             "the first retained departure exhausted the work intended for later departures");
     require(task.from->coord == driver && task.to->coord == sink, "the placed trace moved an endpoint");

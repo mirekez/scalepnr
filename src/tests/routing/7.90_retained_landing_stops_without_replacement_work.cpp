@@ -59,7 +59,7 @@ void checkRetainedLandingReplacementWork(bool exhaust)
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const auto join_before = work(Engine::backward_join);
     const auto replacement_before = work(Engine::preemption_replacement);
-    const bool connected = traceMovingConnection(router, request, true, MovingForwardProbe::protected_endpoint);
+    const bool connected = visitMovingConnection(router, request, true, MovingForwardProbe::protected_endpoint);
     const auto joins = work(Engine::backward_join) - join_before;
     require(connected == !exhaust, "Landing made the wrong decision with the available replacement work");
     require(active.finish(connected) == connected, "the request and incumbent did not finish together");

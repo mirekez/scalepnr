@@ -616,9 +616,9 @@ void moving_source_candidate_input_depth_regression() {
   auto probe=[&](fpga::Tile &tile,int src,pnr::BackwardTakeoffChoice &choice) {
     return router.routeInputSourceTry(*f.control,"O",tile,src,choice);
   };
-  const auto short_proof=pnr::routeBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
+  const auto short_proof=pnr::visitBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
       {6,0},16,probe,&index,{},nullptr,&anchors,10);
-  const auto complete_proof=pnr::routeBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
+  const auto complete_proof=pnr::visitBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
       {6,0},16,probe,&index,{},nullptr,&anchors,200);
   require(!short_proof.success && !short_proof.expansion_limit_reached &&
       short_proof.remaining_frontier==0,"ten-hop negative control did not exhaust");
@@ -862,7 +862,7 @@ void moving_source_disconnected_control_regression() {
     auto probe=[&](fpga::Tile &tile,int src,pnr::BackwardTakeoffChoice &choice) {
       return router.routeInputSourceTry(*f.control,"O",tile,src,choice);
     };
-    const auto proof=pnr::routeBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
+    const auto proof=pnr::visitBackwardToInput(f.tile({1,0}),NodeMask{0,1}<<63,
         {6,0},16,probe,&index,{},nullptr,&anchors,200);
     require(proof.success==open_control && !proof.expansion_limit_reached &&
         proof.remaining_frontier==0,"control proof disagrees with explicit connectivity");

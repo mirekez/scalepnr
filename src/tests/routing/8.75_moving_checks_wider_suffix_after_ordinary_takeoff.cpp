@@ -26,7 +26,7 @@ void case875()
     const auto forward_before = work(Engine::moving_destination);
     const auto short_before = work(Engine::backward_join);
     const auto wider_before = work(Engine::moving_trunk);
-    const bool connected = traceMovingConnection(router, request, false);
+    const bool connected = visitMovingConnection(router, request, false);
     require(active.finish(connected), "the placed trunk missed its wider suffix after the first Takeoff");
     require(work(Engine::moving_destination) == forward_before,
             "a Forward trace started before the wider suffix was checked");

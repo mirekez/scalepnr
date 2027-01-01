@@ -76,7 +76,7 @@ void checkLandingPreservesUnboundConst()
     require(!tile.cb.joint_busy.nodes.testBit(required) &&
                 packedInputJointReservations(tile, &receiver, "I0").testBit(required),
             "the packed Const input must reserve its only JOINT before routing");
-    require(!pnr::route_detail::traceMovingConnection(mesh.router, data, true),
+    require(!pnr::route_detail::visitMovingConnection(mesh.router, data, true),
             "ordinary Landing took the only JOINT for the packed Const input");
 
     mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
@@ -84,7 +84,7 @@ void checkLandingPreservesUnboundConst()
     mesh.finalize();
     tile.invalidatePlacementCaches();
     require(!packedInputJointReservations(tile, &receiver, "I0").testBit(required) &&
-                pnr::route_detail::traceMovingConnection(mesh.router, data, true) &&
+                pnr::route_detail::visitMovingConnection(mesh.router, data, true) &&
                 mesh.router.routeDistributedLocalTask(load),
             "an alternate local Const path must leave the ordinary Landing usable");
     expectPath(mesh.route(data), path);
@@ -166,7 +166,7 @@ void checkConstLanding(bool alternate, bool shared_joint = false)
     {
         mesh.router.moving_trunks_stage = true;
         const auto before = work(Engine::moving_destination);
-        require(!pnr::route_detail::traceMovingConnection(mesh.router, task, true) &&
+        require(!pnr::route_detail::visitMovingConnection(mesh.router, task, true) &&
                     work(Engine::moving_destination) == before,
                 "fixed-position trace searched beyond a protected shared Const at every sink entry");
         mesh.router.moving_trunks_stage = false;

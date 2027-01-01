@@ -84,7 +84,7 @@ bool RouteSearchStack::Edge::operator==(const Edge &other) const
 // Called by RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::repairTaskGapsImpl(),
 // RouteDesign::routeDesign(), RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(), RouteSearchStack::resume(),
-// extendPartialRoute(), rotateFanoutBranch() and traceMovingConnection().
+// extendPartialRoute(), rotateFanoutBranch() and visitMovingConnection().
 void RouteSearchStack::clear()
 {
     levels.clear();
@@ -140,7 +140,7 @@ void RouteDesign::RouteStats::clear()
 // Create a bounded view of the loaded reverse fabric topology.
 // Called by RouteDesign::routeDesign(), RouteDesign::failRouting(), RouteDesign::driverMoving(),
 // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(), auditMovingInputFailure(),
-// traceFixedConnection() and traceMovingConnection(), with calls in 1.4_trace_docking_5x5.cpp,
+// visitFixedConnection() and visitMovingConnection(), with calls in 1.4_trace_docking_5x5.cpp,
 // 3.3_endpoint_preemption_proof.cpp, 6.1_close_nearby_gap.cpp, moving_test.cpp, source_boundary_restarts.cpp,
 // source_candidate_inputs.cpp and source_local_output.cpp.
 BackwardResolveIndex RouteDesign::backwardResolveIndex(fpga::Coord center,
@@ -170,7 +170,7 @@ namespace pnr::route_detail
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(),
-// TaskCongestionDiagnostic::refresh() and traceMovingConnection().
+// TaskCongestionDiagnostic::refresh() and visitMovingConnection().
 bool envFlagEnabled(const char *name)
 {
     const char *value = std::getenv(name);
@@ -197,7 +197,7 @@ void clearFailureArtifacts()
 }
 
 // Clamp a route depth to the available statistics buckets.
-// Called by traceFixedConnection().
+// Called by visitFixedConnection().
 size_t statDepthBucket(int depth)
 {
     if (depth < 0)
@@ -564,7 +564,7 @@ NodeMask routeTileEndpointNodesAt(const Tile &route_tile, const Tile &resource,
 // RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(), anyFreeRoutableOutputCandidate(),
 // anyRoutableOutputCandidate(), auditMovingInputFailure(), dumpRouteTileCandidates(),
 // fixedInputHasUsablePredecessor(), movingConnectedPrefixSize(), routeTileCandidates(), routeTileInputNodes()
-// and traceMovingConnection().
+// and visitMovingConnection().
 NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
                                 const std::string &port, bool output)
 {
@@ -580,7 +580,7 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::tryCompleteMovingSourcePrefix(), attachSharedDestinationLocalFanout(),
 // auditMovingInputFailure(), dumpContinuationOptionsLog(), dumpTargetCandidateSummaryLog(),
 // dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(),
-// reuseCompletedMovedInput() and traceMovingConnection().
+// reuseCompletedMovedInput() and visitMovingConnection().
 NodeMask routeTileInputNodes(const Tile &route_tile, rtl::Inst &inst,
                              const std::string &port)
 {
@@ -1142,19 +1142,19 @@ void brutalLocalExitFailure(Tile &tile, const std::vector<uint16_t> *src_nodes,
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
-// attachSharedDestinationLocalFanout(), makeEndpointWire(), prependSourceEndpoint(), traceFixedConnection(),
-// traceMovingConnection() and tryDirectResourceRoute(), with calls in Mesh.cpp.
+// attachSharedDestinationLocalFanout(), makeEndpointWire(), prependSourceEndpoint(), visitFixedConnection(),
+// visitMovingConnection() and tryDirectResourceRoute(), with calls in Mesh.cpp.
 void fillTilePinEndpoint(Wire &wire, rtl::Inst &inst, const std::string &port,
                          fpga::TilePinNameType dir);
 // Adds the source resource-to-crossbar hop before the first crossbar fragment.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and traceMovingConnection().
+// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and visitMovingConnection().
 void prependSourceEndpoint(std::vector<Wire> &route, rtl::Inst &from,
                            const std::string &from_port);
 // Find a different driver for this LOCAL in the Tile's live route bindings.
 // Called by RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(),
-// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute(),
+// anyFreeRoutableOutputCandidate(), visitMovingConnection() and tryDirectResourceRoute(),
 // with a call in 4.5_prepared_takeoff_local_ownership.cpp.
 bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
                                          rtl::Inst &from,
@@ -1312,7 +1312,7 @@ bool hasRoutableExitFromDst(Tile &tile, int dst_node)
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // auditMovingInputFailure(), dumpRouteTileCandidates(), dumpTargetCandidateSummaryLog(), extendPartialRoute(),
-// logTargetTileEntryTable(), reuseCompletedMovedInput() and traceMovingConnection().
+// logTargetTileEntryTable(), reuseCompletedMovedInput() and visitMovingConnection().
 std::vector<Tile *> routeTileCandidates(rtl::Inst &inst,
                                         const std::string &port, bool output,
                                         const Coord *preferred_target)
@@ -2315,7 +2315,7 @@ void logBackwardJoinAttempts(const std::string &net_name, Tile &target,
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 // Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp,
 // 3.2_landing_via_local_relay.cpp and 3.9_forward_resumes_after_landing_failure.cpp.
-bool traceFixedConnection(
+bool visitFixedConnection(
     Tile &from, Tile &to, int from_pos, rtl::Inst &dst_inst,
     const std::string &to_port, std::vector<Wire> &wire, int iteration_limit,
     bool start_from_dst, const std::string &start_dst_wire, bool *complete,
@@ -2472,7 +2472,7 @@ bool traceFixedConnection(
             return false;
         const NodeMask relays = to.cb_type->dst_local.get(dst).nodes &
             ~(to.cb.local_busy.nodes | to.pin_state.leased_nodes);
-        return forEachSearchNode(*to.cb_type, CB_NODE_LOCAL, relays, [&](int relay)
+        return visitAllMaskedSearchNodes(*to.cb_type, CB_NODE_LOCAL, relays, [&](int relay)
         {
             if (!docking.local_terminal(to, relay, terminal))
                 return false;
@@ -2595,7 +2595,7 @@ bool traceFixedConnection(
     {
         if (&tile != &to)
             return false;
-        return forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
+        return visitAllMaskedSearchNodes(*tile.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
         {
             if (!appendLocalLanding(tile, local, pin, reserved_joints, terminal))
                 return false;
@@ -2688,7 +2688,7 @@ bool traceFixedConnection(
         // Called by try_free_landing() at both overshoot limits.
         const auto run = [&]
         {
-            return backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr,
+            return backward.visitBackward(to, pins, from.coord, index, diagnostic.decisions, nullptr,
                                 reserved_joints, nullptr, hop_limit, ingress_limit);
         };
         auto suffix = run();
@@ -2715,7 +2715,7 @@ bool traceFixedConnection(
     };
 
     // Count the retained departures once and keep their visits active while tracing the suffix.
-    // Called by traceFixedConnection() and recursively for each retained physical jump.
+    // Called by visitFixedConnection() and recursively for each retained physical jump.
     const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
     {
         const auto departure = std::ranges::find_if(prefix, [](const Wire &fragment)
@@ -2726,7 +2726,7 @@ bool traceFixedConnection(
         if (departure == prefix.end())
         {
             // The trace counts the current anchor and all new physical entrances.
-            trace.run(&from, type, from_pos, to.coord,
+            trace.visitForward(&from, type, from_pos, to.coord,
                       start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0);
             try_free_landing();
             return true;
@@ -2761,7 +2761,7 @@ bool traceFixedConnection(
         size_t remaining = allowance;
         backward.max_expansions = allowance;
         backward.moving_work_left = &remaining;
-        auto available = backward.run(to, pins, from.coord, index, diagnostic.decisions,
+        auto available = backward.visitBackward(to, pins, from.coord, index, diagnostic.decisions,
                                       nullptr, reserved_joints, nullptr);
         docking_expansions -= allowance - remaining;
         if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", current_route_name))
@@ -2804,7 +2804,7 @@ bool traceFixedConnection(
         for (auto &candidate : blocked_paths)
         {
             // Preview or commit the cut for this exact route.
-            // Called by traceFixedConnection() and commitPreparedRouteWithPreemption().
+            // Called by visitFixedConnection() and commitPreparedRouteWithPreemption().
             auto cut = [&](std::vector<fpga::RouteCutNode> *released)
             {
                 if (candidate.takeoff)
@@ -2901,8 +2901,8 @@ bool traceFixedConnection(
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
-// attachSharedDestinationLocalFanout(), makeEndpointWire(), prependSourceEndpoint(), traceFixedConnection(),
-// traceMovingConnection() and tryDirectResourceRoute(), with calls in Mesh.cpp.
+// attachSharedDestinationLocalFanout(), makeEndpointWire(), prependSourceEndpoint(), visitFixedConnection(),
+// visitMovingConnection() and tryDirectResourceRoute(), with calls in Mesh.cpp.
 void fillTilePinEndpoint(Wire &wire, rtl::Inst &inst, const std::string &port,
                          fpga::TilePinNameType dir)
 {
@@ -2922,7 +2922,7 @@ void fillTilePinEndpoint(Wire &wire, rtl::Inst &inst, const std::string &port,
 
 // Adds the source resource-to-crossbar hop before the first crossbar fragment.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and traceMovingConnection().
+// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and visitMovingConnection().
 //
 // Routing stores crossbar fragments first, so export needs this explicit endpoint fragment.
 void prependSourceEndpoint(std::vector<Wire> &route, rtl::Inst &from,
@@ -3513,7 +3513,7 @@ bool extendPartialRoute(
                           : NodeMask{};
         bool result =
             to_route_tile &&
-            route_detail::traceFixedConnection(
+            route_detail::visitFixedConnection(
                 *from_tile, *to_route_tile, from_pos, to, to_port, continuation,
                 iteration_limit, true, from_dst_wire, &attempt_complete, stats,
                 router, current_net, reuse_arrival,
@@ -3626,7 +3626,7 @@ void collectInstsWithRoutes(rtl::Inst &inst, std::vector<rtl::Inst *> &insts)
 // Find a different driver for this LOCAL in the Tile's live route bindings.
 // Called by RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(),
-// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute(),
+// anyFreeRoutableOutputCandidate(), visitMovingConnection() and tryDirectResourceRoute(),
 // with a call in 4.5_prepared_takeoff_local_ownership.cpp.
 bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
                                          rtl::Inst &from,
@@ -4150,7 +4150,7 @@ bool RouteDesign::routePlacedConnection(
                                 moving_stage, moving_focus_inst != nullptr,
                                 moving_trunks_stage);
                         bool candidate_routed =
-                            route_detail::traceFixedConnection(
+                            route_detail::visitFixedConnection(
                             *from_route_tile, *to_route_tile, local, to,
                             to_port, wire, iteration_limit, false, {},
                             &attempt_complete, &route_stats, this, net, false,
@@ -5353,7 +5353,7 @@ void RouteDesign::rememberRouteTaskFailure(RouteTask &task,
 // RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(),
 // RouteDesign::repairCutRoute(), RouteDesign::retireCompletedMovingTasks(), RouteDesign::routeDesign(),
 // RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
-// RouteDesign::unrouteSourceTree() and traceMovingConnection(), with calls in
+// RouteDesign::unrouteSourceTree() and visitMovingConnection(), with calls in
 // 10.1_const_competing_local_paths.cpp, 2.2_trace_forward.cpp, 4.2_docking_driver_preemption.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
 // 8.1_moving_source_find_place_preemption.cpp, 8.2_moving_source_fix_inputs.cpp,
@@ -5598,7 +5598,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         if (moving_stage && probe == MovingForwardProbe::before_endpoint_relocation &&
             moving_input_cells.contains(movingPlacementTarget(task.to)))
         {
-            if (const auto placed = traceMovingInputBeforeContinuation(*this, task, probe))
+            if (const auto placed = visitMovingInputBeforeContinuation(*this, task, probe))
             {
                 if (*placed)
                     return true;
@@ -5612,7 +5612,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         // Check its local Landing before tracing from the old tip.
         if (moving_trunks_stage && route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
             probe != MovingForwardProbe::normal &&
-            traceMovingConnection(*this, task, true, MovingForwardProbe::retained_anchor_only))
+            visitMovingConnection(*this, task, true, MovingForwardProbe::retained_anchor_only))
             return true;
 
         size_t before_size = existing_route->size();
@@ -5739,7 +5739,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                     // Relocation can promote a shared prefix to Generic even
                     // though another interrupted sibling reaches a useful fork.
                     // Exhaust the connected source tree with the Moving trace.
-                    if (traceMovingConnection(*this, task, true, probe))
+                    if (visitMovingConnection(*this, task, true, probe))
                         return true;
                     if (routeTaskDebugMatches(task))
                     {
@@ -5905,7 +5905,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
 
     const auto fallback_probe = probe == MovingForwardProbe::before_endpoint_relocation
         ? MovingForwardProbe::after_placed_driver_probe : probe;
-    if (traceMovingConnection(*this, task, true, fallback_probe))
+    if (visitMovingConnection(*this, task, true, fallback_probe))
         return true;
 
     if ((task.attempt & 63U) == 0U)
@@ -6059,7 +6059,7 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
 // installRetainedFork(), repairFromRetainedFork(),
-// traceFixedConnection(), traceMovingConnection() and visitTrunkLanding(), with calls in
+// visitFixedConnection(), visitMovingConnection() and visitTrunkLanding(), with calls in
 // destination_direct_move.cpp and moving_test.cpp,
 // also exercised by 2.3_trace_forward_moving_destination.cpp.
 // Check cancellation and report active routing work through the watchdog diagnostic period.
@@ -6858,7 +6858,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             // forward or backward before rejecting the active connection.
             if (!task_complete && route_preemption_enabled && !routeStageSearchCancelled())
             {
-                task_complete = traceMovingConnection(*this, task, true);
+                task_complete = visitMovingConnection(*this, task, true);
                 if (!task_complete && !routeStageSearchCancelled())
                     task_complete = routeWithDriverMoving(
                         task, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
@@ -7510,7 +7510,7 @@ bool RouteDesign::routeInstTask(rtl::Inst &inst, int depth)
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::preemptTakeoff(),
 // TaskCongestionDiagnostic::TaskCongestionDiagnostic(), TaskCongestionDiagnostic::~TaskCongestionDiagnostic(),
-// TaskCongestionDiagnostic::reportActiveTasks() and traceMovingConnection(), with calls in arena_test.cpp.
+// TaskCongestionDiagnostic::reportActiveTasks() and visitMovingConnection(), with calls in arena_test.cpp.
 //
 // No node expansion, candidate enumeration, or ownership scan occurs here.
 void RouteDesign::rememberFailureDecision(std::string decision)
@@ -10615,7 +10615,7 @@ bool pnr::appendUniqueRouteTask(std::vector<RouteDesign::RouteTask> &queue,
 namespace pnr
 {
 // Select the outer Fanouts stage even during nested driver moves.
-// Called by Repair restart, failure reporting, routeNetTaskImpl(), routeFanoutConnection() and traceMovingConnection().
+// Called by Repair restart, failure reporting, routeNetTaskImpl(), routeFanoutConnection() and visitMovingConnection().
 bool RouteDesign::inFanoutRoutingStage() const
 {
     return fanout_stage || route_progress_stage == route_detail::FANOUT_STAGE_INDEX ||

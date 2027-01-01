@@ -68,7 +68,7 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
                 "Moving did not reopen the admitted fanout sink");
     }
     else
-        require(pnr::route_detail::traceMovingConnection(router, branch, true,
+        require(pnr::route_detail::visitMovingConnection(router, branch, true,
                     pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
                 "the retained search limit hid the free second Takeoff");
     const auto expanded = work(Engine::moving_destination) - before;
@@ -141,7 +141,7 @@ static void checkRetainedLandingLimit(bool occupied_branch)
     router.route_progress_stage = occupied_branch ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, branch, false);
     const auto probe = occupied_branch ? MovingForwardProbe::normal : MovingForwardProbe::before_endpoint_relocation;
-    require(active.finish(traceMovingConnection(router, branch, true, probe)),
+    require(active.finish(visitMovingConnection(router, branch, true, probe)),
             "retained Landing exhausted its allowance and skipped a usable Takeoff");
     if (owner)
         expectPath(mesh.route(owner->task), owner->bypass);

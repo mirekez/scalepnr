@@ -37,9 +37,9 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
     route_search_expansions{};
 
 // Count one expansion in the routing engine that performed it.
-// Called by fastBackwardSearch(), fastForwardSearch(), visitTakeoff(), fastSearchCanReachStart(),
-// traceMovingConnectionImpl(), visitTypedLandingEntries(), searchReplacementPath(), searchLocalEndpoint(),
-// localBackwardSearch(), TerminalSearch::buildDepthBounds(), TerminalSearch::enter(),
+// Called by visitAllFastBackward(), visitAllFastForward(), visitTakeoff(), fastSearchCanReachStart(),
+// visitMovingConnectionImpl(), visitTypedLandingEntries(), visitAllReplacementPaths(), visitAllLocalEndpoints(),
+// visitAllLocalBackward(), TerminalSearch::buildDepthBounds(), TerminalSearch::visitTerminalIngress(),
 // retainBlockedPhysicalIngress() and localIngressMayReachJump().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {

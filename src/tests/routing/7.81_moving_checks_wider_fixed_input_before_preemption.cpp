@@ -90,7 +90,7 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
     router.moving_input_cells.insert(task.to);
     require(!router.routeTaskIsComplete(task), "the fixture needs an unfinished retained input trunk");
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
-    const bool connected = traceMovingConnection(router, task, true,
+    const bool connected = visitMovingConnection(router, task, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(connected, "the held trunk skipped its free wider Takeoff at the current driver");
     // Identify the placed Backward proof that widened after seeing a later JUMP.
@@ -168,7 +168,7 @@ void checkWiderTakeoffBeforeDeepRetainedLanding()
     router.moving_input_cells.insert(task.to);
     mesh.audit();
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
-    const bool connected = traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation);
+    const bool connected = visitMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation);
     require(connected, "the held input missed the free wider Takeoff from its placed driver");
     // Verify that the narrow placed proof observed a wider JUMP and could not try it.
     // Called by find_if() over the held connection's search decisions.

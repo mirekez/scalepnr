@@ -303,7 +303,7 @@ occupied direct JUMP under the conditions described in section 3.6.8.
 For a remote connection the router pairs each candidate start with a
 mapped destination Crossbar. It retrieves the retained prefix, resolves
 the input pins on the selected Crossbar and supplies these constraints
-to `traceFixedConnection()`.
+to `visitFixedConnection()`.
 
 The search can connect the endpoints in either direction:
 

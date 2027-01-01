@@ -37,14 +37,14 @@ void case720()
     auto &router = mesh.router;
     router.source_route_nets[pnr::sourceRouteKey(&driver, "O")] = {&net};
     router.moving_stage = true;
-    require(pnr::route_detail::traceMovingConnection(router, completed_branch),
+    require(pnr::route_detail::visitMovingConnection(router, completed_branch),
             "Moving could not install the completed sibling sharing the trunk");
     expectPath(mesh.route(completed_branch), shared);
     std::ostringstream ownership;
     {
         auto *output = std::cout.rdbuf(ownership.rdbuf());
         on_return restore([&] { std::cout.rdbuf(output); });
-        require(pnr::route_detail::traceMovingConnection(router, branch), "Moving lost the indexed branch");
+        require(pnr::route_detail::visitMovingConnection(router, branch), "Moving lost the indexed branch");
     }
 
     constexpr std::string_view lookup = "OWNER_LOOKUP tile=(0,4) kind=0 node=10";

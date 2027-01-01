@@ -53,7 +53,7 @@ void case742()
             &releases, true, terminal, &cut).dst == arrival;
     };
     require(can_release_arrival(), "the transit owner should allow the paired Landing cut");
-    require(!pnr::route_detail::traceMovingConnection(router, branch, true),
+    require(!pnr::route_detail::visitMovingConnection(router, branch, true),
             "the disconnected retained branch unexpectedly reached the sink");
     require(!target_tile.cb.joint_dst_deadend.nodes.testBit(joint) && can_release_arrival(),
             "the failed retained branch permanently hid the requesting input's Landing");

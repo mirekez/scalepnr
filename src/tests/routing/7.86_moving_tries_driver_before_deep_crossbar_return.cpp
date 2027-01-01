@@ -43,7 +43,7 @@ void case786()
     auto &router = mesh.router;
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+    require(visitMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the free route from the placed driver was missed");
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {

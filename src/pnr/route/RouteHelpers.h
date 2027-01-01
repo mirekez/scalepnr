@@ -46,7 +46,7 @@ bool appendLocalLanding(fpga::Tile &tile, fpga::CBNodeNameType kind, int start,
                           const NodeMask &pins, const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
 
 // Append the available LOCAL/JOINT arcs between two LOCALs of one Crossbar.
-// Called by traceFixedConnection(), traceMovingConnection() and groundLocalTrunk().
+// Called by visitFixedConnection(), visitMovingConnection() and groundLocalTrunk().
 bool appendLocalLanding(fpga::Tile &tile, int start, int pin,
                           const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
 
@@ -167,7 +167,7 @@ bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding);
 // RouteDesign::unrouteSourceTree(), TaskCongestionDiagnostic::definition(),
 // attachSharedDestinationLocalFanout(), completeIndexedFanoutSeedBindings(), completeSourceBindings(),
 // hasCompleteSourceExitBinding(), incompleteMovingSourceBindings(), reuseCompletedMovedInput() and
-// traceMovingConnection().
+// visitMovingConnection().
 bool samePhysicalSource(const rtl::Inst *left, const std::string &left_port,
                         const rtl::Inst *right, const std::string &right_port);
 // Return the full hierarchical instance name for stable identification.
@@ -225,7 +225,7 @@ std::vector<const fpga::Pin *> matchingPins(const fpga::SiteModel &site,
                                             const std::string &logical_port,
                                             fpga::TilePinNameType direction);
 // Recognize an input or output package buffer by cell type.
-// Called by RouteDesign::routeFanoutConnection(), traceFixedConnection() and traceMovingConnection().
+// Called by RouteDesign::routeFanoutConnection(), visitFixedConnection() and visitMovingConnection().
 bool isIOBEndpoint(const rtl::Inst &inst);
 // Look up the cell type in the technology's I/O buffer-port table.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
@@ -250,7 +250,7 @@ bool supportsLocalNodes(const fpga::Tile &tile, NodeMask nodes);
 bool supportsOutputLocalNodes(const fpga::Tile &tile, NodeMask nodes);
 // Resolve the physical routing Tile and return its incoming DST mask.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
-// routeTileHasIncomingForLocalNodes(), traceFixedConnection(), traceMovingConnection() and
+// routeTileHasIncomingForLocalNodes(), visitFixedConnection(), visitMovingConnection() and
 // visitTrunkLanding().
 NodeMask incomingDstMaskForRouteTile(fpga::Tile &tile);
 // Test whether an incoming DST can reach any of the specified LOCALs.
@@ -266,7 +266,7 @@ bool bindingToTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // Called by RouteDesign::preemptLandingTerminal().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 // A resource Tile and its mapped routing CB identify the same destination.
-// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::fastForwardSearch().
+// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::visitAllFastForward().
 bool isDestinationRouteTile(const fpga::Tile &anchor, fpga::Coord destination);
 // Map a signed coordinate delta to a routing direction index.
 // Called by offsetMatchesDirection() and routeTileCandidates().
@@ -299,7 +299,7 @@ bool routeIsComplete(const std::vector<fpga::Wire> &route);
 // Count Crossbar fragments in a stored route.
 // Called by RouteDesign::logRouteTaskDecision(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
-// dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask() and traceFixedConnection().
+// dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask() and visitFixedConnection().
 size_t routeCrossbarFragments(const std::vector<fpga::Wire> *route);
 // Count privately owned Crossbar fragments in a stored route.
 // Called by RouteDesign::routeFanoutConnection().
@@ -312,7 +312,7 @@ bool routeHasFabricFragments(const std::vector<fpga::Wire> *route);
 // Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
 bool samePhysicalFragment(const fpga::Wire &left, const fpga::Wire &right);
 // Compare rejected paths independently of how each JUMP and its local arcs were stored.
-// Called by traceMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
+// Called by visitMovingConnectionImpl(), RouteDesign::driverMoving() and case866().
 bool samePhysicalPath(std::span<const fpga::Wire> left, std::span<const fpga::Wire> right);
 // Query surviving geometry once per Tile, preserving shared and anchor leases.
 // Called by afterTileVisit() and firstTileFragment().
@@ -343,7 +343,7 @@ bool routeHasSharedFragments(const std::vector<fpga::Wire> *route);
 // RouteDesign::preemptTakeoff(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskDebugMatches(),
 // RouteDesign::unrouteSourceTree(), auditMovingInputFailure(), extendPartialRoute(), routeTileCandidates(),
-// traceFixedConnection() and traceMovingConnection().
+// visitFixedConnection() and visitMovingConnection().
 // Filters are variable-length strings with separators and independent matches.
 bool routeDebugMatches(const char *env_name, const std::string &text);
 // Resolve a typed Crossbar node's physical name for diagnostics.
@@ -356,7 +356,7 @@ bool routeDebugMatches(const char *env_name, const std::string &text);
 std::string nodeDebugName(const fpga::Tile &tile, fpga::CBNodeNameType type,
                           int node);
 // Look up the physical wire name of an ingress DST.
-// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedLandingEntries().
+// Called by visitAllFastPathsToAnchor(), visitBackwardToTakeoff(), terminalWires() and visitTypedLandingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst);
 // Decode the signed horizontal offset in a packed jump.
 // No in-tree callers.
@@ -579,7 +579,7 @@ NodeMask routeTileEndpointNodesAt(const fpga::Tile &route_tile, const fpga::Tile
 // RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(), anyFreeRoutableOutputCandidate(),
 // anyRoutableOutputCandidate(), auditMovingInputFailure(), dumpRouteTileCandidates(),
 // fixedInputHasUsablePredecessor(), movingConnectedPrefixSize(), routeTileCandidates(), routeTileInputNodes()
-// and traceMovingConnection().
+// and visitMovingConnection().
 NodeMask routeTileEndpointNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
                                 const std::string &port, bool output);
 // Resolve the input nodes for a placed sink on this routing Tile.
@@ -589,7 +589,7 @@ NodeMask routeTileEndpointNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::tryCompleteMovingSourcePrefix(), attachSharedDestinationLocalFanout(),
 // auditMovingInputFailure(), dumpContinuationOptionsLog(), dumpTargetCandidateSummaryLog(),
 // dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(),
-// reuseCompletedMovedInput() and traceMovingConnection().
+// reuseCompletedMovedInput() and visitMovingConnection().
 NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
                              const std::string &port);
 
@@ -599,20 +599,20 @@ NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // auditMovingInputFailure(), dumpRouteTileCandidates(), dumpTargetCandidateSummaryLog(), extendPartialRoute(),
-// logTargetTileEntryTable(), reuseCompletedMovedInput() and traceMovingConnection().
+// logTargetTileEntryTable(), reuseCompletedMovedInput() and visitMovingConnection().
 std::vector<fpga::Tile *>
 routeTileCandidates(rtl::Inst &inst, const std::string &port, bool output,
                     const fpga::Coord *preferred_target = nullptr);
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::tryCompleteMovingSourcePrefix(),
-// attachSharedDestinationLocalFanout(), makeEndpointWire(), prependSourceEndpoint(), traceFixedConnection(),
-// traceMovingConnection() and tryDirectResourceRoute(), with calls in Mesh.cpp.
+// attachSharedDestinationLocalFanout(), makeEndpointWire(), prependSourceEndpoint(), visitFixedConnection(),
+// visitMovingConnection() and tryDirectResourceRoute(), with calls in Mesh.cpp.
 void fillTilePinEndpoint(fpga::Wire &wire, rtl::Inst &inst, const std::string &port,
                          fpga::TilePinNameType dir);
 // Adds the source resource-to-crossbar hop before the first crossbar fragment.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and traceMovingConnection().
+// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and visitMovingConnection().
 void prependSourceEndpoint(std::vector<fpga::Wire> &route, rtl::Inst &from,
                            const std::string &from_port);
 // Collect the physical nets incident on an instance, including distributed constant routes.
@@ -642,7 +642,7 @@ bool anyFreeRoutableOutputCandidate(const std::vector<fpga::Tile *> &route_tiles
 // Find a different driver for this LOCAL in the Tile's live route bindings.
 // Called by RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(),
-// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute(),
+// anyFreeRoutableOutputCandidate(), visitMovingConnection() and tryDirectResourceRoute(),
 // with a call in 4.5_prepared_takeoff_local_ownership.cpp.
 bool sourceLocalOwnedByDifferentEndpoint(fpga::Tile &route_tile, int local,
                                          rtl::Inst &from,
