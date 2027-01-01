@@ -12823,7 +12823,9 @@ bool RouteDesign::routeWithDriverMoving(
         held_neighbors = nullptr;
         fail_reason->clear();
         finish_candidate.child_pass = true;
-        finish_candidate.preferred_site = connected_input_site;
+        // A slot with every input connected takes precedence over a proved Landing alone.
+        if (connected_input_site)
+            finish_candidate.preferred_site = connected_input_site;
         // With no sink reached from the generated output, try the other
         // Takeoff before moving the drivers of the LUT's own inputs.
         if (traced_sink && !sink_landing_order.held_trigger_routes && !task.fanout && task.from != driver)
@@ -13710,6 +13712,16 @@ bool RouteDesign::driverMoving(
             }
             // Fixed-site routing and the selected driver's own retrace are not new placements.
             const bool trial = finish_candidate && reconnect_driver_inputs;
+            // With the sink held, leave the last trial for the slot that connected
+            // before child moves were allowed. A visit earlier in this pass counts.
+            if (trial && !can_move_sink && finish_candidate->child_pass && finish_candidate->preferred_site)
+            {
+                if (position == *finish_candidate->preferred_site)
+                    finish_candidate->preferred_site.reset();
+                else if (MovingRollback::remainingPlacements(moving_depth_limit) == 1)
+                    return false;
+            }
+
             if (trial && !MovingRollback::beginPlacement(moving_depth_limit))
             {
                 placement_depth_exhausted = true;
@@ -13756,6 +13768,11 @@ bool RouteDesign::driverMoving(
                 finished_reached_driver = true;
                 return true;
             }
+            // An occupied Landing can come after every free one. Remember the
+            // first installed slot so a failed input can try it with child moves.
+            if (installed && moved && landing && !can_move_sink && !finish_candidate->child_pass &&
+                !finish_candidate->preferred_site)
+                finish_candidate->preferred_site = position;
             finished_reached_driver = installed && finish_candidate->reconnect(incident);
             if (finished_reached_driver && source_moved)
                 *source_moved |= moved;
@@ -14414,7 +14431,7 @@ bool RouteDesign::driverMoving(
                             continue;
 
                         if (held_trunk_input && !fixed_placement && !current_only && !allow_extra_cuts &&
-                            finish_candidate && finish_candidate->preferred_site &&
+                            finish_candidate && finish_candidate->child_pass && finish_candidate->preferred_site &&
                             placementKey(candidate_pos.tile->coord, candidate_pos.source_pos) != *finish_candidate->preferred_site)
                         {
                             skipped_remote_site = true;

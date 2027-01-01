@@ -3,6 +3,7 @@
 #include "FinishDriverPlacement.h"
 #include "MovingLimits.h"
 #include "MovingRollback.h"
+#include "RouteMoving.h"
 #include "on_return.h"
 
 #include <algorithm>
@@ -376,7 +377,7 @@ void checkCurrentDriverThenRelocate()
 
 // Resume at the next driver site only when the rejected placement left the stage active.
 // Called by case82() to check that rollback leaves the recursive slot search able to advance.
-void checkCachedDriverAfterRollback(bool expire_after_rejection)
+void checkCachedDriverAfterRollback(bool expire_after_rejection, size_t child_trials = 0)
 {
     using Router = pnr::RouteDesign;
     Mesh mesh;
@@ -415,6 +416,20 @@ void checkCachedDriverAfterRollback(bool expire_after_rejection)
         return false;
     };
     Router::FinishDriverPlacement finish{reconnect, {}};
+    auto &limit = pnr::route_detail::moving_depth_limit;
+    const auto saved_limit = limit;
+    // Restore the placement allowance for subsequent fixtures.
+    // Called when checkCachedDriverAfterRollback() returns.
+    const on_return restore_limit([&] { limit = saved_limit; });
+    if (child_trials)
+    {
+        original.restartWithChildMoves();
+        finish.child_pass = true;
+        const Coord preferred = child_trials == 1 ? next : refused;
+        finish.preferred_site = pnr::movingPlacementKey(preferred.x, preferred.y, 3);
+        limit = child_trials;
+    }
+
     Router::MovedRouteConnections connections;
     std::string reason;
     Route trace;
@@ -453,7 +468,11 @@ void checkCachedDriverAfterRollback(bool expire_after_rejection)
         mesh.audit();
         return;
     }
-    require(routed && visited == std::vector<Coord>{refused, next}, "cached driver slot retried: " + reason);
+    if (child_trials == 1)
+        require(routed && visited == std::vector<Coord>{next} && !pnr::MovingRollback::canMove(limit),
+                "the child pass spent its last trial before the previously connected slot: " + reason);
+    else
+        require(routed && visited == std::vector<Coord>{refused, next}, "cached driver slot retried: " + reason);
     const std::string log = profile.str();
     const auto probe = log.find(" probes=", log.find(" fixed=0 "));
     require(probe != std::string::npos, "missing open driver placement probe count");
@@ -534,6 +553,8 @@ void case82()
 {
     checkCachedDriverAfterRollback(false);
     checkCachedDriverAfterRollback(true);
+    checkCachedDriverAfterRollback(false, 1);
+    checkCachedDriverAfterRollback(false, 2);
     checkRecursiveInputs();
     checkCurrentDriverThenRelocate();
     checkPackedInputReservations();
