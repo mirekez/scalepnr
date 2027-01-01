@@ -699,6 +699,15 @@ trying to relocate upstream drivers. The ordinary retry still considers
 the other sites. Packing, input Landings and routes are checked again.
 Regression 8.205 exercises this order with a displaced sibling.
 
+With the sink held, a driver can also reach an occupied Landing, replace
+its owner and keep its output tree, then fail on a driver input. Remember
+the first such slot unless another slot connected all driver inputs.
+The child pass leaves its last placement trial for the remembered slot.
+An earlier visit to that slot removes the preference. This keeps free
+Landings from using every trial before the occupied Landing is reached.
+The new attempt must prove the replacement and reconnect the inputs.
+Regression 8.2 checks both the last trial and an earlier visit.
+
 During reconnection the router finishes inputs, protects them while
 rebuilding outputs and revisits unfinished work from nested attempts.
 If another operation has already completed the triggering connection,

@@ -583,8 +583,12 @@ selected trunk takes ownership.
         another trunk can branch from its arrival. If it no longer uses
         the JUMP, another trunk can take it over. Regression 8.210 checks
         both cases before and after installation.
-        Check incoming paths before tracing from the new driver. For a fork
-        on the first JUMP, spend at most a quarter of the fixed trace budget
+        Check incoming paths before tracing from the new driver. Bound incoming
+        JUMPs by the rectangle containing the fork, driver placement and every
+        start of that check (mapped output LOCALs or connected DSTs), extended
+        by the trace's overshoot allowance. Regression 8.182 checks that a second
+        mapped output can widen this rectangle.
+        For a fork on the first JUMP, spend at most a quarter of the fixed trace budget
         so dense incoming lanes cannot delay a short Takeoff. If the released
         prefix includes an earlier JUMP, the reverse check can use up to one
         hop allowance or a quarter of the remaining output work, whichever
@@ -592,10 +596,19 @@ selected trunk takes ownership.
         fork. A cutoff leaves it open. Regression 8.182 checks both cases.
         For a direct connection, search forward from the new driver's output
         LOCALs to the fork with up to a quarter of the remaining states.
-        After a state or depth cutoff, try backward from a distant fork
-        with the remaining states. A fork already in range of a mapped
-        Takeoff would switch straight back to the bounded forward search.
-        Reject that placement and preserve the tree in this case.
+        For a distant fork, try one STEP in the forward direction. This lets
+        another Takeoff reach the fork before a winding approach can consume
+        ten STEPs. If the short incoming check and the forward STEP both
+        reach their limits, check the incoming paths again before tracing
+        backward. Use at most one hop allowance or a quarter of the output's
+        remaining work, whichever is smaller. Only repeat the check if this
+        permits a larger search. Exhausting the incoming paths proves the
+        driver cannot reach that fork and allows the existing split checks.
+        Otherwise, after a state or depth cutoff, trace backward from that
+        exact fork with the remaining work. A nearby fork would switch
+        straight back to Forward, so it keeps the full ten-STEP depth.
+        If that nearby search reaches its limit, reject the placement
+        and preserve the tree. Regression 8.182 checks both distances.
         Both directions see the
         same occupied nodes, released trunk and retained branches.
 
@@ -603,9 +616,11 @@ selected trunk takes ownership.
         When the fork is unreachable, try the next JUMP on each surviving
         branch. Reconnect the largest remaining subtree first so that smaller
         branches can join its retained JUMPs. Keep every proved trunk in place.
-        A single load ending at the blocked fork can try a new Landing
-        during the same move if another branch survives. This applies
-        whether that load owned the shared JUMP or referenced it.
+        If a downstream branch survives, reconnect every load ending at
+        the blocked fork during the same move. Each input needs a complete
+        Landing, whether it owned the shared JUMP or referenced it. Reject
+        the move if any input fails. Regression 8.198 covers two independent
+        LOCALs at one fork and failure of the second Landing.
         If the last JUMP is unreachable, reconnect a shared input
         during the enclosing move. This applies when all bindings
         end at the same cell and port, or when other packed loads
@@ -1013,6 +1028,13 @@ and every displaced route can reconnect before the leases change.
     and state limits. Every incumbent must have a complete replacement.
     The requester takes both leases only when all affected routes have complete
     replacements. The requester's own tree stays protected.
+
+    After Moving Destinations exhausts sink placements, fixed-endpoint
+    recovery can also reach an occupied final JUMP from a retained branch.
+    If the free driver trace fails and no retained Landing allowance was
+    set aside, use the driver's remaining Landing work for the paired
+    SRC and DST proof. Regression 7.43 checks that the owner takes its
+    bypass and the requesting driver keeps its sibling connected.
 
 # 5. Active path marks
 

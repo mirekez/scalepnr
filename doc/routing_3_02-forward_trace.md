@@ -169,7 +169,15 @@ from retained branches can spend its Landing allowance before checking
 occupied branch Takeoffs. If the mapped driver then fails with Landing
 work left, use that remainder for the skipped Takeoffs. The exact
 JUMP must lead to the mapped input and every displaced connection
-must have a replacement before the branch takes ownership. See 7.21.
+must have a replacement before the branch takes ownership.
+
+A held input can also run out of Forward work on the free branches.
+If the driver probe leaves work and its reverse Landing check exhausted
+the incoming paths, use the DSTs it reached to select occupied branch
+Takeoffs. Only use that result while the leases remain unchanged.
+A retained DST can feed an arrival that the mapped driver cannot reach
+directly. Prove the suffix and the owner's replacement under the same
+remaining limits. Regression 7.21 covers both cases.
 
 The caller can divide the remaining work among starts and skip anchors
 that are no longer valid. The first accepted start in a pass wins; the

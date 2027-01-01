@@ -2112,7 +2112,7 @@ static bool probePlacedDriverLanding(RouteDesign &router, RouteDesign::RouteTask
                                       size_t *occupied_only_work, RouteDesign::DriverPlacementSearch search =
                                           RouteDesign::DriverPlacementSearch::held_endpoints);
 
-// Reconnect placed endpoints using free paths and proven Takeoffs from the tree or driver.
+// Reconnect placed endpoints and check eligible occupied exits after a free branch limit.
 // Called by visitMovingConnection(), visitMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
     bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement,
@@ -2969,10 +2969,10 @@ static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     };
 
     RouteDesign::TakeoffMoveAttempts takeoff_moves;
-    // Prove a suffix from the exact anchor before cutting an occupied Takeoff.
+    // Prove the suffix before cutting an occupied Takeoff, screening held branches by known arrivals.
     // Called by visitMovingConnectionImpl() for retained branches and mapped driver LOCALs.
     auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result,
-                           bool direct_probe, bool wider_corridor = false)
+                           bool direct_probe, bool wider_corridor = false, bool screened_branch = false)
     {
         if (!router.route_preemption_enabled || !router.canCutRoutes() ||
             (forward_expansion_limit && !forward_expansions_left))
@@ -3045,8 +3045,8 @@ static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 (needs_terminal_anchor &&
                                  std::ranges::find(targets, &anchor) == targets.end()))
                                 return TakeoffDecision::skip;
-                            if (!wider_corridor && !direct_landing_only && tile == checked_takeoff_source &&
-                                type == CB_NODE_LOCAL &&
+                            if (!wider_corridor && !direct_landing_only &&
+                                (screened_branch || (tile == checked_takeoff_source && type == CB_NODE_LOCAL)) &&
                                 takeoff_suffix_revision == fpga::routeMutationRevision())
                             {
                                 const auto found = takeoff_suffix_arrivals.find(&anchor);
@@ -3169,8 +3169,9 @@ static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
         RouteSearchBudget budget{"fastSearchRetainedPairedLanding", initial_landing_work};
         auto &landing_work = budget.states_left;
-        // A Fanout held by Moving Destinations may reach the occupied JUMP only from its retained tree.
-        size_t paired_work_left = held_paired_landing && !paired_landing_checked
+        // A held input or fixed recovery may reach the occupied final JUMP only from the retained tree.
+        size_t paired_work_left = !paired_landing_checked &&
+            (held_paired_landing || pass == LandingCutPass::paired_routes)
             ? full_search_states_per_hop / 2 : 0;
         for (auto *target : targets)
         {
@@ -3850,8 +3851,11 @@ static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 backward.max_expansions = std::min(remaining, full_search_states_per_hop);
                 bool wider_anchor_seen = false;
                 backward.overshoot.wider_anchor_seen = &wider_anchor_seen;
-                constexpr size_t held_input_return_depth = 4; // Three JUMPs and one intermediate node.
-                const size_t detour_hops = held_fanout_detour ? held_input_return_depth : 2;
+                // Backward subtracts the Landing depth before tracing the JUMPs.
+                // Leave room for four JUMPs even when the input needs both JOINTs.
+                constexpr size_t held_input_return_depth = 4;
+                constexpr size_t held_fanout_depth = held_input_return_depth + 2;
+                const size_t detour_hops = held_fanout_detour ? held_fanout_depth : 2;
                 const size_t hop_limit = short_return ? held_input_return_depth :
                     short_detour ? detour_hops : std::numeric_limits<size_t>::max();
                 // Leave room for later ingresses before deepening any one approach.
@@ -3884,7 +3888,8 @@ static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 {
                     backward.overshoot = {.tiles = held_route_overshoot_tiles};
                     backward.max_expansions = remaining;
-                    const size_t wider_hop_limit = short_detour && held_input ? held_input_return_depth : hop_limit;
+                    const size_t wider_hop_limit = short_detour && held_input
+                        ? std::max(held_input_return_depth, hop_limit) : hop_limit;
                     suffix = backward.visitBackward(*tile, pins, source_hint, index, nullptr, nullptr,
                                           reserved, nullptr, wider_hop_limit);
                 }
@@ -5229,9 +5234,22 @@ static bool visitMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             retained_landing_exhausted && !retained_takeoff_allowed && !result.cancelled &&
             !anchors.empty() && docking_expansions;
         const bool check_branch_takeoff = (retained_cut_work && retained_takeoff_allowed) || missed_branch_takeoff;
+        // The free tree can exhaust its Forward share while the held input still has
+        // Landing work. Spend remaining driver work only on first arrivals reached
+        // by the completed reverse check. The driver bounds need not cover every branch.
+        const bool check_held_branch = !check_branch_takeoff && moving_fanout && protected_endpoint &&
+            retained_limit_reached && !retained_takeoff_allowed && !result.cancelled && checked_takeoff_source &&
+            takeoff_suffix_revision == fpga::routeMutationRevision() && docking_expansions;
+        // Fixed recovery can reach this point without the held input's Landing pass.
+        // Use the driver's unspent work to prove the final JUMP from a retained branch.
+        const bool check_fixed_landing = !retained_cut_work && moving_fanout && !held_fanout &&
+            forward_probe == MovingForwardProbe::normal && allow_complete_victim &&
+            !result.cancelled && !anchors.empty() && docking_expansions;
         if (!result.success && !result.timed_out && !stop_trace() &&
             ((retained_cut_work && try_retained_landing_cut(result, retained_cut_work)) ||
-             (check_branch_takeoff && try_takeoff(anchors, result, false))))
+             (check_fixed_landing && try_retained_landing_cut(result, docking_expansions, LandingCutPass::paired_routes)) ||
+             ((check_branch_takeoff || check_held_branch) &&
+              try_takeoff(anchors, result, false, false, check_held_branch))))
         {
             result_starts = &anchors;
             result_prefixes = &prefixes;
@@ -6722,13 +6740,14 @@ bool RouteDesign::moveSinkAndReconnect(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
-    MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves)
+    MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves, bool *driver_attempted)
 {
     auto *sink = task.to;
     const auto origin = sink && sink->tile.peer
         ? std::pair{sink->tile->coord, sink->pos} : std::pair{Coord{-1, -1}, -1};
     return moveSinkAndReconnect(task, moved_tasks, trigger_task, fail_reason, replay_failed_candidates,
-                                already_complete, parent_failure, parent_needs_child_moves, origin);
+                                already_complete, parent_failure, parent_needs_child_moves, origin,
+                                false, nullptr, driver_attempted);
 }
 
 // Retain failed output slots on an exhausted sink pass and retry sites that can benefit from child moves.
@@ -6738,7 +6757,8 @@ bool RouteDesign::moveSinkAndReconnect(
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
     MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
-    std::pair<Coord, int> origin, bool allow_child_moves, SinkLandingOrder *parent_landing_order)
+    std::pair<Coord, int> origin, bool allow_child_moves, SinkLandingOrder *parent_landing_order,
+    bool *driver_attempted)
 {
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, __func__);
@@ -6775,6 +6795,7 @@ bool RouteDesign::moveSinkAndReconnect(
     if (!fail_reason)
         fail_reason = &local_reason;
     std::vector<RouteTask> displaced_outputs;
+    size_t held_input_failures = 0;
     SinkLandingOrder local_order;
     if (!parent_landing_order && !allow_child_moves)
         local_order.rejected_outputs.emplace();
@@ -6860,6 +6881,9 @@ bool RouteDesign::moveSinkAndReconnect(
             }
         }
 
+        else if (held_neighbors)
+            ++held_input_failures;
+
         recursive_connection_failure = fail_reason->empty()
             ? "recursive destination connection did not complete" : *fail_reason;
         logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
@@ -6912,8 +6936,23 @@ bool RouteDesign::moveSinkAndReconnect(
             move_failed_scans[cluster_key] = earlier_failed_scans;
             original.restartWithChildMoves();
             held_neighbors = nullptr;
-            logRouteTaskDecision("destination.placement.restart_allow_child_moves", task);
-            completed = trace_sink();
+            // Every sink trial reached the trigger but lost another input.
+            // Keep the sink in place while trying the original Fanout driver once.
+            if (driver_attempted && original.outermost() && held_input_failures == moving_depth_limit)
+            {
+                *driver_attempted = true;
+                logRouteTaskDecision("destination.placement.try_driver_before_children", task);
+                RouteTask fanout = task;
+                MovingConnectionFailure failure;
+                completed = routeWithDriverMoving(fanout, moved_tasks, nullptr, nullptr, nullptr, nullptr, &failure);
+                if (completed)
+                    fail_reason->clear();
+            }
+            if (!completed && !routeStageSearchCancelled())
+            {
+                logRouteTaskDecision("destination.placement.restart_allow_child_moves", task);
+                completed = trace_sink();
+            }
         }
     }
     if (completed)
@@ -12375,7 +12414,7 @@ static bool selectOriginalTrunkOutput(RouteDesign &router, RouteDesign::RouteTas
 }
 
 // Choose a Trunk output and reconnect the moved endpoint before displacing its neighbors.
-// Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
+// Called by moveUnfinishedTrunk(), moveSinkAndReconnect(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 bool RouteDesign::routeWithDriverMoving(
     RouteTask &task, std::vector<RouteTask> *moved_tasks, std::string *fail_reason,
@@ -12809,7 +12848,9 @@ bool RouteDesign::routeWithDriverMoving(
         held_neighbors = nullptr;
         fail_reason->clear();
         finish_candidate.child_pass = true;
-        finish_candidate.preferred_site = connected_input_site;
+        // A slot with every input connected takes precedence over a proved Landing alone.
+        if (connected_input_site)
+            finish_candidate.preferred_site = connected_input_site;
         // With no sink reached from the generated output, try the other
         // Takeoff before moving the drivers of the LUT's own inputs.
         if (traced_sink && !sink_landing_order.held_trigger_routes && !task.fanout && task.from != driver)
@@ -13696,6 +13737,16 @@ bool RouteDesign::driverMoving(
             }
             // Fixed-site routing and the selected driver's own retrace are not new placements.
             const bool trial = finish_candidate && reconnect_driver_inputs;
+            // With the sink held, leave the last trial for the slot that connected
+            // before child moves were allowed. A visit earlier in this pass counts.
+            if (trial && !can_move_sink && finish_candidate->child_pass && finish_candidate->preferred_site)
+            {
+                if (position == *finish_candidate->preferred_site)
+                    finish_candidate->preferred_site.reset();
+                else if (MovingRollback::remainingPlacements(moving_depth_limit) == 1)
+                    return false;
+            }
+
             if (trial && !MovingRollback::beginPlacement(moving_depth_limit))
             {
                 placement_depth_exhausted = true;
@@ -13742,6 +13793,11 @@ bool RouteDesign::driverMoving(
                 finished_reached_driver = true;
                 return true;
             }
+            // An occupied Landing can come after every free one. Remember the
+            // first installed slot so a failed input can try it with child moves.
+            if (installed && moved && landing && !can_move_sink && !finish_candidate->child_pass &&
+                !finish_candidate->preferred_site)
+                finish_candidate->preferred_site = position;
             finished_reached_driver = installed && finish_candidate->reconnect(incident);
             if (finished_reached_driver && source_moved)
                 *source_moved |= moved;
@@ -14400,7 +14456,7 @@ bool RouteDesign::driverMoving(
                             continue;
 
                         if (held_trunk_input && !fixed_placement && !current_only && !allow_extra_cuts &&
-                            finish_candidate && finish_candidate->preferred_site &&
+                            finish_candidate && finish_candidate->child_pass && finish_candidate->preferred_site &&
                             placementKey(candidate_pos.tile->coord, candidate_pos.source_pos) != *finish_candidate->preferred_site)
                         {
                             skipped_remote_site = true;
@@ -16559,11 +16615,12 @@ bool RouteDesign::moveUnfinishedDestination(RouteTask &task,
 // Called by moveUnfinishedDestination(), rerouteMovedOutputs(), routeWithDriverMoving(), routeMovingConnections() and routeTaskOrFail().
 bool RouteDesign::routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks,
                              std::string *fail_reason, bool allow_source_relocation,
-                             MovingConnectionFailure *parent_failure, bool *needs_child_moves)
+                             MovingConnectionFailure *parent_failure, bool *needs_child_moves,
+                             bool *driver_attempted)
 {
     ActiveRouteRequest repair(*this, task, true);
     return repair.finish(moveUnfinishedDestinationImpl(
-        task, moved_tasks, fail_reason, allow_source_relocation, parent_failure, needs_child_moves));
+        task, moved_tasks, fail_reason, allow_source_relocation, parent_failure, needs_child_moves, driver_attempted));
 }
 
 // Dispatch sink relocation and keep its input and output neighbors held when requested by the enclosing pass.
@@ -16572,7 +16629,8 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
                                                  std::vector<RouteTask> *moved_tasks,
                                                  std::string *fail_reason,
                                                  bool allow_source_relocation,
-                                                 MovingConnectionFailure *parent_failure, bool *needs_child_moves)
+                                                 MovingConnectionFailure *parent_failure, bool *needs_child_moves,
+                                                 bool *driver_attempted)
 {
     if (routeTaskIsComplete(task))
         return true;
@@ -16609,7 +16667,8 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
         return false;
     }
 
-    return moveSinkAndReconnect(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure, needs_child_moves);
+    return moveSinkAndReconnect(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure,
+                                needs_child_moves, driver_attempted);
 }
 
 // Find the movable placement represented by a logical routing endpoint.

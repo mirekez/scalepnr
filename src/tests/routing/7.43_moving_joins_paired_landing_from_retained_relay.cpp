@@ -87,9 +87,9 @@ void checkPairedLanding(bool protected_owner)
     mesh.audit();
 }
 
-// Verify a held Fanout's wider approach to a contested incoming JUMP and the incumbent's bypass.
+// Verify a long approach to an occupied final JUMP for a held input and after failed sink relocation.
 // Called by case743() during the Moving Destinations regression.
-void checkHeldPairedLandingBeyondShortApproaches()
+void checkPairedLandingBeyondShortApproaches(bool held_input)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -125,19 +125,23 @@ void checkHeldPairedLandingBeyondShortApproaches()
     mesh.store(owner, occupied);
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
+    router.moving_stage = true;
+    router.moving_trunks_stage = held_input;
     router.route_preemption_enabled = router.fanout_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    router.moving_input_cells.insert(branch.to);
+    if (held_input)
+        router.moving_input_cells.insert(branch.to);
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
-    const bool completed = visitMovingConnection(router, branch, true,
-                                                  MovingForwardProbe::before_endpoint_relocation);
-    require(completed, "the held fanout missed its wider approach to the occupied incoming JUMP");
-    require(request.finish(completed), "the held fanout and transit owner must finish together");
+    const bool completed = held_input
+        ? visitMovingConnection(router, branch, true, MovingForwardProbe::before_endpoint_relocation)
+        : visitMovingConnection(router, branch, true);
+    require(completed, held_input ? "held input missed the paired Landing" :
+                                    "fixed endpoints missed the paired Landing after sink relocation failed");
+    require(request.finish(completed), "the fanout and transit owner must finish together");
     expectPath(mesh.route(branch), expected);
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(owner), bypass);
-    require(router.route_stats.preempt_success == 1, "the held fanout must replace only the transit owner");
+    require(router.route_stats.preempt_success == 1, "the fanout must replace only the transit owner");
     mesh.audit();
 }
 
@@ -388,13 +392,14 @@ void checkRetainedLandingContinuesAfterRefusal()
 
 } // namespace
 
-// Exercise both outcomes of the occupied retained Landing proof.
+// Check retained Landing proofs for held inputs, fixed endpoints and protected owners.
 // Called by runRoutingEngineRegression() for 7.43_moving_joins_paired_landing_from_retained_relay.
 void case743()
 {
     checkPairedLanding(false);
     checkPairedLanding(true);
-    checkHeldPairedLandingBeyondShortApproaches();
+    checkPairedLandingBeyondShortApproaches(true);
+    checkPairedLandingBeyondShortApproaches(false);
     checkReservedLandingAfterFreeTrace(false);
     checkReservedLandingAfterFreeTrace(true);
     checkRetainedLandingWithOccupiedJoint(false);

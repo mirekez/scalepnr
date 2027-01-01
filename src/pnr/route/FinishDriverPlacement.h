@@ -7,7 +7,7 @@
 
 namespace pnr
 {
-// Share output refusals and the first site with connected inputs between placement passes.
+// Share failed output packings and a driver slot to revisit when child moves are allowed.
 struct RouteDesign::FinishDriverPlacement
 {
     absl::FunctionRef<bool(MovedRouteConnections &)> reconnect;

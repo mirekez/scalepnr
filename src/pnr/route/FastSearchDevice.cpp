@@ -126,12 +126,13 @@ bool visitAllBackwardComponentNodes(BackwardResolveIndex &index, const LocalSear
     return TraceRouteBackward{}.visitAllFastBackward(std::cref(root));
 }
 
-// Rule out a free connection only after exhausting the incoming paths to every target.
+// Rule out a connection only after exhausting the incoming paths available to all starts.
 // Called by TraceRouteForward::visitForward(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
                              fpga::CBNodeNameType target_type, const NodeMask &targets,
                              std::span<const RouteStartNode> starts, size_t &work_left,
-                             absl::FunctionRef<bool()> cancelled)
+                             absl::FunctionRef<bool()> cancelled,
+                             std::optional<fpga::Coord> moved_driver)
 {
     using namespace fpga;
     RouteEndpoints::prepareBackwardTrace(index);
@@ -141,14 +142,21 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
     using Node = std::tuple<Tile *, int, CBNodeNameType>;
     const absl::flat_hash_set<Node> origins(starts.begin(), starts.end());
     RoutePlacementBounds corridor{sink.coord, sink.coord};
-    bool retained_return = false;
-    for (const auto &[tile, node, type] : starts)
+    // Include the backward aim and every possible forward origin in a single bound.
+    // Called by fastSearchCanReachStart() before checking incoming JUMPs.
+    const auto include = [&](Coord at)
     {
-        const auto at = tile->coord;
         corridor.minimum.x = std::min(corridor.minimum.x, at.x);
         corridor.minimum.y = std::min(corridor.minimum.y, at.y);
         corridor.maximum.x = std::max(corridor.maximum.x, at.x);
         corridor.maximum.y = std::max(corridor.maximum.y, at.y);
+    };
+    if (moved_driver)
+        include(*moved_driver);
+    bool retained_return = false;
+    for (const auto &[tile, node, type] : starts)
+    {
+        include(tile->coord);
         retained_return |= tile == &sink && type == CB_NODE_DST;
     }
     const int overshoot = retained_return ? held_route_overshoot_tiles : route_overshoot_tiles;
@@ -181,10 +189,12 @@ bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
     const auto follow = [&](const LocalSearchNode &from, Coord at, CBNodeNameType before, LandingLinks &)
     {
         const auto to = from.tile->coord;
-        // A moved output may use any mapped Takeoff. Avoid pruning its paths
-        // with a corridor aimed at a different driver Tile.
+        // A moved output can start at any mapped LOCAL or retained DST.
+        // Only exclude JUMPs outside every such trace. Dedicated LOCALs
+        // and independent Takeoff checks retain their own rules.
         if (target_type == CB_NODE_DST)
-            return SearchStep::expand;
+            return moved_driver && before == CB_NODE_SRC && !corridor.contains(at)
+                ? SearchStep::stop : SearchStep::expand;
         // An external LOCAL can change the start of the return to this Crossbar.
         if (retained_return && before == CB_NODE_LOCAL && at != to)
             return SearchStep::done;

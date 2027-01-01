@@ -5,14 +5,15 @@
 namespace routing_engines
 {
 
-// Check an immediate driver Takeoff and a bounded placed probe before sink relocation.
+// Check the driver exit, held branch Takeoff and sink relocation after the retained trace limit.
 // Called by case721().
 // The corridor needs two wired departures per Tile to exceed the placed probe allowance.
-static void checkRetainedLimit(bool relocate, bool admitted = false)
+static void checkRetainedLimit(bool relocate, bool admitted = false, bool held = false)
 {
-    Mesh mesh;
+    Mesh mesh(held ? 16 : 10, 10);
     constexpr Coord source{0, 4}, fork{3, 4}, stable_at{5, 4};
-    constexpr Coord waiting_at{8, 6}, alternate{4, 3};
+    const Coord waiting_at = held ? Coord{15, 4} : Coord{8, 6};
+    constexpr Coord alternate{4, 3};
     auto &driver = mesh.cell(source, "driver", {{"O", true}});
     auto &stable = mesh.cell(stable_at, "stable", {{"I0", false}});
     auto &waiting = mesh.cell(waiting_at, "waiting", {{"I0", false}}, relocate);
@@ -24,9 +25,21 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
     const auto seed = mesh.task(net, driver, stable);
     auto branch = mesh.task(net, driver, waiting);
     branch.fanout = true;
-    const auto trunk = mesh.line({source, fork, stable_at});
+    const auto trunk = held
+        ? mesh.line({source, fork, {3, 3}, {3, 2}, {4, 2}, {5, 2}, {6, 2},
+                     {6, 3}, {5, 3}, {4, 3}, {4, 4}, stable_at})
+        : mesh.line({source, fork, stable_at});
     Route expected;
-    if (relocate)
+    std::optional<Transit> owner;
+    if (held)
+    {
+        constexpr Coord relay{9, 4};
+        expected = {trunk[0], trunk[1], mesh.jump(fork, relay, anchor_node),
+                    mesh.jump(relay, waiting_at, anchor_node)};
+        mesh.ground(expected, waiting_at, anchor_node);
+        owner = occupyJump(mesh, expected[2]);
+    }
+    else if (relocate)
     {
         mesh.packable(alternate);
         expected = {trunk[0], trunk[1], mesh.jump(fork, alternate, anchor_node)};
@@ -44,6 +57,10 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
         Coord{2, 6}, Coord{1, 6}, Coord{1, 7}, Coord{2, 7}, Coord{3, 7},
         Coord{4, 7}, Coord{5, 7}, Coord{6, 7},
     };
+    if (held)
+        for (const auto &step : trunk)
+            if (step.type == fpga::Wire::WIRE_CROSSBAR && step.to != fork)
+                mesh.jump(step.to, corridor.front(), anchor_node, anchor_node, 3);
     constexpr int alternate_anchor = 33;
     mesh.jump(fork, corridor.front(), anchor_node);
     mesh.jump(fork, corridor.front(), anchor_node, alternate_anchor, 1);
@@ -59,7 +76,19 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
     auto &router = mesh.router;
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
-    if (relocate)
+    if (held)
+    {
+        using namespace pnr::route_detail;
+        router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+        router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+        pnr::RouteDesign::ActiveRouteRequest active(router, branch, false);
+        require(active.finish(visitMovingConnection(router, branch, true, MovingForwardProbe::protected_endpoint)),
+                "the free branch limit hid a replaceable Takeoff to a held input");
+        require(work(Engine::moving_destination) - before >= moving_trace_budget / 2,
+                "the free retained trace did not exhaust its share");
+        expectPath(mesh.route(owner->task), owner->bypass);
+    }
+    else if (relocate)
     {
         require(router.routeTaskOrFail(branch, "Moving destinations", true, true),
                 "the retained search kept the destination from relocating");
@@ -72,7 +101,7 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
                     pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
                 "the retained search limit hid the free second Takeoff");
     const auto expanded = work(Engine::moving_destination) - before;
-    const size_t max_states = relocate ? 32776 : 16;
+    const size_t max_states = held ? pnr::route_detail::moving_trace_budget : relocate ? 32776 : 16;
     require(expanded > 0 && expanded <= max_states,
             "the placed probe spent " + std::to_string(expanded) +
                 " states before reaching a legal fallback, limit " + std::to_string(max_states));
@@ -157,10 +186,11 @@ static void checkRetainedLandingLimit(bool occupied_branch)
     mesh.audit();
 }
 
-// Check that a long placed probe leaves work for Takeoff and for reopening an admitted sink.
+// Verify that a spent retained trace leaves work for Takeoff or reopening an admitted sink.
 // Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.
 void case721()
 {
+    checkRetainedLimit(false, false, true);
     checkRetainedLimit(false);
     checkRetainedLimit(true);
     checkRetainedLimit(true, true);

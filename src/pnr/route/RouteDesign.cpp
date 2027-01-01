@@ -6848,7 +6848,12 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         if (target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports))
         {
             std::string reason;
-            task_complete = routeWithSinkMoving(task, nullptr, &reason, false);
+            bool driver_attempted = false;
+            const bool try_driver_before_children = task.fanout && driver_in_current_focus &&
+                !frozen_destination && !blocked_takeoff && !released_trunk &&
+                route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX;
+            task_complete = routeWithSinkMoving(task, nullptr, &reason, false, nullptr, nullptr,
+                                               try_driver_before_children ? &driver_attempted : nullptr);
             PNR_LOG1(
                 "ROUT",
                 "Whole task destination relocation: net='{}', complete={}, "
@@ -6866,7 +6871,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 PNR_LOG1("ROUT", "Whole task placed recovery: net='{}', complete={}",
                          task.net_name, task_complete);
             }
-            if (!task_complete && driver_in_current_focus && !routeStageSearchCancelled())
+            if (!task_complete && driver_in_current_focus && !driver_attempted && !routeStageSearchCancelled())
             {
                 MovingConnectionFailure failure;
                 task_complete = routeWithDriverMoving(task, nullptr, &reason, nullptr,

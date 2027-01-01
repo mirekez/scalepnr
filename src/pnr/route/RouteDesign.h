@@ -842,7 +842,7 @@ struct RouteDesign
                               bool replay_failed_candidates = false,
                               bool *already_complete = nullptr,
                               MovingConnectionFailure *parent_failure = nullptr,
-                              bool *parent_needs_child_moves = nullptr);
+                              bool *parent_needs_child_moves = nullptr, bool *driver_attempted = nullptr);
     struct SinkLandingOrder;
     // Trace sink placements using the enclosing trunk's original sink heading.
     // Called by routeWithDriverMoving() and moveSinkAndReconnect().
@@ -851,7 +851,7 @@ struct RouteDesign
                               bool replay_failed_candidates, bool *already_complete,
                               MovingConnectionFailure *parent_failure, bool *parent_needs_child_moves,
                               std::pair<fpga::Coord, int> search_origin, bool allow_child_moves = false,
-                              SinkLandingOrder *parent_landing_order = nullptr);
+                              SinkLandingOrder *parent_landing_order = nullptr, bool *driver_attempted = nullptr);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -941,7 +941,8 @@ struct RouteDesign
     // Called by moveUnfinishedDestination(), rerouteMovedOutputs(), routeMovingConnections() and routeTaskOrFail().
     bool routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
                     std::string *fail_reason = nullptr, bool allow_source_relocation = true,
-                    MovingConnectionFailure *parent_failure = nullptr, bool *needs_child_moves = nullptr);
+                    MovingConnectionFailure *parent_failure = nullptr, bool *needs_child_moves = nullptr,
+                    bool *driver_attempted = nullptr);
     // Free one exact landing path atomically, trying later paths after rejection.
     // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(),
     // visitFixedConnection(), visitMovingConnection() and visitTrunkLanding(), with calls in
@@ -1044,7 +1045,8 @@ struct RouteDesign
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, bool allow_source_relocation,
-        MovingConnectionFailure *parent_failure, bool *needs_child_moves);
+        MovingConnectionFailure *parent_failure, bool *needs_child_moves,
+                    bool *driver_attempted = nullptr);
 
     png_draw image;
 };

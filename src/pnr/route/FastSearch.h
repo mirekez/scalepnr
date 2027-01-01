@@ -71,12 +71,13 @@ struct BackwardResolveSource
 using RouteStartNode = std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>;
 using RouteStartNodes = std::vector<RouteStartNode>;
 
-// Check the incoming paths to sink LOCALs or to a retained output DST.
+// Check incoming paths to sink LOCALs or a fork within reach of the moved driver.
 // Called by TraceRouteForward::visitForward(), RouteDesign::routeFanoutConnection() and MovedSourceTrunks::planReconnections().
 bool fastSearchCanReachStart(BackwardResolveIndex &index, fpga::Tile &sink,
                              fpga::CBNodeNameType target_type, const NodeMask &targets,
                              std::span<const RouteStartNode> starts, size_t &work_left,
-                             absl::FunctionRef<bool()> cancelled);
+                             absl::FunctionRef<bool()> cancelled,
+                             std::optional<fpga::Coord> moved_driver = {});
 
 // Check whether both coordinate offsets fit the square search radius.
 // Called by TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
